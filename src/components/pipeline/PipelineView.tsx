@@ -24,7 +24,7 @@ import { Workflow } from "lucide-react";
 import { fetchProfile, executePipeline } from "@/lib/api";
 import { DJANGO_API_BASE, fetchWithAuth, getAccessToken } from "@/lib/auth";
 import { loadLatestPipeline } from "@/lib/persistence";
-import { NODE_META, defaultParams, type NodeKind, type DatasetInfo } from "./nodeTypes";
+import { NODE_META, defaultParams, contractFor, downstreamClosure, type NodeKind, type DatasetInfo } from "./nodeTypes";
 import { onAgentEvent, agentNNTrainComplete, type AgentAddPipelineNode, type AgentDataLoaded, type LoadPipelineEvent } from "@/lib/agent-events";
 import { PipelineNode, type PipelineNodeData } from "./nodes/PipelineNode";
 import { Toolbar } from "./Toolbar";
@@ -76,7 +76,18 @@ export function PipelineView({ activeView }: { activeView?: string }) {
   const abortControllerRef = useRef<AbortController | null>(null);
   const currentPipelineIdRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // D-56: snapshot del último grafo ejecutado con éxito. Al editar params/código o el
+  // cableado, el cierre descendente de los nodos cambiados se marca `dirty`; Run parcial
+  // reusa `skip_nodes` = ids del snapshot que NO están sucios. `null` ⇒ full run.
+  const lastRunSnapshotRef = useRef<{
+    signature: Map<string, string>;      // nodeId -> firma (kind+params+cableado entrante)
+    edgeKey: string;                     // estructura de edges del run (detecta cambios estructurales)
+  } | null>(null);
+
   const { isDemoMode, toggle: toggleDemo, setCurrent: demoSetCurrent } = useDemoStore();
+
+  // Nº de nodos desactualizados (chip del toolbar, copy UI-SPEC).
+  const dirtyCount = useMemo(() => nodes.filter((n) => n.data.dirty).length, [nodes]);
 
   // Re-fit only when this view becomes visible (not every time the node count changes —
   // that would snap the viewport back every time the user adds a node).
@@ -283,10 +294,95 @@ export function PipelineView({ activeView }: { activeView?: string }) {
     setCurrentPipelineName("");
   }, [setNodes, setEdges]);
 
+  // ── Firma de un nodo para dirty-tracking (D-56) ──────────────────────────
+  // Combina kind + params + los edges entrantes (source+handles). Un cambio en
+  // cualquiera invalida el nodo y — vía downstreamClosure — todo lo aguas abajo.
+  const nodeSignature = useCallback(
+    (nodeId: string, kind: string, params: unknown, currentEdges: Edge[]) => {
+      const incoming = currentEdges
+        .filter((e) => e.target === nodeId)
+        .map((e) => `${e.source}:${e.sourceHandle ?? ""}->${e.targetHandle ?? ""}`)
+        .sort()
+        .join("|");
+      return `${kind}::${JSON.stringify(params)}::${incoming}`;
+    },
+    []
+  );
+
+  // Recalcula `dirty` contra el snapshot del último run: cualquier nodo cuya firma
+  // difiera del snapshot (o sea nuevo) es un nodo "cambiado"; su cierre descendente
+  // queda sucio. Sin snapshot (nunca ejecutado) → nada sucio.
+  const recomputeDirty = useCallback(
+    (nextNodes: Node<PipelineNodeData>[], nextEdges: Edge[]): Node<PipelineNodeData>[] => {
+      const snap = lastRunSnapshotRef.current;
+      if (!snap) {
+        return nextNodes.some((n) => n.data.dirty)
+          ? nextNodes.map((n) => (n.data.dirty ? { ...n, data: { ...n.data, dirty: false } } : n))
+          : nextNodes;
+      }
+      const changed: string[] = [];
+      for (const n of nextNodes) {
+        const sig = nodeSignature(n.id, n.data.kind as string, n.data.params, nextEdges);
+        const prev = snap.signature.get(n.id);
+        if (prev === undefined || prev !== sig) changed.push(n.id);
+      }
+      const dirtySet = downstreamClosure(
+        nextEdges.map((e) => ({ source: e.source, target: e.target })),
+        changed
+      );
+      return nextNodes.map((n) => {
+        const isDirty = dirtySet.has(n.id);
+        return n.data.dirty === isDirty ? n : { ...n, data: { ...n.data, dirty: isDirty } };
+      });
+    },
+    [nodeSignature]
+  );
+
+  // ── Validación de conexiones por tipo (D-53) ─────────────────────────────
+  // Rechaza conexiones con tipos incompatibles; tipos iguales o alguno "Any" pasan.
+  const isValidConnection = useCallback(
+    (connection: Connection | Edge) => {
+      const sourceNode = nodes.find((n) => n.id === connection.source);
+      const targetNode = nodes.find((n) => n.id === connection.target);
+      if (!sourceNode || !targetNode) return true;
+
+      const srcContract = contractFor(sourceNode.data.kind, sourceNode.data.params);
+      const tgtContract = contractFor(targetNode.data.kind, targetNode.data.params);
+      if (!srcContract || !tgtContract) return true;
+
+      const outputs = srcContract.outputs;
+      const inputs = tgtContract.inputs;
+      // Resolver el puerto concreto (handle nombrado) o el primero declarado.
+      const outPort = connection.sourceHandle
+        ? outputs.find((p) => p.name === connection.sourceHandle)
+        : outputs[0];
+      const inPort = connection.targetHandle
+        ? inputs.find((p) => p.name === connection.targetHandle)
+        : inputs[0];
+      if (!outPort || !inPort) return true; // sin contrato de puerto → no bloquear
+
+      if (outPort.type === "Any" || inPort.type === "Any") return true;
+      if (outPort.type === inPort.type) return true;
+
+      toast.error(
+        `Conexión incompatible: el puerto '${inPort.name}' espera ${inPort.type} y recibió ${outPort.type}.`
+      );
+      return false;
+    },
+    [nodes]
+  );
+
   const onConnect = useCallback(
     (connection: Connection) =>
-      setEdges((eds) => addEdge({ ...connection, ...defaultEdgeOptions }, eds)),
-    [setEdges]
+      // (c) Nuevos edges llevan SIEMPRE targetHandle/sourceHandle del puerto conectado;
+      // los legados sin handle siguen siendo válidos por la regla de compat del backend.
+      setEdges((eds) => {
+        const next = addEdge({ ...connection, ...defaultEdgeOptions }, eds);
+        // Recalcular dirty: cablear un nodo cambia su firma → él y aguas abajo sucios.
+        setNodes((nds) => recomputeDirty(nds, next));
+        return next;
+      }),
+    [setEdges, setNodes, recomputeDirty]
   );
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
@@ -299,11 +395,13 @@ export function PipelineView({ activeView }: { activeView?: string }) {
 
   const updateNodeParams = useCallback(
     (nodeId: string, params: Record<string, unknown>) => {
-      setNodes((nds) =>
-        nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, params } } : n))
-      );
+      setNodes((nds) => {
+        const updated = nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, params } } : n));
+        // D-56: editar params/código marca sucio ese nodo y todo lo aguas abajo.
+        return recomputeDirty(updated, edges);
+      });
     },
-    [setNodes]
+    [setNodes, edges, recomputeDirty]
   );
 
   const stopPipeline = useCallback(() => {
@@ -317,9 +415,28 @@ export function PipelineView({ activeView }: { activeView?: string }) {
     abortControllerRef.current = controller;
     setIsRunning(true);
 
-    // Reset all node statuses to idle
+    // D-56: Run parcial. skip_nodes = ids del snapshot que NO están sucios y ya
+    // tienen resultado en éxito. Primer Run (sin snapshot) o grafo estructuralmente
+    // distinto → sin skip_nodes (full run). El frontend calcula, el backend obedece.
+    const snap = lastRunSnapshotRef.current;
+    const edgeKey = edges
+      .map((e) => `${e.source}:${e.sourceHandle ?? ""}->${e.target}:${e.targetHandle ?? ""}`)
+      .sort()
+      .join("|");
+    const structurallySame = snap != null && snap.edgeKey === edgeKey;
+    const skipNodeIds = structurallySame
+      ? nodes
+          .filter((n) => !n.data.dirty && n.data.status === "success" && snap!.signature.has(n.id))
+          .map((n) => n.id)
+      : [];
+
+    // Reset status sólo de los nodos que se re-ejecutan (conserva los saltados).
     setNodes((nds) =>
-      nds.map((n) => ({ ...n, data: { ...n.data, status: "idle" as const, result: undefined } }))
+      nds.map((n) =>
+        skipNodeIds.includes(n.id)
+          ? n
+          : { ...n, data: { ...n.data, status: "idle" as const, result: undefined } }
+      )
     );
 
     // Serialize graph
@@ -333,7 +450,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
     };
 
     try {
-      const response = await executePipeline(graph, controller.signal);
+      const response = await executePipeline(graph, controller.signal, skipNodeIds);
 
       // Animate nodes sequentially using execution_order
       const order = response.execution_order.length > 0
@@ -341,6 +458,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
         : nodes.map((n) => n.id);
 
       for (const nodeId of order) {
+        if (skipNodeIds.includes(nodeId)) continue; // no animar nodos saltados
         demoSetCurrent(nodeId);
         setNodes((nds) =>
           nds.map((n) => n.id === nodeId ? { ...n, data: { ...n.data, status: "running" as const } } : n)
@@ -358,7 +476,18 @@ export function PipelineView({ activeView }: { activeView?: string }) {
       setTimeout(() => demoSetCurrent(null), 600);
 
       if (response.success) {
-        toast.success("Pipeline executed successfully");
+        // D-56: run íntegro OK → refrescar snapshot y limpiar dirty en todos los nodos.
+        const signature = new Map<string, string>();
+        for (const n of nodes) {
+          signature.set(n.id, nodeSignature(n.id, n.data.kind as string, n.data.params, edges));
+        }
+        lastRunSnapshotRef.current = { signature, edgeKey };
+        setNodes((nds) => nds.map((n) => (n.data.dirty ? { ...n, data: { ...n.data, dirty: false } } : n)));
+        toast.success(
+          skipNodeIds.length > 0
+            ? `Pipeline executed — skipped ${skipNodeIds.length} cached node(s)`
+            : "Pipeline executed successfully"
+        );
       } else {
         toast.error("Pipeline execution failed");
       }
@@ -403,7 +532,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
       abortControllerRef.current = null;
       setIsRunning(false);
     }
-  }, [isRunning, nodes, edges, setNodes, currentPipelineId, demoSetCurrent]);
+  }, [isRunning, nodes, edges, setNodes, currentPipelineId, demoSetCurrent, nodeSignature]);
 
   // ── Partial execution: run pipeline starting from a specific node ────────
   const runFromNode = useCallback(async (startNodeId: string) => {
@@ -697,11 +826,16 @@ export function PipelineView({ activeView }: { activeView?: string }) {
 
   const deleteNode = useCallback(
     (nodeId: string) => {
-      setNodes((nds) => nds.filter((n) => n.id !== nodeId));
-      setEdges((eds) => eds.filter((e) => e.source !== nodeId && e.target !== nodeId));
+      const nextEdges = edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
+      setEdges(nextEdges);
+      setNodes((nds) => {
+        const remaining = nds.filter((n) => n.id !== nodeId);
+        // D-56: borrar un nodo cambia el cableado de sus descendientes → recalcular dirty.
+        return recomputeDirty(remaining, nextEdges);
+      });
       if (selectedNodeId === nodeId) setSelectedNodeId(null);
     },
-    [setNodes, setEdges, selectedNodeId]
+    [setNodes, setEdges, selectedNodeId, edges, recomputeDirty]
   );
 
   // Merge selection + callbacks into node data
@@ -735,6 +869,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
             onPublishDesigner={() => setIsPublishModalOpen(true)}
             pipelineName={currentPipelineName}
             isRunning={isRunning}
+            dirtyCount={dirtyCount}
           />
           <button
             onClick={toggleDemo}
@@ -756,6 +891,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            isValidConnection={isValidConnection}
             onNodeClick={onNodeClick}
             onPaneClick={onPaneClick}
             nodeTypes={nodeTypes}

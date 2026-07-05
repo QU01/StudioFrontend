@@ -49,6 +49,100 @@ export const IO_PORT_COLORS: Record<IOPortType, string> = {
   Any:         "#6c757d",
 };
 
+// ── Catálogo IO_CONTRACTS (espejo 1:1 de backend/app/services/io_contracts.py) ──
+// kind -> { inputs: [{ name, type }], outputs: [{ name, type }] }
+//
+// ESPEJO EXACTO del catálogo backend (plan 02-02, Task 2): mismos nombres y tipos
+// de puerto para cada kind. Cualquier divergencia rompe `isValidConnection`
+// (D-53, Pitfall 10 — antes sólo customPython declaraba puertos).
+//
+// Convenciones (calcadas de los handlers de pipeline_service._execute_node):
+//   - nodos fuente (dataSource): inputs []
+//   - transforms df→df: un puerto "df: DataFrame"
+//   - trainTestSplit: salidas nombradas "train"/"test" (sourceHandle existente)
+//   - predictModel/inverseDesign: inputs "model: TorchModel" + "data: DataFrame"
+//   - padSequences/loadEmbeddings: inputs "vocab: Vocab" + "data: DataFrame"
+//   - customPython: contrato DINÁMICO en params.io_contract; aquí el default espejo.
+export const IO_CONTRACTS: Record<NodeKind, IOContract> = {
+  // ── Input ──
+  dataSource:         { inputs: [], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Transform / Clean / Feature Eng. / Encoding (df → df) ──
+  filterRows:         { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  dropColumns:        { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  handleMissing:      { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  standardScaler:     { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  oneHotEncode:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  labelEncode:        { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Prepare ──
+  trainTestSplit:     { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "train", type: "DataFrame" }, { name: "test", type: "DataFrame" }] },
+  // ── ML ──
+  trainModel:         { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "model", type: "TorchModel" }, { name: "df", type: "DataFrame" }] },
+  clusterModel:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  trainNeuralNetwork: { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "model", type: "TorchModel" }, { name: "df", type: "DataFrame" }] },
+  predictModel:       { inputs: [{ name: "model", type: "TorchModel" }, { name: "data", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Optimize ──
+  inverseDesign:      { inputs: [{ name: "model", type: "TorchModel" }, { name: "data", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Viz ──
+  visualizeOutput:    { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Custom (contrato dinámico; el default espeja defaultParams) ──
+  customPython:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── RL ──
+  replayBuffer:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  trainingLoop:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  envStep:            { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  modelCheckpoint:    { inputs: [{ name: "model", type: "TorchModel" }], outputs: [{ name: "model", type: "TorchModel" }] },
+  // ── NLP ──
+  tokenize:           { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  buildVocab:         { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "vocab", type: "Vocab" }, { name: "df", type: "DataFrame" }] },
+  padSequences:       { inputs: [{ name: "vocab", type: "Vocab" }, { name: "data", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  loadEmbeddings:     { inputs: [{ name: "vocab", type: "Vocab" }, { name: "data", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  tfidfVectorizer:    { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Analyze ──
+  dataProfile:        { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Export ──
+  exportPDF:          { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+};
+
+// Contrato efectivo de un nodo: el dinámico de customPython (params.io_contract)
+// o el estático del catálogo. Espeja `_contract_for` del backend.
+export function contractFor(kind: NodeKind, params?: Record<string, unknown>): IOContract | undefined {
+  if (kind === "customPython") {
+    const dyn = params?.io_contract as IOContract | undefined;
+    if (dyn && Array.isArray(dyn.inputs) && Array.isArray(dyn.outputs)) return dyn;
+  }
+  return IO_CONTRACTS[kind];
+}
+
+// Cierre descendente (BFS) — MISMA semántica que `downstream_closure` del backend.
+// Devuelve `changed` ∪ todos los nodos alcanzables aguas abajo por los edges.
+// Puro: no toca estado; se usa para marcar `dirty` y calcular `skip_nodes`.
+export function downstreamClosure(
+  edges: Array<{ source: string; target: string }>,
+  changed: Iterable<string>,
+): Set<string> {
+  const changedSet = new Set(changed);
+  if (changedSet.size === 0) return new Set();
+
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    adj.get(e.source)!.push(e.target);
+  }
+
+  const dirty = new Set(changedSet);
+  const queue = [...changedSet];
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    for (const nxt of adj.get(node) ?? []) {
+      if (!dirty.has(nxt)) {
+        dirty.add(nxt);
+        queue.push(nxt);
+      }
+    }
+  }
+  return dirty;
+}
+
 export interface NodeMeta {
   label: string;
   color: string;

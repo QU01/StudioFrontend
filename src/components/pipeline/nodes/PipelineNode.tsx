@@ -7,7 +7,7 @@ import {
   Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary, PlayCircle,
   Type, Book, AlignJustify, Download,
 } from "lucide-react";
-import { NODE_META, IO_PORT_COLORS, type NodeKind, type DatasetInfo, type IOContract } from "../nodeTypes";
+import { NODE_META, IO_PORT_COLORS, contractFor, type NodeKind, type DatasetInfo, type IOPort } from "../nodeTypes";
 import type { NodeResult } from "@/lib/api";
 import { useNodeHalo } from "@/components/demo/NodeHalo";
 
@@ -24,9 +24,61 @@ export interface PipelineNodeData extends Record<string, unknown> {
   status?: "idle" | "running" | "success" | "error";
   result?: NodeResult;
   agentAdded?: boolean;
+  /** D-56: true cuando un nodo aguas arriba cambió y este quedó desactualizado. */
+  dirty?: boolean;
   onPreview?: (nodeId: string) => void;
   onDelete?: (nodeId: string) => void;
   onRunFrom?: (nodeId: string) => void;
+}
+
+/**
+ * Fila de handles tipados renderizada desde el contrato IO del kind (D-53).
+ *
+ * Generaliza la anatomía multi-handle existente: cada puerto declarado se
+ * dibuja como un handle de 10px coloreado por `IO_PORT_COLORS`, con `id` =
+ * nombre del puerto (se vuelve el targetHandle/sourceHandle del edge) y
+ * `title` = "nombre: Tipo" (tooltip — el color NUNCA es la única señal de
+ * tipo, hallazgo del checker: DomainModel ≈ TorchModel en color).
+ */
+function PortHandles({
+  ports,
+  handleType,
+  position,
+}: {
+  ports: IOPort[];
+  handleType: "target" | "source";
+  position: Position;
+}) {
+  if (ports.length === 0) return null;
+  const edge = handleType === "target" ? { top: -5 } : { bottom: -5 };
+  // Puerto único: handle centrado clásico (misma geometría que la anatomía single previa).
+  if (ports.length === 1) {
+    const port = ports[0];
+    return (
+      <Handle
+        id={port.name}
+        type={handleType}
+        position={position}
+        title={`${port.name}: ${port.type}`}
+        style={{ background: IO_PORT_COLORS[port.type] ?? "#6c757d", border: "2px solid #181d23", width: 10, height: 10 }}
+      />
+    );
+  }
+  // Fan-in/out: handles nombrados repartidos (misma geometría multi-handle previa).
+  return (
+    <div style={{ position: "absolute", ...edge, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
+      {ports.map((port) => (
+        <Handle
+          key={port.name}
+          id={port.name}
+          type={handleType}
+          position={position}
+          title={`${port.name}: ${port.type}`}
+          style={{ background: IO_PORT_COLORS[port.type] ?? "#6c757d", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }}
+        />
+      ))}
+    </div>
+  );
 }
 
 function StatusDot({ status }: { status?: PipelineNodeData["status"] }) {
@@ -187,7 +239,9 @@ function ParamPreview({ kind, params, datasetInfo, status, result }: PipelineNod
   }
 }
 
-function borderStyle(meta: { color: string }, selected: boolean, status?: PipelineNodeData["status"]) {
+function borderStyle(meta: { color: string }, selected: boolean, status?: PipelineNodeData["status"], dirty?: boolean) {
+  // D-56: nodo desactualizado — borde dashed --warning (prioriza sobre el estado de éxito cacheado).
+  if (dirty) return { border: "1.5px dashed var(--warning)", boxShadow: "0 0 12px rgba(245,158,11,0.25)" };
   if (status === "success") return { border: "1.5px solid #28a74588", boxShadow: "0 0 12px #28a74533" };
   if (status === "error")   return { border: "1.5px solid #dc354588", boxShadow: "0 0 12px #dc354533" };
   if (status === "running") return { border: `1.5px solid ${meta.color}`, boxShadow: `0 0 16px ${meta.color}55` };
@@ -197,17 +251,20 @@ function borderStyle(meta: { color: string }, selected: boolean, status?: Pipeli
 
 function PipelineNodeInner({ id, data, selected }: NodeProps) {
   const nodeData = data as PipelineNodeData;
-  const { kind, params, datasetInfo, status, result, agentAdded, onPreview, onDelete, onRunFrom } = nodeData;
+  const { kind, params, datasetInfo, status, result, agentAdded, dirty, onPreview, onDelete, onRunFrom } = nodeData;
   const meta = NODE_META[kind];
   const Icon = ICON_MAP[meta.iconName] ?? Database;
-  const isSource = kind === "dataSource";
   const isHalo = useNodeHalo(id);
+  // Contrato efectivo (customPython dinámico vía params.io_contract; resto estático).
+  const contract = contractFor(kind, params);
+  const inputPorts = contract?.inputs ?? [];
+  const outputPorts = contract?.outputs ?? [];
 
   return (
     <div
       className={`${agentAdded ? "agent-pulse-node" : ""} ${isHalo ? "node-halo" : ""}`}
       style={{
-        ...borderStyle(meta, !!selected, status),
+        ...borderStyle(meta, !!selected, status, dirty),
         ...(isHalo ? { boxShadow: undefined } : {}),
         borderRadius: 10,
         background: "#222a35",
@@ -227,40 +284,26 @@ function PipelineNodeInner({ id, data, selected }: NodeProps) {
       `}</style>
       <StatusDot status={status} />
 
-      {!isSource && (kind === "predictModel" || kind === "inverseDesign") ? (
-        <div style={{ position: "absolute", top: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
-          <Handle id="data"  type="target" position={Position.Top}
-            style={{ background: "#4A90E2", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-          <Handle id="model" type="target" position={Position.Top}
-            style={{ background: "#E83E8C", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-        </div>
-      ) : kind === "padSequences" ? (
-        <div style={{ position: "absolute", top: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
-          <Handle id="data"  type="target" position={Position.Top}
-            title="data: DataFrame with tokens column"
-            style={{ background: "#4A90E2", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-          <Handle id="vocab" type="target" position={Position.Top}
-            title="vocab: from a Build Vocabulary node"
-            style={{ background: IO_PORT_COLORS.Vocab, border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-        </div>
-      ) : kind === "loadEmbeddings" ? (
-        <div style={{ position: "absolute", top: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
-          <Handle id="vocab" type="target" position={Position.Top}
-            title="vocab: from a Build Vocabulary node"
-            style={{ background: IO_PORT_COLORS.Vocab, border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-        </div>
-      ) : kind === "customPython" && (params.io_contract as IOContract)?.inputs?.length ? (
-        <div style={{ position: "absolute", top: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 12 }}>
-          {(params.io_contract as IOContract).inputs.map((port) => (
-            <Handle key={port.name} id={port.name} type="target" position={Position.Top}
-              title={`${port.name}: ${port.type}`}
-              style={{ background: IO_PORT_COLORS[port.type] ?? "#6c757d", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-          ))}
-        </div>
-      ) : !isSource && (
-        <Handle type="target" position={Position.Top}
-          style={{ background: meta.color, border: "2px solid #181d23", width: 10, height: 10 }} />
+      {/* D-56: chip de nodo desactualizado (stale) — RefreshCw + tooltip. */}
+      {dirty && (
+        <span
+          title="Desactualizado — un nodo aguas arriba cambió. Run re-ejecuta solo lo sucio."
+          style={{
+            position: "absolute", top: -9, left: -9, zIndex: 2,
+            display: "flex", alignItems: "center", gap: 3,
+            background: "var(--surface-0, #181d23)",
+            border: "1px solid var(--warning)",
+            color: "var(--warning)",
+            borderRadius: 6, padding: "1px 5px", fontSize: 9, fontWeight: 700,
+          }}
+        >
+          <RefreshCw size={9} />
+          Stale
+        </span>
       )}
+
+      {/* Puertos de entrada tipados desde el contrato IO (D-53). */}
+      <PortHandles ports={inputPorts} handleType="target" position={Position.Top} />
 
       {/* Header */}
       <div
@@ -354,34 +397,8 @@ function PipelineNodeInner({ id, data, selected }: NodeProps) {
         )}
       </div>
 
-      {kind === "trainTestSplit" ? (
-        <div style={{ position: "absolute", bottom: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
-          <Handle id="train" type="source" position={Position.Bottom}
-            style={{ background: "#28a745", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-          <Handle id="test"  type="source" position={Position.Bottom}
-            style={{ background: "#F39C12", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-        </div>
-      ) : kind === "buildVocab" ? (
-        <div style={{ position: "absolute", bottom: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
-          <Handle id="data"  type="source" position={Position.Bottom}
-            title="data: DataFrame passthrough"
-            style={{ background: "#4A90E2", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-          <Handle id="vocab" type="source" position={Position.Bottom}
-            title="vocab: feed into Pad Sequences / Load Embeddings"
-            style={{ background: IO_PORT_COLORS.Vocab, border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-        </div>
-      ) : kind === "customPython" && (params.io_contract as IOContract)?.outputs?.length ? (
-        <div style={{ position: "absolute", bottom: -5, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 12 }}>
-          {(params.io_contract as IOContract).outputs.map((port) => (
-            <Handle key={port.name} id={port.name} type="source" position={Position.Bottom}
-              title={`${port.name}: ${port.type}`}
-              style={{ background: IO_PORT_COLORS[port.type] ?? "#6c757d", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }} />
-          ))}
-        </div>
-      ) : (
-        <Handle type="source" position={Position.Bottom}
-          style={{ background: meta.color, border: "2px solid #181d23", width: 10, height: 10 }} />
-      )}
+      {/* Puertos de salida tipados desde el contrato IO (D-53). */}
+      <PortHandles ports={outputPorts} handleType="source" position={Position.Bottom} />
     </div>
   );
 }

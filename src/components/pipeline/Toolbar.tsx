@@ -22,9 +22,11 @@ interface ToolbarProps {
   onPublishDesigner?: () => void;
   pipelineName?: string;
   isRunning: boolean;
+  /** D-56: nº de nodos desactualizados (stale) tras editar el grafo. */
+  dirtyCount?: number;
 }
 
-export function Toolbar({ onAddNode, onClear, onExecute, onStop, onSave, onSaveAs, onAutoML, onPublishDesigner, pipelineName, isRunning }: ToolbarProps) {
+export function Toolbar({ onAddNode, onClear, onExecute, onStop, onSave, onSaveAs, onAutoML, onPublishDesigner, pipelineName, isRunning, dirtyCount = 0 }: ToolbarProps) {
   return (
     <div
       className="flex flex-col shrink-0"
@@ -92,6 +94,18 @@ export function Toolbar({ onAddNode, onClear, onExecute, onStop, onSave, onSaveA
       })()}
 
       <div className="ml-auto flex items-center gap-2">
+        {/* D-56: chip warning de nodos desactualizados (copy UI-SPEC). */}
+        {dirtyCount > 0 && (
+          <span
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold"
+            style={{ background: "rgba(245,158,11,0.12)", border: "1px solid var(--warning)", color: "var(--warning)" }}
+            title="Run re-ejecuta solo lo sucio; las ramas no afectadas conservan su estado."
+          >
+            <RefreshCw size={12} />
+            {dirtyCount} nodos desactualizados
+          </span>
+        )}
+
         {onAutoML && (
           <button
             onClick={onAutoML}

@@ -12,9 +12,14 @@
 // Colores SOLO vía variables CSS de marca. Español. Solo JSX escapado (T-01-19).
 
 import { useMemo, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Rocket } from "lucide-react";
 import { toast } from "sonner";
-import { exportDesigner, type Designer, type DesignerVersion } from "@/lib/designers";
+import {
+  exportDesigner,
+  type Designer,
+  type DesignerVersion,
+  type DesignRunConfig,
+} from "@/lib/designers";
 import {
   Table,
   TableBody,
@@ -26,6 +31,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RunForm } from "./RunForm";
 import { RunHistoryTable } from "./RunHistoryTable";
+import { DesignRunConfigurator } from "./DesignRunConfigurator";
+import { RunProgressPanel } from "./RunProgressPanel";
 
 interface DesignerDetailProps {
   designer: Designer;
@@ -55,8 +62,19 @@ export function DesignerDetail({ designer, onBack }: DesignerDetailProps) {
   const versions = useMemo(() => sortedVersions(designer), [designer]);
   const versionIds = useMemo(() => versions.map((v) => v.id), [versions]);
   const [runFor, setRunFor] = useState<DesignerVersion | null>(null);
+  // Configurador de corrida de diseño (Screen 5) — abierto desde el primary único.
+  const [designRunFor, setDesignRunFor] = useState<DesignerVersion | null>(null);
+  // Corrida de diseño en progreso (Screen 6) tras lanzar desde el configurador.
+  const [activeRun, setActiveRun] = useState<{
+    runId: string;
+    config: DesignRunConfig;
+    versionId: number;
+    version: string;
+  } | null>(null);
   // Bump para refrescar el historial tras una corrida exitosa (callback del RunForm).
   const [historyNonce, setHistoryNonce] = useState(0);
+
+  const latestVersion = versions[0] ?? null;
 
   async function handleExport(version: string) {
     try {
@@ -123,6 +141,24 @@ export function DesignerDetail({ designer, onBack }: DesignerDetailProps) {
           >
             Candidato preliminar
           </span>
+
+          {/* Primary ÚNICO de la pantalla (accent use 1): lanzar corrida de diseño. */}
+          <div className="ml-auto">
+            {latestVersion ? (
+              <button
+                onClick={() => setDesignRunFor(latestVersion)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-[14px] font-semibold transition-all"
+                style={{
+                  background: "var(--electric)",
+                  color: "var(--surface-0)",
+                  boxShadow: "var(--glow-electric)",
+                }}
+              >
+                <Rocket size={16} />
+                Lanzar corrida de diseño
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <Tabs defaultValue="versiones" className="gap-6">
@@ -226,6 +262,34 @@ export function DesignerDetail({ designer, onBack }: DesignerDetailProps) {
           version={runFor}
           onClose={() => setRunFor(null)}
           onRunComplete={() => setHistoryNonce((n) => n + 1)}
+        />
+      ) : null}
+
+      {/* Configurador de corrida de diseño (Screen 5). */}
+      {designRunFor ? (
+        <DesignRunConfigurator
+          designerName={designer.name}
+          version={designRunFor}
+          onClose={() => setDesignRunFor(null)}
+          onLaunched={(runId, config, versionId, version) => {
+            setDesignRunFor(null);
+            setActiveRun({ runId, config, versionId, version });
+          }}
+        />
+      ) : null}
+
+      {/* Corrida de diseño en progreso (Screen 6) — progreso + stop limpio. */}
+      {activeRun ? (
+        <RunProgressPanel
+          runId={activeRun.runId}
+          config={activeRun.config}
+          designerVersionId={activeRun.versionId}
+          version={activeRun.version}
+          onClose={() => setActiveRun(null)}
+          onFinished={() => {
+            setActiveRun(null);
+            setHistoryNonce((n) => n + 1);
+          }}
         />
       ) : null}
     </div>

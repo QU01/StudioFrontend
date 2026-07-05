@@ -1,0 +1,647 @@
+"use client";
+
+// DomainModelEditor (02-UI-SPEC §Screen 2, D-46/D-50). Layout de dos columnas a
+// ≥1280px (gap space-8):
+//   - Izquierda: formularios declarativos en secciones colapsables generados contra
+//     el JSON Schema del backend (getDomainModelSchema, D-39) — θ, QoIs, restricciones
+//     graduadas, envelope (read-only derivado de los bounds de θ), escalera de
+//     fidelidad, y "Configuración ML — defaults del Modelo de Dominio" (D-50).
+//   - Derecha: HooksCodePanel (Monaco) para forward/residuales con aviso de sandbox.
+//
+// Estados: pristine / dirty (chip "Cambios sin guardar") / validating / invalid
+// (ValidationPanel COMPARTIDO con los errores 422 del backend — un solo lenguaje de
+// errores) / saved (toast success). Guardar = ÚNICO primary eléctrico de la pantalla.
+// El guardado publica una versión inmutable (semver input); 409 → mensaje accionable.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Plus, Trash2, AlertCircle } from "lucide-react";
+import { toast } from "sonner";
+import {
+  getDomainModelSchema,
+  publishDomainModel,
+  skeletonSpec,
+  type DomainModelSpec,
+  type VarSpec,
+  type QoISpec,
+  type MLDefaults,
+  type ValidationError,
+} from "@/lib/domainModels";
+import { ValidationPanel } from "@/components/designers/ValidationPanel";
+import { ConstraintRow } from "./ConstraintRow";
+import { FidelityLadderForm } from "./FidelityLadderForm";
+import { HooksCodePanel, type ResidualSpecEditable } from "./HooksCodePanel";
+
+interface DomainModelEditorProps {
+  name: string;
+  /** Spec inicial (versión existente o esqueleto para "Crear desde cero"). */
+  initialSpec: DomainModelSpec;
+  /** Versión sugerida para el input semver (p. ej. "0.1.0" o la siguiente). */
+  initialVersion?: string;
+  /** Se dispara tras publicar con éxito (la vista refresca versiones). */
+  onPublished?: (version: string) => void;
+}
+
+type EditorState = "pristine" | "dirty" | "validating" | "invalid" | "saved";
+
+// ── Section colapsable ligera (shadcn collapsible no está instalado; token-clean) ──
+function Section({
+  title,
+  eyebrow,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  eyebrow?: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div
+      className="rounded-xl overflow-hidden"
+      style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center gap-2 px-4 py-3 transition-colors"
+        style={{ background: "transparent" }}
+      >
+        {open ? (
+          <ChevronDown size={15} style={{ color: "var(--ink-dim)" }} />
+        ) : (
+          <ChevronRight size={15} style={{ color: "var(--ink-dim)" }} />
+        )}
+        <span
+          className="text-[length:var(--text-lg)] font-semibold"
+          style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-primary)" }}
+        >
+          {title}
+        </span>
+        {eyebrow ? (
+          <span
+            className="ml-auto text-[length:var(--text-xs)] uppercase"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              letterSpacing: "0.20em",
+              color: "var(--ink-dim)",
+            }}
+          >
+            {eyebrow}
+          </span>
+        ) : null}
+      </button>
+      {open ? <div className="px-4 pb-4 flex flex-col gap-3">{children}</div> : null}
+    </div>
+  );
+}
+
+const inputStyle: React.CSSProperties = {
+  background: "var(--surface-3)",
+  border: "1px solid var(--border)",
+  color: "var(--ink-primary)",
+  fontFamily: "var(--quasar-font-sans)",
+};
+const monoInputStyle: React.CSSProperties = {
+  ...inputStyle,
+  fontFamily: "var(--quasar-font-mono)",
+};
+
+function residualToEditable(spec: DomainModelSpec): ResidualSpecEditable {
+  const rs = spec.residual_spec as { terms?: unknown[] } | null | undefined;
+  const terms = Array.isArray(rs?.terms) ? (rs!.terms as ResidualSpecEditable["terms"]) : [];
+  return { terms };
+}
+
+function editableToResidual(ed: ResidualSpecEditable): Record<string, unknown> | null {
+  if (ed.terms.length === 0) return null;
+  return { terms: ed.terms };
+}
+
+export function DomainModelEditor({
+  name,
+  initialSpec,
+  initialVersion = "0.1.0",
+  onPublished,
+}: DomainModelEditorProps) {
+  const [spec, setSpec] = useState<DomainModelSpec>(initialSpec);
+  const [residual, setResidual] = useState<ResidualSpecEditable>(() =>
+    residualToEditable(initialSpec),
+  );
+  const [version, setVersion] = useState(initialVersion);
+  const [state, setState] = useState<EditorState>("pristine");
+  const [errors, setErrors] = useState<ValidationError[]>([]);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [schemaVersion, setSchemaVersion] = useState<string | null>(null);
+
+  // Cargar la versión del schema del backend (D-39): confirma que el editor se
+  // genera contra el contrato del backend, no un esquema redefinido en el cliente.
+  useEffect(() => {
+    let alive = true;
+    getDomainModelSchema().then((s) => {
+      if (alive && s) setSchemaVersion(s.dm_schema_version);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const markDirty = useCallback(() => {
+    setState((s) => (s === "validating" ? s : "dirty"));
+    setConflict(null);
+  }, []);
+
+  function patchSpec(patch: Partial<DomainModelSpec>) {
+    setSpec((s) => ({ ...s, ...patch }));
+    markDirty();
+  }
+
+  // ── θ (theta_vars) ──────────────────────────────────────────────────────────
+  function updateTheta(idx: number, patch: Partial<VarSpec>) {
+    patchSpec({ theta_vars: spec.theta_vars.map((v, i) => (i === idx ? { ...v, ...patch } : v)) });
+  }
+  function addTheta() {
+    patchSpec({ theta_vars: [...spec.theta_vars, { nombre: "", unidad: "-", min: 0, max: 1 }] });
+  }
+  function removeTheta(idx: number) {
+    patchSpec({ theta_vars: spec.theta_vars.filter((_, i) => i !== idx) });
+  }
+
+  // ── QoIs ─────────────────────────────────────────────────────────────────────
+  function updateQoI(idx: number, patch: Partial<QoISpec>) {
+    patchSpec({ qois: spec.qois.map((q, i) => (i === idx ? { ...q, ...patch } : q)) });
+  }
+  function addQoI() {
+    patchSpec({ qois: [...spec.qois, { nombre: "", unidad: "", transform: "none" }] });
+  }
+  function removeQoI(idx: number) {
+    patchSpec({ qois: spec.qois.filter((_, i) => i !== idx) });
+  }
+
+  // ── Envelope: los bounds de θ SON el envelope (read-only derivado) ────────────
+  const derivedEnvelope = useMemo(
+    () => spec.theta_vars.map((v) => ({ nombre: v.nombre, min: v.min, max: v.max, unidad: v.unidad })),
+    [spec.theta_vars],
+  );
+
+  const dirty = state === "dirty";
+
+  async function handlePublish() {
+    setState("validating");
+    setErrors([]);
+    setConflict(null);
+    try {
+      const payload: DomainModelSpec = {
+        ...spec,
+        residual_spec: editableToResidual(residual),
+      };
+      const result = await publishDomainModel(name, version, payload);
+      if ("validationErrors" in result) {
+        setErrors(result.validationErrors);
+        setState("invalid");
+        return;
+      }
+      if ("conflict" in result) {
+        setConflict(result.conflict);
+        setState("dirty");
+        return;
+      }
+      setState("saved");
+      toast.success(`Modelo de Dominio publicado: ${result.data.name}@${result.data.version}`);
+      onPublished?.(result.data.version);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "No se pudo publicar el Modelo de Dominio.";
+      setConflict(msg);
+      setState("dirty");
+    }
+  }
+
+  const validating = state === "validating";
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Barra superior: estado + semver + Guardar (único primary eléctrico) */}
+      <div
+        className="flex items-center gap-3 flex-wrap rounded-xl px-4 py-3"
+        style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
+      >
+        <div className="flex items-center gap-2">
+          <span
+            className="text-[length:var(--text-xs)] uppercase"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              letterSpacing: "0.20em",
+              color: "var(--ink-dim)",
+            }}
+          >
+            versión
+          </span>
+          <input
+            value={version}
+            onChange={(e) => {
+              setVersion(e.target.value);
+              markDirty();
+            }}
+            placeholder="0.1.0"
+            className="w-28 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
+            style={monoInputStyle}
+          />
+          {schemaVersion ? (
+            <span
+              className="text-[length:var(--text-xs)]"
+              style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-dim)" }}
+              title="Esquema del backend que genera este editor (D-39)"
+            >
+              schema {schemaVersion}
+            </span>
+          ) : null}
+        </div>
+
+        {dirty ? (
+          <span
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[length:var(--text-xs)]"
+            style={{
+              background: "color-mix(in srgb, var(--warning) 14%, var(--surface-3))",
+              color: "var(--warning)",
+              fontFamily: "var(--quasar-font-mono)",
+            }}
+          >
+            Cambios sin guardar
+          </span>
+        ) : null}
+
+        <div className="ml-auto flex items-center gap-3">
+          <span
+            className="text-[length:var(--text-xs)]"
+            style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-dim)" }}
+          >
+            Cada versión publicada es inmutable.
+          </span>
+          <button
+            type="button"
+            onClick={() => void handlePublish()}
+            disabled={validating}
+            className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all disabled:opacity-60"
+            style={{ background: "var(--electric)", color: "var(--surface-0)" }}
+          >
+            {validating ? "Publicando…" : "Guardar Modelo de Dominio"}
+          </button>
+        </div>
+      </div>
+
+      {/* Conflicto de inmutabilidad (409): accionable, sugiere subir versión. */}
+      {conflict ? (
+        <div
+          className="flex items-start gap-2 rounded-lg px-4 py-3"
+          style={{ background: "var(--surface-3)", border: "1px solid rgba(239,68,68,0.35)" }}
+        >
+          <AlertCircle size={16} style={{ color: "var(--error)", flexShrink: 0, marginTop: 2 }} />
+          <div className="flex flex-col gap-1">
+            <span
+              className="text-[length:var(--text-sm)] font-semibold"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--error)" }}
+            >
+              No se pudo publicar
+            </span>
+            <span
+              className="text-[length:var(--text-sm)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+            >
+              {conflict} Sube el número de versión (p. ej. {version} → una superior) y vuelve a
+              guardar.
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Gate de validación compartido (422 del backend) */}
+      {errors.length > 0 ? <ValidationPanel errors={errors} /> : null}
+
+      {/* Dos columnas ≥1280px */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start">
+        {/* ── Columna izquierda: formularios declarativos ── */}
+        <div className="flex flex-col gap-4">
+          {/* Dominio + descripción */}
+          <Section title="Modelo" eyebrow="core">
+            <label
+              className="text-[length:var(--text-xs)] uppercase"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                letterSpacing: "0.20em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              dominio
+            </label>
+            <input
+              value={spec.dominio}
+              onChange={(e) => patchSpec({ dominio: e.target.value })}
+              placeholder="p. ej. turbomaquinas"
+              className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+              style={monoInputStyle}
+            />
+            <label
+              className="text-[length:var(--text-xs)] uppercase mt-2"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                letterSpacing: "0.20em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              descripción
+            </label>
+            <textarea
+              value={spec.descripcion ?? ""}
+              onChange={(e) => patchSpec({ descripcion: e.target.value })}
+              rows={2}
+              className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none resize-y"
+              style={inputStyle}
+            />
+          </Section>
+
+          {/* θ */}
+          <Section title="Variables de diseño (θ)" eyebrow="bounds = envelope">
+            {spec.theta_vars.map((v, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  value={v.nombre}
+                  onChange={(e) => updateTheta(idx, { nombre: e.target.value })}
+                  placeholder="nombre"
+                  className="flex-1 min-w-0 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
+                  style={monoInputStyle}
+                />
+                <input
+                  value={v.unidad}
+                  onChange={(e) => updateTheta(idx, { unidad: e.target.value })}
+                  placeholder="unidad"
+                  className="w-20 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
+                  style={{ ...monoInputStyle, color: "var(--ink-muted)" }}
+                />
+                <input
+                  type="number"
+                  value={v.min}
+                  onChange={(e) => updateTheta(idx, { min: Number(e.target.value) })}
+                  aria-label="min"
+                  className="w-24 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
+                  style={monoInputStyle}
+                />
+                <input
+                  type="number"
+                  value={v.max}
+                  onChange={(e) => updateTheta(idx, { max: Number(e.target.value) })}
+                  aria-label="max"
+                  className="w-24 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
+                  style={monoInputStyle}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeTheta(idx)}
+                  aria-label="Eliminar variable"
+                  className="shrink-0 rounded p-1"
+                  style={{ color: "var(--ink-dim)" }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={addTheta}
+              className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium"
+              style={{ color: "var(--electric)" }}
+            >
+              <Plus size={14} /> Añadir variable
+            </button>
+          </Section>
+
+          {/* QoIs */}
+          <Section title="Cantidades de interés (QoIs)">
+            {spec.qois.map((q, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  value={q.nombre}
+                  onChange={(e) => updateQoI(idx, { nombre: e.target.value })}
+                  placeholder="nombre"
+                  className="flex-1 min-w-0 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
+                  style={monoInputStyle}
+                />
+                <input
+                  value={q.unidad ?? ""}
+                  onChange={(e) => updateQoI(idx, { unidad: e.target.value })}
+                  placeholder="unidad"
+                  className="w-20 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
+                  style={{ ...monoInputStyle, color: "var(--ink-muted)" }}
+                />
+                <select
+                  value={q.transform}
+                  onChange={(e) => updateQoI(idx, { transform: e.target.value as QoISpec["transform"] })}
+                  className="rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
+                  style={monoInputStyle}
+                >
+                  <option value="none">none</option>
+                  <option value="log">log</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => removeQoI(idx)}
+                  aria-label="Eliminar QoI"
+                  className="shrink-0 rounded p-1"
+                  style={{ color: "var(--ink-dim)" }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={addQoI}
+              className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium"
+              style={{ color: "var(--electric)" }}
+            >
+              <Plus size={14} /> Añadir QoI
+            </button>
+          </Section>
+
+          {/* Restricciones graduadas */}
+          <Section title="Restricciones graduadas" eyebrow="g ≤ 0 ⇔ factible">
+            {spec.constraints.map((c, idx) => (
+              <ConstraintRow
+                key={idx}
+                constraint={c}
+                onChange={(next) =>
+                  patchSpec({
+                    constraints: spec.constraints.map((x, i) => (i === idx ? next : x)),
+                  })
+                }
+                onRemove={() =>
+                  patchSpec({ constraints: spec.constraints.filter((_, i) => i !== idx) })
+                }
+              />
+            ))}
+            <button
+              type="button"
+              onClick={() =>
+                patchSpec({
+                  constraints: [...spec.constraints, { nombre: "", descripcion: "", unidad: null }],
+                })
+              }
+              className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium"
+              style={{ color: "var(--electric)" }}
+            >
+              <Plus size={14} /> Añadir restricción
+            </button>
+          </Section>
+
+          {/* Envelope (read-only derivado de los bounds de θ) */}
+          <Section title="Envelope de validez" eyebrow="derivado de θ" defaultOpen={false}>
+            <p
+              className="text-[length:var(--text-sm)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+            >
+              Los bounds de cada variable θ SON el envelope. Se muestran de solo lectura —
+              edítalos en la sección θ.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              {derivedEnvelope.map((e, i) => (
+                <div
+                  key={`${e.nombre}-${i}`}
+                  className="flex items-center gap-2 text-[length:var(--text-xs)]"
+                  style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-muted)" }}
+                >
+                  <span style={{ color: "var(--ink-primary)" }}>{e.nombre || "—"}</span>
+                  <span style={{ color: "var(--ink-dim)" }}>
+                    [{e.min}, {e.max}] {e.unidad}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </Section>
+
+          {/* Escalera de fidelidad */}
+          <Section title="Escalera de fidelidad" eyebrow="barato → caro">
+            <FidelityLadderForm
+              levels={spec.fidelity_ladder}
+              onChange={(next) => patchSpec({ fidelity_ladder: next })}
+            />
+          </Section>
+
+          {/* Configuración ML — defaults del Modelo de Dominio (D-50) */}
+          <Section title="Configuración ML — defaults del Modelo de Dominio" eyebrow="D-50">
+            <p
+              className="text-[length:var(--text-sm)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+            >
+              El autor fija estos defaults; cada corrida puede overridearlos (queda
+              registrado).
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label
+                  className="text-[length:var(--text-xs)] uppercase"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    letterSpacing: "0.20em",
+                    color: "var(--ink-dim)",
+                  }}
+                >
+                  surrogate_family
+                </label>
+                <select
+                  value={spec.ml_defaults.surrogate_family}
+                  onChange={(e) =>
+                    patchSpec({
+                      ml_defaults: {
+                        ...spec.ml_defaults,
+                        surrogate_family: e.target.value as MLDefaults["surrogate_family"],
+                      },
+                    })
+                  }
+                  className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+                  style={monoInputStyle}
+                >
+                  <option value="deep_ensemble">deep_ensemble</option>
+                  <option value="automl">automl</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label
+                  className="text-[length:var(--text-xs)] uppercase"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    letterSpacing: "0.20em",
+                    color: "var(--ink-dim)",
+                  }}
+                >
+                  ensemble_k
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={spec.ml_defaults.ensemble_k}
+                  onChange={(e) =>
+                    patchSpec({
+                      ml_defaults: {
+                        ...spec.ml_defaults,
+                        ensemble_k: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+                  style={monoInputStyle}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label
+                  className="text-[length:var(--text-xs)] uppercase"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    letterSpacing: "0.20em",
+                    color: "var(--ink-dim)",
+                  }}
+                >
+                  backend
+                </label>
+                <select
+                  value={spec.ml_defaults.backend}
+                  onChange={(e) =>
+                    patchSpec({
+                      ml_defaults: {
+                        ...spec.ml_defaults,
+                        backend: e.target.value as MLDefaults["backend"],
+                      },
+                    })
+                  }
+                  className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+                  style={monoInputStyle}
+                >
+                  <option value="core">core</option>
+                  <option value="physicsnemo">physicsnemo</option>
+                </select>
+              </div>
+            </div>
+          </Section>
+        </div>
+
+        {/* ── Columna derecha: hooks Python (Monaco) ── */}
+        <div className="xl:sticky xl:top-4" style={{ height: "min(80vh, 900px)" }}>
+          <HooksCodePanel
+            forwardSrc={spec.forward_src}
+            onForwardChange={(src) => patchSpec({ forward_src: src })}
+            featuresSrc={spec.features_src ?? ""}
+            onFeaturesChange={(src) => patchSpec({ features_src: src || null })}
+            residual={residual}
+            onResidualChange={(next) => {
+              setResidual(next);
+              markDirty();
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Editor para "Crear desde cero" — arranca del spec esqueleto mínimo válido. */
+export function newDomainModelSpec(): DomainModelSpec {
+  return skeletonSpec();
+}

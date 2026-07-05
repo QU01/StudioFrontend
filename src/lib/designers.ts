@@ -106,6 +106,10 @@ export interface ExecutionRun {
     version?: string;
     error?: string;
     metrics?: Record<string, unknown>;
+    /** Presente sólo en corridas de DISEÑO (plan 09) — engine.run() completo. */
+    design_run?: DesignRunResult;
+    design_config?: DesignRunConfig;
+    truncated?: boolean;
     [k: string]: unknown;
   };
   started_at: string | null;
@@ -147,6 +151,253 @@ export interface PublishInput {
   version: string;
   description?: string;
   spec: Record<string, unknown>;
+}
+
+// ── Corridas de diseño headless (motor autónomo, D-49/D-50/D-52 — plan 05) ────
+//
+// Espejo TS del contrato del plan 05 (backend/app/routers/designers.py +
+// services/design_engine/engine.py). NUNCA redefinir la validación: el 422
+// estructurado del backend es la autoridad (mismo shape {campo,regla,mensaje}).
+
+/** Presupuesto de la corrida (espejo de design_engine/budget.py). */
+export interface DesignBudget {
+  /** Evaluaciones físicas — ÚNICO parámetro que decide el plan (ge 16). */
+  n_evals: number;
+  /** Tope de tiempo opcional en segundos — solo corta, nunca decide rondas. */
+  wall_clock_s?: number | null;
+}
+
+/** Objetivo: una QoI con su dirección de optimización. */
+export interface DesignObjective {
+  qoi: string;
+  direction: "min" | "max";
+}
+
+/** Restricción extra del usuario sobre una QoI (op/valor). */
+export interface ExtraConstraint {
+  qoi: string;
+  op: "<=" | ">=";
+  value: number;
+}
+
+/** Overrides ML de la corrida (D-50) — quedan registrados en la procedencia. */
+export interface DesignMLOverrides {
+  surrogate_family?: "deep_ensemble" | "automl";
+  ensemble_k?: number;
+  backend?: "core" | "physicsnemo";
+}
+
+/** Estrategia de búsqueda (elección libre, D-52). */
+export type DesignStrategy = "nsga2" | "gradient" | "chained";
+
+/** Config de una corrida de diseño (espejo de DesignRunConfig, engine.py). */
+export interface DesignRunConfig {
+  domain_model_ref: string; // "name@version"
+  objectives: DesignObjective[];
+  bounds: Record<string, [number, number]>;
+  constraints_enabled?: string[] | null;
+  extra_constraints: ExtraConstraint[];
+  strategy: DesignStrategy;
+  n_starts: number;
+  budget: DesignBudget;
+  ml: DesignMLOverrides;
+  fidelity?: string | null;
+  seed: number;
+}
+
+/** Un candidato del frente de Pareto verificado (física real, engine.py). */
+export interface ParetoCandidate {
+  theta: number[];
+  g: number[];
+  /** σ CRUDA (sin calibrar) del surrogate — costura Fase 3, NO garantía. */
+  sigma: number;
+  source: string;
+  fidelity: string;
+  feasible: boolean;
+  /** Las QoIs se anidan por nombre en el mismo objeto (…{qoi: valor}). */
+  [qoi: string]: number | number[] | string | boolean;
+}
+
+/** Degradación de fidelidad (D-59) — nunca silenciosa. */
+export interface DesignDegradation {
+  fidelity?: string;
+  reason?: string;
+  [k: string]: unknown;
+}
+
+/** Resultado completo de una corrida de diseño (engine.run()). */
+export interface DesignRunResult {
+  pareto_front: ParetoCandidate[];
+  history: Array<Record<string, unknown>>;
+  surrogate_metrics?: Record<string, unknown>;
+  /** ∂QoI/∂θ (solo estrategia gradient/chained) — matriz [n_qoi][n_theta]. */
+  jacobian: number[][] | null;
+  budget_consumed: { n_evals: number; wall_clock_s: number };
+  truncated_by_time: boolean;
+  truncated_by_user: boolean;
+  degradation: DesignDegradation | null;
+  /** Filas del dataset del run (θ, QoIs, fidelidad, σ) — export CSV (D-60). */
+  dataset_rows: Array<Record<string, unknown>>;
+  dataset_pool_path: string;
+  ml_effective: Record<string, unknown>;
+  seed: number;
+  strategy: DesignStrategy;
+  fingerprint: string;
+  /** Nombres de las QoIs y θ para render (adjuntados client-side, ver enrich). */
+  theta_names?: string[];
+  qoi_names?: string[];
+  objectives?: DesignObjective[];
+}
+
+/** Snapshot de progreso de una corrida (GET /design-runs/{run_id}). */
+export interface DesignRunProgress {
+  phase: string; // init | lhs | round
+  evals_done: number;
+  n_evals: number;
+  round: number;
+  [k: string]: unknown;
+}
+
+/** Estado de una corrida de diseño. */
+export type DesignRunStatus = "running" | "done" | "failed" | "stopped";
+
+/** Respuesta de polling de una corrida (GET /design-runs/{run_id}). */
+export interface DesignRunSnapshot {
+  run_id: string;
+  status: DesignRunStatus;
+  progress: DesignRunProgress;
+  result?: DesignRunResult;
+  error?: string;
+}
+
+/** Resultado discriminado de lanzar una corrida (202 / 404 / 422 / error). */
+export type LaunchOutcome =
+  | { ok: true; run_id: string }
+  | { validationErrors: ValidationError[] }
+  | { error: string };
+
+/**
+ * Lanza una corrida de diseño headless (POST /api/designers/design-runs, D-49).
+ * 202 → {run_id}; 404 (modelo de dominio inexistente) → {error}; 422 (config
+ * inválida contra el spec) → {validationErrors} para el ValidationPanel compartido.
+ */
+export async function launchDesignRun(config: DesignRunConfig): Promise<LaunchOutcome> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(`${API_BASE}/api/designers/design-runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    });
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+
+  if (res.status === 422) {
+    const body = await res.json().catch(() => ({}));
+    const errors = (body?.detail?.errors ?? []) as ValidationError[];
+    if (Array.isArray(errors) && errors.length > 0) return { validationErrors: errors };
+    const detail = typeof body?.detail === "string" ? body.detail : "Configuración inválida.";
+    return { error: detail };
+  }
+
+  if (res.status === 404) {
+    const body = await res.json().catch(() => ({}));
+    const detail =
+      typeof body?.detail === "string"
+        ? body.detail
+        : "El Modelo de Dominio referenciado no existe en el registro.";
+    return { error: detail };
+  }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const detail =
+      typeof body?.detail === "string" ? body.detail : "No se pudo lanzar la corrida de diseño.";
+    return { error: detail };
+  }
+
+  const data = (await res.json()) as { run_id?: string };
+  if (!data.run_id) return { error: "El backend no devolvió un run_id." };
+  return { ok: true, run_id: data.run_id };
+}
+
+/**
+ * Consulta el progreso/resultado de una corrida de diseño (GET /design-runs/{id}).
+ * `result` sólo aparece cuando la corrida terminó (done|stopped). null si no existe.
+ */
+export async function getDesignRun(runId: string): Promise<DesignRunSnapshot | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/designers/design-runs/${encodeURIComponent(runId)}`,
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as DesignRunSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Solicita el cierre limpio de una corrida (POST /design-runs/{id}/stop, D-49).
+ * El motor conserva el best-so-far verificado etiquetado por fuente. true si se
+ * aceptó el stop; false si el run_id no existe o el backend falló.
+ */
+export async function stopDesignRun(runId: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/designers/design-runs/${encodeURIComponent(runId)}/stop`,
+      { method: "POST" },
+    );
+    if (!res.ok) return false;
+    const body = (await res.json().catch(() => ({}))) as { stopped?: boolean };
+    return body.stopped === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Persiste una corrida de diseño COMPLETA al historial (D-43, mismo mecanismo que
+ * recordRun). El resultado del engine se anida en `results.design_run` para que el
+ * detalle del historial lo distinga de una corrida headless de Fase 1.
+ */
+export async function recordDesignRun(
+  designerVersionId: number,
+  version: string,
+  config: DesignRunConfig,
+  result: DesignRunResult,
+): Promise<void> {
+  if (!getAccessToken()) return;
+  const now = new Date().toISOString();
+  const durationS = result.budget_consumed?.wall_clock_s ?? 0;
+  const startedAt = new Date(Date.now() - durationS * 1000).toISOString();
+  const stopped = result.truncated_by_user || result.truncated_by_time;
+  try {
+    await fetchWithAuth(`${DJANGO_API_BASE}/runs/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        designer_version: designerVersionId,
+        status: "success",
+        results: {
+          fingerprint: result.fingerprint,
+          seed: result.seed,
+          duration_s: durationS,
+          determinism: "cpu-bit-exacta",
+          version,
+          design_run: result,
+          design_config: config,
+          truncated: stopped,
+        },
+        started_at: startedAt,
+        finished_at: now,
+      }),
+    });
+  } catch {
+    // best-effort: la verdad vive en el fingerprint del backend (T-01-21).
+  }
 }
 
 // ── Índice (Django) ───────────────────────────────────────────────────────────

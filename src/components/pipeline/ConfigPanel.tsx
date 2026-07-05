@@ -9,6 +9,8 @@ import { agentDataLoaded } from "@/lib/agent-events";
 import { CustomPythonEditorModal } from "./CustomPythonEditorModal";
 import { type TrainConfig, TrainConfigModal } from "../neural/TrainConfigModal";
 import { InverseDesignConfigModal } from "./InverseDesignConfigModal";
+import { DomainModelNodeConfig } from "./DomainModelNodeConfig";
+import { PhysicsNodeConfig } from "./PhysicsNodeConfig";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -742,6 +744,14 @@ function NodeConfig({
 
     case "customPython":
       return <CustomPythonSection params={params} onChange={onChange} />;
+
+    // ── Física (D-55, plan 02-08) ──
+    case "domainModel":
+      return <DomainModelNodeConfig params={params} onChange={onChange} />;
+
+    case "pinnResidual":
+    case "neuralOperatorSurrogate":
+      return <PhysicsNodeConfig kind={kind} params={params} columnNames={columnNames} onChange={onChange} />;
 
     case "replayBuffer":
       return (

@@ -10,6 +10,7 @@ import { PipelineView } from "@/components/pipeline/PipelineView";
 import { DashboardBuilderView } from "@/components/dashboard-builder/DashboardBuilderView";
 import { TemplateGallery } from "@/components/templates/TemplateGallery";
 import { DesignersView } from "@/components/designers/DesignersView";
+import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
@@ -78,6 +79,9 @@ export default function Home() {
         </div>
         <div style={{ display: activeView === "designers" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <DesignersView onNavigate={setActiveView} />
+        </div>
+        <div style={{ display: activeView === "domain-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <DomainModelsView onNavigate={setActiveView} />
         </div>
       </main>
 

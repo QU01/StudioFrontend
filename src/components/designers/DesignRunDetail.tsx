@@ -1,0 +1,229 @@
+"use client";
+
+// DesignRunDetail (02-UI-SPEC Screen 7, D-51/D-59/D-60, RQ-2.3-2) — layout
+// top-down EXACTO del detalle de una corrida de diseño, dentro del historial de
+// Fase 1. Orden:
+//   1. Banner de degradación (si existe) — PRIMERO.
+//   2. Pareto scatter 2D (ParetoPanel) con ejes seleccionables.
+//   3. Tabla de candidatos (CandidateTable) — sync con el scatter.
+//   4. Sensibilidad (Jacobiano) — solo estrategia gradient.
+//   5. Footer: presupuesto consumido, "Descargar dataset (CSV)", badge
+//      "Candidato preliminar", DeterminismBadge, procedencia ML (D-50/T-02-35).
+//
+// HONESTIDAD (RQ-G-3): σ cruda; las palabras vetadas del contrato (02-UI-SPEC
+// Copywriting) NO aparecen en ninguna superficie. Solo texto escapado (T-02-34).
+// Colores solo vía variables CSS.
+
+import { useMemo, useState } from "react";
+import { ArrowLeft, Download } from "lucide-react";
+import type { DesignRunResult, DesignRunConfig } from "@/lib/designers";
+import { DegradationBanner } from "./DegradationBanner";
+import { ParetoPanel } from "./ParetoPanel";
+import { CandidateTable } from "./CandidateTable";
+import { JacobianMatrix } from "./JacobianMatrix";
+import { DeterminismBadge } from "./DeterminismBadge";
+
+interface DesignRunDetailProps {
+  result: DesignRunResult;
+  config?: DesignRunConfig;
+  onBack: () => void;
+}
+
+// Deriva θ/QoI names del resultado (adjuntos client-side o inferidos del frente).
+function deriveNames(result: DesignRunResult, config?: DesignRunConfig): {
+  qoiNames: string[];
+  thetaNames: string[];
+} {
+  if (result.qoi_names && result.theta_names) {
+    return { qoiNames: result.qoi_names, thetaNames: result.theta_names };
+  }
+  const first = result.pareto_front[0];
+  const reserved = new Set(["theta", "g", "sigma", "source", "fidelity", "feasible"]);
+  const qoiNames = first
+    ? Object.keys(first).filter((k) => !reserved.has(k) && typeof first[k] === "number")
+    : (config?.objectives.map((o) => o.qoi) ?? []);
+  const thetaLen = first?.theta?.length ?? 0;
+  const thetaNames = Array.from({ length: thetaLen }, (_, i) => `θ${i + 1}`);
+  return { qoiNames, thetaNames };
+}
+
+function toCSV(rows: Array<Record<string, unknown>>): string {
+  if (rows.length === 0) return "";
+  const cols = Array.from(
+    rows.reduce((set, r) => {
+      Object.keys(r).forEach((k) => set.add(k));
+      return set;
+    }, new Set<string>()),
+  );
+  const escape = (v: unknown): string => {
+    if (v == null) return "";
+    const s = Array.isArray(v) ? JSON.stringify(v) : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = cols.join(",");
+  const body = rows.map((r) => cols.map((c) => escape(r[c])).join(",")).join("\n");
+  return `${header}\n${body}`;
+}
+
+export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps) {
+  const { qoiNames, thetaNames } = useMemo(
+    () => deriveNames(result, config),
+    [result, config],
+  );
+
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(
+    result.pareto_front.length > 0 ? 0 : null,
+  );
+  const [xAxis, setXAxis] = useState<string>(qoiNames[0] ?? "");
+  const [yAxis, setYAxis] = useState<string>(qoiNames[1] ?? qoiNames[0] ?? "");
+
+  const isGradient = result.strategy === "gradient" || result.strategy === "chained";
+  const budget = result.budget_consumed;
+  const timeMin = budget?.wall_clock_s != null ? (budget.wall_clock_s / 60).toFixed(1) : "—";
+
+  const handleDownloadCSV = () => {
+    const csv = toCSV(result.dataset_rows ?? []);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `design-run-${(result.fingerprint || "dataset").slice(0, 12)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const mlEffective = result.ml_effective ?? {};
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Volver al historial */}
+      <button
+        onClick={onBack}
+        className="inline-flex items-center gap-2 self-start text-[13px] transition-colors"
+        style={{ color: "var(--ink-muted)", fontFamily: "var(--quasar-font-sans)" }}
+      >
+        <ArrowLeft size={14} />
+        Historial de runs
+      </button>
+
+      {/* 1. Banner de degradación — PRIMERO (D-59). */}
+      {result.degradation ? <DegradationBanner degradation={result.degradation} /> : null}
+
+      {/* 2. Pareto scatter 2D. */}
+      {qoiNames.length > 0 && result.pareto_front.length > 0 && (
+        <ParetoPanel
+          candidates={result.pareto_front}
+          qoiNames={qoiNames}
+          xAxis={xAxis || qoiNames[0]}
+          yAxis={yAxis || qoiNames[qoiNames.length > 1 ? 1 : 0]}
+          selectedIndex={selectedIndex}
+          onAxisChange={(axis, qoi) => (axis === "x" ? setXAxis(qoi) : setYAxis(qoi))}
+          onSelect={setSelectedIndex}
+        />
+      )}
+
+      {/* 3. Tabla de candidatos — sync con el scatter. */}
+      <CandidateTable
+        candidates={result.pareto_front}
+        qoiNames={qoiNames}
+        selectedIndex={selectedIndex}
+        onSelect={setSelectedIndex}
+      />
+
+      {/* 4. Jacobiano — solo estrategia gradient/chained. */}
+      {isGradient && result.jacobian && result.jacobian.length > 0 && (
+        <JacobianMatrix
+          jacobian={result.jacobian}
+          qoiNames={qoiNames}
+          thetaNames={thetaNames}
+        />
+      )}
+
+      {/* 5. Footer. */}
+      <div
+        className="rounded-lg p-5 flex flex-col gap-4"
+        style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
+      >
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          {/* Presupuesto consumido. */}
+          <div className="flex flex-col gap-1">
+            <span
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "11px",
+                textTransform: "uppercase",
+                letterSpacing: "0.15em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              Presupuesto consumido
+            </span>
+            <span
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "14px",
+                color: "var(--ink-primary)",
+              }}
+            >
+              {budget?.n_evals ?? 0}/{config?.budget.n_evals ?? budget?.n_evals ?? 0} evaluaciones · {timeMin} min
+            </span>
+          </div>
+
+          {/* Descargar dataset (CSV) — outline. */}
+          <div className="flex flex-col gap-1 items-end">
+            <button
+              onClick={handleDownloadCSV}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
+              style={{ background: "transparent", color: "var(--ink-primary)", border: "1px solid var(--surface-3)" }}
+            >
+              <Download size={14} />
+              Descargar dataset (CSV)
+            </button>
+            <span style={{ fontSize: "12px", color: "var(--ink-dim)", fontFamily: "var(--quasar-font-sans)" }}>
+              θ, QoIs, fidelidad y σ de cada evaluación de esta corrida.
+            </span>
+          </div>
+        </div>
+
+        {/* Procedencia (T-02-35): badge preliminar + determinismo + ml_effective + fingerprint. */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span
+            className="inline-flex items-center rounded-full px-3 py-1"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--warning)",
+              background: "rgba(245,158,11,0.12)",
+              border: "1px solid rgba(245,158,11,0.35)",
+            }}
+          >
+            Candidato preliminar
+          </span>
+          <DeterminismBadge determinism="cpu-bit-exacta" seed={result.seed} compact />
+          <span
+            title={result.fingerprint}
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--ink-muted)",
+            }}
+          >
+            fingerprint {result.fingerprint?.slice(0, 12) ?? "—"}
+          </span>
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--ink-dim)",
+            }}
+          >
+            ml {String(mlEffective.surrogate_family ?? "—")} · backend{" "}
+            {String(mlEffective.backend ?? "—")} · estrategia {result.strategy}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

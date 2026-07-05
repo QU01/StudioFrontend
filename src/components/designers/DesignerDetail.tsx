@@ -19,6 +19,7 @@ import {
   type Designer,
   type DesignerVersion,
   type DesignRunConfig,
+  type ExecutionRun,
 } from "@/lib/designers";
 import {
   Table,
@@ -33,6 +34,7 @@ import { RunForm } from "./RunForm";
 import { RunHistoryTable } from "./RunHistoryTable";
 import { DesignRunConfigurator } from "./DesignRunConfigurator";
 import { RunProgressPanel } from "./RunProgressPanel";
+import { DesignRunDetail } from "./DesignRunDetail";
 
 interface DesignerDetailProps {
   designer: Designer;
@@ -71,6 +73,8 @@ export function DesignerDetail({ designer, onBack }: DesignerDetailProps) {
     versionId: number;
     version: string;
   } | null>(null);
+  // Detalle de una corrida de DISEÑO abierta desde el historial (Screen 7).
+  const [openDesignRun, setOpenDesignRun] = useState<ExecutionRun | null>(null);
   // Bump para refrescar el historial tras una corrida exitosa (callback del RunForm).
   const [historyNonce, setHistoryNonce] = useState(0);
 
@@ -250,7 +254,19 @@ export function DesignerDetail({ designer, onBack }: DesignerDetailProps) {
 
           {/* ── Tab Historial de runs ── */}
           <TabsContent value="historial">
-            <RunHistoryTable versionIds={versionIds} refreshNonce={historyNonce} />
+            {openDesignRun?.results?.design_run ? (
+              <DesignRunDetail
+                result={openDesignRun.results.design_run}
+                config={openDesignRun.results.design_config}
+                onBack={() => setOpenDesignRun(null)}
+              />
+            ) : (
+              <RunHistoryTable
+                versionIds={versionIds}
+                refreshNonce={historyNonce}
+                onOpenDesignRun={setOpenDesignRun}
+              />
+            )}
           </TabsContent>
         </Tabs>
       </div>

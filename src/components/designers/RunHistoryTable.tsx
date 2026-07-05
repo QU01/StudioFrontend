@@ -28,6 +28,8 @@ import { DeterminismBadge } from "./DeterminismBadge";
 interface RunHistoryTableProps {
   versionIds: number[];
   refreshNonce?: number;
+  /** Abre el detalle de una corrida de DISEÑO (Screen 7) — solo runs con design_run. */
+  onOpenDesignRun?: (run: ExecutionRun) => void;
 }
 
 function formatTimestamp(iso: string | null): string {
@@ -51,7 +53,11 @@ function formatDuration(s: number | undefined): string {
   return `${s.toFixed(2)} s`;
 }
 
-export function RunHistoryTable({ versionIds, refreshNonce = 0 }: RunHistoryTableProps) {
+export function RunHistoryTable({
+  versionIds,
+  refreshNonce = 0,
+  onOpenDesignRun,
+}: RunHistoryTableProps) {
   const [runs, setRuns] = useState<ExecutionRun[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -174,7 +180,15 @@ export function RunHistoryTable({ versionIds, refreshNonce = 0 }: RunHistoryTabl
                   )}
                 </TableCell>
                 <TableCell className="text-right">
-                  {r.report_file ? (
+                  {r.design_run && onOpenDesignRun ? (
+                    <button
+                      onClick={() => onOpenDesignRun(run)}
+                      className="text-[13px] transition-colors hover:underline"
+                      style={{ color: "var(--electric)", background: "transparent" }}
+                    >
+                      Ver resultado
+                    </button>
+                  ) : r.report_file ? (
                     <a
                       href={reportUrl(r.report_file)}
                       target="_blank"

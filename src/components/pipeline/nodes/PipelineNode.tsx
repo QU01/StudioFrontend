@@ -5,7 +5,7 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart, Eye, Trash2,
   Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary, PlayCircle,
-  Type, Book, AlignJustify, Download,
+  Type, Book, AlignJustify, Download, Atom, Sigma, Waves,
 } from "lucide-react";
 import { NODE_META, IO_PORT_COLORS, contractFor, type NodeKind, type DatasetInfo, type IOPort } from "../nodeTypes";
 import type { NodeResult } from "@/lib/api";
@@ -14,7 +14,7 @@ import { useNodeHalo } from "@/components/demo/NodeHalo";
 const ICON_MAP: Record<string, React.ElementType> = {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
   Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary,
-  Type, Book, AlignJustify, Download,
+  Type, Book, AlignJustify, Download, Atom, Sigma, Waves,
 };
 
 export interface PipelineNodeData extends Record<string, unknown> {
@@ -232,6 +232,35 @@ function ParamPreview({ kind, params, datasetInfo, status, result }: PipelineNod
       return (
         <div className="text-[11px] text-white/50">
           {Number(params.max_features ?? 1000)} feats · n-gram {Number(params.ngram_range_min ?? 1)}-{Number(params.ngram_range_max ?? 1)}
+        </div>
+      );
+    // ── Física (D-55, plan 02-08) ──
+    case "domainModel": {
+      const ref = String(params.ref ?? "");
+      // Estado "no seleccionado" en tint --warning (patrón dataSource, UI-SPEC Screen 4).
+      if (!ref) {
+        return <span className="text-[11px]" style={{ color: "var(--warning)" }}>no seleccionado</span>;
+      }
+      return (
+        <div className="text-[11px] text-white/60" style={{ fontFamily: "var(--quasar-font-mono)" }} title={ref}>
+          {ref}
+        </div>
+      );
+    }
+    case "pinnResidual": {
+      const terms = (params.residual as { terms?: unknown[] } | undefined)?.terms;
+      const nTerms = Array.isArray(terms) ? terms.length : (params.residual ? 1 : 0);
+      const backend = String(params.backend ?? "core");
+      return (
+        <div className="text-[11px] text-white/50">
+          {nTerms} residual(es) · backend {backend}
+        </div>
+      );
+    }
+    case "neuralOperatorSurrogate":
+      return (
+        <div className="text-[11px] text-white/50">
+          {String(params.model_name ?? "FNO")} · {String(params.backend ?? "physicsnemo")}
         </div>
       );
     default:

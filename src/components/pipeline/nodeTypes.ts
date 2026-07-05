@@ -24,9 +24,24 @@ export type NodeKind =
   | "loadEmbeddings"
   | "tfidfVectorizer"
   | "dataProfile"
-  | "exportPDF";
+  | "exportPDF"
+  // ── Física (D-55, plan 02-08) — espejo de backend/app/services/io_contracts.py ──
+  | "domainModel"
+  | "pinnResidual"
+  | "neuralOperatorSurrogate";
 
-export type IOPortType = "DataFrame" | "NumpyArray" | "TorchModel" | "Dict" | "Scalar" | "Vocab" | "Any";
+export type IOPortType =
+  | "DataFrame"
+  | "NumpyArray"
+  | "TorchModel"
+  | "Dict"
+  | "Scalar"
+  | "Vocab"
+  | "Any"
+  // ── Puertos tipados de la categoría Física (D-53/D-55, UI-SPEC) ──
+  | "DomainModel"
+  | "Theta"
+  | "QoIs";
 
 export interface IOPort {
   name: string;
@@ -47,6 +62,11 @@ export const IO_PORT_COLORS: Record<IOPortType, string> = {
   Scalar:      "#9367B4",
   Vocab:       "#0ea5e9",
   Any:         "#6c757d",
+  // ── Física (D-55, plan 02-08 — UI-SPEC Canvas additions) ──
+  // El color NUNCA es la única señal de tipo: el tooltip `nombre: Tipo` lo acompaña.
+  DomainModel: "#E23EC0",   // referencia al artefacto Modelo de Dominio
+  Theta:       "#F5C518",   // vector de diseño θ
+  QoIs:        "#5CC8E8",   // quantities of interest (dict)
 };
 
 // ── Catálogo IO_CONTRACTS (espejo 1:1 de backend/app/services/io_contracts.py) ──
@@ -101,6 +121,14 @@ export const IO_CONTRACTS: Record<NodeKind, IOContract> = {
   dataProfile:        { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
   // ── Export ──
   exportPDF:          { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "df", type: "DataFrame" }] },
+  // ── Física (D-55, plan 02-08) — ESPEJO 1:1 de backend/app/services/io_contracts.py ──
+  // domainModel: nodo FUENTE que materializa un dataset evaluando un Modelo de
+  //   Dominio referenciado por name@version (patrón dataSource: inputs []).
+  domainModel:        { inputs: [], outputs: [{ name: "records", type: "Dict" }, { name: "dataset", type: "DataFrame" }] },
+  // pinnResidual: entrena un modelo con residuales del ResidualSpec (CoreTorchBackend).
+  pinnResidual:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "model", type: "TorchModel" }, { name: "metrics", type: "Dict" }] },
+  // neuralOperatorSurrogate: operador neuronal (physicsnemo, opcional/degradable NFR-6).
+  neuralOperatorSurrogate: { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "model", type: "TorchModel" }] },
 };
 
 // Contrato efectivo de un nodo: el dinámico de customPython (params.io_contract)
@@ -177,6 +205,12 @@ export const NODE_META: Record<NodeKind, NodeMeta> = {
   tfidfVectorizer:   { label: "TF-IDF Vectorizer", color: "#67e8f9", iconName: "BarChart2",  category: "NLP" },
   dataProfile:       { label: "Data Profile",      color: "#a78bfa", iconName: "BarChart2",  category: "Analyze" },
   exportPDF:         { label: "Export PDF",         color: "#f472b6", iconName: "FileText",  category: "Export" },
+  // ── Física (D-55, plan 02-08) — misma anatomía PipelineNode, color magenta #E23EC0.
+  // El magenta es el color de identidad de la categoría (UI-SPEC Color §): header
+  // gradient + border-left + eyebrow. NO introduce una segunda anatomía de nodo.
+  domainModel:             { label: "Modelo de Dominio",      color: "#E23EC0", iconName: "Atom",      category: "Física" },
+  pinnResidual:            { label: "PINN (residual-defined)", color: "#E23EC0", iconName: "Sigma",     category: "Física" },
+  neuralOperatorSurrogate: { label: "Neural Operator Surrogate", color: "#E23EC0", iconName: "Waves", category: "Física" },
 };
 
 export const NODE_KIND_ORDER: NodeKind[] = [
@@ -206,6 +240,10 @@ export const NODE_KIND_ORDER: NodeKind[] = [
   "tfidfVectorizer",
   "dataProfile",
   "exportPDF",
+  // ── Física (D-55, plan 02-08) — los 3 agrupados bajo la categoría "Física" ──
+  "domainModel",
+  "pinnResidual",
+  "neuralOperatorSurrogate",
 ];
 
 export function defaultParams(kind: NodeKind): Record<string, unknown> {
@@ -283,6 +321,29 @@ export function defaultParams(kind: NodeKind): Record<string, unknown> {
     };
     case "exportPDF":          return {
       title: "Quasar Studio Report",
+    };
+    // ── Física (D-55, plan 02-08) — claves IDÉNTICAS a las que leen los handlers del
+    //    plan 06 (backend/app/services/pipeline_service.py: _execute_pinn_residual_node,
+    //    domainModel, neuralOperatorSurrogate). ──
+    case "domainModel":        return {
+      ref: "",                 // "nombre@versión" del registro; vacío → "no seleccionado"
+      n_samples: 64,
+      fidelity: null,          // nivel de la escalera de fidelidad de la versión elegida
+      seed: 42,
+    };
+    case "pinnResidual":       return {
+      feature_cols: [] as string[],
+      target_cols: [] as string[],
+      residual: { template: "turbomachinery_compressor.energy_balance" },
+      backend: "core",
+      ensemble_k: 1,
+      epochs: 200,
+      physics_weight: 1.0,
+    };
+    case "neuralOperatorSurrogate": return {
+      backend: "physicsnemo",
+      model_name: "FNO",
+      model_config: {} as Record<string, unknown>,
     };
   }
 }

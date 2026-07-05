@@ -8,12 +8,14 @@
 // Español, dark, marca por variables CSS. Honestidad de claims per RQ-G-3.
 
 import { useCallback, useEffect, useState } from "react";
-import { Package, PackageOpen } from "lucide-react";
+import { Package, PackageOpen, Sparkles } from "lucide-react";
 import { listDesigners, type Designer } from "@/lib/designers";
+import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DesignerCard } from "./DesignerCard";
 import { DesignerDetail } from "./DesignerDetail";
 import { ImportDialog } from "./ImportDialog";
+import { NLIntakePanel } from "./NLIntakePanel";
 
 // API de Electron expuesta por preload (__quasar__). Opcional: solo en el shell.
 interface QuasarBridge {
@@ -47,6 +49,8 @@ export function DesignersView({ onNavigate }: DesignersViewProps) {
   const [selected, setSelected] = useState<Designer | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  // Intake NL→spec (Screen 8, D-48): superficie discreta dentro del flujo Diseñadores.
+  const [nlIntakeOpen, setNlIntakeOpen] = useState(false);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -85,6 +89,29 @@ export function DesignersView({ onNavigate }: DesignersViewProps) {
     setImportOpen(true);
   }, []);
 
+  // Intake NL→spec (Screen 8, D-48): el candidato confirmado se entrega al flujo de
+  // publicación de Fase 1 (desde Pipeline). El intake NUNCA publica ni ejecuta por sí
+  // mismo — confirmar sólo cierra el gate humano y devuelve a la vista.
+  if (nlIntakeOpen) {
+    return (
+      <NLIntakePanel
+        onBack={() => setNlIntakeOpen(false)}
+        onConfirm={() => {
+          toast.success(
+            "Spec confirmada. Constrúyela en Pipeline y publícala con 'Guardar como Diseñador'.",
+          );
+          setNlIntakeOpen(false);
+        }}
+        onEditManually={() => {
+          toast(
+            "Edita la spec en el flujo de publicación desde Pipeline ('Guardar como Diseñador').",
+          );
+          setNlIntakeOpen(false);
+        }}
+      />
+    );
+  }
+
   // Detalle del Diseñador (tabs Versiones | Historial + RunForm) — plan 05.
   if (selected) {
     return <DesignerDetail designer={selected} onBack={() => setSelected(null)} />;
@@ -120,18 +147,32 @@ export function DesignersView({ onNavigate }: DesignersViewProps) {
               pipeline. Publica desde la vista Pipeline para verlos aquí.
             </p>
           </div>
-          <button
-            onClick={openImport}
-            className="flex-shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
-            style={{
-              background: "transparent",
-              color: "var(--ink-muted)",
-              border: "1px solid var(--surface-3)",
-            }}
-          >
-            <PackageOpen size={16} />
-            Importar Diseñador
-          </button>
+          <div className="flex-shrink-0 flex items-center gap-3">
+            <button
+              onClick={() => setNlIntakeOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
+              style={{
+                background: "transparent",
+                color: "var(--ink-muted)",
+                border: "1px solid var(--surface-3)",
+              }}
+            >
+              <Sparkles size={16} />
+              Crear desde descripción
+            </button>
+            <button
+              onClick={openImport}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
+              style={{
+                background: "transparent",
+                color: "var(--ink-muted)",
+                border: "1px solid var(--surface-3)",
+              }}
+            >
+              <PackageOpen size={16} />
+              Importar Diseñador
+            </button>
+          </div>
         </div>
 
         {/* ── Loading: 3 skeleton cards ── */}

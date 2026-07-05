@@ -904,3 +904,56 @@ export async function listRuns(designerVersionIds: number[]): Promise<ExecutionR
     return [];
   }
 }
+
+// ── Compilador NL→spec (D-48, L1-2 — plan 10) ─────────────────────────────────
+//
+// Espejo TS del contrato de POST /api/spec-compiler (FastAPI). El backend compila
+// TEXTO LIBRE a un spec CANDIDATO tipado con validación Pydantic OBLIGATORIA; el
+// output del LLM NUNCA se ejecuta (NFR-16). `requires_confirmation` es siempre true:
+// el humano confirma el candidato en el ValidationPanel compartido antes de usarlo —
+// NUNCA NL directo al solver. La validación estructurada del backend es la autoridad
+// (mismo shape {campo, regla, mensaje}); el cliente jamás la redefine.
+
+export interface SpecCompileResponse {
+  /** Spec candidato parseado; null si el LLM no devolvió JSON. */
+  candidate: DesignerSpec | null;
+  /** Errores/campos inferidos — vacío si el candidato valida sin errores. */
+  validation: ValidationError[];
+  /** Siempre true: gate de confirmación humana (L1-2/NFR-16). */
+  requires_confirmation: boolean;
+}
+
+/** Resultado discriminado de compilar (ok con candidato | error de compilación). */
+export type SpecCompileOutcome =
+  | { ok: true; data: SpecCompileResponse }
+  | { error: string };
+
+/**
+ * Compila texto libre → spec candidato tipado (POST /api/spec-compiler, D-48).
+ * 200 → {candidate, validation, requires_confirmation}; 422 (texto vacío/enorme) o
+ * 502 (proveedor) → {error} con mensaje accionable para el copy "No se pudo compilar".
+ */
+export async function compileSpec(text: string): Promise<SpecCompileOutcome> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(`${API_BASE}/api/spec-compiler`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, target: "designer_spec" }),
+    });
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const detail =
+      typeof body?.detail === "string"
+        ? body.detail
+        : "el modelo no devolvió una spec válida";
+    return { error: detail };
+  }
+
+  const data = (await res.json()) as SpecCompileResponse;
+  return { ok: true, data };
+}

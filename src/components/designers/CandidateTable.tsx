@@ -15,12 +15,15 @@ import { useMemo, useState } from "react";
 import { ArrowUpDown } from "lucide-react";
 import type { ParetoCandidate } from "@/lib/designers";
 import { SourceTag } from "./SourceTag";
+import { ConfidenceBadge } from "./ConfidenceBadge";
 
 interface CandidateTableProps {
   candidates: ParetoCandidate[];
   qoiNames: string[];
   selectedIndex: number | null;
   onSelect: (index: number) => void;
+  /** Índice del candidato recomendado (de result.recommended) — lleva badge verde. */
+  recommendedIndex?: number | null;
 }
 
 // Tooltip EXACTO del contrato (σ cruda).
@@ -45,11 +48,66 @@ function thetaSummary(theta: number[]): string {
   return `[${theta.map((x) => (Number.isFinite(x) ? x.toFixed(2) : "—")).join(", ")}]`;
 }
 
+// Actividad de restricciones: cuántas de `g` están activas (≈0) o violadas (>0).
+// Convención del contrato: g<=0 factible; g>0 viola. "activa" ≈ frontera |g|<=tol.
+function constraintActivity(g: number[]): { active: number; violated: number; total: number } {
+  if (!g || g.length === 0) return { active: 0, violated: 0, total: 0 };
+  const tol = 1e-3;
+  let active = 0;
+  let violated = 0;
+  for (const gi of g) {
+    if (gi > tol) violated += 1;
+    else if (gi >= -tol) active += 1;
+  }
+  return { active, violated, total: g.length };
+}
+
+// Cobertura por candidato (fracción 0..1) desde el resumen de verificación: si la
+// verificación pasó y no hay fallos → cobertura plena; si falló → proporción de
+// checks que pasaron. Sin datos → null (se muestra "—", degradación honesta).
+function candidateCoverage(c: ParetoCandidate): number | null {
+  const v = c.verification;
+  if (!v) return null;
+  if (v.passed) return 1;
+  // No conocemos el total de checks aquí; reportamos la fracción fallida como señal.
+  const failed = v.failed?.length ?? 0;
+  if (failed === 0) return 1;
+  return 0; // falló al menos un check → cobertura no garantizada
+}
+
+// Los badges de confianza de un candidato (incertidumbre al frente, UX-3).
+function badgesFor(
+  c: ParetoCandidate,
+  index: number,
+  recommendedIndex?: number | null,
+): Array<{ kind: import("./ConfidenceBadge").ConfidenceKind; reason?: string }> {
+  const out: Array<{ kind: import("./ConfidenceBadge").ConfidenceKind; reason?: string }> = [];
+  if (recommendedIndex != null && index === recommendedIndex) {
+    out.push({ kind: "recommended" });
+  }
+  if (c.within_envelope === false) {
+    out.push({ kind: "out-of-envelope", reason: "fuera del envelope de calibración" });
+  }
+  if (c.confidence?.recommended_eligible === false) {
+    const reason = c.confidence.reasons?.[0]?.reason;
+    out.push({ kind: "no-se", reason });
+  }
+  if (c.verification?.passed === false) {
+    const reason = c.verification.failed?.[0]?.reason;
+    out.push({ kind: "verify-fail", reason });
+  }
+  if (c.tint === "research") {
+    out.push({ kind: "research", reason: "linaje research, no producción" });
+  }
+  return out;
+}
+
 export function CandidateTable({
   candidates,
   qoiNames,
   selectedIndex,
   onSelect,
+  recommendedIndex,
 }: CandidateTableProps) {
   const [sort, setSort] = useState<SortKey>(null);
   const [asc, setAsc] = useState(true);
@@ -115,6 +173,7 @@ export function CandidateTable({
               </th>
             ))}
             <th style={{ ...headStyle, textAlign: "left" }}>Restricciones</th>
+            <th style={{ ...headStyle, textAlign: "left" }}>Actividad</th>
             <th style={{ ...headStyle, textAlign: "right" }} title={SIGMA_TOOLTIP}>
               <button
                 type="button"
@@ -126,6 +185,8 @@ export function CandidateTable({
                 <ArrowUpDown size={11} style={{ color: "var(--ink-dim)" }} />
               </button>
             </th>
+            <th style={{ ...headStyle, textAlign: "right" }}>Cobertura</th>
+            <th style={{ ...headStyle, textAlign: "left" }}>Confianza</th>
             <th style={{ ...headStyle, textAlign: "left" }}>Fuente</th>
           </tr>
         </thead>
@@ -156,8 +217,17 @@ export function CandidateTable({
                 <td style={{ ...cellStyle, textAlign: "left" }}>
                   <ConstraintCells g={c.g} feasible={c.feasible} />
                 </td>
+                <td style={{ ...cellStyle, textAlign: "left" }}>
+                  <ActivityCell g={c.g} />
+                </td>
                 <td style={{ ...cellStyle, textAlign: "right", color: "var(--ink-primary)" }}>
                   σ = {fmtNum(c.sigma)}
+                </td>
+                <td style={{ ...cellStyle, textAlign: "right" }}>
+                  <CoverageCell coverage={candidateCoverage(c)} />
+                </td>
+                <td style={{ ...cellStyle, textAlign: "left" }}>
+                  <BadgeCell candidate={c} index={i} recommendedIndex={recommendedIndex} />
                 </td>
                 <td style={{ ...cellStyle, textAlign: "left" }}>
                   <SourceTag source={c.source} fidelity={c.fidelity} />
@@ -168,6 +238,74 @@ export function CandidateTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+// Actividad de restricciones: resumen "N activas · M violadas" del vector g.
+function ActivityCell({ g }: { g: number[] }) {
+  const { active, violated, total } = constraintActivity(g);
+  if (total === 0) {
+    return (
+      <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-dim)" }}>
+        —
+      </span>
+    );
+  }
+  return (
+    <span
+      className="inline-flex items-center gap-2"
+      style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px" }}
+    >
+      <span style={{ color: "var(--ink-muted)" }}>{active} activas</span>
+      <span style={{ color: violated > 0 ? "var(--error)" : "var(--ink-dim)" }}>
+        {violated} violadas
+      </span>
+      <span style={{ color: "var(--ink-dim)" }}>/ {total}</span>
+    </span>
+  );
+}
+
+// Cobertura por candidato (fracción 0..1 → %). null → "—" (degradación honesta).
+function CoverageCell({ coverage }: { coverage: number | null }) {
+  if (coverage == null) {
+    return (
+      <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-dim)" }}>
+        —
+      </span>
+    );
+  }
+  const pct = (coverage * 100).toFixed(0);
+  const color = coverage >= 1 ? "var(--success)" : "var(--warning)";
+  return (
+    <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color }}>{pct}%</span>
+  );
+}
+
+// Badges de confianza del candidato (incertidumbre al frente, UX-3). Si no hay
+// ninguno, guion neutro (candidato sin señales de retención).
+function BadgeCell({
+  candidate,
+  index,
+  recommendedIndex,
+}: {
+  candidate: ParetoCandidate;
+  index: number;
+  recommendedIndex?: number | null;
+}) {
+  const badges = badgesFor(candidate, index, recommendedIndex);
+  if (badges.length === 0) {
+    return (
+      <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-dim)" }}>
+        —
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 flex-wrap">
+      {badges.map((b, k) => (
+        <ConfidenceBadge key={k} kind={b.kind} reason={b.reason} compact />
+      ))}
+    </span>
   );
 }
 

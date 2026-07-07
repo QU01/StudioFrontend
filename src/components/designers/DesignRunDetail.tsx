@@ -18,10 +18,12 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, Download } from "lucide-react";
 import type { DesignRunResult, DesignRunConfig } from "@/lib/designers";
 import { DegradationBanner } from "./DegradationBanner";
+import { TrustSpinePanel } from "./TrustSpinePanel";
 import { ParetoPanel } from "./ParetoPanel";
 import { CandidateTable } from "./CandidateTable";
 import { JacobianMatrix } from "./JacobianMatrix";
 import { DeterminismBadge } from "./DeterminismBadge";
+import { ReplayButton } from "./ReplayButton";
 
 interface DesignRunDetailProps {
   result: DesignRunResult;
@@ -111,6 +113,10 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
       {/* 1. Banner de degradación — PRIMERO (D-59). */}
       {result.degradation ? <DegradationBanner degradation={result.degradation} /> : null}
 
+      {/* 1b. Trust spine — resumen de confianza de la corrida (D-75/NFR-2/UX-3),
+          arriba del scatter para que la incertidumbre entre primero. */}
+      <TrustSpinePanel result={result} />
+
       {/* 2. Pareto scatter 2D. */}
       {qoiNames.length > 0 && result.pareto_front.length > 0 && (
         <ParetoPanel
@@ -124,12 +130,13 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
         />
       )}
 
-      {/* 3. Tabla de candidatos — sync con el scatter. */}
+      {/* 3. Tabla de candidatos — sync con el scatter. Frente COMPLETO (UX-2). */}
       <CandidateTable
         candidates={result.pareto_front}
         qoiNames={qoiNames}
         selectedIndex={selectedIndex}
         onSelect={setSelectedIndex}
+        recommendedIndex={result.recommended ?? null}
       />
 
       {/* 4. Jacobiano — solo estrategia gradient/chained. */}
@@ -212,6 +219,9 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
           >
             fingerprint {result.fingerprint?.slice(0, 12) ?? "—"}
           </span>
+          {/* Replay (D-62/D-63): prueba la reproducibilidad — verde/rojo + aviso de
+              entorno divergente. Solo si hay run_id persistido (clave del bundle). */}
+          {result.run_id ? <ReplayButton runId={result.run_id} /> : null}
           <span
             style={{
               fontFamily: "var(--quasar-font-mono)",

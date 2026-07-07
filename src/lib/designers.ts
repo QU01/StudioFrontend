@@ -296,6 +296,12 @@ export interface DesignRunResult {
   no_se_reason?: string | null;
   /** Modo de la corrida ("production" | "research") — DATA-2/D-70. */
   mode?: string;
+  /**
+   * run_id de lanzamiento (clave del bundle de procedencia, 03-05) — habilita el
+   * Replay desde el historial. Se anida al persistir (recordDesignRun). Puede
+   * faltar en corridas pre-Fase-3 → el ReplayButton se omite (degradación honesta).
+   */
+  run_id?: string;
   /** ∂QoI/∂θ (solo estrategia gradient/chained) — matriz [n_qoi][n_theta]. */
   jacobian: number[][] | null;
   budget_consumed: { n_evals: number; wall_clock_s: number };
@@ -424,6 +430,52 @@ export async function stopDesignRun(runId: string): Promise<boolean> {
   }
 }
 
+/** Resultado de un replay de reproducibilidad (POST /design-runs/{id}/replay). */
+export interface ReplayResult {
+  /** El fingerprint recomputado coincide con el persistido (verde) o no (rojo). */
+  match: boolean;
+  /** Fingerprint esperado (el persistido del bundle). */
+  expected: string;
+  /** Fingerprint recomputado en esta máquina. */
+  actual: string;
+  /** El entorno diverge del de la corrida original (bit-exactitud no garantizada). */
+  env_divergent: boolean;
+  /** Aviso legible del entorno divergente, o null si el entorno coincide. */
+  env_warning: string | null;
+}
+
+export type ReplayOutcome =
+  | { ok: true; data: ReplayResult }
+  | { error: string };
+
+/**
+ * Dispara el replay de reproducibilidad de una corrida (POST /design-runs/{id}/replay,
+ * D-62/D-63 — endpoint de 03-05). Recomputa el fingerprint sobre el bundle persistido
+ * y lo compara con el esperado; reporta divergencia de entorno (aviso, NO bloquea, D-63).
+ * `run_id` se pasa por `encodeURIComponent` (allow-list de path en el backend, 03-05).
+ */
+export async function replayDesignRun(runId: string): Promise<ReplayOutcome> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${API_BASE}/api/designers/design-runs/${encodeURIComponent(runId)}/replay`,
+      { method: "POST" },
+    );
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const detail =
+      typeof body?.detail === "string" ? body.detail : "No se pudo reproducir la corrida.";
+    return { error: detail };
+  }
+
+  const data = (await res.json()) as ReplayResult;
+  return { ok: true, data };
+}
+
 /**
  * Persiste una corrida de diseño COMPLETA al historial (D-43, mismo mecanismo que
  * recordRun). El resultado del engine se anida en `results.design_run` para que el
@@ -434,12 +486,17 @@ export async function recordDesignRun(
   version: string,
   config: DesignRunConfig,
   result: DesignRunResult,
+  runId?: string,
 ): Promise<void> {
   if (!getAccessToken()) return;
   const now = new Date().toISOString();
   const durationS = result.budget_consumed?.wall_clock_s ?? 0;
   const startedAt = new Date(Date.now() - durationS * 1000).toISOString();
   const stopped = result.truncated_by_user || result.truncated_by_time;
+  // Anida el run_id de lanzamiento en el result para habilitar el Replay desde el
+  // historial (clave del bundle de procedencia, 03-05). Preserva el existente.
+  const persistedResult: DesignRunResult =
+    runId != null ? { ...result, run_id: result.run_id ?? runId } : result;
   try {
     await fetchWithAuth(`${DJANGO_API_BASE}/runs/`, {
       method: "POST",
@@ -453,7 +510,7 @@ export async function recordDesignRun(
           duration_s: durationS,
           determinism: "cpu-bit-exacta",
           version,
-          design_run: result,
+          design_run: persistedResult,
           design_config: config,
           truncated: stopped,
         },

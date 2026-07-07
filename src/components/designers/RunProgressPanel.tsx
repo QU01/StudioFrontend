@@ -90,14 +90,14 @@ export function RunProgressPanel({
       if (persistedRef.current) return;
       if ((s.status === "done" || s.status === "stopped") && s.result) {
         persistedRef.current = true;
-        await recordDesignRun(designerVersionId, version, config, s.result);
+        await recordDesignRun(designerVersionId, version, config, s.result, runId);
         onFinished();
       } else if (s.status === "failed") {
         persistedRef.current = true;
         // El fallo NO persiste como corrida exitosa; solo cierra el panel.
       }
     },
-    [config, designerVersionId, version, onFinished],
+    [config, designerVersionId, version, onFinished, runId],
   );
 
   // Polling del progreso — cleanup garantizado al desmontar (T-02-37).

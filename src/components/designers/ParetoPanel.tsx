@@ -47,6 +47,19 @@ function numOf(c: ParetoCandidate, name: string): number {
   return typeof v === "number" ? v : NaN;
 }
 
+// σ CALIBRADA por candidato (D-75): usa `sigma_calibrated` (Fase 3), NUNCA la
+// cruda como confianza; fallback a `sigma` solo si aún no hay calibrada (pre-F3).
+function sigmaCalibrated(c: ParetoCandidate): number {
+  const s = c.sigma_calibrated ?? c.sigma;
+  return typeof s === "number" && Number.isFinite(s) ? s : 0;
+}
+
+// Un candidato NO es elegible como "recomendado" si su confianza calibrada lo
+// retiene (fuera de envelope / verificación fallida / "No sé"). Se marca distinto.
+function isEligible(c: ParetoCandidate): boolean {
+  return c.confidence?.recommended_eligible !== false;
+}
+
 export function ParetoPanel({
   candidates,
   qoiNames,
@@ -61,11 +74,21 @@ export function ParetoPanel({
     const ys: number[] = [];
     const colors: string[] = [];
     const texts: string[] = [];
+    // Barras de error 2σ (D-75): SOLO arrays numéricos (T-02-34). El eje Y lleva
+    // la σ calibrada del candidato ×2 (2σ). Los no elegibles se marcan con un
+    // símbolo distinto (círculo abierto) para que la retención sea visible.
+    const sigma2Array: number[] = [];
+    const symbols: string[] = [];
+    const lineWidths: number[] = [];
     for (const c of candidates) {
       xs.push(numOf(c, xAxis));
       ys.push(numOf(c, yAxis));
       colors.push(colorForSource(c.source, c.fidelity));
       texts.push(sourceLabel(c.source, c.fidelity));
+      sigma2Array.push(2 * sigmaCalibrated(c));
+      const eligible = isEligible(c);
+      symbols.push(eligible ? "circle" : "circle-open");
+      lineWidths.push(eligible ? 0 : 2);
     }
 
     const dataTrace = {
@@ -73,9 +96,24 @@ export function ParetoPanel({
       y: ys,
       mode: "markers" as const,
       type: "scattergl" as const,
-      marker: { size: 9, color: colors, opacity: 0.85 },
+      marker: {
+        size: 9,
+        color: colors,
+        opacity: 0.85,
+        symbol: symbols,
+        line: { color: "#EF4444", width: lineWidths },
+      },
+      // error_y = 2σ CALIBRADA por candidato (Plotly-native, D-75). Solo números.
+      error_y: {
+        type: "data" as const,
+        array: sigma2Array,
+        visible: true,
+        color: "#78909C",
+        thickness: 1,
+        width: 3,
+      },
       text: texts,
-      hovertemplate: `${xAxis}: %{x:.4g}<br>${yAxis}: %{y:.4g}<br>%{text}<extra></extra>`,
+      hovertemplate: `${xAxis}: %{x:.4g}<br>${yAxis}: %{y:.4g} ±%{error_y.array:.3g} (2σ)<br>%{text}<extra></extra>`,
     };
 
     // Ring eléctrico para el candidato seleccionado.
@@ -159,11 +197,33 @@ export function ParetoPanel({
         />
       </div>
 
-      {/* Leyenda de tags de fuente (semántica del contrato). */}
+      {/* Leyenda de tags de fuente + honestidad (barras 2σ, no elegibles). */}
       <div className="flex items-center gap-4 flex-wrap">
         <LegendDot color="#22C55E" label="alta fidelidad" />
         <LegendDot color="#F59E0B" label="modelo barato / surrogate" />
         <LegendDot color="#78909C" label="caché" />
+        <span
+          className="inline-flex items-center gap-1.5"
+          style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}
+        >
+          <span style={{ width: 14, height: 1.5, background: "#78909C", display: "inline-block" }} />
+          barras 2σ (calibrada)
+        </span>
+        <span
+          className="inline-flex items-center gap-1.5"
+          style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}
+        >
+          <span
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: "9999px",
+              border: "2px solid #EF4444",
+              display: "inline-block",
+            }}
+          />
+          fuera de confianza
+        </span>
       </div>
     </div>
   );

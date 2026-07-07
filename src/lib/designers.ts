@@ -205,17 +205,55 @@ export interface DesignRunConfig {
   seed: number;
 }
 
+/** Confianza calibrada por candidato (engine 03-04): elegibilidad + razones. */
+export interface CandidateConfidence {
+  recommended_eligible: boolean;
+  reasons: Array<{ reason: string; margin: number }>;
+}
+
+/** Veredicto de verificación independiente por candidato (engine 03-06). */
+export interface CandidateVerification {
+  passed: boolean;
+  failed: Array<{ name: string; reason: string; margin: number }>;
+}
+
 /** Un candidato del frente de Pareto verificado (física real, engine.py). */
 export interface ParetoCandidate {
   theta: number[];
   g: number[];
-  /** σ CRUDA (sin calibrar) del surrogate — costura Fase 3, NO garantía. */
+  /**
+   * σ CRUDA (sin calibrar) del surrogate — costura Fase 2, NO garantía.
+   * NUNCA presentar como confianza; usar `sigma_calibrated` (Fase 3, D-75).
+   */
   sigma: number;
+  /**
+   * σ CALIBRADA (Fase 3, 03-02/03-04) — la incertidumbre honesta. Las barras 2σ
+   * y los badges de confianza usan ESTA, no la cruda (D-75/UX-3). Puede faltar en
+   * corridas pre-Fase-3 → fallback a `sigma` cruda documentado en el consumidor.
+   */
+  sigma_calibrated?: number;
+  /** El candidato cae dentro del envelope de calibración (03-03/03-04). */
+  within_envelope?: boolean;
+  /** Hay calibración cercana que respalda la σ (03-03). */
+  nearby_calibration?: boolean;
+  /** Confianza calibrada: elegibilidad para "recomendado" + razones (03-04). */
+  confidence?: CandidateConfidence;
+  /** Verificación independiente sandboxed pass/fail por candidato (03-06). */
+  verification?: CandidateVerification;
+  /** Tinte de linaje (p.ej. "research") — aislamiento estructural (DATA-2/D-70). */
+  tint?: string;
   source: string;
   fidelity: string;
   feasible: boolean;
   /** Las QoIs se anidan por nombre en el mismo objeto (…{qoi: valor}). */
-  [qoi: string]: number | number[] | string | boolean;
+  [qoi: string]:
+    | number
+    | number[]
+    | string
+    | boolean
+    | CandidateConfidence
+    | CandidateVerification
+    | undefined;
 }
 
 /** Degradación de fidelidad (D-59) — nunca silenciosa. */
@@ -225,11 +263,39 @@ export interface DesignDegradation {
   [k: string]: unknown;
 }
 
+/** Reporte de cobertura 2σ vs banda objetivo a nivel corrida (NFR-2, 03-04). */
+export interface CoverageReport {
+  /** Cobertura empírica dentro de ±2σ (fracción 0..1). */
+  coverage_2sigma?: number;
+  /** Banda objetivo [lo, hi] de cobertura aceptable (0..1). */
+  band?: [number, number];
+  /** La cobertura cae dentro de la banda objetivo (verde) o no (ámbar). */
+  within_band?: boolean;
+  [k: string]: unknown;
+}
+
+/** Veredicto del quality gate no-anulable a nivel corrida (NFR-3, 03-04). */
+export interface GateVerdict {
+  passed: boolean;
+  reasons?: string[];
+  [k: string]: unknown;
+}
+
 /** Resultado completo de una corrida de diseño (engine.run()). */
 export interface DesignRunResult {
   pareto_front: ParetoCandidate[];
   history: Array<Record<string, unknown>>;
   surrogate_metrics?: Record<string, unknown>;
+  /** Cobertura 2σ vs banda objetivo (NFR-2) — lo consume TrustSpinePanel. */
+  coverage_report?: CoverageReport;
+  /** Veredicto del quality gate no-anulable (NFR-3) — pass/fail + razones. */
+  gate_verdict?: GateVerdict;
+  /** Índice del candidato recomendado en `pareto_front`, o null si "No sé". */
+  recommended?: number | null;
+  /** Razón del "No sé" a nivel corrida (frente agotado / gate, D-71/D-76). */
+  no_se_reason?: string | null;
+  /** Modo de la corrida ("production" | "research") — DATA-2/D-70. */
+  mode?: string;
   /** ∂QoI/∂θ (solo estrategia gradient/chained) — matriz [n_qoi][n_theta]. */
   jacobian: number[][] | null;
   budget_consumed: { n_evals: number; wall_clock_s: number };

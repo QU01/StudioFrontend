@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
+import type { AgentVerdict } from "@/lib/agent-api";
+import { PlanConfirmCard } from "./PlanConfirmCard";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string): string {
@@ -213,7 +215,13 @@ function PlaceholderEntry({ entry }: { entry: Extract<StreamEntry, { kind: "plac
  * (NUNCA el copiloto pintado como QUO — Pitfall 5), tool-calls con args/resultado
  * colapsados por defecto, transfers discretos y errores. aria-live="polite".
  */
-export function OperationsStream({ entries }: { entries: StreamEntry[] }) {
+interface OperationsStreamProps {
+  entries: StreamEntry[];
+  verdicts: Record<string, AgentVerdict>;
+  onRespond: (confirmId: string, approved: boolean, payload?: Record<string, unknown>) => void;
+}
+
+export function OperationsStream({ entries, verdicts, onRespond }: OperationsStreamProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -267,6 +275,16 @@ export function OperationsStream({ entries }: { entries: StreamEntry[] }) {
             return <TransferEntry key={entry.id} entry={entry} />;
           case "error":
             return <ErrorEntry key={entry.id} entry={entry} />;
+          case "plan_confirm":
+            return (
+              <PlanConfirmCard
+                key={entry.id}
+                confirmId={entry.confirmId}
+                plan={entry.plan}
+                status={entry.status}
+                onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
+              />
+            );
           case "placeholder":
             return <PlaceholderEntry key={entry.id} entry={entry} />;
           default:

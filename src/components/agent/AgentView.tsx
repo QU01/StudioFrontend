@@ -12,7 +12,9 @@ import {
   type AgentEvent,
   type ChatMessage,
   type ToolCallDisplay,
+  type AgentVerdict,
 } from "@/lib/agent-api";
+import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import {
   dispatchAgentEvent,
@@ -366,6 +368,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
     hint: string;
     status: "pending" | "approved" | "rejected";
   } | null>(null);
+  // Veredictos del verification_agent recibidos en el chat (D-79) — misma superficie
+  // coherente que el cockpit (AG-10). Se muestran como cards compactas.
+  const [verdicts, setVerdicts] = useState<AgentVerdict[]>([]);
   const wsRef = useRef<AgentWebSocket | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -476,12 +481,22 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         break;
       }
 
+      case "verdict": {
+        // El veredicto tipado también se muestra en el chat como card compacta
+        // (misma superficie coherente que el cockpit, AG-10/D-79).
+        if (event.verdict) {
+          const v = event.verdict;
+          setVerdicts((prev) => [...prev, v]);
+        }
+        break;
+      }
+
       default: {
-        // Extensión aditiva de la union AgentEvent (Pitfall 9): los tipos nuevos de la
-        // topología multi-agente (agent_transfer/agent_state/verdict/session_mode) los
-        // consume la página Agente (04-06), no este drawer. `event.agent` (event.author)
-        // queda disponible para atribución futura sin cambiar el render actual. Un evento
-        // de tipo desconocido es un no-op silencioso — nunca rompe el streaming del chat.
+        // Extensión aditiva de la union AgentEvent (Pitfall 9): los demás tipos de la
+        // topología multi-agente (agent_transfer/agent_state/session_mode) los consume
+        // la página Agente (04-06). `event.agent` (event.author) queda disponible para
+        // atribución futura sin cambiar el render actual. Un evento de tipo desconocido
+        // es un no-op silencioso — nunca rompe el streaming del chat.
         break;
       }
     }
@@ -589,6 +604,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
             )
           )
         )}
+
+        {/* Veredictos del verification_agent — dato tipado, nunca sólo prosa (D-79) */}
+        {verdicts.map((v, i) => (
+          <VerdictCard key={`${v.run_id}-${i}`} verdict={v} compact />
+        ))}
 
         {/* HITL confirmation prompt — destructive/costly tool awaiting approval */}
         {confirmation && (

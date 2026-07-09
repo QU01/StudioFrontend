@@ -16,6 +16,7 @@ import {
 } from "@/lib/agent-api";
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
+import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import {
   dispatchAgentEvent,
@@ -368,6 +369,8 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
     tool: string;
     hint: string;
     status: "pending" | "approved" | "rejected";
+    // Plan editable (D-89): presente cuando tool_confirmation trae payload.plan.
+    plan?: Record<string, unknown> | null;
   } | null>(null);
   // Veredictos del verification_agent recibidos en el chat (D-79) — misma superficie
   // coherente que el cockpit (AG-10). Se muestran como cards compactas.
@@ -446,11 +449,20 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
         // Destructive/costly tool paused — show inline approve/reject prompt (HITL).
         if (event.id) {
+          // D-89: si trae payload.plan → plan tipado EDITABLE (PlanConfirmCard); si no,
+          // card HITL simple por clase de consecuencia (HitlCard). Misma lógica que el cockpit.
+          const plan =
+            event.payload &&
+            typeof event.payload.plan === "object" &&
+            event.payload.plan !== null
+              ? (event.payload.plan as Record<string, unknown>)
+              : null;
           setConfirmation({
             id: event.id,
             tool: event.tool ?? "acción",
             hint: event.hint ?? "Esta acción requiere tu confirmación.",
             status: "pending",
+            plan,
           });
           setIsStreaming(false);
         }
@@ -514,10 +526,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   }, [inputValue, isStreaming, messages]);
 
   const respondConfirmation = useCallback(
-    (approved: boolean) => {
+    (approved: boolean, payload?: Record<string, unknown>) => {
       setConfirmation((prev) => {
         if (!prev) return prev;
-        wsRef.current?.sendConfirmation(prev.id, approved);
+        // D-89: el payload editado (p.ej. {plan}) viaja de vuelta a la tool pausada.
+        wsRef.current?.sendConfirmation(prev.id, approved, payload);
         if (approved) setIsStreaming(true); // approved → tool resumes, stream continues
         return { ...prev, status: approved ? "approved" : "rejected" };
       });
@@ -630,17 +643,27 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         {/* HITL confirmation prompt — card por clase de consecuencia (D-93). Mismo
             componente que el cockpit: variantes destructivo/costoso/research/hf_eval/
             residual/recommend, con recommend_candidate gated por veredicto (D-79). */}
-        {confirmation && (
-          <HitlCard
-            confirmId={confirmation.id}
-            tool={confirmation.tool}
-            hint={confirmation.hint}
-            status={confirmation.status}
-            verdicts={verdictsMap}
-            onRespond={respondConfirmation}
-            compact
-          />
-        )}
+        {confirmation &&
+          (confirmation.plan ? (
+            // D-89: plan tipado EDITABLE (misma card que el cockpit). El plan editado
+            // hace round-trip vía onRespond(approved, {plan}) → sendConfirmation.
+            <PlanConfirmCard
+              confirmId={confirmation.id}
+              plan={confirmation.plan}
+              status={confirmation.status === "approved" ? "confirmed" : confirmation.status}
+              onRespond={(approved, payload) => respondConfirmation(approved, payload)}
+            />
+          ) : (
+            <HitlCard
+              confirmId={confirmation.id}
+              tool={confirmation.tool}
+              hint={confirmation.hint}
+              status={confirmation.status}
+              verdicts={verdictsMap}
+              onRespond={respondConfirmation}
+              compact
+            />
+          ))}
 
         {isStreaming && !lastIsAssistant && (
           <div className="flex gap-2 items-center">

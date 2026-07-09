@@ -469,6 +469,15 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         setIsStreaming(false);
         break;
       }
+
+      default: {
+        // Extensión aditiva de la union AgentEvent (Pitfall 9): los tipos nuevos de la
+        // topología multi-agente (agent_transfer/agent_state/verdict/session_mode) los
+        // consume la página Agente (04-06), no este drawer. `event.agent` (event.author)
+        // queda disponible para atribución futura sin cambiar el render actual. Un evento
+        // de tipo desconocido es un no-op silencioso — nunca rompe el streaming del chat.
+        break;
+      }
     }
   }, []);
 

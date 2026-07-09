@@ -77,8 +77,31 @@ export async function restoreProviderFromBridge(): Promise<boolean> {
   }
 }
 
+/**
+ * Structured verdict emitted by the independent verification_agent (D-79/D-87).
+ * It is *typed data* — the UI and the trust-spine gate read the fields; the LLM
+ * only narrates them. Exported for reuse by the Agente cockpit (04-06/04-09).
+ */
+export interface AgentVerdict {
+  run_id: string;
+  approved: boolean;
+  reasons: Array<Record<string, unknown>>;
+}
+
 export interface AgentEvent {
-  type: "text_chunk" | "tool_start" | "tool_end" | "tool_confirmation" | "done" | "error";
+  // ── Existing members (Fase 0) — DO NOT rename/reshape (Pitfall 9) ────────────
+  type:
+    | "text_chunk"
+    | "tool_start"
+    | "tool_end"
+    | "tool_confirmation"
+    | "done"
+    | "error"
+    // ── Multi-agent topology (Fase 4, additive — RESEARCH Pattern 6) ───────────
+    | "agent_transfer" // {from, to} ← event.actions.transfer_to_agent
+    | "agent_state" // {agent, state} derived server-side
+    | "verdict" // {verdict} ← request_verification (typed data)
+    | "session_mode"; // {mode} ← production/research provenance tint (D-92)
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -88,6 +111,14 @@ export interface AgentEvent {
   // {type:"confirmation", id, approved} reply; `hint` is a human-readable description.
   hint?: string;
   id?: string;
+  // ── Additive multi-agent fields (all optional — unknown consumers ignore) ────
+  agent?: string; // emisor, de event.author — presente en text_chunk/tool_start/tool_end
+  from?: string; // agent_transfer: agente que cede la conversación
+  to?: string; // agent_transfer: agente receptor
+  state?: "idle" | "running" | "blocked"; // agent_state: estado derivado del agente
+  mode?: "production" | "research"; // session_mode: modo de sesión (D-92)
+  verdict?: AgentVerdict; // verdict: dato tipado del verification_agent
+  payload?: Record<string, unknown>; // tool_confirmation con plan parseado (D-89)
 }
 
 export interface ToolCallDisplay {
@@ -109,8 +140,10 @@ export interface ChatMessage {
 export interface AgentWebSocket {
   send: (message: string, history: ChatMessage[]) => void;
   // HITL: reply to a tool_confirmation prompt. The router re-injects the decision
-  // into the ADK runner ({"type":"confirmation","id":...,"approved":bool}).
-  sendConfirmation: (id: string, approved: boolean) => void;
+  // into the ADK runner ({"type":"confirmation","id":...,"approved":bool[,"payload"]}).
+  // `payload` (additive — accepted by the backend from 04-04) carries the edited
+  // typed plan back for plan-confirm actions (D-89); omitted for plain approve/reject.
+  sendConfirmation: (id: string, approved: boolean, payload?: Record<string, unknown>) => void;
   close: () => void;
 }
 
@@ -171,14 +204,17 @@ export function createAgentWebSocket(onEvent: (event: AgentEvent) => void): Agen
         setTimeout(() => clearInterval(interval), 5000);
       }
     },
-    sendConfirmation(id: string, approved: boolean) {
-      const payload = JSON.stringify({ type: "confirmation", id, approved });
+    sendConfirmation(id: string, approved: boolean, payload?: Record<string, unknown>) {
+      // `payload` viaja en el JSON del WS SÓLO cuando se pasa (extensión aditiva D-89).
+      const message: Record<string, unknown> = { type: "confirmation", id, approved };
+      if (payload !== undefined) message.payload = payload;
+      const body = JSON.stringify(message);
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
+        ws.send(body);
       } else {
         const interval = setInterval(() => {
           if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(payload);
+            ws.send(body);
             clearInterval(interval);
           }
         }, 100);

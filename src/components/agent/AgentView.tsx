@@ -15,6 +15,7 @@ import {
 } from "@/lib/agent-api";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import {
+  dispatchAgentEvent,
   agentAddPipelineNode,
   agentExecutePipeline,
   agentDesignNN,
@@ -388,6 +389,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const handleEvent = useCallback((event: AgentEvent) => {
     switch (event.type) {
       case "text_chunk": {
+        dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last?.role === "assistant" && last.id === "streaming") {
@@ -399,6 +401,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       }
 
       case "tool_start": {
+        dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
         const newTc: ToolCallDisplay = {
           id: nanoid(),
           tool: event.tool ?? "unknown",
@@ -434,6 +437,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       }
 
       case "tool_confirmation": {
+        dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
         // Destructive/costly tool paused — show inline approve/reject prompt (HITL).
         if (event.id) {
           setConfirmation({
@@ -448,6 +452,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       }
 
       case "done": {
+        dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last?.id === "streaming") {
@@ -462,6 +467,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       }
 
       case "error": {
+        dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
         setMessages((prev) => [
           ...prev,
           { id: nanoid(), role: "assistant", content: `Error: ${event.content ?? "Unknown error"}`, timestamp: Date.now() },

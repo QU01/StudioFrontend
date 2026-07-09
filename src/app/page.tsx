@@ -39,16 +39,14 @@ export default function Home() {
 
   return (
     <div className="h-screen overflow-hidden bg-[#181d23]">
-      {/* Fixed left sidebar */}
+      {/* Fixed left sidebar — el trigger del chat migró al navbar (D-88) */}
       <Sidebar
         activeView={activeView}
         onViewChange={setActiveView}
         isOpen={sidebarOpen}
-        chatOpen={chatOpen}
-        onToggleChat={() => setChatOpen((v) => !v)}
       />
 
-      {/* Top Navbar */}
+      {/* Top Navbar — alberga el botón QUO que abre/cierra el chat (D-88) */}
       <div
         className={`fixed top-0 h-[62px] z-40 transition-all duration-300`}
         style={{
@@ -56,7 +54,11 @@ export default function Home() {
           right: chatOpen ? drawerWidth : 0,
         }}
       >
-        <Navbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+        <Navbar
+          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          chatOpen={chatOpen}
+          onToggleChat={() => setChatOpen((v) => !v)}
+        />
       </div>
 
       {/* Scrollable main content */}

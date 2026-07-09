@@ -4,11 +4,15 @@ import { useState, useEffect } from "react";
 import { LogOut, MessageCircle, Cpu, Bell, Brain, BarChart2, Zap, CheckCircle2, Database } from "lucide-react";
 import { fetchSystemInfo, type SystemInfo } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthContext";
+import { onAgentEvent } from "@/lib/agent-events";
 import Link from "next/link";
 import { DataDrawer } from "./DataDrawer";
 
 interface NavbarProps {
   onToggleSidebar?: () => void;
+  // Botón QUO (D-88): el chat vive tras un botón de la barra superior.
+  chatOpen?: boolean;
+  onToggleChat?: () => void;
 }
 
 const notifications = [
@@ -46,11 +50,14 @@ const notifications = [
   },
 ];
 
-export function Navbar({ onToggleSidebar }: NavbarProps) {
+export function Navbar({ onToggleSidebar, chatOpen, onToggleChat }: NavbarProps) {
   const { user, logoutUser } = useAuth();
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [sys, setSys] = useState<SystemInfo | null>(null);
   const [isDataDrawerOpen, setDataDrawerOpen] = useState(false);
+  // Dot de actividad del botón QUO (D-88): encendido mientras el agente streamea o
+  // hay una confirmación pendiente; apagado en idle. Alimentado por el bus existente.
+  const [agentActivity, setAgentActivity] = useState(false);
 
   const toggle = (key: string) =>
     setOpenDropdown((prev) => (prev === key ? null : key));
@@ -59,6 +66,15 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
     fetchSystemInfo().then(setSys).catch(() => {});
     const id = setInterval(() => fetchSystemInfo().then(setSys).catch(() => {}), 5000);
     return () => clearInterval(id);
+  }, []);
+
+  // Suscripción al bus de actividad del agente (agent-events.ts). El AgentChatDrawer
+  // despacha dispatchAgentEvent("activity", {kind}) desde su handleEvent.
+  useEffect(() => {
+    return onAgentEvent<{ kind: "streaming" | "confirmation" | "idle" }>(
+      "activity",
+      ({ kind }) => setAgentActivity(kind !== "idle")
+    );
   }, []);
 
   const vramPct = sys?.gpu_available && sys.gpu_memory_total_mb
@@ -328,25 +344,30 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
               <Database size={16} />
             </button>
 
-            {/* Messages */}
+            {/* Botón QUO — abre/cierra el chat del agente (D-88). Área ≥36×36px;
+                dot --electric de 8px superpuesto cuando hay actividad del agente. */}
             <button
-              className="px-3 py-4 h-full cursor-pointer flex items-center relative transition-colors"
-              style={{ color: 'var(--ink-dim)', background: 'none', border: 'none' }}
-              title="Messages"
-              onMouseEnter={e => (e.currentTarget.style.color = 'var(--electric)')}
-              onMouseLeave={e => (e.currentTarget.style.color = 'var(--ink-dim)')}
+              className="px-3 py-4 h-full min-w-[36px] cursor-pointer flex items-center relative transition-colors"
+              style={{ color: chatOpen ? 'var(--ink-primary)' : 'var(--ink-muted)', background: 'none', border: 'none' }}
+              title="QUO — chat del agente"
+              aria-label="QUO — chat del agente"
+              aria-pressed={!!chatOpen}
+              onClick={onToggleChat}
+              onMouseEnter={e => (e.currentTarget.style.color = 'var(--ink-primary)')}
+              onMouseLeave={e => (e.currentTarget.style.color = chatOpen ? 'var(--ink-primary)' : 'var(--ink-muted)')}
             >
               <MessageCircle size={17} />
-              <span
-                className="absolute top-3 right-[6px] text-white text-[9px] font-bold px-[4px] py-[1px] leading-none rounded-2xl"
-                style={{
-                  fontFamily: 'var(--quasar-font-mono)',
-                  background: 'var(--magenta)',
-                  boxShadow: '0 0 8px rgba(226,62,192,0.6)',
-                }}
-              >
-                2
-              </span>
+              {agentActivity && (
+                <span
+                  className="absolute top-3 right-[6px] rounded-full animate-pulse"
+                  style={{
+                    width: '8px',
+                    height: '8px',
+                    background: 'var(--electric)',
+                    boxShadow: '0 0 8px var(--electric)',
+                  }}
+                />
+              )}
             </button>
 
             {user ? (

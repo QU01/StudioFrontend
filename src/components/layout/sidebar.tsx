@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 import {
   LayoutDashboard, Database, GitBranch, Brain,
-  MessageSquare, Settings, User, Mail, LogOut,
+  Settings, User, Mail, LogOut,
   ChevronDown, LayoutPanelTop, LibraryBig, Package, Atom,
 } from "lucide-react";
 
@@ -12,6 +12,8 @@ interface SidebarProps {
   activeView: string;
   onViewChange: (view: string) => void;
   isOpen: boolean;
+  // Props conservadas como opcionales para no romper llamadas antiguas — el trigger
+  // del chat QUO migró al navbar (D-88), el sidebar ya no lo dispara.
   chatOpen?: boolean;
   onToggleChat?: () => void;
 }
@@ -33,7 +35,6 @@ const navSections = [
       { icon: LibraryBig,     label: "Plantillas",        id: "templates",        hasSubmenu: false },
       { icon: Package,        label: "Diseñadores",       id: "designers",        hasSubmenu: false },
       { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    hasSubmenu: false },
-      { icon: MessageSquare,  label: "QUO",               id: "agent",            hasSubmenu: false },
     ],
   },
   {
@@ -44,7 +45,7 @@ const navSections = [
   }
 ];
 
-export function Sidebar({ activeView, onViewChange, isOpen, chatOpen, onToggleChat }: SidebarProps) {
+export function Sidebar({ activeView, onViewChange, isOpen }: SidebarProps) {
   const [openUserMenu, setOpenUserMenu] = useState(false);
 
   return (
@@ -194,11 +195,8 @@ export function Sidebar({ activeView, onViewChange, isOpen, chatOpen, onToggleCh
 
               <nav className={`flex flex-col gap-0 ${isOpen ? 'px-2.5' : 'px-2'}`}>
                 {section.items.map((item) => {
-                  const isAgent = item.id === "agent";
-                  const isActive = isAgent ? !!chatOpen : activeView === item.id;
-                  const handleClick = isAgent && onToggleChat
-                    ? onToggleChat
-                    : () => onViewChange(item.id);
+                  const isActive = activeView === item.id;
+                  const handleClick = () => onViewChange(item.id);
 
                   return (
                     <button
@@ -254,13 +252,6 @@ export function Sidebar({ activeView, onViewChange, isOpen, chatOpen, onToggleCh
                         <span className="flex-1 whitespace-nowrap overflow-hidden text-ellipsis tracking-wide">
                           {item.label}
                         </span>
-                      )}
-
-                      {isAgent && isActive && (
-                        <span
-                          className="w-1.5 h-1.5 rounded-full animate-pulse ml-1 flex-shrink-0"
-                          style={{ background: 'var(--electric)' }}
-                        />
                       )}
                     </button>
                   );

@@ -15,6 +15,7 @@ const GEMINI_MODELS = [
 ];
 
 const OLLAMA_DEFAULT_BASE = "http://localhost:11434/v1";
+const OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -73,7 +74,9 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     setErrorMsg("");
     try {
       const effectiveApiBase =
-        provider === "ollama" || provider === "openai_compatible" ? apiBase : undefined;
+        provider === "ollama" || provider === "openai_compatible" || provider === "openrouter"
+          ? apiBase
+          : undefined;
 
       if (hasBridge && bridge) {
         // (1) Encrypt + persist the key (D-25). Skip if the user left it blank
@@ -205,10 +208,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         {/* Provider selector */}
         <div className="space-y-1.5">
           <label className="text-[11px] uppercase tracking-widest text-white/40">Proveedor</label>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {(
               [
                 { id: "gemini", label: "Gemini" },
+                { id: "openrouter", label: "OpenRouter" },
                 { id: "ollama", label: "Ollama" },
                 { id: "openai_compatible", label: "OpenAI-compat" },
               ] as { id: ProviderId; label: string }[]
@@ -217,7 +221,16 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               return (
                 <button
                   key={p.id}
-                  onClick={() => setProviderId(p.id)}
+                  onClick={() => {
+                    setProviderId(p.id);
+                    // Pre-carga la base de OpenRouter al elegirlo (si no hay una propia).
+                    if (
+                      p.id === "openrouter" &&
+                      (apiBase === "" || apiBase === OLLAMA_DEFAULT_BASE)
+                    ) {
+                      setApiBase(OPENROUTER_DEFAULT_BASE);
+                    }
+                  }}
                   className="rounded-lg px-2 py-2 text-[11px] font-medium transition-all"
                   style={{
                     backgroundColor: active
@@ -261,7 +274,13 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               type="text"
               value={modelId}
               onChange={(e) => setModelId(e.target.value)}
-              placeholder={provider === "ollama" ? "llama3.1" : "gpt-4o-mini"}
+              placeholder={
+                provider === "ollama"
+                  ? "llama3.1"
+                  : provider === "openrouter"
+                  ? "anthropic/claude-3.5-sonnet"
+                  : "gpt-4o-mini"
+              }
               className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
               style={{
                 backgroundColor: "var(--surface-3)",
@@ -272,8 +291,10 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           )}
         </div>
 
-        {/* API base (ollama / openai-compat) */}
-        {(provider === "ollama" || provider === "openai_compatible") && (
+        {/* API base (ollama / openai-compat / openrouter) */}
+        {(provider === "ollama" ||
+          provider === "openai_compatible" ||
+          provider === "openrouter") && (
           <div className="space-y-1.5">
             <label className="text-[11px] uppercase tracking-widest text-white/40">API base</label>
             <input

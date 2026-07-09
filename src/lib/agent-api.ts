@@ -5,7 +5,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 // ── Provider / model / key wiring (D-24, RQ-X-1) ────────────────────────────────
 
-export type ProviderId = "gemini" | "ollama" | "openai_compatible";
+export type ProviderId = "gemini" | "ollama" | "openai_compatible" | "openrouter";
 
 export interface ProviderConfig {
   provider: ProviderId;

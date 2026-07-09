@@ -5,7 +5,7 @@ import { useState } from "react";
 import {
   LayoutDashboard, Database, GitBranch, Brain,
   Settings, User, Mail, LogOut,
-  ChevronDown, LayoutPanelTop, LibraryBig, Package, Atom,
+  ChevronDown, LayoutPanelTop, LibraryBig, Package, Atom, Bot,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -23,6 +23,7 @@ const navSections = [
     header: "Main",
     items: [
       { icon: LayoutDashboard, label: "Dashboard", id: "dashboard", hasSubmenu: false },
+      { icon: Bot,             label: "Agente",    id: "agente",    hasSubmenu: false },
     ],
   },
   {

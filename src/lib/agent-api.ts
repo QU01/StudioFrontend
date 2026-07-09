@@ -228,6 +228,42 @@ export function createAgentWebSocket(onEvent: (event: AgentEvent) => void): Agen
   };
 }
 
+// ── Topología de agentes (04-04 · GET /api/agent/topology) ──────────────────────
+// Contrato documentado (RESEARCH Patrón 6 / 04-04 Task 2): el backend expone la
+// allow-list D-83 por agente para que el cockpit muestre qué puede hacer cada uno.
+// Dependencia BLANDA (wave 2): el endpoint lo entrega 04-04 en paralelo — este
+// cliente degrada con gracia (404/red/parse → null) y jamás lanza.
+
+export type AgentKind = "coordinator" | "sub_agent" | "service";
+
+export interface AgentTopologyEntry {
+  name: string;
+  kind: AgentKind;
+  tools: string[];
+  classes?: Record<string, string>; // tool → clase de acción (D-83)
+}
+
+export interface AgentTopology {
+  agents: AgentTopologyEntry[];
+}
+
+/**
+ * GET /api/agent/topology — allow-list D-83 por agente. Tolerante por diseño:
+ * cualquier fallo (endpoint aún no desplegado, red, JSON inválido) resuelve a
+ * `null` y el cockpit renderiza las cards sin lista de tools, sin crash.
+ */
+export async function fetchAgentTopology(): Promise<AgentTopology | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/topology`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as AgentTopology;
+    if (!data || !Array.isArray(data.agents)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendAgentMessage(
   message: string,
   history: ChatMessage[]

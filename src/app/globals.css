@@ -522,6 +522,13 @@
   padding: 0 3px;
 }
 
+/* Foco visible en los controles del loop HITL del cockpit (04-09, a11y D-88):
+   anillo con el token --ring; nunca un estado comunicado sólo por color. */
+.hitl-focusable:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /* Badge color variants */
 .bg-electric  { background-color: var(--electric); }
 .bg-cyan      { background-color: var(--cyan); }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
 import dynamic from "next/dynamic";
-import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, ShieldAlert } from "lucide-react";
+import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -15,6 +15,7 @@ import {
   type AgentVerdict,
 } from "@/lib/agent-api";
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
+import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import {
   dispatchAgentEvent,
@@ -532,6 +533,13 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   };
 
   const lastIsAssistant = messages[messages.length - 1]?.role === "assistant";
+  // Veredictos por run_id para el gating de recommend_candidate en la HitlCard (D-79).
+  const verdictsMap = Object.fromEntries(verdicts.map((v) => [v.run_id, v]));
+
+  const openCockpit = useCallback(() => {
+    agentSwitchView("agente"); // la vista Agente existe desde 04-06
+    onClose?.();
+  }, [onClose]);
 
   return (
     <div className="relative flex flex-col h-full" style={{ backgroundColor: "#181d23" }}>
@@ -564,6 +572,15 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           </div>
         </div>
         <div className="flex items-center gap-1">
+          {/* Enlace al cockpit (D-88) — misma superficie coherente que el chat (AG-10) */}
+          <button
+            onClick={openCockpit}
+            aria-label="Abrir cockpit del agente"
+            title="Abrir cockpit →"
+            className="hitl-focusable flex items-center gap-1 px-2 h-7 rounded-lg text-[11px] font-medium text-white/50 hover:text-white hover:bg-white/8 transition-all"
+          >
+            Abrir cockpit →
+          </button>
           <button
             onClick={() => setShowSettings((v) => !v)}
             aria-label="Ajustes del proveedor de IA"
@@ -610,57 +627,19 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           <VerdictCard key={`${v.run_id}-${i}`} verdict={v} compact />
         ))}
 
-        {/* HITL confirmation prompt — destructive/costly tool awaiting approval */}
+        {/* HITL confirmation prompt — card por clase de consecuencia (D-93). Mismo
+            componente que el cockpit: variantes destructivo/costoso/research/hf_eval/
+            residual/recommend, con recommend_candidate gated por veredicto (D-79). */}
         {confirmation && (
-          <div
-            className="rounded-xl p-3 text-sm"
-            style={{
-              backgroundColor: "color-mix(in oklch, var(--quasar-warning, #F59E0B) 8%, #1e242d)",
-              border: "1px solid color-mix(in oklch, var(--quasar-warning, #F59E0B) 35%, transparent)",
-            }}
-          >
-            <div className="flex items-start gap-2">
-              <ShieldAlert size={15} className="mt-0.5 flex-shrink-0" style={{ color: "var(--quasar-warning, #F59E0B)" }} />
-              <div className="flex-1 min-w-0">
-                <div className="font-semibold text-white/90">Confirmación requerida</div>
-                <div className="text-white/60 text-[12px] mt-0.5">
-                  <span className="font-mono" style={{ color: "var(--electric)" }}>{confirmation.tool}</span>
-                  {" — "}
-                  {confirmation.hint}
-                </div>
-              </div>
-            </div>
-            {confirmation.status === "pending" ? (
-              <div className="flex gap-2 mt-2.5">
-                <button
-                  onClick={() => respondConfirmation(true)}
-                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-semibold text-white transition-all hover:scale-[1.02]"
-                  style={{ background: "linear-gradient(135deg, var(--electric), var(--electric-dim))" }}
-                >
-                  <CheckCircle size={13} /> Aprobar
-                </button>
-                <button
-                  onClick={() => respondConfirmation(false)}
-                  className="flex-1 flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-semibold transition-all hover:scale-[1.02]"
-                  style={{
-                    backgroundColor: "var(--surface-3)",
-                    color: "rgba(255,255,255,0.75)",
-                    border: "1px solid rgba(255,255,255,0.1)",
-                  }}
-                >
-                  <XCircle size={13} /> Rechazar
-                </button>
-              </div>
-            ) : (
-              <div
-                className="mt-2 text-[12px] font-medium flex items-center gap-1.5"
-                style={{ color: confirmation.status === "approved" ? "#4ade80" : "#f87171" }}
-              >
-                {confirmation.status === "approved" ? <CheckCircle size={13} /> : <XCircle size={13} />}
-                {confirmation.status === "approved" ? "Aprobado" : "Rechazado"}
-              </div>
-            )}
-          </div>
+          <HitlCard
+            confirmId={confirmation.id}
+            tool={confirmation.tool}
+            hint={confirmation.hint}
+            status={confirmation.status}
+            verdicts={verdictsMap}
+            onRespond={respondConfirmation}
+            compact
+          />
         )}
 
         {isStreaming && !lastIsAssistant && (

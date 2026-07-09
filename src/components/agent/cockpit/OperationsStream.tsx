@@ -6,6 +6,7 @@ import type { StreamEntry } from "../AgentPage";
 import type { AgentVerdict } from "@/lib/agent-api";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
+import { HitlCard } from "./HitlCard";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string): string {
@@ -288,6 +289,18 @@ export function OperationsStream({ entries, verdicts, onRespond }: OperationsStr
             );
           case "verdict":
             return <VerdictCard key={entry.id} verdict={entry.verdict} />;
+          case "hitl":
+            return (
+              <HitlCard
+                key={entry.id}
+                confirmId={entry.confirmId}
+                tool={entry.tool}
+                hint={entry.hint}
+                status={entry.status}
+                verdicts={verdicts}
+                onRespond={(approved) => onRespond(entry.confirmId, approved)}
+              />
+            );
           case "placeholder":
             return <PlaceholderEntry key={entry.id} entry={entry} />;
           default:

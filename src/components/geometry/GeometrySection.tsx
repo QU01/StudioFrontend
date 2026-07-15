@@ -26,6 +26,8 @@ import {
 } from "@/lib/geometry";
 import { BackendSelector } from "./BackendSelector";
 import { GenerateGeometryDialog } from "./GenerateGeometryDialog";
+import { OutputContractPanel } from "./OutputContractPanel";
+import { FidelityPanel } from "./FidelityPanel";
 
 // Visor STL client-only con import dinámico ssr:false (Pitfall 5) — declarado en client component.
 const StlViewer = dynamic(() => import("./StlViewer"), { ssr: false });
@@ -373,26 +375,12 @@ function GeneratedState({
     ? geometryArtifactUrl(runId, invocation.invocation_id, artifactFilename(stl.path))
     : null;
   const artifacts = invocation.artifacts ?? [];
+  // Retención honesta (D-103): un paquete retenido NUNCA se ofrece como descargable.
+  const isRetained = invocation.status === "retained";
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Retención honesta (D-103): contrato incompleto → banda + motivo, sin ofrecer entregable. */}
-      {invocation.status === "retained" && invocation.reason ? (
-        <div
-          className="rounded-lg px-4 py-3"
-          style={{
-            background: "rgba(239,68,68,0.10)",
-            border: "1px solid rgba(239,68,68,0.35)",
-            color: "var(--error)",
-            fontFamily: "var(--quasar-font-sans)",
-            fontSize: "14px",
-          }}
-        >
-          {String(invocation.reason)}
-        </div>
-      ) : null}
-
-      {/* Layout 2 columnas (gap xl): visor izquierda, artefactos derecha. */}
+      {/* Layout 2 columnas (gap xl): visor izquierda, contrato/fidelidad/costo/artefactos derecha. */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <div>
           {stlUrl ? (
@@ -414,8 +402,14 @@ function GeneratedState({
           )}
         </div>
 
-        {/* Lista de artefactos con descarga por el endpoint con guard + hash truncado 12. */}
-        <div className="flex flex-col gap-2">
+        {/* Columna derecha: contrato de salida (4 partes/retención/degradación), fidelidad
+            y — sólo si el paquete NO está retenido — descarga de artefactos. */}
+        <div className="flex flex-col gap-6">
+          <OutputContractPanel invocation={invocation} />
+          <FidelityPanel fidelity={invocation.fidelity} />
+
+          {isRetained ? null : (
+            <div className="flex flex-col gap-2">
           <span
             style={{
               fontFamily: "var(--quasar-font-mono)",
@@ -491,6 +485,8 @@ function GeneratedState({
                 </div>
               );
             })
+          )}
+            </div>
           )}
         </div>
       </div>

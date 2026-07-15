@@ -80,6 +80,11 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
   const [xAxis, setXAxis] = useState<string>(qoiNames[0] ?? "");
   const [yAxis, setYAxis] = useState<string>(qoiNames[1] ?? qoiNames[0] ?? "");
 
+  // Divulgación progresiva (UX-5): novato (default) ve spec + recomendación + geometría;
+  // experto abre además sensibilidad (pérdidas), historia de búsqueda y θ crudo. Las secciones
+  // expertas NO se montan hasta abrir el toggle.
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
   const isGradient = result.strategy === "gradient" || result.strategy === "chained";
   const budget = result.budget_consumed;
   const timeMin = budget?.wall_clock_s != null ? (budget.wall_clock_s / 60).toFixed(1) : "—";
@@ -148,13 +153,68 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
         recommendedIndex={result.recommended ?? null}
       />
 
-      {/* 4. Jacobiano — solo estrategia gradient/chained. */}
-      {isGradient && result.jacobian && result.jacobian.length > 0 && (
-        <JacobianMatrix
-          jacobian={result.jacobian}
-          qoiNames={qoiNames}
-          thetaNames={thetaNames}
-        />
+      {/* Divulgación progresiva (UX-5): toggle novato⇄experto. Default = novato. */}
+      <button
+        type="button"
+        onClick={() => setShowAdvanced((v) => !v)}
+        aria-expanded={showAdvanced}
+        className="inline-flex items-center gap-2 self-start rounded-lg px-4 py-2 text-[13px] font-medium transition-colors"
+        style={{
+          background: "transparent",
+          color: "var(--ink-primary)",
+          border: "1px solid var(--surface-3)",
+          fontFamily: "var(--quasar-font-sans)",
+        }}
+      >
+        {showAdvanced ? "Ocultar detalle" : "Ver detalle avanzado"}
+      </button>
+
+      {/* Secciones expertas (UX-5): sensibilidad + θ crudo — sólo montadas con el toggle abierto. */}
+      {showAdvanced && (
+        <>
+          {/* 4. Jacobiano — solo estrategia gradient/chained. */}
+          {isGradient && result.jacobian && result.jacobian.length > 0 && (
+            <JacobianMatrix
+              jacobian={result.jacobian}
+              qoiNames={qoiNames}
+              thetaNames={thetaNames}
+            />
+          )}
+
+          {/* θ crudo del candidato seleccionado (experto) — mono con nombre y valor. */}
+          {selectedIndex != null && result.pareto_front[selectedIndex]?.theta ? (
+            <div
+              className="rounded-lg p-5 flex flex-col gap-3"
+              style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
+            >
+              <span
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  fontSize: "11px",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.15em",
+                  color: "var(--ink-dim)",
+                }}
+              >
+                θ crudo — candidato seleccionado
+              </span>
+              <div className="flex flex-wrap gap-x-6 gap-y-1.5">
+                {(result.pareto_front[selectedIndex].theta ?? []).map((val, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      fontFamily: "var(--quasar-font-mono)",
+                      fontSize: "12px",
+                      color: "var(--ink-primary)",
+                    }}
+                  >
+                    {thetaNames[i] ?? `θ${i + 1}`} = {val}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </>
       )}
 
       {/* 4b. Geometría (05-06, D-104): visor STL + acción post-veredicto + descarga de

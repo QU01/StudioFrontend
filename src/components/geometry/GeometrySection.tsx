@@ -28,6 +28,7 @@ import { BackendSelector } from "./BackendSelector";
 import { GenerateGeometryDialog } from "./GenerateGeometryDialog";
 import { OutputContractPanel } from "./OutputContractPanel";
 import { FidelityPanel } from "./FidelityPanel";
+import { GeometryCostBreakdown } from "./GeometryCostBreakdown";
 
 // Visor STL client-only con import dinámico ssr:false (Pitfall 5) — declarado en client component.
 const StlViewer = dynamic(() => import("./StlViewer"), { ssr: false });
@@ -402,11 +403,12 @@ function GeneratedState({
           )}
         </div>
 
-        {/* Columna derecha: contrato de salida (4 partes/retención/degradación), fidelidad
-            y — sólo si el paquete NO está retenido — descarga de artefactos. */}
+        {/* Columna derecha: contrato de salida (4 partes/retención/degradación), fidelidad,
+            desglose de costo posterior y — sólo si el paquete NO está retenido — descarga de artefactos. */}
         <div className="flex flex-col gap-6">
           <OutputContractPanel invocation={invocation} />
           <FidelityPanel fidelity={invocation.fidelity} />
+          <GeometryCostBreakdown runId={runId} />
 
           {isRetained ? null : (
             <div className="flex flex-col gap-2">

@@ -24,6 +24,7 @@ import { CandidateTable } from "./CandidateTable";
 import { JacobianMatrix } from "./JacobianMatrix";
 import { DeterminismBadge } from "./DeterminismBadge";
 import { ReplayButton } from "./ReplayButton";
+import { GeometrySection } from "../geometry/GeometrySection";
 
 interface DesignRunDetailProps {
   result: DesignRunResult;
@@ -98,6 +99,14 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
 
   const mlEffective = result.ml_effective ?? {};
 
+  // Geometría (05-06): habilitación 2ª capa (D-98) — el candidato recomendado tiene
+  // verificación aprobada. El enforcement DURO es server-side (409); esto sólo evita el gasto
+  // obvio. La sección se monta sólo si hay run_id (clave del bundle de procedencia) y candidatos.
+  const recommendedIdx = result.recommended ?? null;
+  const recommendedCandidate =
+    recommendedIdx != null ? result.pareto_front[recommendedIdx] : null;
+  const hasApprovedVerdict = recommendedCandidate?.verification?.passed === true;
+
   return (
     <div className="flex flex-col gap-6">
       {/* Volver al historial */}
@@ -146,6 +155,12 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
           qoiNames={qoiNames}
           thetaNames={thetaNames}
         />
+      )}
+
+      {/* 4b. Geometría (05-06, D-104): visor STL + acción post-veredicto + descarga de
+          artefactos. Visible sólo con run_id (bundle de procedencia) y candidatos. */}
+      {result.run_id && result.pareto_front.length > 0 && (
+        <GeometrySection runId={result.run_id} hasApprovedVerdict={hasApprovedVerdict} />
       )}
 
       {/* 5. Footer. */}

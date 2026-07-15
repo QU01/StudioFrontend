@@ -27,6 +27,11 @@ export interface GeometryBackend {
   not_supported: string[];
   /** Rango declarado por voxel (p.ej. {"voxel_0.8": "10-60s"}) — fallback de la estimación. */
   expected_duration: Record<string, string>;
+  /**
+   * argv del manifest (proceso externo que corre el backend) — transparencia T-05-12/Pitfall 7:
+   * el diálogo lo muestra la primera vez que se usa un backend recién registrado.
+   */
+  command?: string[];
 }
 
 // ── Estado de una invocación (status.json, disco=verdad) ──────────────────────

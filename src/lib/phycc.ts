@@ -10,7 +10,35 @@
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
 
-const PHYCC_BASE = `${API_BASE}/api/phy-models/phycc`;
+const PHY_MODELS_BASE = `${API_BASE}/api/phy-models`;
+const PHYCC_BASE = `${PHY_MODELS_BASE}/phycc`;
+
+// ── Índice de modelos Phy (GET /api/phy-models/ — selector del panel) ──────────
+
+export interface PhyModelInfo {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  domain: string;
+  dir: string;
+  /** null ⇒ modelo registrado pero sin flujo API en Studio todavía (honesto). */
+  api_base: string | null;
+  cli?: string | null;
+  available: boolean;
+}
+
+/** Lista los modelos Phy registrados (registry-driven). Tolerante → []. */
+export async function listPhyModels(): Promise<PhyModelInfo[]> {
+  if (!getAccessToken()) return [];
+  try {
+    const res = await fetchWithAuth(`${PHY_MODELS_BASE}/`);
+    if (!res.ok) return [];
+    const body = (await res.json()) as { models?: PhyModelInfo[] };
+    return Array.isArray(body?.models) ? body.models : [];
+  } catch {
+    return [];
+  }
+}
 
 // ── Schema del wizard (GET /spec-schema — espejo de run_wizard de la CLI) ──────
 

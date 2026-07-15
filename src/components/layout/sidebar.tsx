@@ -36,7 +36,7 @@ const navSections = [
       { icon: LibraryBig,     label: "Plantillas",        id: "templates",        hasSubmenu: false },
       { icon: Package,        label: "Diseñadores",       id: "designers",        hasSubmenu: false },
       { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    hasSubmenu: false },
-      { icon: Fan,            label: "Phy-CC",            id: "phy-cc",           hasSubmenu: false },
+      { icon: Fan,            label: "Phy Models",        id: "phy-models",       hasSubmenu: false },
     ],
   },
   {

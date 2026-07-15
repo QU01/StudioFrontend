@@ -13,7 +13,7 @@ import { DesignersView } from "@/components/designers/DesignersView";
 import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
-import { PhyccView } from "@/components/phycc/PhyccView";
+import { PhyModelsView } from "@/components/phycc/PhyModelsView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
@@ -90,8 +90,8 @@ export default function Home() {
         <div style={{ display: activeView === "agente" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
           <AgentPage active={activeView === "agente"} />
         </div>
-        <div style={{ display: activeView === "phy-cc" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <PhyccView active={activeView === "phy-cc"} />
+        <div style={{ display: activeView === "phy-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <PhyModelsView active={activeView === "phy-models"} />
         </div>
       </main>
 

@@ -26,11 +26,13 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
   const loadedRef = useRef(false);
   useEffect(() => {
     if (!active || loadedRef.current) return;
-    loadedRef.current = true;
     let cancelled = false;
     (async () => {
       const list = await listPhyModels();
       if (cancelled) return;
+      // Set el ref tras el fetch NO cancelado (no antes): evita el bug StrictMode
+      // de doble-invocación al montar que dejaba la vista en blanco (ver PhyccView).
+      loadedRef.current = true;
       setModels(list);
     })();
     return () => {

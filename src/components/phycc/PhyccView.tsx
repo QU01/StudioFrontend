@@ -133,7 +133,6 @@ export function PhyccView({ active }: PhyccViewProps) {
   const loadedRef = useRef(false);
   useEffect(() => {
     if (!active || loadedRef.current) return;
-    loadedRef.current = true;
     let cancelled = false;
     (async () => {
       const [sch, runs] = await Promise.all([getPhyccSchema(), listPhyccRuns()]);
@@ -142,6 +141,13 @@ export function PhyccView({ active }: PhyccViewProps) {
         setSchemaError(true);
         return;
       }
+      // Marca cargado SOLO tras un fetch exitoso NO cancelado. Bajo StrictMode
+      // (Next dev) el efecto se doble-invoca al montar la vista fresca (active=true
+      // al seleccionar el modelo en el selector); setear el ref ANTES del fetch
+      // bloqueaba la 2ª invocación mientras la 1ª se descartaba por `cancelled`,
+      // dejando la vista en blanco (schema null, sin error).
+      loadedRef.current = true;
+      setSchemaError(false);
       setSchema(sch);
       // Defaults del wizard (los MISMOS de la CLI) como estado inicial del formulario.
       const initial: Record<string, string> = {};

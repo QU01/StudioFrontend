@@ -60,6 +60,41 @@ export interface GeometryError {
   message?: string;
 }
 
+/**
+ * Una desviación de la aproximación imprimible respecto del óptimo verificado (D-101/GEO-3).
+ * Espejo de la fila que renderiza `report_service` (verified_value/printable_value/delta/reason).
+ */
+export interface FidelityDeviation {
+  /** Nombre del parámetro θ desplazado. */
+  param?: string;
+  /** Valor del óptimo verificado (θ óptimo). */
+  verified_value?: number | string;
+  /** Valor de la geometría imprimible (θ imprimible). */
+  printable_value?: number | string;
+  /** Δ verificado→imprimible. */
+  delta?: number | string;
+  /** Causa estructurada — típicamente el nombre de la restricción DfM que forzó la desviación. */
+  reason?: string;
+}
+
+/**
+ * Relación de fidelidad machine-checkable (GEO-3/D-102) — espejo de `FidelityBlock` del contrato.
+ * Studio la renderiza SIEMPRE como badge/panel warning: la aproximación imprimible NUNCA se
+ * presenta en success como si fuera el diseño verificado (regla dura de color del UI-SPEC).
+ */
+export interface FidelityBlock {
+  /** Parámetros del óptimo verificado que la geometría respetó (nombre → valor). */
+  params_respected?: Record<string, number | string>;
+  /** Desviaciones introducidas por la discretización/DfM (cada una con causa). */
+  deviations?: FidelityDeviation[];
+  /** Resolución de voxel a la que se discretizó (mm). */
+  voxel_mm?: number;
+  /** Reglas DfM aplicadas por el backend (D-101). */
+  dfm_applied?: string[];
+  /** Tolerancias del proceso declaradas (nombre → valor con unidad). */
+  process_tolerances?: Record<string, unknown>;
+}
+
 /** Snapshot de una invocación de geometría (GET geometry / geometry/{invocation_id}). */
 export interface GeometryInvocation {
   invocation_id: string;
@@ -73,10 +108,10 @@ export interface GeometryInvocation {
   response_sha256?: string | null;
   /** Motivo de retención honesta (D-103) cuando el contrato quedó incompleto. */
   reason?: string | null;
-  /** El backend degradó representaciones prometidas (D-100). */
-  degraded?: unknown;
+  /** Representaciones declaradas-como-no-soportadas y por eso omitidas (D-100). */
+  degraded?: string[] | null;
   /** Relación de fidelidad declarada por el backend (D-102/GEO-3). */
-  fidelity?: unknown;
+  fidelity?: FidelityBlock | null;
   error?: GeometryError | null;
 }
 
@@ -247,6 +282,45 @@ export async function getGeometryEstimate(
     );
     if (!res.ok) return null;
     return (await res.json()) as GeometryEstimate;
+  } catch {
+    return null;
+  }
+}
+
+// ── Desglose de costo POSTERIOR (CMP-5/D-107) ─────────────────────────────────
+// Espejo de cost_breakdown (backend/app/services/geometry_bridge/estimate.py), plegado
+// al detalle del run por GET /design-runs/{run_id} (05-04 Task 3). Best-effort: campos
+// nulos si el bundle no existe todavía (superficie honesta, nunca inventa).
+
+/** Costo de una invocación de geometría dentro del desglose posterior. */
+export interface GeometryCostRow {
+  invocation_id: string | null;
+  backend: string | null;
+  duration_s: number | null;
+}
+
+export interface CostBreakdown {
+  /** Duración total del design-run (s) — el gasto del optimizador. */
+  design_run_duration_s: number | null;
+  /** Evaluaciones de alta fidelidad consumidas por el design-run. */
+  hf_evals: number | null;
+  /** Una fila por invocación de geometría plegada al bundle. */
+  geometry: GeometryCostRow[];
+}
+
+/**
+ * Lee el desglose de costo posterior del detalle del run (GET /design-runs/{run_id}).
+ * El endpoint lo pliega en `cost_breakdown`. Tolerante → null (sin token / error / ausente).
+ */
+export async function getGeometryCostBreakdown(runId: string): Promise<CostBreakdown | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/designers/design-runs/${encodeURIComponent(runId)}`,
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { cost_breakdown?: CostBreakdown };
+    return body?.cost_breakdown ?? null;
   } catch {
     return null;
   }

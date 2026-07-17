@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
-import type { AgentVerdict } from "@/lib/agent-api";
+import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 import { AgentMarkdown } from "../AgentMarkdown";
+import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
@@ -142,10 +143,70 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
   );
 }
 
+// ── Adjuntos ENVIADOS: sólo lectura, con su id citable (D-118) ──────────────────
+// El adjunto que viajó con el turno NO es un fichero anónimo: es un artefacto con id
+// propio. Mostrarlo aquí con `attachment:{id}` es lo que permite al ingeniero seguir
+// la cita cuando el agente la reproduzca más abajo en el mismo stream.
+//
+// Seguridad: `filename` viene del usuario y el `id` lo reproduce el agente — los dos
+// son dato NO confiable. Se pintan como texto React escapado, jamás como markdown ni
+// HTML (T-05.1-11).
+function SentAttachments({ attachments }: { attachments: AttachmentRef[] }) {
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {attachments.map((a) => (
+        <span
+          key={a.id}
+          title={`${a.filename} · attachment:${a.id}`}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+            padding: "4px 8px",
+            borderRadius: "var(--radius-md)",
+            background: "var(--surface-3)",
+            border: "1px solid rgba(255,255,255,0.06)",
+          }}
+        >
+          <AttachmentTypeIcon mime={a.mime} color="var(--ink-muted)" />
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              lineHeight: 1.5,
+              color: "var(--ink-primary)",
+              maxWidth: "20ch",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {a.filename}
+          </span>
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11px",
+              lineHeight: 1.5,
+              color: "var(--ink-dim)",
+              flexShrink: 0,
+            }}
+          >
+            attachment:{a.id}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <AgentLabel agent={entry.agent} />
+      {entry.attachments && entry.attachments.length > 0 && (
+        <SentAttachments attachments={entry.attachments} />
+      )}
       {/* Markdown renderizado (tablas, listas, código) en vez del texto plano con
           asteriscos de 04-06. Sin scroll interno: el texto fluye en el timeline, y
           el fondo lo pone el stream (--surface-1) — AgentMarkdown no fija el suyo.

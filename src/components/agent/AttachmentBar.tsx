@@ -109,7 +109,12 @@ function dependeDeVision(mime: string): boolean {
   return mime.startsWith("image/") || mime === MIME_PDF;
 }
 
-function IconoTipo({ mime, color }: { mime: string; color: string }) {
+/**
+ * Icono por tipo de adjunto. Exportado porque el `OperationsStream` pinta los mismos
+ * chips en sólo lectura tras enviar: UN solo mapa MIME→icono, que no puede divergir
+ * entre lo que el usuario adjunta y lo que luego lee en el timeline.
+ */
+export function AttachmentTypeIcon({ mime, color }: { mime: string; color: string }) {
   const props = { size: 14, style: { color, flexShrink: 0 } };
   if (mime.startsWith("image/")) return <ImageIcon {...props} />;
   if (mime === "text/csv") return <Table2 {...props} />;
@@ -294,7 +299,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
                     style={{ color: "var(--electric)", flexShrink: 0 }}
                   />
                 ) : (
-                  <IconoTipo mime={a.mime} color={fallo ? "var(--error)" : "var(--ink-muted)"} />
+                  <AttachmentTypeIcon mime={a.mime} color={fallo ? "var(--error)" : "var(--ink-muted)"} />
                 )}
 
                 {/* Nombre de fichero: dato NO confiable → texto React escapado, truncado

@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -45,6 +46,84 @@ const MONO_CODE: React.CSSProperties = {
 
 const HAIRLINE = "rgba(255,255,255,0.08)";
 
+// ── Citación de adjunto en la prosa del agente (D-118/D-86) ─────────────────────
+// El backend (05.1-06) pega una etiqueta `attachment:<id>` a los bytes de cada
+// adjunto y le pide al modelo que la cite. Aquí esa cita deja de ser texto suelto y
+// se convierte en el artefacto que es.
+//
+// El id es `sha256[:12]` (contrato D-118), así que el patrón exige 12 hex EXACTOS y
+// el lookahead cierra el borde: una cita malformada —o una tira de hex más larga que
+// un id real— se queda como TEXTO PLANO en vez de linkificar un prefijo truncado y
+// disfrazarse de artefacto que no existe.
+const RE_CITA_ADJUNTO = /attachment:[0-9a-f]{12}(?![0-9a-f])/g;
+const PREFIJO_CITA = "attachment:";
+
+/**
+ * Tratamiento de enlace de artefacto: mono electric con borde inferior punteado —
+ * IDÉNTICO al de `run {id}` (`VerdictCard`, `RejectionBlock`, `HitlCard`), que es lo
+ * que pide el UI-SPEC al meter `attachment:{id}` en la lista reservada del accent.
+ *
+ * Se exporta para que no nazca un cuarto estilo: hoy ese tratamiento vive copiado a
+ * mano en esos 3 componentes y NINGUNO lo exporta, así que no había renderizador que
+ * reusar. Consolidar los 3 es trabajo del bloque E (registrado en deferred-items).
+ */
+export function ArtifactCitation({ id }: { id: string }) {
+  return (
+    <span
+      title={`Adjunto ${id} — citado por el agente`}
+      style={{
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "12px",
+        color: "var(--electric)",
+        borderBottom: "1px dashed color-mix(in oklch, var(--electric) 45%, transparent)",
+      }}
+    >
+      {PREFIJO_CITA}
+      {id}
+    </span>
+  );
+}
+
+/**
+ * Convierte las citas `attachment:<id>` de un texto en elementos React.
+ *
+ * SEGURIDAD (T-05.1-11): opera sobre STRINGS ya parseados por react-markdown y sólo
+ * emite `<span>` a partir de lo que casa el patrón; el resto sigue siendo texto React
+ * escapado. No construye HTML ni habilita ninguna vía de HTML crudo — un adjunto
+ * envenenado que el agente reproduzca no puede estilizarse solo para parecer inocuo.
+ * (El literal de la prop de HTML crudo no se escribe ni en los comentarios: los gates
+ * de esta fase son greps literales y una mención en prosa los rompe — lección 05.1-04.)
+ *
+ * Se aplica en los contenedores de PROSA (p/li/td) y deliberadamente NO en `code`:
+ * dentro de un bloque de código, `attachment:<id>` es contenido literal, no una cita.
+ */
+function linkificarCitas(children: ReactNode): ReactNode {
+  const trocear = (texto: string, clave: string): ReactNode => {
+    const re = new RegExp(RE_CITA_ADJUNTO.source, "g");
+    const partes: ReactNode[] = [];
+    let ultimo = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(texto)) !== null) {
+      if (m.index > ultimo) partes.push(texto.slice(ultimo, m.index));
+      partes.push(
+        <ArtifactCitation key={`${clave}-${m.index}`} id={m[0].slice(PREFIJO_CITA.length)} />,
+      );
+      ultimo = m.index + m[0].length;
+    }
+    if (partes.length === 0) return texto; // sin citas → el string intacto
+    if (ultimo < texto.length) partes.push(texto.slice(ultimo));
+    return partes;
+  };
+
+  if (typeof children === "string") return trocear(children, "c");
+  if (Array.isArray(children)) {
+    return children.map((hijo, i) =>
+      typeof hijo === "string" ? <Fragment key={`c${i}`}>{trocear(hijo, `c${i}`)}</Fragment> : hijo,
+    );
+  }
+  return children;
+}
+
 export function AgentMarkdown({ children }: { children: string }) {
   return (
     <ReactMarkdown
@@ -52,7 +131,7 @@ export function AgentMarkdown({ children }: { children: string }) {
       components={{
         p: ({ children }) => (
           <p className="mb-2 last:mb-0" style={BODY}>
-            {children}
+            {linkificarCitas(children)}
           </p>
         ),
         strong: ({ children }) => (
@@ -102,7 +181,7 @@ export function AgentMarkdown({ children }: { children: string }) {
             {children}
           </ol>
         ),
-        li: ({ children }) => <li style={BODY}>{children}</li>,
+        li: ({ children }) => <li style={BODY}>{linkificarCitas(children)}</li>,
         // Un h1 del agente NUNCA compite con el título de página → 16/600.
         h1: ({ children }) => (
           <h1
@@ -160,7 +239,9 @@ export function AgentMarkdown({ children }: { children: string }) {
           </th>
         ),
         td: ({ children }) => (
-          <td style={{ padding: "4px 8px", color: "var(--ink-primary)" }}>{children}</td>
+          <td style={{ padding: "4px 8px", color: "var(--ink-primary)" }}>
+            {linkificarCitas(children)}
+          </td>
         ),
         hr: () => <hr style={{ border: "none", borderTop: `1px solid ${HAIRLINE}`, margin: "8px 0" }} />,
         blockquote: ({ children }) => (

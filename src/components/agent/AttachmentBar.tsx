@@ -1,0 +1,434 @@
+"use client";
+
+import { useCallback, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { FileText, Image as ImageIcon, Loader2, Paperclip, Table2, X } from "lucide-react";
+import {
+  ATTACHMENT_MAX_MB,
+  ATTACHMENT_MAX_PER_SESSION,
+  uploadAttachment,
+} from "@/lib/agent-api";
+import { useAgentStream, type PendingAttachment } from "@/stores/agentStream";
+
+// ── Adjuntos multimodales (UI-SPEC §6 · D-118/D-119/D-121) ──────────────────────
+// La superficie donde el usuario suelta el fichero. El backend (05.1-06) ya ingiere,
+// registra con hash+id citable y construye los Parts por MIME; el catálogo (05.1-05)
+// ya dice qué modelos ven. Esto es lo único que faltaba.
+//
+// Envuelve el contenedor del input de CADA superficie (cockpit y drawer) para poder
+// (a) recibir el drag & drop sobre toda la caja y (b) poner los chips encima del
+// textarea. Es EL MISMO componente en las dos superficies leyendo EL MISMO store
+// (AG-10): adjuntar en una se ve en la otra.
+//
+// SEGURIDAD — la validación de aquí es ERGONOMÍA, no defensa (T-05.1-34). Rechazar
+// pronto le ahorra al usuario subir 40 MB para nada, pero la validación VINCULANTE es
+// la del backend (413/415/409): el cliente jamás es la única puerta. Y los nombres de
+// fichero son dato NO confiable: se renderizan como texto React escapado, nunca como
+// markdown ni HTML (T-05.1-11).
+
+/** Copy VERBATIM del UI-SPEC — en constantes de una línea para que el gate lo halle entero. */
+const COPY_ADJUNTAR = "Adjuntar archivo";
+const COPY_SIN_VISION = "El modelo activo no soporta imágenes — elige un modelo con visión para adjuntar";
+const COPY_SIN_PDF = "El modelo activo no soporta PDF";
+const COPY_VISION_DESCONOCIDA = "Capacidad de visión desconocida para este modelo";
+const COPY_REINTENTAR = "Reintentar";
+
+// Los límites se interpolan del MISMO módulo que traduce los códigos del backend
+// (`agent-api.ts`), que a su vez espeja los caps reales de 05.1-06 (10 MB / 20). Si el
+// backend cambia el cap, el copy lo refleja sin tocar esta prosa — que es justo lo que
+// el plan pide. Rinden verbatim: "supera el límite de 10 MB por archivo".
+const copyDemasiadoGrande = (nombre: string) =>
+  `«${nombre}» supera el límite de ${ATTACHMENT_MAX_MB} MB por archivo`;
+const copyLimiteAdjuntos = () => `Límite de ${ATTACHMENT_MAX_PER_SESSION} adjuntos por chat alcanzado`;
+// El copy de fallo de subida ("No se pudo subir «{nombre}». Reintentar") NO se duplica
+// aquí: lo construye `uploadAttachment` al traducir el código real del backend, y el
+// chip lo muestra tal cual. Dos copias del mismo texto divergen.
+
+const BORDE_DRAG = "color-mix(in oklch, var(--electric) 35%, transparent)";
+const MAX_BYTES = ATTACHMENT_MAX_MB * 1024 * 1024;
+
+/**
+ * Whitelist EFECTIVA del backend (05.1-06 `ALLOWED_MIMES`/`EXT_TO_MIME`). El MIME se
+ * resuelve por EXTENSIÓN igual que allí, y no por `file.type`: el navegador reporta
+ * `file.type: ""` para un `.md` en la mayoría de sistemas, así que fiarse del type
+ * declarado rechazaría markdown perfectamente válido antes de intentarlo siquiera.
+ */
+const EXT_A_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  pdf: "application/pdf",
+  csv: "text/csv",
+};
+
+const MIME_PDF = "application/pdf";
+/** Extensiones que dependen de la visión del modelo (imágenes + PDF). */
+const ACCEPT_VISION = ".png,.jpg,.jpeg,.webp,.pdf";
+/** D-121: markdown y CSV se aceptan SIEMPRE — son texto y funcionan en todo proveedor. */
+const ACCEPT_SIEMPRE = ".md,.markdown,.csv";
+
+function mimeEfectivo(file: File): string {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return EXT_A_MIME[ext] ?? file.type ?? "";
+}
+
+/** Toda cantidad con su unidad (D-85) — jamás un número desnudo. */
+function tamano(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Bloqueo por capacidad (D-119). La capacidad viene del CATÁLOGO REAL del proxy vía
+ * el store (`activeVision`, publicado por 05.1-05/05.1-07) — aquí no hay, ni puede
+ * haber, una tabla de modelos a mano: el día que un proveedor saque un modelo nuevo,
+ * esto dice la verdad sin que nadie toque código.
+ *
+ * Los TRES estados son ramas DISTINTAS y deliberadas:
+ *   `true`  → el catálogo dice que ve            → adjuntar
+ *   `null`  → el catálogo NO SABE (sin metadata) → adjuntar CON AVISO, nunca bloquear
+ *   `false` → el catálogo dice que NO ve         → bloquear, con el motivo
+ *
+ * Colapsar `null` a `false` convertiría "no lo sé" en "no puede": exactamente el claim
+ * deshonesto que RQ-G-3 prohíbe y que 05.1-05 blindó con tests. Son frases distintas.
+ */
+function motivoBloqueo(mime: string, vision: boolean | null): string | null {
+  if (vision === true) return null;
+  if (vision === null) return null; // rama propia: degradación honesta, espeja /physics-capabilities
+  // vision === false — el modelo activo NO ve.
+  if (mime.startsWith("image/")) return COPY_SIN_VISION;
+  if (mime === MIME_PDF) return COPY_SIN_PDF;
+  return null; // markdown y CSV pasan siempre (D-121)
+}
+
+/** ¿Este MIME depende de la visión del modelo? Gobierna el aviso de capacidad desconocida. */
+function dependeDeVision(mime: string): boolean {
+  return mime.startsWith("image/") || mime === MIME_PDF;
+}
+
+function IconoTipo({ mime, color }: { mime: string; color: string }) {
+  const props = { size: 14, style: { color, flexShrink: 0 } };
+  if (mime.startsWith("image/")) return <ImageIcon {...props} />;
+  if (mime === "text/csv") return <Table2 {...props} />;
+  return <FileText {...props} />;
+}
+
+const MONO_11: CSSProperties = {
+  fontFamily: "var(--quasar-font-mono)",
+  fontSize: "11px",
+  lineHeight: 1.5,
+};
+
+interface AttachmentBarProps {
+  /** El textarea + el botón de enviar de la superficie que envuelve. */
+  children: ReactNode;
+  /** Estilo del contenedor del input, que cada superficie ya tenía definido. */
+  style?: CSSProperties;
+}
+
+export function AttachmentBar({ children, style }: AttachmentBarProps) {
+  // Una sola fuente para la capacidad: el catálogo del proxy, vía el store.
+  const vision = useAgentStream((s) => s.activeVision);
+  const sessionId = useAgentStream((s) => s.sessionId);
+  const adjuntos = useAgentStream((s) => s.pendingAttachments);
+  const addPendingAttachment = useAgentStream((s) => s.addPendingAttachment);
+  const updatePendingAttachment = useAgentStream((s) => s.updatePendingAttachment);
+  const removePendingAttachment = useAgentStream((s) => s.removePendingAttachment);
+
+  const [arrastrando, setArrastrando] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // dragenter/dragleave burbujean desde CADA hijo (el textarea, el botón…): sin contar
+  // la profundidad, el borde parpadearía al cruzar el cursor sobre ellos.
+  const profundidad = useRef(0);
+
+  const accept = vision === false ? ACCEPT_SIEMPRE : `${ACCEPT_VISION},${ACCEPT_SIEMPRE}`;
+
+  const subir = useCallback(
+    async (localId: string, file: File) => {
+      const res = await uploadAttachment(sessionId, file);
+      if ("error" in res) {
+        // El motivo REAL del backend (413/415/409 ya traducidos al copy del UI-SPEC),
+        // no un "error" genérico.
+        updatePendingAttachment(localId, { status: "error", error: res.error });
+        return;
+      }
+      updatePendingAttachment(localId, { status: "ready", ref: res, error: null, mime: res.mime });
+    },
+    [sessionId, updatePendingAttachment],
+  );
+
+  const aceptar = useCallback(
+    (files: File[]) => {
+      if (files.length === 0) return;
+      let motivo: string | null = null;
+      for (const file of files) {
+        const mime = mimeEfectivo(file);
+
+        // (1) Capacidad ANTES de subir (D-119): un MIME que el modelo no puede leer
+        //     reventaría al ENVIAR el turno — el peor momento para enterarse.
+        const bloqueo = motivoBloqueo(mime, vision);
+        if (bloqueo) {
+          motivo = bloqueo;
+          continue;
+        }
+
+        // (2) Tamaño con el valor REAL, antes de subir: rechazar después de aterrizar
+        //     el fichero sería el DoS que el límite dice evitar (T-05.1-04).
+        if (file.size > MAX_BYTES) {
+          motivo = copyDemasiadoGrande(file.name);
+          continue;
+        }
+
+        // (3) Cap por chat. Lectura FRESCA del store: `adjuntos` es el snapshot del
+        //     render y se quedaría atrás al soltar varios ficheros de golpe.
+        //     Nota honesta: aquí sólo se ven los chips de ESTE turno, mientras que el
+        //     cap del backend cuenta el workspace ENTERO de la sesión. Por eso el 409
+        //     traducido sigue siendo la verdad vinculante — esto es ergonomía.
+        if (useAgentStream.getState().pendingAttachments.length >= ATTACHMENT_MAX_PER_SESSION) {
+          motivo = copyLimiteAdjuntos();
+          break;
+        }
+
+        const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        addPendingAttachment({
+          localId,
+          filename: file.name,
+          size: file.size,
+          mime,
+          status: "uploading",
+          ref: null,
+          error: null,
+          file,
+        });
+        void subir(localId, file);
+      }
+      setAviso(motivo);
+    },
+    [vision, addPendingAttachment, subir],
+  );
+
+  const reintentar = useCallback(
+    (a: PendingAttachment) => {
+      updatePendingAttachment(a.localId, { status: "uploading", error: null });
+      void subir(a.localId, a.file);
+    },
+    [subir, updatePendingAttachment],
+  );
+
+  // ── Drag & drop con eventos NATIVOS ─────────────────────────────────────────
+  // Sin librería de dropzone: la §Registry Safety del UI-SPEC lo prohíbe y estas 4
+  // funciones son todo lo que hace falta.
+  const onDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    profundidad.current += 1;
+    setArrastrando(true);
+  };
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault(); // sin esto el navegador ABRE el fichero en vez de soltarlo aquí
+  };
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    profundidad.current = Math.max(0, profundidad.current - 1);
+    if (profundidad.current === 0) setArrastrando(false);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    profundidad.current = 0;
+    setArrastrando(false);
+    aceptar(Array.from(e.dataTransfer.files));
+  };
+
+  const tooltipBoton =
+    vision === false
+      ? COPY_SIN_VISION
+      : vision === null
+        ? `${COPY_ADJUNTAR} — ${COPY_VISION_DESCONOCIDA}`
+        : COPY_ADJUNTAR;
+
+  // El aviso de capacidad desconocida se muestra cuando de verdad importa: hay un
+  // fichero que depende de la visión y el catálogo no sabe si el modelo la tiene.
+  const avisoCapacidad =
+    vision === null && adjuntos.some((a) => dependeDeVision(a.mime)) ? COPY_VISION_DESCONOCIDA : null;
+
+  return (
+    <div
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      style={{
+        ...style,
+        ...(arrastrando ? { border: `1px solid ${BORDE_DRAG}` } : {}),
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+      }}
+    >
+      {/* ── Chips del turno: subiendo · listo · error ── */}
+      {adjuntos.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+          {adjuntos.map((a) => {
+            const fallo = a.status === "error";
+            const colorTexto = fallo ? "var(--error)" : "var(--ink-primary)";
+            return (
+              <span
+                key={a.localId}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "4px 8px",
+                  borderRadius: "var(--radius-md)",
+                  background: "var(--surface-3)",
+                  border: fallo ? "1px solid var(--error)" : "1px solid rgba(255,255,255,0.06)",
+                }}
+              >
+                {a.status === "uploading" ? (
+                  <Loader2
+                    size={12}
+                    className="animate-spin"
+                    style={{ color: "var(--electric)", flexShrink: 0 }}
+                  />
+                ) : (
+                  <IconoTipo mime={a.mime} color={fallo ? "var(--error)" : "var(--ink-muted)"} />
+                )}
+
+                {/* Nombre de fichero: dato NO confiable → texto React escapado, truncado
+                    a ~20ch. El tooltip da el nombre íntegro sin romper la fila. */}
+                <span
+                  title={fallo && a.error ? a.error : a.filename}
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    lineHeight: 1.5,
+                    color: colorTexto,
+                    maxWidth: "20ch",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {a.filename}
+                </span>
+
+                <span style={{ ...MONO_11, color: "var(--ink-dim)", flexShrink: 0 }}>
+                  {tamano(a.size)}
+                </span>
+
+                {fallo && (
+                  <button
+                    type="button"
+                    onClick={() => reintentar(a)}
+                    title={a.error ?? COPY_REINTENTAR}
+                    aria-label={`${COPY_REINTENTAR} la subida de ${a.filename}`}
+                    className="hitl-focusable"
+                    style={{
+                      ...MONO_11,
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                      color: "var(--error)",
+                      textDecoration: "underline",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {COPY_REINTENTAR}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => removePendingAttachment(a.localId)}
+                  aria-label={`Quitar ${a.filename}`}
+                  title={`Quitar ${a.filename}`}
+                  className="hitl-focusable"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    background: "transparent",
+                    border: "none",
+                    padding: 0,
+                    cursor: "pointer",
+                    color: "var(--ink-dim)",
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ── Avisos: límite/capacidad. aria-live porque aparecen sin que el foco viaje ── */}
+      {(aviso || avisoCapacidad) && (
+        <p
+          aria-live="polite"
+          style={{
+            margin: 0,
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: "12px",
+            lineHeight: 1.5,
+            color: "var(--warning)",
+          }}
+        >
+          {aviso ?? avisoCapacidad}
+        </p>
+      )}
+
+      {/* ── Fila del input: adjuntar + lo que ponga cada superficie ── */}
+      <div style={{ display: "flex", alignItems: "flex-end", gap: "8px" }}>
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          aria-label={COPY_ADJUNTAR}
+          title={tooltipBoton}
+          className="hitl-focusable"
+          style={{
+            // 36×36: múltiplo de 4 y alineado con la cuadrícula del navbar. El UI-SPEC
+            // decía 34×34 (§Spacing), fuera de la escala base-4 que él mismo fija.
+            width: "36px",
+            height: "36px",
+            flexShrink: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: "var(--radius-md)",
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+            color: "var(--ink-dim)",
+            transition: "color 0.15s ease",
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = "var(--ink-primary)")}
+          onMouseLeave={(e) => (e.currentTarget.style.color = "var(--ink-dim)")}
+        >
+          <Paperclip size={15} />
+        </button>
+
+        {children}
+      </div>
+
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept={accept}
+        style={{ display: "none" }}
+        onChange={(e) => {
+          aceptar(Array.from(e.target.files ?? []));
+          // Sin esto, volver a elegir EL MISMO fichero no dispara `change`.
+          e.target.value = "";
+        }}
+      />
+    </div>
+  );
+}
+
+export default AttachmentBar;

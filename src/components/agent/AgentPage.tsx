@@ -2,13 +2,19 @@
 
 import { useCallback, useEffect, useState, KeyboardEvent } from "react";
 import { Send, Loader2 } from "lucide-react";
-import { fetchAgentTopology, type AgentTopology, type AgentVerdict } from "@/lib/agent-api";
+import {
+  fetchAgentTopology,
+  type AgentTopology,
+  type AgentVerdict,
+  type AttachmentRef,
+} from "@/lib/agent-api";
 import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards } from "./cockpit/AgentCards";
 import { OperationsStream } from "./cockpit/OperationsStream";
 import { SessionPicker } from "./SessionPicker";
 import { ProviderIndicator } from "./ProviderIndicator";
+import { AttachmentBar } from "./AttachmentBar";
 
 // ── Estado compartido del cockpit ───────────────────────────────────────────────
 // El WS y su reductor viven en `stores/agentStream` — UNA sola conexión para toda
@@ -38,7 +44,10 @@ export type AgentStates = Record<string, AgentDisplayState>;
 
 /** Entradas normalizadas del stream de operaciones (orden de llegada). */
 export type StreamEntry =
-  | { kind: "text"; id: string; agent: string; content: string }
+  // `attachments` es ADITIVO y opcional (Pitfall 9): sólo lo trae el turno del
+  // usuario que llevaba ficheros. El stream los pinta en sólo lectura con su id
+  // citable — el adjunto es un artefacto (D-118).
+  | { kind: "text"; id: string; agent: string; content: string; attachments?: AttachmentRef[] }
   | {
       kind: "tool";
       id: string;
@@ -91,6 +100,12 @@ export function AgentPage({ active }: AgentPageProps) {
   const connect = useAgentStream((s) => s.connect);
   const sendMessage = useAgentStream((s) => s.sendMessage);
   const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
+  // Enviar con un adjunto a medio subir mandaría el turno SIN él: su id todavía no
+  // existe. El fichero se perdería en silencio y el agente contestaría sobre algo que
+  // nunca vio. El botón espera; el chip ya muestra su spinner.
+  const subiendoAdjuntos = useAgentStream((s) =>
+    s.pendingAttachments.some((a) => a.status === "uploading"),
+  );
 
   const [topology, setTopology] = useState<AgentTopology | null>(null);
   const [inputValue, setInputValue] = useState("");
@@ -125,10 +140,12 @@ export function AgentPage({ active }: AgentPageProps) {
 
   const sendIntent = useCallback(() => {
     const text = inputValue.trim();
-    if (!text || isStreaming) return;
+    if (!text || isStreaming || subiendoAdjuntos) return;
     setInputValue("");
-    sendMessage(text); // el store añade la entrada del usuario al stream compartido
-  }, [inputValue, isStreaming, sendMessage]);
+    // El store añade la entrada del usuario al stream compartido y le engancha los
+    // adjuntos listos (D-118) — por eso el call site no cambia en ninguna superficie.
+    sendMessage(text);
+  }, [inputValue, isStreaming, subiendoAdjuntos, sendMessage]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -230,14 +247,13 @@ export function AgentPage({ active }: AgentPageProps) {
             />
           </div>
 
-          {/* Input de intención fijo al fondo */}
-          <div
+          {/* Input de intención fijo al fondo. `AttachmentBar` envuelve el contenedor
+              (no lo sustituye): así el drag & drop cubre toda la caja y los chips van
+              encima del textarea. Es el MISMO componente que monta el drawer (AG-10). */}
+          <AttachmentBar
             style={{
               flexShrink: 0,
               marginTop: "16px",
-              display: "flex",
-              alignItems: "flex-end",
-              gap: "8px",
               padding: "12px",
               borderRadius: "var(--radius-lg)",
               background: "var(--surface-2)",
@@ -271,12 +287,14 @@ export function AgentPage({ active }: AgentPageProps) {
             />
             <button
               onClick={sendIntent}
-              disabled={!inputValue.trim() || isStreaming}
+              disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
               aria-label="Enviar objetivo"
+              title={subiendoAdjuntos ? "Esperando a que terminen de subir los adjuntos" : undefined}
               className="flex-shrink-0 flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               style={{
-                width: 34,
-                height: 34,
+                // 36×36 como el botón de adjuntar con el que comparte fila.
+                width: 36,
+                height: 36,
                 borderRadius: "var(--radius-md)",
                 background: "linear-gradient(135deg, var(--electric), var(--electric-dim))",
               }}
@@ -287,7 +305,7 @@ export function AgentPage({ active }: AgentPageProps) {
                 <Send size={15} style={{ color: "#fff" }} />
               )}
             </button>
-          </div>
+          </AttachmentBar>
         </div>
       </div>
     </div>

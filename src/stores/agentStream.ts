@@ -5,6 +5,7 @@ import {
   type AgentEvent,
   type AgentVerdict,
   type AgentWebSocket,
+  type AttachmentRef,
   type ChatMessage,
   type SendMessageOptions,
   type ToolCallDisplay,
@@ -52,6 +53,33 @@ export interface ActiveRun {
   progress: Record<string, unknown>;
 }
 
+/**
+ * Adjunto del turno EN CURSO (D-118), desde que el usuario lo suelta hasta que el
+ * turno se envía.
+ *
+ * Vive en el STORE y no en el componente a propósito: `AttachmentBar` se monta en
+ * las DOS superficies del agente (cockpit y drawer) y las dos leen este mismo
+ * estado. Con estado local, adjuntar en el cockpit y enviar desde el drawer
+ * mandaría el turno SIN los ficheros — el calco exacto del bug de AG-10 que 05.1-07
+ * cerró para las sesiones.
+ */
+export interface PendingAttachment {
+  /** Clave estable de React ANTES de que el backend asigne el id real. */
+  localId: string;
+  /** Nombre ORIGINAL que el usuario ve (dato NO confiable — se renderiza escapado). */
+  filename: string;
+  size: number;
+  /** MIME efectivo resuelto por extensión, igual que el backend (05.1-06). */
+  mime: string;
+  status: "uploading" | "ready" | "error";
+  /** Presente sólo con `status === "ready"`: es lo que hace citable al adjunto. */
+  ref: AttachmentRef | null;
+  /** Motivo del fallo, con el copy del UI-SPEC. Presente sólo con `status === "error"`. */
+  error: string | null;
+  /** El fichero original — lo necesita "Reintentar" sin volver a pedirlo al usuario. */
+  file: File;
+}
+
 /** Confirmación HITL pendiente (shape del drawer, conservado verbatim). */
 export interface PendingConfirmation {
   id: string;
@@ -75,6 +103,8 @@ export interface AgentStreamState {
   sessionId: string;
   /** El historial del chat activo se está cargando (skeleton del transcript). */
   loadingSession: boolean;
+  /** Adjuntos del turno en curso (D-118) — los ids listos viajan en el envío. */
+  pendingAttachments: PendingAttachment[];
   // ── Proveedor/modelo activos (D-119/D-125) ──────────────────────────────────
   // Los publica el ProviderIndicator desde la MISMA respuesta de `fetchModelCatalog`
   // que llena su selector: una sola fuente, un solo fetch. El plan 11 (adjuntos) lee
@@ -107,6 +137,10 @@ export interface AgentStreamState {
   setSessionId: (id: string) => void;
   /** Alterna de chat y re-proyecta su historial. NO reconecta el WS (AG-10). */
   switchSession: (id: string) => Promise<void>;
+  // ── Adjuntos del turno (D-118) — los maneja AttachmentBar desde las 2 superficies ──
+  addPendingAttachment: (attachment: PendingAttachment) => void;
+  updatePendingAttachment: (localId: string, patch: Partial<PendingAttachment>) => void;
+  removePendingAttachment: (localId: string) => void;
   /** Publica proveedor/modelo/visión activos desde el catálogo real (D-119). */
   setActiveModel: (
     provider: string | null,
@@ -124,6 +158,7 @@ const INITIAL = {
   activeRuns: {} as Record<string, ActiveRun>,
   sessionId: "default",
   loadingSession: false,
+  pendingAttachments: [] as PendingAttachment[],
   activeProvider: null as string | null,
   activeModelId: null as string | null,
   activeVision: null as boolean | null,
@@ -161,21 +196,58 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   sendMessage: (content, opts) => {
     const text = content.trim();
     if (!text) return;
-    const { sessionId, messages } = get();
+    const { sessionId, messages, pendingAttachments } = get();
+    // Sólo viajan los adjuntos que el backend YA registró: un `ref` es la prueba de
+    // que el fichero está en el workspace y tiene id citable. Las dos superficies
+    // impiden enviar mientras haya alguno subiendo, así que aquí no se pierde nada
+    // en silencio (los `error` sí se descartan: el usuario los vio en rojo y envió).
+    const listos = pendingAttachments.filter((a) => a.status === "ready" && a.ref);
+    const refs = listos.map((a) => a.ref as AttachmentRef);
     const userMsg: ChatMessage = {
       id: nanoid(),
       role: "user",
       content: text,
       timestamp: Date.now(),
     };
+    const opciones: SendMessageOptions = { session_id: sessionId, ...opts };
+    // `attachment_ids` sólo viaja si hay adjuntos (extensión aditiva, Pitfall 9):
+    // sin ellos el JSON del WS es bit-idéntico al de antes de esta fase.
+    if (refs.length > 0) opciones.attachment_ids = refs.map((r) => r.id);
     set((s) => ({
-      // El turno del usuario aterriza en las DOS superficies del mismo stream.
-      entries: [...s.entries, { kind: "text", id: nanoid(), agent: "usuario", content: text }],
+      // El turno del usuario aterriza en las DOS superficies del mismo stream, y se
+      // lleva sus adjuntos: en el timeline son artefactos citables, no ficheros
+      // anónimos (D-118).
+      entries: [
+        ...s.entries,
+        {
+          kind: "text",
+          id: nanoid(),
+          agent: "usuario",
+          content: text,
+          ...(refs.length > 0 ? { attachments: refs } : {}),
+        },
+      ],
       messages: [...s.messages, userMsg],
       isStreaming: true,
+      // Turno enviado → la barra se vacía (los ficheros ya viven en el workspace).
+      pendingAttachments: [],
     }));
-    socket?.send(text, messages, { session_id: sessionId, ...opts });
+    socket?.send(text, messages, opciones);
   },
+
+  // ── Adjuntos del turno (D-118) ──────────────────────────────────────────────
+  addPendingAttachment: (attachment) =>
+    set((s) => ({ pendingAttachments: [...s.pendingAttachments, attachment] })),
+
+  updatePendingAttachment: (localId, patch) =>
+    set((s) => ({
+      pendingAttachments: s.pendingAttachments.map((a) =>
+        a.localId === localId ? { ...a, ...patch } : a,
+      ),
+    })),
+
+  removePendingAttachment: (localId) =>
+    set((s) => ({ pendingAttachments: s.pendingAttachments.filter((a) => a.localId !== localId) })),
 
   sendConfirmation: (id, approved, payload) => {
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
@@ -251,6 +323,11 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       activeAgent: null,
       verdicts: {},
       isStreaming: false,
+      // Los adjuntos pendientes MUEREN con el chat que los subió. `clear()` lo llama
+      // `switchSession`, y un adjunto vive en el workspace de SU sesión: arrastrarlo
+      // al chat siguiente mandaría ids que el backend aísla por sesión (T-05.1-21) y
+      // descarta — el agente no vería los ficheros y el usuario no sabría por qué.
+      pendingAttachments: [],
     }),
 }));
 

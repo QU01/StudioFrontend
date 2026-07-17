@@ -15,6 +15,7 @@ import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { SessionPicker } from "@/components/agent/SessionPicker";
+import { AttachmentBar } from "@/components/agent/AttachmentBar";
 import { agentSwitchView } from "@/lib/agent-events";
 
 // react-plotly.js requires dynamic import (no SSR)
@@ -255,6 +256,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const connect = useAgentStream((s) => s.connect);
   const sendMessageToAgent = useAgentStream((s) => s.sendMessage);
   const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
+  // Enviar con un adjunto a medio subir mandaría el turno SIN él (su id aún no existe):
+  // el fichero se perdería en silencio. Mismo guard que el cockpit, mismo store.
+  const subiendoAdjuntos = useAgentStream((s) =>
+    s.pendingAttachments.some((a) => a.status === "uploading"),
+  );
 
   const [inputValue, setInputValue] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -279,10 +285,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
 
   const sendMessage = useCallback(() => {
     const text = inputValue.trim();
-    if (!text || isStreaming) return;
+    if (!text || isStreaming || subiendoAdjuntos) return;
     setInputValue("");
-    sendMessageToAgent(text); // el store añade la burbuja del usuario y envía por el WS
-  }, [inputValue, isStreaming, sendMessageToAgent]);
+    // El store añade la burbuja del usuario, engancha los adjuntos listos (D-118) y
+    // envía por el WS único.
+    sendMessageToAgent(text);
+  }, [inputValue, isStreaming, subiendoAdjuntos, sendMessageToAgent]);
 
   const respondConfirmation = useCallback(
     (approved: boolean, payload?: Record<string, unknown>) => {
@@ -446,10 +454,14 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         className="flex-shrink-0 border-t px-3 py-3"
         style={{ borderColor: "rgba(255,255,255,0.06)", backgroundColor: "#1e242d" }}
       >
-        <div
-          className="flex items-end gap-2 rounded-xl px-3 py-2.5"
+        {/* Mismo AttachmentBar que el cockpit, mismo store (AG-10): un fichero soltado
+            aquí se ve allí. Envuelve la caja del input para que el drag & drop la cubra
+            entera y los chips vayan encima del textarea. */}
+        <AttachmentBar
           style={{
             backgroundColor: "#181d23",
+            borderRadius: "var(--radius-lg)",
+            padding: "10px 12px",
             border: "1px solid color-mix(in oklch, var(--electric) 20%, rgba(255,255,255,0.07))",
             boxShadow: "0 0 16px color-mix(in oklch, var(--electric) 6%, transparent)",
           }}
@@ -470,8 +482,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           />
           <button
             onClick={sendMessage}
-            disabled={!inputValue.trim() || isStreaming}
-            className="flex-shrink-0 flex h-8 w-8 items-center justify-center rounded-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed hover:scale-105"
+            disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
+            aria-label="Enviar mensaje"
+            title={subiendoAdjuntos ? "Esperando a que terminen de subir los adjuntos" : undefined}
+            // 36×36 como el botón de adjuntar con el que comparte fila.
+            className="flex-shrink-0 flex h-9 w-9 items-center justify-center rounded-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed hover:scale-105"
             style={{
               background: "linear-gradient(135deg, var(--electric), #683cff)",
               boxShadow: inputValue.trim() && !isStreaming ? "0 0 10px color-mix(in oklch, var(--electric) 35%, transparent)" : "none",
@@ -483,7 +498,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
               <Send size={14} className="text-white" />
             )}
           </button>
-        </div>
+        </AttachmentBar>
         <p className="text-center text-[9px] text-white/18 mt-1.5">
           Enter to send · Shift+Enter for new line
         </p>

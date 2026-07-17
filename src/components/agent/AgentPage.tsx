@@ -88,6 +88,20 @@ export type StreamEntry =
     }
   // Veredicto tipado del verification_agent (D-79).
   | { kind: "verdict"; id: string; verdict: AgentVerdict; ts: number }
+  // Progreso de una corrida de diseño (SC-3, bloque C). UNA entrada por `runId`:
+  // el poller del backend (05.1-10) emite cada ~2 s, así que el reductor la
+  // ACTUALIZA EN SITIO en vez de apilar una fila por tick — media hora de corrida
+  // serían ~900 filas y el timeline dejaría de ser legible (T-05.1-39).
+  // `status`/`progress` son los del último tick; la entrada terminal PERSISTE en el
+  // timeline (auditoría visual) aunque el run salga de `activeRuns`.
+  | {
+      kind: "run_progress";
+      id: string;
+      runId: string;
+      status: string;
+      progress: Record<string, unknown>;
+      ts: number;
+    }
   // Fallback defensivo para eventos sin card dedicada.
   | { kind: "placeholder"; id: string; label: string; ts: number };
 

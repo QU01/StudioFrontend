@@ -46,6 +46,22 @@ const USER_AUTHOR = "user";
 /** Clave del usuario en las DOS proyecciones (la que ya usan AgentLabel y sendMessage). */
 const USER_AGENT = "usuario";
 
+/**
+ * Estados que CIERRAN una corrida. Espejo exacto de `_TERMINAL_STATUSES` del poller
+ * (`backend/app/services/run_progress.py`): tras uno de ellos el backend emite una
+ * última vez y OLVIDA el run — no llegará otro `run_progress` para ese id.
+ *
+ * Se exporta para que el render del stream y el mini-panel lean la MISMA lista que
+ * el reductor. Con la condición copiada a mano en cada consumidor, un estado nuevo
+ * en el backend dejaría la entrada "en curso" para siempre en una superficie y
+ * terminada en otra — la misma corrida contando dos historias distintas.
+ */
+export const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "done",
+  "failed",
+  "stopped",
+]);
+
 /** Snapshot de una corrida en curso — alimentado por `run_progress` (bloque C). */
 export interface ActiveRun {
   run_id: string;
@@ -617,7 +633,7 @@ function reduce(
     }
 
     case "run_progress": {
-      // Estado de corridas en curso (el render del stream lo cablea el plan 13).
+      // Estado de corridas en curso + SU ENTRADA en el timeline (SC-3, plan 13).
       // Se descarta del set activo al llegar a estado terminal: sin esto el poller
       // dejaría corridas muertas colgadas en el mini-panel.
       // En REPLAY se descarta: `activeRuns` es estado VIVO cuya verdad es el
@@ -628,15 +644,47 @@ function reduce(
       if (!event.run_id) break;
       const runId = event.run_id;
       const status = event.status ?? "running";
-      const terminal = status === "done" || status === "failed" || status === "stopped";
+      const terminal = TERMINAL_RUN_STATUSES.has(status);
+      // El poller construye el evento con `snap.get("progress")`, que puede ser
+      // `None` → `undefined` aquí. `{}` es el vacío honesto: el render decide qué
+      // se puede decir con él, y NO inventa un contador (RQ-G-3).
+      const progress = event.progress ?? {};
       set((s) => {
         const activeRuns = { ...s.activeRuns };
         if (terminal) {
           delete activeRuns[runId];
         } else {
-          activeRuns[runId] = { run_id: runId, status, progress: event.progress ?? {} };
+          activeRuns[runId] = { run_id: runId, status, progress };
         }
-        return { activeRuns };
+
+        // ── UPDATE IN PLACE por run_id — el corazón del bloque C ────────────────
+        // El poller emite cada ~2 s durante corridas de ~30 min (NFR-4): un `push`
+        // incondicional metería ~900 filas por corrida y ahogaría el timeline
+        // (T-05.1-39). Se busca la entrada de ESTE run_id y se actualiza; sólo si
+        // no existe se añade UNA. Búsqueda desde el final (la corrida viva es lo
+        // más reciente), igual que hace `tool_end` en este mismo reductor.
+        const entries = [...s.entries];
+        let encontrada = false;
+        for (let i = entries.length - 1; i >= 0; i--) {
+          const e = entries[i];
+          if (e.kind === "run_progress" && e.runId === runId) {
+            entries[i] = { ...e, status, progress, ts: Date.now() };
+            encontrada = true;
+            break;
+          }
+        }
+        if (!encontrada) {
+          entries.push({
+            kind: "run_progress",
+            id: nanoid(),
+            runId,
+            status,
+            progress,
+            ts: Date.now(),
+          });
+        }
+
+        return { activeRuns, entries };
       });
       break;
     }

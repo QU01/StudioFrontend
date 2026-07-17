@@ -4,6 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
 import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
+// La MISMA lista de estados terminales que usa el reductor del store: con la
+// condición copiada a mano aquí, un estado nuevo del backend dejaría la entrada
+// "en curso" para siempre en el stream y terminada en el mini-panel.
+import { TERMINAL_RUN_STATUSES } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
@@ -219,6 +223,213 @@ function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> })
   );
 }
 
+// ── Citación de corrida: `run {id}` como enlace mono electric ───────────────────
+// MISMOS valores que el tratamiento de cita que ya usa el cockpit (VerdictCard:128,
+// RejectionBlock:81, HitlCard:254) y que `ArtifactCitation` (AgentMarkdown, D-118):
+// mono 12 + --electric + borde inferior punteado. Mismo look, ninguno nuevo.
+//
+// El plan manda «reusar el renderizador de citación existente». Para `attachment:{id}`
+// existe (`ArtifactCitation`); para `run {id}` NO — D-05.1-11-c dejó registrado que ese
+// tratamiento vive TRIPLICADO inline y que ninguno de los 3 lo exporta. `ArtifactCitation`
+// no sirve aquí: fija el prefijo `attachment:` y el title «Adjunto {id}». Se EXPORTA ésta
+// para que el bloque E tenga un ancla sobre la que consolidar las 3 copias, en vez de
+// dejar una cuarta suelta y anónima.
+export function RunCitation({ runId }: { runId: string }) {
+  return (
+    <span
+      title={`Corrida ${runId}`}
+      style={{
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "12px",
+        color: "var(--electric)",
+        borderBottom: "1px dashed color-mix(in oklch, var(--electric) 45%, transparent)",
+      }}
+    >
+      {runId}
+    </span>
+  );
+}
+
+// `progress` viaja como Record<string, unknown> (el poller lo copia del snapshot del
+// registro tal cual). Se lee defensivamente: lo que no sea del tipo esperado NO se
+// pinta, en vez de renderizar "undefined" o un NaN en una métrica de ingeniería.
+function comoNumero(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+function comoTexto(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+// Copy VERBATIM de la tabla de Copywriting del UI-SPEC. En constantes de una línea y
+// no incrustado en el JSX: los gates que lo comparan son greps literales y un salto de
+// línea del JSX los parte (lección 05.1-07, deviación 7).
+// Ojo: "Corrida detenida" NO lleva `run {id}` — la tabla es así y verbatim es verbatim.
+const COPY_RUN_DONE = "Corrida completada · run";
+const COPY_RUN_FAILED = "Corrida falló · run";
+const COPY_RUN_STOPPED = "Corrida detenida";
+const COPY_EVALUACIONES = "evaluaciones";
+
+// done → --success · failed → --error · stopped → --ink-dim · en curso → --electric
+// (el fill de la barra en curso está en la lista reservada del accent, UI-SPEC §Color).
+function colorDeCorrida(status: string): string {
+  if (status === "done") return "var(--success)";
+  if (status === "failed") return "var(--error)";
+  if (status === "stopped") return "var(--ink-dim)";
+  return "var(--electric)";
+}
+
+/**
+ * Progreso de una corrida de diseño (SC-3, UI-SPEC §9).
+ *
+ * UNA entrada por `runId` que se actualiza EN SITIO: el reductor la localiza por
+ * `runId` y la reescribe, así que este componente re-renderiza con datos nuevos en
+ * vez de aparecer otra vez más abajo. Los estados terminales PERSISTEN aquí aunque
+ * el run salga de `activeRuns` — el timeline es la auditoría visual de la corrida.
+ *
+ * No lleva `agent`: `run_progress` es un evento de SISTEMA, así que el filtro por
+ * agente del plan 14 (que filtra por `event.agent`) no puede ocultarlo — no por
+ * cortesía, sino porque no hay campo por el que casarlo.
+ */
+function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_progress" }> }) {
+  const terminal = TERMINAL_RUN_STATUSES.has(entry.status);
+  const fase = comoTexto(entry.progress.phase);
+  const hechas = comoNumero(entry.progress.evals_done);
+  const total = comoNumero(entry.progress.n_evals);
+  const color = colorDeCorrida(entry.status);
+
+  // Sin `n_evals > 0` no hay porcentaje que calcular: el registro puede mandar
+  // `progress: null` (el poller hace `snap.get("progress")`) o la corrida aún no ha
+  // publicado su presupuesto. Entonces NO se pinta contador ni barra, en vez de
+  // enseñar un "0/0 evaluaciones" o una barra al 0% que se leen como progreso real
+  // (RQ-G-3: sin dato no se inventa uno).
+  const hayContador = hechas !== null && total !== null && total > 0;
+  const pct = hayContador ? Math.min(100, Math.max(0, (hechas / total) * 100)) : 0;
+  // `done` completa la barra por spec; `failed`/`stopped` conservan su avance REAL —
+  // pintar al 100% una corrida que murió al 40% sería mentir sobre lo que se hizo.
+  const anchoBarra = entry.status === "done" ? 100 : pct;
+
+  return (
+    <div
+      style={{
+        padding: "12px",
+        borderRadius: "var(--radius-md)",
+        background: "var(--surface-2)",
+        border: "1px solid rgba(255,255,255,0.06)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+      }}
+    >
+      {/* Línea de estado: en curso → label + cita; terminal → el copy del desenlace. */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {terminal ? (
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              lineHeight: 1.5,
+              color,
+            }}
+          >
+            {entry.status === "done"
+              ? COPY_RUN_DONE
+              : entry.status === "failed"
+                ? COPY_RUN_FAILED
+                : COPY_RUN_STOPPED}
+          </span>
+        ) : (
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              lineHeight: 1.5,
+              textTransform: "uppercase",
+              letterSpacing: "0.12em",
+              color: "var(--ink-dim)",
+            }}
+          >
+            Corrida
+          </span>
+        )}
+        {/* "Corrida detenida" es el único terminal sin `run {id}` en la tabla. */}
+        {entry.status !== "stopped" && <RunCitation runId={entry.runId} />}
+      </div>
+
+      {/* Detalle: "{fase} · {evals_done}/{n_evals} evaluaciones" — toda cantidad de
+          ingeniería en mono y CON unidad (D-85): nunca `184/500` a secas. */}
+      {(fase || hayContador) && (
+        <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+          {!terminal && fase && (
+            <span
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "12px",
+                lineHeight: 1.5,
+                color: "var(--ink-muted)",
+              }}
+            >
+              {fase}
+            </span>
+          )}
+          {!terminal && fase && hayContador && (
+            <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-dim)" }}>
+              ·
+            </span>
+          )}
+          {hayContador && (
+            <span
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "12px",
+                lineHeight: 1.5,
+                color: "var(--ink-primary)",
+              }}
+            >
+              {hechas}/{total} {COPY_EVALUACIONES}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Barra de progreso: track --surface-3, alto 4px (excepción declarada en la
+          §Spacing) y radius completamente redondeado.
+          OJO: el token de radius "full" que el UI-SPEC §9 pide por su nombre NO EXISTE
+          en este repo — sólo están definidos sm/md/lg/xl (verificado por grep sobre
+          globals.css y tokens.css). Usarlo dejaría la barra CUADRADA en silencio: el
+          mismo fallo mudo de --shadow-elevated (D-05.1-07-a). Se usa el valor literal,
+          que es lo que hace `rounded-full` de Tailwind, el patrón real de la casa.
+          Registrado como D-05.1-13-a. (El nombre del token no se escribe ni en este
+          comentario: los gates de esta fase son greps a cero y una mención en prosa los
+          rompe — lecciones 05.1-07 y 05.1-12.) */}
+      {hayContador && (
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={hechas}
+          aria-label={`Corrida ${entry.runId}`}
+          style={{
+            height: "4px",
+            borderRadius: "9999px",
+            background: "var(--surface-3)",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              height: "100%",
+              width: `${anchoBarra}%`,
+              borderRadius: "9999px",
+              background: color,
+              transition: "width 0.3s ease-out",
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TransferEntry({ entry }: { entry: Extract<StreamEntry, { kind: "transfer" }> }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}>
@@ -345,6 +556,8 @@ export function OperationsStream({ entries, verdicts, onRespond }: OperationsStr
             );
           case "verdict":
             return <VerdictCard key={entry.id} verdict={entry.verdict} />;
+          case "run_progress":
+            return <RunProgressEntry key={entry.id} entry={entry} />;
           case "hitl":
             return (
               <HitlCard

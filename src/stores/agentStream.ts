@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   createAgentWebSocket,
+  getAgentSession,
   type AgentEvent,
   type AgentVerdict,
   type AgentWebSocket,
@@ -35,6 +36,15 @@ function nanoid(): string {
 
 const AGENT_FALLBACK = "quo";
 
+/**
+ * Autor con el que ADK marca los eventos del USUARIO en la sesión persistida
+ * (verificado en `adk_agent._first_user_text`: `event.author != "user"` → se salta).
+ * El historial de D-123 los incluye; el WS en vivo no los reemite.
+ */
+const USER_AUTHOR = "user";
+/** Clave del usuario en las DOS proyecciones (la que ya usan AgentLabel y sendMessage). */
+const USER_AGENT = "usuario";
+
 /** Snapshot de una corrida en curso — alimentado por `run_progress` (bloque C). */
 export interface ActiveRun {
   run_id: string;
@@ -61,8 +71,10 @@ export interface AgentStreamState {
   messages: ChatMessage[];
   agentStates: AgentStates;
   activeRuns: Record<string, ActiveRun>;
-  /** "default" hasta que el plan 07 lo cambie por sesiones reales (D-122/D-123). */
+  /** Chat activo (D-122/D-123). Lo conmuta `switchSession` desde el SessionPicker. */
   sessionId: string;
+  /** El historial del chat activo se está cargando (skeleton del transcript). */
+  loadingSession: boolean;
   pendingConfirmation: PendingConfirmation | null;
   activeTool: string | null;
   activeAgent: string | null;
@@ -77,6 +89,8 @@ export interface AgentStreamState {
   sendMessage: (content: string, opts?: SendMessageOptions) => void;
   sendConfirmation: (id: string, approved: boolean, payload?: Record<string, unknown>) => void;
   setSessionId: (id: string) => void;
+  /** Alterna de chat y re-proyecta su historial. NO reconecta el WS (AG-10). */
+  switchSession: (id: string) => Promise<void>;
   clear: () => void;
 }
 
@@ -87,6 +101,7 @@ const INITIAL = {
   agentStates: {} as AgentStates,
   activeRuns: {} as Record<string, ActiveRun>,
   sessionId: "default",
+  loadingSession: false,
   pendingConfirmation: null as PendingConfirmation | null,
   activeTool: null as string | null,
   activeAgent: null as string | null,
@@ -162,6 +177,41 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   // Cambiar de sesión NO reconecta el WS: mismo socket, distinto session_id.
   setSessionId: (id) => set({ sessionId: id }),
 
+  // ── Alternar de chat (D-122/D-123) ──────────────────────────────────────────
+  // Ni una línea de esta acción toca `socket`: el WS es el MISMO, sólo cambia el
+  // session_id que viaja en cada send (AG-10 sigue siendo un hecho, no una promesa).
+  //
+  // El historial se re-proyecta con el reductor de abajo en modo REPLAY. Es el mismo
+  // razonamiento que llevó al backend a `_adapt_event(track_calls=False)` (05.1-04):
+  // reproyectar un chat viejo JAMÁS debe mutar estado vivo. Aquí los efectos de borde
+  // son otros —el dot del navbar (D-88) y el puente de canvas— pero el peligro es
+  // idéntico: sin el guard, abrir un chat de la semana pasada dispararía sus tool_end
+  // y le cambiaría la vista al ingeniero a Neural sin que él pidiera nada.
+  switchSession: async (id) => {
+    if (!id || get().sessionId === id) return;
+    get().clear();
+    set({ sessionId: id, loadingSession: true });
+
+    const history = await getAgentSession(id);
+
+    // El usuario pudo alternar otra vez mientras el fetch volaba: sin este guard el
+    // historial viejo aterrizaría encima del chat nuevo (la última respuesta en llegar
+    // gana, no la última pedida).
+    if (get().sessionId !== id) return;
+
+    // getAgentSession degrada a null por contrato (404, red, JSON inválido): un chat
+    // sin historial legible se abre VACÍO, no rompe el cockpit.
+    if (history) {
+      for (const raw of history.entries) {
+        if (isAgentEvent(raw)) reduce(set, get, raw, true);
+      }
+    }
+    // El historial no tiene por qué cerrar con `done` (`_adapt_event` no lo emite: lo
+    // añade `stream_events` al cerrar el turno). Sin sellar aquí, el input quedaría
+    // bloqueado en "enviando" por un turno que terminó hace días.
+    set({ loadingSession: false, isStreaming: false, activeTool: null });
+  },
+
   clear: () =>
     set({
       entries: [],
@@ -189,12 +239,41 @@ type SetState = (
     | ((state: AgentStreamState) => Partial<AgentStreamState>),
 ) => void;
 
-function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): void {
+/** Un elemento del historial es un evento si trae `type` string (contrato D-123). */
+function isAgentEvent(x: unknown): x is AgentEvent {
+  return typeof x === "object" && x !== null && typeof (x as { type?: unknown }).type === "string";
+}
+
+/**
+ * `replay = true` → MODO LECTURA: se re-proyecta el historial de un chat, no llega
+ * nada en vivo. Misma proyección, sin efectos de borde ni estado vivo resucitado
+ * (el análogo exacto de `_adapt_event(track_calls=False)` del backend, 05.1-04).
+ */
+function reduce(
+  set: SetState,
+  get: () => AgentStreamState,
+  event: AgentEvent,
+  replay = false,
+): void {
   const agent = event.agent ?? AGENT_FALLBACK;
 
   switch (event.type) {
     case "text_chunk": {
-      dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
+      // Los turnos del USUARIO viven en la sesión persistida y `_adapt_event` los
+      // proyecta igual que los del agente, con `agent: "user"` (ADK). Sin este ramal
+      // aterrizarían como burbuja del ASISTENTE y con la etiqueta electric de un
+      // agente: al reabrir un chat, el ingeniero leería sus propias palabras como si
+      // las hubiera dicho QUO. En vivo no ocurre (el WS no reemite el turno del
+      // usuario), sólo al releer historial.
+      if (agent === USER_AUTHOR) {
+        const texto = event.content ?? "";
+        set((s) => ({
+          entries: [...s.entries, { kind: "text", id: nanoid(), agent: USER_AGENT, content: texto }],
+          messages: [...s.messages, { id: nanoid(), role: "user", content: texto, timestamp: Date.now() }],
+        }));
+        break;
+      }
+      if (!replay) dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
       set((s) => {
         // entries (cockpit): acumular SOLO si la última entrada es texto del mismo agente
         const lastEntry = s.entries[s.entries.length - 1];
@@ -231,7 +310,7 @@ function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): 
     }
 
     case "tool_start": {
-      dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
+      if (!replay) dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
       const tool = event.tool ?? "unknown";
       const newTc: ToolCallDisplay = {
         id: nanoid(),
@@ -284,7 +363,9 @@ function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): 
     case "tool_end": {
       // Efecto de borde del canvas (Pipeline/Neural/Data). Antes vivía sólo en el
       // drawer; con un único consumidor de eventos se emite aquí una sola vez.
-      dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
+      // En REPLAY se suprime: releer un chat no puede repintar los canvases del
+      // ingeniero con el resultado de una tool que corrió hace días.
+      if (!replay) dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
       set((s) => {
         // entries: cerrar la última tool-call running que coincida por nombre
         const entries = [...s.entries];
@@ -318,6 +399,14 @@ function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): 
     }
 
     case "tool_confirmation": {
+      // En REPLAY se descarta ENTERO, y es deliberado: el backend proyecta el historial
+      // con `track_calls=False`, así que esas confirmaciones NO están registradas como
+      // pendientes en `_pending_confirmations` — no son reanudables. Pintar su card con
+      // los botones vivos ofrecería al ingeniero un "Aprobar" que no puede funcionar.
+      // La union StreamEntry no tiene hoy un estado "histórico/caducado" con el que
+      // renderizarla honestamente: registrado en deferred-items para el plan 13, dueño
+      // del render del stream.
+      if (replay) break;
       dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
       if (!event.id && !event.tool) break;
       const confirmId = event.id ?? nanoid();
@@ -404,6 +493,11 @@ function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): 
       // Estado de corridas en curso (el render del stream lo cablea el plan 13).
       // Se descarta del set activo al llegar a estado terminal: sin esto el poller
       // dejaría corridas muertas colgadas en el mini-panel.
+      // En REPLAY se descarta: `activeRuns` es estado VIVO cuya verdad es el
+      // RunRegistry, no el historial. Un `run_progress: running` de la semana pasada
+      // resucitaría como corrida activa en el mini-panel una corrida ya muerta; el
+      // poller reemite en vivo las que de verdad siguen corriendo.
+      if (replay) break;
       if (!event.run_id) break;
       const runId = event.run_id;
       const status = event.status ?? "running";
@@ -421,7 +515,7 @@ function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): 
     }
 
     case "done": {
-      dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
+      if (!replay) dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
       set((s) => {
         // Todos los agentes en running vuelven a idle al cerrar el turno.
         const agentStates: AgentStates = {};
@@ -450,7 +544,7 @@ function reduce(set: SetState, get: () => AgentStreamState, event: AgentEvent): 
     }
 
     case "error": {
-      dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
+      if (!replay) dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
       set((s) => ({
         entries: [
           ...s.entries,

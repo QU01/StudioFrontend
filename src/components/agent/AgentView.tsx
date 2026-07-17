@@ -14,6 +14,7 @@ import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
+import { SessionPicker } from "@/components/agent/SessionPicker";
 import { agentSwitchView } from "@/lib/agent-events";
 
 // react-plotly.js requires dynamic import (no SSR)
@@ -320,7 +321,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           boxShadow: "0 1px 0 rgba(0,240,255,0.05)",
         }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div
             className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
             style={{
@@ -330,7 +331,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           >
             <Bot size={14} style={{ color: "var(--electric)" }} />
           </div>
-          <div>
+          <div className="flex-shrink-0">
             <div className="text-[13px] font-bold text-white leading-none">QUO</div>
             <div className="text-[10px] text-white/35 leading-none mt-0.5">
               {isStreaming ? (
@@ -338,6 +339,10 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
               ) : "Ready"}
             </div>
           </div>
+          {/* Mismo selector de chats que el cockpit, mismo store (AG-10): alternar de
+              chat aquí se ve allí sin cablear nada. Anclado a la derecha — el drawer
+              mide 420px y el panel no cabe abriéndose hacia la derecha. */}
+          <SessionPicker align="right" />
         </div>
         <div className="flex items-center gap-1">
           {/* Enlace al cockpit (D-88) — misma superficie coherente que el chat (AG-10) */}

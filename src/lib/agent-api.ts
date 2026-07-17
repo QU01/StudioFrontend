@@ -357,6 +357,11 @@ export interface AgentSession {
 export interface SessionHistory {
   id: string;
   title: string;
+  /**
+   * Historial proyectado con el MISMO adaptador que el WS (D-123): cada elemento es
+   * un `AgentEvent`. Se tipa `unknown[]` a propósito — viene de la red y el store lo
+   * valida elemento a elemento antes de reducirlo.
+   */
   entries: unknown[];
 }
 
@@ -373,14 +378,27 @@ export async function listAgentSessions(): Promise<AgentSession[]> {
   }
 }
 
-/** GET /api/agent/sessions/{id} — historial de un chat. Degrada a null. */
+/**
+ * GET /api/agent/sessions/{id} — historial de un chat. Degrada a null.
+ *
+ * El backend (05.1-04) emite HOY `entries` y `events` con la MISMA lista: un alias de
+ * clave, no dos formatos — el test RED de Wave 0 exigía `events` y este cliente, ya
+ * desplegado, exigía `entries`. Su SUMMARY deja escrito que debe converger a una sola
+ * clave. Leemos las dos con `entries` primero: así el cliente sobrevive a CUALQUIERA
+ * de los dos desenlaces de esa convergencia sin un segundo despliegue.
+ */
 export async function getAgentSession(id: string): Promise<SessionHistory | null> {
   try {
     const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions/${encodeURIComponent(id)}`);
     if (!res.ok) return null;
-    const data = (await res.json()) as SessionHistory;
+    const data = (await res.json()) as SessionHistory & { events?: unknown[] };
     if (!data || typeof data.id !== "string") return null;
-    return { ...data, entries: Array.isArray(data.entries) ? data.entries : [] };
+    const lista = Array.isArray(data.entries)
+      ? data.entries
+      : Array.isArray(data.events)
+        ? data.events
+        : [];
+    return { ...data, entries: lista };
   } catch {
     return null;
   }

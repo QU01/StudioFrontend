@@ -7,6 +7,7 @@ import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards } from "./cockpit/AgentCards";
 import { OperationsStream } from "./cockpit/OperationsStream";
+import { SessionPicker } from "./SessionPicker";
 
 // ── Estado compartido del cockpit ───────────────────────────────────────────────
 // El WS y su reductor viven en `stores/agentStream` — UNA sola conexión para toda
@@ -164,6 +165,9 @@ export function AgentPage({ active }: AgentPageProps) {
         >
           Agente
         </h1>
+        {/* Selector de chats entre el título y el badge de modo (UI-SPEC §7). El mismo
+            componente vive en el header del drawer: los dos leen el store del WS único. */}
+        <SessionPicker />
         <span
           title={isResearch ? "Modo research — tiñe la procedencia de las corridas" : "Modo producción"}
           style={{

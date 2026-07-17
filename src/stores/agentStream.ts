@@ -75,6 +75,22 @@ export interface AgentStreamState {
   sessionId: string;
   /** El historial del chat activo se está cargando (skeleton del transcript). */
   loadingSession: boolean;
+  // ── Proveedor/modelo activos (D-119/D-125) ──────────────────────────────────
+  // Los publica el ProviderIndicator desde la MISMA respuesta de `fetchModelCatalog`
+  // que llena su selector: una sola fuente, un solo fetch. El plan 11 (adjuntos) lee
+  // la capacidad de AQUÍ en vez de sondear el catálogo por su cuenta.
+  activeProvider: string | null;
+  activeModelId: string | null;
+  /**
+   * Capacidad de visión del modelo activo, TRI-ESTADO (D-119, y el backend lo blindó
+   * con tests en 05.1-05):
+   *   `true`  → adjuntar imágenes
+   *   `false` → bloquear
+   *   `null`  → DESCONOCIDA (proveedor sin metadata) → permitir CON AVISO
+   * Colapsar `null` a `false` reintroduce el claim deshonesto que RQ-G-3 prohíbe:
+   * "no soporta imágenes" y "no sé si las soporta" no son la misma frase.
+   */
+  activeVision: boolean | null;
   pendingConfirmation: PendingConfirmation | null;
   activeTool: string | null;
   activeAgent: string | null;
@@ -91,6 +107,12 @@ export interface AgentStreamState {
   setSessionId: (id: string) => void;
   /** Alterna de chat y re-proyecta su historial. NO reconecta el WS (AG-10). */
   switchSession: (id: string) => Promise<void>;
+  /** Publica proveedor/modelo/visión activos desde el catálogo real (D-119). */
+  setActiveModel: (
+    provider: string | null,
+    modelId: string | null,
+    vision: boolean | null,
+  ) => void;
   clear: () => void;
 }
 
@@ -102,6 +124,9 @@ const INITIAL = {
   activeRuns: {} as Record<string, ActiveRun>,
   sessionId: "default",
   loadingSession: false,
+  activeProvider: null as string | null,
+  activeModelId: null as string | null,
+  activeVision: null as boolean | null,
   pendingConfirmation: null as PendingConfirmation | null,
   activeTool: null as string | null,
   activeAgent: null as string | null,
@@ -211,6 +236,9 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // bloqueado en "enviando" por un turno que terminó hace días.
     set({ loadingSession: false, isStreaming: false, activeTool: null });
   },
+
+  setActiveModel: (provider, modelId, vision) =>
+    set({ activeProvider: provider, activeModelId: modelId, activeVision: vision }),
 
   clear: () =>
     set({

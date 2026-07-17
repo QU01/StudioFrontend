@@ -54,6 +54,34 @@ export async function setProvider(config: ProviderConfig): Promise<void> {
 }
 
 /**
+ * Selección de proveedor viva en el backend. `configured` dice si HAY una key
+ * aplicada — la key MISMA no viaja nunca al navegador (D-124/T-05.1-17).
+ */
+export interface ProviderStatus {
+  provider: string | null;
+  model_id: string | null;
+  api_base: string | null;
+  configured: boolean;
+}
+
+/**
+ * GET /api/system/provider — qué proveedor/modelo está activo, SIN la key. Tolerante
+ * por diseño (patrón `fetchAgentTopology`): cualquier fallo → `null` y el indicador
+ * del cockpit se pinta "sin configurar" en vez de romper la vista.
+ */
+export async function fetchProviderStatus(): Promise<ProviderStatus | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as ProviderStatus;
+    if (!data || typeof data.configured !== "boolean") return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * On startup (Electron only): re-apply the saved provider + decrypted key to the
  * backend so QUO works after a restart WITHOUT the user re-pasting the key (D-24).
  * The backend keeps the key only in memory, so it must be re-sent each launch.

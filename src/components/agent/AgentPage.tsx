@@ -8,6 +8,7 @@ import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards } from "./cockpit/AgentCards";
 import { OperationsStream } from "./cockpit/OperationsStream";
 import { SessionPicker } from "./SessionPicker";
+import { ProviderIndicator } from "./ProviderIndicator";
 
 // ── Estado compartido del cockpit ───────────────────────────────────────────────
 // El WS y su reductor viven en `stores/agentStream` — UNA sola conexión para toda
@@ -187,6 +188,10 @@ export function AgentPage({ active }: AgentPageProps) {
         >
           {isResearch ? "research" : "prod"}
         </span>
+        {/* Zona derecha del header (UI-SPEC §8): qué proveedor/modelo está activo, si
+            hay conexión, y el acceso al SettingsPanel — sin salir de la vista. */}
+        <span style={{ flex: 1 }} />
+        <ProviderIndicator />
       </div>
 
       {/* ── Cuerpo: dos columnas ── */}

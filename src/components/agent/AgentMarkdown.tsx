@@ -158,6 +158,16 @@ export function AgentMarkdown({ children }: { children: string }) {
             </code>
           ) : (
             // Inline: mix sobre --surface-0 — legible en burbuja y en timeline.
+            //
+            // E3 (espaciado): el 4px horizontal está en la escala. El 2px VERTICAL es
+            // una excepción tasada aquí, no un valor mágico: el padding vertical de un
+            // elemento inline NO expande su caja de línea, así que a 4px el fondo del
+            // code invade las líneas de arriba y abajo del párrafo (14px de texto +
+            // 8px de padding = 22px dentro de una línea de 21px), y a 0 el fondo va
+            // pegado al glifo. El único valor que respeta la escala Y no rompe la prosa
+            // del agente sería 0; 2px es el que la lee bien. Se declara en vez de
+            // maquillarlo — mismo criterio con el que el UI-SPEC tasa la cabecera de
+            // 36px, la pill de 32px y la barra de 4px.
             <code
               style={{
                 ...MONO_CODE,

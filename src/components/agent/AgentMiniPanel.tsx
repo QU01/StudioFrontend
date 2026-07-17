@@ -229,7 +229,7 @@ export function AgentMiniPanel({ agentViewActive = false, onOpen }: AgentMiniPan
           lineHeight: 1.5,
           display: "inline-flex",
           alignItems: "center",
-          gap: 6,
+          gap: 8,
           minWidth: 0,
           overflow: "hidden",
           textOverflow: "ellipsis",
@@ -237,7 +237,7 @@ export function AgentMiniPanel({ agentViewActive = false, onOpen }: AgentMiniPan
         }}
       >
         {segmentos.map((seg, i) => (
-          <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             {i > 0 && <span style={{ color: "var(--ink-dim)" }}>·</span>}
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {seg}

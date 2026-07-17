@@ -87,7 +87,10 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
           <span style={{ width: 12 }} />
         )}
         {dot}
-        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "13px", color: "var(--electric)", fontWeight: 600 }}>
+        {/* Nombre de tool: mono 12 electric. Estaba en 13px — fuera del contrato
+            tipográfico (12/14/16/20 + la excepción de 11 en metadatos mono), y el
+            UI-SPEC §Typography mapea los ids/tools a Label 12. E2. */}
+        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)", fontWeight: 600 }}>
           {entry.tool}
         </span>
         <span style={{ flex: 1 }} />
@@ -96,7 +99,7 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
       </button>
 
       {open && hasDetail && (
-        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
           {Object.keys(entry.input).length > 0 && (
             <div>
               <div style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--ink-dim)", marginBottom: 4 }}>
@@ -105,7 +108,7 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
               <pre
                 style={{
                   margin: 0,
-                  padding: "8px 10px",
+                  padding: "8px 12px",
                   borderRadius: "var(--radius-sm)",
                   background: "var(--surface-3)",
                   fontFamily: "var(--quasar-font-mono)",
@@ -127,7 +130,7 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
               <pre
                 style={{
                   margin: 0,
-                  padding: "8px 10px",
+                  padding: "8px 12px",
                   borderRadius: "var(--radius-sm)",
                   background: "var(--surface-3)",
                   fontFamily: "var(--quasar-font-mono)",
@@ -395,7 +398,7 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
       {/* Detalle: "{fase} · {evals_done}/{n_evals} evaluaciones" — toda cantidad de
           ingeniería en mono y CON unidad (D-85): nunca `184/500` a secas. */}
       {(fase || hayContador) && (
-        <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
           {!terminal && fase && (
             <span
               style={{
@@ -554,7 +557,7 @@ function ChipDeFiltro({ agente, onLimpiar }: { agente: string; onLimpiar: () => 
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
         padding: "4px 8px",
         borderRadius: "var(--radius-md)",
         background: "var(--surface-2)",

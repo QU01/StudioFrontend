@@ -43,6 +43,7 @@
 
 import { CheckCircle, XCircle, ShieldAlert } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
+import { CommandDiff } from "./CommandDiff";
 
 type HitlVariant =
   | "destructive"
@@ -393,6 +394,9 @@ function CommandDetails({ data }: { data: CommandPayload }) {
       ) : (
         data.files.map((file) => <FileBlock key={file.path} file={file} />)
       )}
+
+      {/* Qué cambió desde lo que el humano YA firmó (D-115). */}
+      <CommandDiff diff={data.diff} firstExecution={data.firstExecution} />
     </div>
   );
 }
@@ -646,7 +650,9 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
             border: "1px solid color-mix(in oklch, var(--error) 40%, transparent)",
           }}
         >
-          <XCircle size={15} /> Rechazar
+          {/* El rechazo del comando lleva sustantivo: en el diálogo de seguridad
+              crítico, un verbo suelto es ambiguo justo donde no puede serlo. */}
+          <XCircle size={15} /> {isCommand ? "Rechazar comando" : "Rechazar"}
         </button>
       </div>
     </div>

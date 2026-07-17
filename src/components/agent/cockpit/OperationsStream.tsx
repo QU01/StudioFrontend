@@ -204,10 +204,47 @@ function SentAttachments({ attachments }: { attachments: AttachmentRef[] }) {
   );
 }
 
+// ── Badge de modelo por turno (D-125, UI-SPEC §8) ───────────────────────────────
+// Un hilo con turnos de modelos distintos se distingue de un vistazo: cada turno dice
+// con qué se generó, desde la MISMA fuente que audita cada tool call (05.1-10).
+//
+// Mono 11 --ink-dim: es la excepción de 11px que el contrato tipográfico admite para
+// badges de METADATOS (E2), no un tamaño nuevo.
+//
+// Sin `model_id` NO se renderiza NADA — ni placeholder ni "desconocido". Y no es un
+// caso de borde: el historial no lleva el campo a propósito (colgarle el modelo activo
+// AHORA a un turno de la semana pasada sería atribución falsa, justo donde el ingeniero
+// va a averiguar de dónde salió un número), así que TODO chat reabierto cae por aquí.
+// RQ-G-3: sin dato, sin badge.
+function ModelBadge({ modelId }: { modelId?: string }) {
+  if (!modelId) return null;
+  return (
+    <span
+      title={`Generado con ${modelId}`}
+      style={{
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "11px",
+        lineHeight: 1.5,
+        color: "var(--ink-dim)",
+        maxWidth: "24ch",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {modelId}
+    </span>
+  );
+}
+
 function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <AgentLabel agent={entry.agent} />
+      {/* El badge acompaña al AgentLabel: quién habló y con qué se generó, juntos. */}
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+        <AgentLabel agent={entry.agent} />
+        <ModelBadge modelId={entry.modelId} />
+      </div>
       {entry.attachments && entry.attachments.length > 0 && (
         <SentAttachments attachments={entry.attachments} />
       )}

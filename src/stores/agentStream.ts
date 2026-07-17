@@ -411,9 +411,28 @@ function reduce(
           lastEntry && lastEntry.kind === "text" && lastEntry.agent === agent
             ? [
                 ...s.entries.slice(0, -1),
-                { ...lastEntry, content: lastEntry.content + (event.content ?? "") },
+                {
+                  ...lastEntry,
+                  content: lastEntry.content + (event.content ?? ""),
+                  // El modelo del bloque lo fija el PRIMER chunk y no se reescribe: el
+                  // backend lo resuelve una vez por turno (05.1-10) justamente para que
+                  // un cambio a mitad de respuesta no reatribuya media respuesta. Si un
+                  // chunk llegara sin él, tampoco se borra el que ya se sabía.
+                  modelId: lastEntry.modelId ?? event.model_id,
+                },
               ]
-            : [...s.entries, { kind: "text", id: nanoid(), agent, content: event.content ?? "" }];
+            : [
+                ...s.entries,
+                {
+                  kind: "text",
+                  id: nanoid(),
+                  agent,
+                  content: event.content ?? "",
+                  // D-125: cada turno declara con qué se generó. Opcional a propósito —
+                  // el historial NO lo trae (05.1-10), y sin dato no se pinta badge.
+                  modelId: event.model_id,
+                },
+              ];
 
         // messages (drawer): acumular sobre la burbuja en streaming
         const lastMsg = s.messages[s.messages.length - 1];

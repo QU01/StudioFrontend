@@ -47,7 +47,20 @@ export type StreamEntry =
   // `attachments` es ADITIVO y opcional (Pitfall 9): sólo lo trae el turno del
   // usuario que llevaba ficheros. El stream los pinta en sólo lectura con su id
   // citable — el adjunto es un artefacto (D-118).
-  | { kind: "text"; id: string; agent: string; content: string; attachments?: AttachmentRef[] }
+  // `modelId` es ADITIVO y opcional (D-125): el modelo que generó ESTE turno, tal
+  // como lo emite `_adapt_event(model_id=...)` en el text_chunk (05.1-10). Ausente en
+  // TODO chat reabierto —el historial no lo lleva a propósito, porque el único modelo
+  // que el backend conoce es el activo AHORA y colgárselo a un turno viejo sería
+  // atribución falsa— así que la rama "sin modelo" no es un borde raro: es la norma al
+  // releer. Sin él, NO se pinta badge (RQ-G-3: sin dato no se inventa uno).
+  | {
+      kind: "text";
+      id: string;
+      agent: string;
+      content: string;
+      attachments?: AttachmentRef[];
+      modelId?: string;
+    }
   | {
       kind: "tool";
       id: string;

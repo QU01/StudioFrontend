@@ -8,9 +8,8 @@ import {
   type ChatMessage,
   type ToolCallDisplay,
 } from "@/lib/agent-api";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { useAgentStream } from "@/stores/agentStream";
+import { AgentMarkdown } from "@/components/agent/AgentMarkdown";
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
@@ -175,54 +174,15 @@ function AssistantBubble({ msg, isStreaming }: { msg: ChatMessage; isStreaming?:
           </div>
         )}
         {msg.content && (
+          // La burbuja pone el fondo (--surface-2); AgentMarkdown NO fija el suyo.
           <div
-            className="rounded-2xl rounded-tl-sm px-3 py-2.5 text-sm text-white/85 agent-md"
+            className="rounded-2xl rounded-tl-sm px-3 py-2.5 agent-md"
             style={{
-              backgroundColor: "#1e242d",
+              backgroundColor: "var(--surface-2)",
               border: "1px solid rgba(255,255,255,0.06)",
             }}
           >
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
-                strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
-                em: ({ children }) => <em className="italic text-white/70">{children}</em>,
-                code: ({ children, className }) => {
-                  const isBlock = className?.includes("language-");
-                  return isBlock ? (
-                    <code className="block bg-black/30 rounded-lg px-3 py-2 mt-1 mb-2 text-[11px] font-mono text-[#00f0ff] whitespace-pre overflow-x-auto">{children}</code>
-                  ) : (
-                    <code className="bg-black/30 rounded px-1.5 py-0.5 text-[11px] font-mono text-[#00f0ff]">{children}</code>
-                  );
-                },
-                pre: ({ children }) => <>{children}</>,
-                ul: ({ children }) => <ul className="list-disc pl-4 mb-2 space-y-0.5">{children}</ul>,
-                ol: ({ children }) => <ol className="list-decimal pl-4 mb-2 space-y-0.5">{children}</ol>,
-                li: ({ children }) => <li className="leading-relaxed text-white/80">{children}</li>,
-                h1: ({ children }) => <h1 className="text-base font-bold text-white mb-1.5 mt-2">{children}</h1>,
-                h2: ({ children }) => <h2 className="text-sm font-bold text-white mb-1 mt-2">{children}</h2>,
-                h3: ({ children }) => <h3 className="text-sm font-semibold text-white/90 mb-1 mt-1.5">{children}</h3>,
-                table: ({ children }) => (
-                  <div className="overflow-x-auto mb-2">
-                    <table className="text-[11px] border-collapse w-full">{children}</table>
-                  </div>
-                ),
-                thead: ({ children }) => <thead>{children}</thead>,
-                tbody: ({ children }) => <tbody>{children}</tbody>,
-                tr: ({ children }) => <tr className="border-b border-white/8">{children}</tr>,
-                th: ({ children }) => (
-                  <th className="px-2 py-1 text-left font-semibold text-white/60 bg-white/5">{children}</th>
-                ),
-                td: ({ children }) => <td className="px-2 py-1 text-white/75">{children}</td>,
-                hr: () => <hr className="border-white/10 my-2" />,
-                blockquote: ({ children }) => (
-                  <blockquote className="border-l-2 border-[#00f0ff]/40 pl-3 my-1.5 text-white/60 italic">{children}</blockquote>
-                ),
-              }}
-            >
-              {msg.content}
-            </ReactMarkdown>
+            <AgentMarkdown>{msg.content}</AgentMarkdown>
             {isStreaming && (
               <span
                 className="inline-block w-1.5 h-3.5 ml-0.5 align-middle animate-pulse"

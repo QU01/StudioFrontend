@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
 import type { AgentVerdict } from "@/lib/agent-api";
+import { AgentMarkdown } from "../AgentMarkdown";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
@@ -145,19 +146,13 @@ function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> })
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       <AgentLabel agent={entry.agent} />
-      {/* Contenido no confiado renderizado como texto React (escape por defecto) —
-          nunca dangerouslySetInnerHTML (T-04-06-01). */}
-      <div
-        style={{
-          fontFamily: "var(--quasar-font-sans)",
-          fontSize: "14px",
-          lineHeight: 1.5,
-          color: "var(--ink-primary)",
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-word",
-        }}
-      >
-        {entry.content}
+      {/* Markdown renderizado (tablas, listas, código) en vez del texto plano con
+          asteriscos de 04-06. Sin scroll interno: el texto fluye en el timeline, y
+          el fondo lo pone el stream (--surface-1) — AgentMarkdown no fija el suyo.
+          Contenido no confiado: react-markdown escapa por defecto y el componente
+          no habilita HTML crudo — nunca dangerouslySetInnerHTML (T-04-06-01). */}
+      <div style={{ wordBreak: "break-word" }}>
+        <AgentMarkdown>{entry.content}</AgentMarkdown>
       </div>
     </div>
   );

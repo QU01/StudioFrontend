@@ -114,13 +114,12 @@ export function ProviderIndicator() {
           clave = null;
         }
       }
-      // Hay una clave viva en el backend que este frontend no puede reponer: aplicar el
-      // modelo la borraría y dejaría al agente mudo. Se avisa y se enruta al panel, que
-      // sí sabe fijar modelo y clave juntos.
-      if (!clave && estado?.configured) {
-        setAviso(COPY_CLAVE_NO_REPONIBLE);
-        return;
-      }
+      // Antes se bloqueaba aquí cuando no había clave reponible (modo web): aplicar el
+      // modelo la habría borrado en el backend. Ya NO: `POST /provider` conserva la key
+      // viva cuando el proveedor no cambia y el request no la reenvía (fix del checkpoint
+      // en vivo del plan 16, D-124). Un cambio de modelo dentro del mismo proveedor ya no
+      // exige reintroducir la clave — se envía `api_key: undefined` y el backend la
+      // mantiene. En Electron `clave` llega del bridge y viaja como antes.
       try {
         await setProvider({
           provider: proveedor as ProviderId,

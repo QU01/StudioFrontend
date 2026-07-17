@@ -88,6 +88,18 @@ export interface AgentVerdict {
   reasons: Array<Record<string, unknown>>;
 }
 
+/**
+ * Referencia a un adjunto ya subido al workspace de una sesión (D-118).
+ * El adjunto ES un artefacto: `id` es citable en el stream como `attachment:{id}`.
+ */
+export interface AttachmentRef {
+  id: string;
+  filename: string;
+  mime: string;
+  size: number;
+  sha256: string;
+}
+
 export interface AgentEvent {
   // ── Existing members (Fase 0) — DO NOT rename/reshape (Pitfall 9) ────────────
   type:
@@ -101,7 +113,9 @@ export interface AgentEvent {
     | "agent_transfer" // {from, to} ← event.actions.transfer_to_agent
     | "agent_state" // {agent, state} derived server-side
     | "verdict" // {verdict} ← request_verification (typed data)
-    | "session_mode"; // {mode} ← production/research provenance tint (D-92)
+    | "session_mode" // {mode} ← production/research provenance tint (D-92)
+    // ── Progreso de corrida (Fase 05.1, additive — poller server-side) ─────────
+    | "run_progress"; // {run_id, status, progress} ← RunRegistry.get() snapshot
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -119,6 +133,12 @@ export interface AgentEvent {
   mode?: "production" | "research"; // session_mode: modo de sesión (D-92)
   verdict?: AgentVerdict; // verdict: dato tipado del verification_agent
   payload?: Record<string, unknown>; // tool_confirmation con plan parseado (D-89)
+  // ── Additive Fase 05.1 (todos opcionales — consumidores viejos los ignoran) ──
+  run_id?: string; // run_progress: id de la corrida del RunRegistry
+  status?: string; // run_progress: running | done | failed | stopped
+  progress?: Record<string, unknown>; // run_progress: {phase, evals_done, n_evals, …}
+  model_id?: string; // text_chunk: modelo que generó el turno (D-125)
+  attachments?: { id: string; filename: string; mime: string }[]; // adjuntos del turno (D-118)
 }
 
 export interface ToolCallDisplay {
@@ -137,13 +157,26 @@ export interface ChatMessage {
   timestamp: number;
 }
 
+/** Opciones aditivas del envío de mensaje (Fase 05.1 — sesiones + adjuntos). */
+export interface SendMessageOptions {
+  session_id?: string; // D-122/D-123: el turno pertenece a una sesión persistente
+  attachment_ids?: string[]; // D-118: adjuntos ya subidos que acompañan al turno
+}
+
 export interface AgentWebSocket {
-  send: (message: string, history: ChatMessage[]) => void;
+  // `opts` es ADITIVO: sin él el JSON emitido es bit-idéntico al de la Fase 0.
+  send: (message: string, history: ChatMessage[], opts?: SendMessageOptions) => void;
   // HITL: reply to a tool_confirmation prompt. The router re-injects the decision
   // into the ADK runner ({"type":"confirmation","id":...,"approved":bool[,"payload"]}).
   // `payload` (additive — accepted by the backend from 04-04) carries the edited
   // typed plan back for plan-confirm actions (D-89); omitted for plain approve/reject.
-  sendConfirmation: (id: string, approved: boolean, payload?: Record<string, unknown>) => void;
+  // `sessionId` (additive, Fase 05.1) — sin él el resume pierde la sesión (Pitfall 8).
+  sendConfirmation: (
+    id: string,
+    approved: boolean,
+    payload?: Record<string, unknown>,
+    sessionId?: string
+  ) => void;
   close: () => void;
 }
 
@@ -179,16 +212,23 @@ export function createAgentWebSocket(onEvent: (event: AgentEvent) => void): Agen
   connect();
 
   return {
-    send(message: string, history: ChatMessage[]) {
+    send(message: string, history: ChatMessage[], opts?: SendMessageOptions) {
       const serializedHistory = history.map((m) => ({
         role: m.role,
         content: m.content,
       }));
-      const payload = JSON.stringify({
+      // Los campos existentes (type/content/history) se mantienen bit-idénticos;
+      // session_id/attachment_ids SÓLO viajan cuando se pasan (extensión aditiva).
+      const message_: Record<string, unknown> = {
         type: "message",
         content: message,
         history: serializedHistory,
-      });
+      };
+      if (opts?.session_id !== undefined) message_.session_id = opts.session_id;
+      if (opts?.attachment_ids !== undefined && opts.attachment_ids.length > 0) {
+        message_.attachment_ids = opts.attachment_ids;
+      }
+      const payload = JSON.stringify(message_);
 
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(payload);
@@ -204,10 +244,17 @@ export function createAgentWebSocket(onEvent: (event: AgentEvent) => void): Agen
         setTimeout(() => clearInterval(interval), 5000);
       }
     },
-    sendConfirmation(id: string, approved: boolean, payload?: Record<string, unknown>) {
+    sendConfirmation(
+      id: string,
+      approved: boolean,
+      payload?: Record<string, unknown>,
+      sessionId?: string
+    ) {
       // `payload` viaja en el JSON del WS SÓLO cuando se pasa (extensión aditiva D-89).
+      // `session_id` ídem (Fase 05.1): sin él el resume reanuda en la sesión equivocada.
       const message: Record<string, unknown> = { type: "confirmation", id, approved };
       if (payload !== undefined) message.payload = payload;
+      if (sessionId !== undefined) message.session_id = sessionId;
       const body = JSON.stringify(message);
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(body);
@@ -279,4 +326,176 @@ export async function sendAgentMessage(
     throw new Error(err.detail ?? "Agent request failed");
   }
   return res.json();
+}
+
+// ── Sesiones persistentes (05.1 · D-122/D-123) ──────────────────────────────────
+// Contrato interface-first: los planes 07/11/12/13 implementan contra estos tipos.
+// El backend los entrega en paralelo (dependencia BLANDA): todos los clientes de
+// abajo siguen el patrón tolerante de `fetchAgentTopology` — cualquier fallo
+// (endpoint aún no desplegado, red, JSON inválido) degrada a null/[]/false y
+// JAMÁS lanza. El UI no guarda copia de la lista de sesiones (D-123).
+
+export interface AgentSession {
+  id: string;
+  title: string;
+  last_update_time: number;
+}
+
+export interface SessionHistory {
+  id: string;
+  title: string;
+  entries: unknown[];
+}
+
+/** GET /api/agent/sessions — lista de chats. Degrada a [] (empty state del UI-SPEC). */
+export async function listAgentSessions(): Promise<AgentSession[]> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { sessions?: AgentSession[] } | AgentSession[];
+    const list = Array.isArray(data) ? data : data?.sessions;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/** GET /api/agent/sessions/{id} — historial de un chat. Degrada a null. */
+export async function getAgentSession(id: string): Promise<SessionHistory | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions/${encodeURIComponent(id)}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as SessionHistory;
+    if (!data || typeof data.id !== "string") return null;
+    return { ...data, entries: Array.isArray(data.entries) ? data.entries : [] };
+  } catch {
+    return null;
+  }
+}
+
+/** POST /api/agent/sessions — crea un chat nuevo. Degrada a null. */
+export async function createAgentSession(): Promise<AgentSession | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions`, { method: "POST" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as AgentSession;
+    if (!data || typeof data.id !== "string") return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/** PATCH /api/agent/sessions/{id} — renombra. Degrada a false (el UI revierte). */
+export async function renameAgentSession(id: string, title: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** DELETE /api/agent/sessions/{id} — borra chat + workspace (D-120). Degrada a false. */
+export async function deleteAgentSession(id: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ── Catálogo de modelos del proveedor (05.1 · D-119/D-125) ──────────────────────
+
+export interface ModelCatalogEntry {
+  id: string;
+  /** true → soporta imágenes · false → no · null → metadata desconocida (openai-compatible). */
+  vision: boolean | null;
+  label?: string;
+}
+
+export interface ModelCatalog {
+  provider: string;
+  models: ModelCatalogEntry[];
+  fetched_at: string;
+}
+
+/**
+ * GET /api/system/provider/models — catálogo real proxificado (la key jamás llega
+ * al frontend, D-124). Espeja la degradación honesta de `/physics-capabilities`:
+ * catálogo caído → null, y el UI ofrece input libre ("Catálogo no disponible —
+ * escribe el id del modelo manualmente").
+ */
+export async function fetchModelCatalog(): Promise<ModelCatalog | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider/models`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as ModelCatalog;
+    if (!data || !Array.isArray(data.models)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+// ── Adjuntos del workspace de la sesión (05.1 · D-118/D-121) ────────────────────
+
+/** Límites por defecto — el copy de error interpola SIEMPRE el valor real (UI-SPEC). */
+export const ATTACHMENT_MAX_MB = 10;
+export const ATTACHMENT_MAX_PER_SESSION = 20;
+
+/**
+ * POST /api/agent/sessions/{id}/attachments — sube un fichero al workspace del chat.
+ *
+ * Nunca lanza: resuelve a `AttachmentRef` o a `{error}` con el copy exacto de la
+ * tabla de Copywriting del UI-SPEC. El `Content-Type` NO se fija a mano — con un
+ * `FormData` el browser debe poner él mismo el boundary del multipart (y
+ * `fetchWithAuth` ya respeta ese caso).
+ */
+export async function uploadAttachment(
+  sessionId: string,
+  file: File
+): Promise<AttachmentRef | { error: string }> {
+  try {
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/attachments`,
+      { method: "POST", body }
+    );
+
+    if (!res.ok) {
+      if (res.status === 413) {
+        return { error: `«${file.name}» supera el límite de ${ATTACHMENT_MAX_MB} MB por archivo` };
+      }
+      if (res.status === 409) {
+        return { error: `Límite de ${ATTACHMENT_MAX_PER_SESSION} adjuntos por chat alcanzado` };
+      }
+      if (res.status === 415) {
+        // Degradación honesta por tipo: el motivo real, no un "error" genérico.
+        if (file.type === "application/pdf") return { error: "El modelo activo no soporta PDF" };
+        if (file.type.startsWith("image/")) {
+          return {
+            error:
+              "El modelo activo no soporta imágenes — elige un modelo con visión para adjuntar",
+          };
+        }
+      }
+      return { error: `No se pudo subir «${file.name}». Reintentar` };
+    }
+
+    const data = (await res.json()) as AttachmentRef;
+    if (!data || typeof data.id !== "string") {
+      return { error: `No se pudo subir «${file.name}». Reintentar` };
+    }
+    return data;
+  } catch {
+    return { error: `No se pudo subir «${file.name}». Reintentar` };
+  }
 }

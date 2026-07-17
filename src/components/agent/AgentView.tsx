@@ -3,40 +3,24 @@
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
 import dynamic from "next/dynamic";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
-  createAgentWebSocket,
   restoreProviderFromBridge,
-  type AgentWebSocket,
-  type AgentEvent,
   type ChatMessage,
   type ToolCallDisplay,
-  type AgentVerdict,
 } from "@/lib/agent-api";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { useAgentStream } from "@/stores/agentStream";
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
-import {
-  dispatchAgentEvent,
-  agentAddPipelineNode,
-  agentExecutePipeline,
-  agentDesignNN,
-  agentDataLoaded,
-  agentSwitchView,
-  agentNNTrainComplete,
-  agentModelEvaluation,
-} from "@/lib/agent-events";
+import { agentSwitchView } from "@/lib/agent-events";
 
 // react-plotly.js requires dynamic import (no SSR)
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function nanoid(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
 
 function parseVisualizationSpec(output: string): object | null {
   const marker = "VISUALIZATION_SPEC:";
@@ -48,69 +32,9 @@ function parseVisualizationSpec(output: string): object | null {
   }
 }
 
-/** Dispatch canvas events based on tool name and its inputs/outputs */
-function dispatchCanvasEvent(tool: string, input: Record<string, unknown>, output: string): void {
-  try {
-    if (tool === "load_dataset") {
-      // Parse "Rows: N, Columns: M" from output
-      const rowsMatch = output.match(/Rows:\s*(\d+)/);
-      const colsMatch = output.match(/Columns:\s*(\d+)/);
-      const nameMatch = output.match(/Dataset loaded:\s*'([^']+)'/);
-      agentDataLoaded({
-        filename: nameMatch?.[1] ?? "dataset",
-        rows: parseInt(rowsMatch?.[1] ?? "0"),
-        columns: parseInt(colsMatch?.[1] ?? "0"),
-      });
-    } else if (tool === "apply_transformation") {
-      const kind = (input.kind as string) ?? "";
-      let params: Record<string, unknown> = {};
-      try {
-        params = typeof input.params === "string" ? JSON.parse(input.params) : (input.params as Record<string, unknown>) ?? {};
-      } catch { /* keep empty */ }
-      if (kind) {
-        agentAddPipelineNode({ kind, params, connectToLast: true });
-      }
-    } else if (tool === "train_ml_model") {
-      agentAddPipelineNode({
-        kind: "trainModel",
-        params: {
-          algorithm: input.algorithm ?? "logistic_regression",
-          target: input.target ?? "",
-          features: input.features ? String(input.features).split(",").map((s) => s.trim()).filter(Boolean) : [],
-        },
-        connectToLast: true,
-      });
-    } else if (tool === "design_neural_network") {
-      let layers: Array<{ kind: string; params: Record<string, unknown> }> = [];
-      try {
-        layers = JSON.parse(input.layers_json as string ?? "[]");
-      } catch { /* keep empty */ }
-      if (layers.length > 0) {
-        agentDesignNN({ layers });
-        agentSwitchView("neural");
-      }
-    } else if (tool === "train_neural_network") {
-      // Parse final metrics from output text
-      const epochsMatch = output.match(/Epochs completed:\s*(\d+)/);
-      const lossMatch = output.match(/Final train loss:\s*([\d.]+)/);
-      const accMatch = output.match(/Final train accuracy:\s*([\d.]+)/);
-      const valLossMatch = output.match(/Final val loss:\s*([\d.]+)/);
-      const valAccMatch = output.match(/Final val accuracy:\s*([\d.]+)/);
-      agentSwitchView("neural");
-      agentNNTrainComplete({
-        epochs: parseInt(epochsMatch?.[1] ?? "0"),
-        finalLoss: parseFloat(lossMatch?.[1] ?? "0"),
-        finalAccuracy: parseFloat(accMatch?.[1] ?? "0"),
-        valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
-        valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
-      });
-    } else if (tool === "get_model_evaluation") {
-      agentModelEvaluation({ metrics: { raw: output } });
-    }
-  } catch {
-    // Silently ignore dispatch errors — canvas update is best-effort
-  }
-}
+// El puente tool_end → canvases se movió VERBATIM a `lib/agent-canvas-bridge.ts`:
+// con el WS único (05.1-03) el store es el único consumidor de eventos y lo emite
+// él, una sola vez — antes sólo se disparaba si el drawer estaba montado.
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
@@ -359,23 +283,20 @@ interface AgentChatDrawerProps {
 }
 
 export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isStreaming, setIsStreaming] = useState(false);
+  // ── Lecturas atómicas del store del WS único (AG-10 real, 05.1-03): el drawer y
+  //    el cockpit leen EL MISMO stream. `confirmation` (HITL pendiente) y los
+  //    veredictos del verification_agent (D-79) también viven ahí — el chat ya no
+  //    mantiene copia propia ni abre su propia conexión. ──
+  const messages = useAgentStream((s) => s.messages);
+  const isStreaming = useAgentStream((s) => s.isStreaming);
+  const confirmation = useAgentStream((s) => s.pendingConfirmation);
+  const verdictsMap = useAgentStream((s) => s.verdicts);
+  const connect = useAgentStream((s) => s.connect);
+  const sendMessageToAgent = useAgentStream((s) => s.sendMessage);
+  const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
+
   const [inputValue, setInputValue] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  // Pending HITL confirmation requested by a destructive/costly tool (id → hint/tool/status).
-  const [confirmation, setConfirmation] = useState<{
-    id: string;
-    tool: string;
-    hint: string;
-    status: "pending" | "approved" | "rejected";
-    // Plan editable (D-89): presente cuando tool_confirmation trae payload.plan.
-    plan?: Record<string, unknown> | null;
-  } | null>(null);
-  // Veredictos del verification_agent recibidos en el chat (D-79) — misma superficie
-  // coherente que el cockpit (AG-10). Se muestran como cards compactas.
-  const [verdicts, setVerdicts] = useState<AgentVerdict[]>([]);
-  const wsRef = useRef<AgentWebSocket | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -389,153 +310,26 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
     void restoreProviderFromBridge();
   }, []);
 
+  // Abre el socket ÚNICO (idempotente: si el cockpit ya lo abrió, es no-op). NO se
+  // desconecta al cerrar el drawer — el stream sobrevive (D-128).
   useEffect(() => {
-    const ws = createAgentWebSocket(handleEvent);
-    wsRef.current = ws;
-    return () => ws.close();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleEvent = useCallback((event: AgentEvent) => {
-    switch (event.type) {
-      case "text_chunk": {
-        dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last?.role === "assistant" && last.id === "streaming") {
-            return [...prev.slice(0, -1), { ...last, content: last.content + (event.content ?? "") }];
-          }
-          return [...prev, { id: "streaming", role: "assistant", content: event.content ?? "", toolCalls: [], timestamp: Date.now() }];
-        });
-        break;
-      }
-
-      case "tool_start": {
-        dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
-        const newTc: ToolCallDisplay = {
-          id: nanoid(),
-          tool: event.tool ?? "unknown",
-          input: event.input ?? {},
-          output: "",
-          status: "running",
-        };
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last?.role === "assistant") {
-            return [...prev.slice(0, -1), { ...last, toolCalls: [...(last.toolCalls ?? []), newTc] }];
-          }
-          return [...prev, { id: "streaming", role: "assistant", content: "", toolCalls: [newTc], timestamp: Date.now() }];
-        });
-        break;
-      }
-
-      case "tool_end": {
-        // Dispatch canvas event based on tool
-        dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
-
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last?.role !== "assistant") return prev;
-          const updatedTcs = (last.toolCalls ?? []).map((tc) =>
-            tc.tool === event.tool && tc.status === "running"
-              ? { ...tc, output: event.output ?? "", status: "done" as const }
-              : tc
-          );
-          return [...prev.slice(0, -1), { ...last, toolCalls: updatedTcs }];
-        });
-        break;
-      }
-
-      case "tool_confirmation": {
-        dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
-        // Destructive/costly tool paused — show inline approve/reject prompt (HITL).
-        if (event.id) {
-          // D-89: si trae payload.plan → plan tipado EDITABLE (PlanConfirmCard); si no,
-          // card HITL simple por clase de consecuencia (HitlCard). Misma lógica que el cockpit.
-          const plan =
-            event.payload &&
-            typeof event.payload.plan === "object" &&
-            event.payload.plan !== null
-              ? (event.payload.plan as Record<string, unknown>)
-              : null;
-          setConfirmation({
-            id: event.id,
-            tool: event.tool ?? "acción",
-            hint: event.hint ?? "Esta acción requiere tu confirmación.",
-            status: "pending",
-            plan,
-          });
-          setIsStreaming(false);
-        }
-        break;
-      }
-
-      case "done": {
-        dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last?.id === "streaming") {
-            return [...prev.slice(0, -1), { ...last, id: nanoid() }];
-          }
-          return prev;
-        });
-        setIsStreaming(false);
-        // Turn finished — clear any resolved confirmation prompt.
-        setConfirmation((prev) => (prev && prev.status !== "pending" ? null : prev));
-        break;
-      }
-
-      case "error": {
-        dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
-        setMessages((prev) => [
-          ...prev,
-          { id: nanoid(), role: "assistant", content: `Error: ${event.content ?? "Unknown error"}`, timestamp: Date.now() },
-        ]);
-        setIsStreaming(false);
-        break;
-      }
-
-      case "verdict": {
-        // El veredicto tipado también se muestra en el chat como card compacta
-        // (misma superficie coherente que el cockpit, AG-10/D-79).
-        if (event.verdict) {
-          const v = event.verdict;
-          setVerdicts((prev) => [...prev, v]);
-        }
-        break;
-      }
-
-      default: {
-        // Extensión aditiva de la union AgentEvent (Pitfall 9): los demás tipos de la
-        // topología multi-agente (agent_transfer/agent_state/session_mode) los consume
-        // la página Agente (04-06). `event.agent` (event.author) queda disponible para
-        // atribución futura sin cambiar el render actual. Un evento de tipo desconocido
-        // es un no-op silencioso — nunca rompe el streaming del chat.
-        break;
-      }
-    }
-  }, []);
+    connect();
+  }, [connect]);
 
   const sendMessage = useCallback(() => {
     const text = inputValue.trim();
     if (!text || isStreaming) return;
-    const userMsg: ChatMessage = { id: nanoid(), role: "user", content: text, timestamp: Date.now() };
-    setMessages((prev) => [...prev, userMsg]);
     setInputValue("");
-    setIsStreaming(true);
-    wsRef.current?.send(text, messages);
-  }, [inputValue, isStreaming, messages]);
+    sendMessageToAgent(text); // el store añade la burbuja del usuario y envía por el WS
+  }, [inputValue, isStreaming, sendMessageToAgent]);
 
   const respondConfirmation = useCallback(
     (approved: boolean, payload?: Record<string, unknown>) => {
-      setConfirmation((prev) => {
-        if (!prev) return prev;
-        // D-89: el payload editado (p.ej. {plan}) viaja de vuelta a la tool pausada.
-        wsRef.current?.sendConfirmation(prev.id, approved, payload);
-        if (approved) setIsStreaming(true); // approved → tool resumes, stream continues
-        return { ...prev, status: approved ? "approved" : "rejected" };
-      });
+      if (!confirmation) return;
+      // D-89: el payload editado (p.ej. {plan}) viaja de vuelta a la tool pausada.
+      sendConfirmation(confirmation.id, approved, payload);
     },
-    []
+    [confirmation, sendConfirmation]
   );
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -546,8 +340,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   };
 
   const lastIsAssistant = messages[messages.length - 1]?.role === "assistant";
-  // Veredictos por run_id para el gating de recommend_candidate en la HitlCard (D-79).
-  const verdictsMap = Object.fromEntries(verdicts.map((v) => [v.run_id, v]));
+  // Los veredictos ya llegan indexados por run_id desde el store (gating de
+  // recommend_candidate en la HitlCard, D-79); la lista es su proyección para render.
+  const verdicts = Object.values(verdictsMap);
 
   const openCockpit = useCallback(() => {
     agentSwitchView("agente"); // la vista Agente existe desde 04-06

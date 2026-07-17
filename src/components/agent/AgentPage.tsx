@@ -1,27 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, KeyboardEvent } from "react";
+import { useCallback, useEffect, useState, KeyboardEvent } from "react";
 import { Send, Loader2 } from "lucide-react";
-import {
-  createAgentWebSocket,
-  fetchAgentTopology,
-  type AgentWebSocket,
-  type AgentEvent,
-  type AgentTopology,
-  type AgentVerdict,
-} from "@/lib/agent-api";
+import { fetchAgentTopology, type AgentTopology, type AgentVerdict } from "@/lib/agent-api";
+import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards } from "./cockpit/AgentCards";
 import { OperationsStream } from "./cockpit/OperationsStream";
 
 // ── Estado compartido del cockpit ───────────────────────────────────────────────
-// AgentPage monta UN cliente WS (el MISMO del chat — AG-10) y deriva el estado
-// que las subcomponentes (TopologyGraph, AgentCards, OperationsStream) consumen
-// vía props: entradas del stream, estado por agente, modo de sesión y topología.
-
-function nanoid(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
+// El WS y su reductor viven en `stores/agentStream` — UNA sola conexión para toda
+// la app (AG-10 real, 05.1-03). AgentPage sólo LEE ese estado y lo pasa a sus
+// subcomponentes (TopologyGraph, AgentCards, OperationsStream) vía props. La
+// topología, en cambio, es un fetch propio de la vista (no viaja por el WS).
 
 /** Estado visible de un agente (mapa exacto del UI-SPEC — nunca sólo por color). */
 export type AgentDisplayState = "idle" | "running" | "awaiting" | "blocked";
@@ -82,193 +73,31 @@ export type StreamEntry =
   // Fallback defensivo para eventos sin card dedicada.
   | { kind: "placeholder"; id: string; label: string; ts: number };
 
-const AGENT_FALLBACK = "quo";
-
 interface AgentPageProps {
   active: boolean;
 }
 
 export function AgentPage({ active }: AgentPageProps) {
-  const [entries, setEntries] = useState<StreamEntry[]>([]);
-  const [agentStates, setAgentStates] = useState<AgentStates>({});
-  const [sessionMode, setSessionMode] = useState<"production" | "research">("production");
+  // ── Lecturas atómicas del store del WS único (zustand v5: un selector por campo
+  //    evita recrear objetos en cada render). Los veredictos por run_id alimentan
+  //    el gating visual de recommend_candidate (T-04-09-01, D-79). ──
+  const entries = useAgentStream((s) => s.entries);
+  const agentStates = useAgentStream((s) => s.agentStates);
+  const sessionMode = useAgentStream((s) => s.sessionMode);
+  const verdicts = useAgentStream((s) => s.verdicts);
+  const isStreaming = useAgentStream((s) => s.isStreaming);
+  const connect = useAgentStream((s) => s.connect);
+  const sendMessage = useAgentStream((s) => s.sendMessage);
+  const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
+
   const [topology, setTopology] = useState<AgentTopology | null>(null);
   const [inputValue, setInputValue] = useState("");
-  const [isStreaming, setIsStreaming] = useState(false);
-  // Veredictos por run_id — gating visual de recommend_candidate (T-04-09-01, D-79).
-  const [verdicts, setVerdicts] = useState<Record<string, AgentVerdict>>({});
-  const wsRef = useRef<AgentWebSocket | null>(null);
 
-  // ── WS: mismo cliente del chat (AG-10), montado una vez ───────────────────────
-  const handleEvent = useCallback((event: AgentEvent) => {
-    const agent = event.agent ?? AGENT_FALLBACK;
-    switch (event.type) {
-      case "text_chunk": {
-        setEntries((prev) => {
-          const last = prev[prev.length - 1];
-          // Acumular por streaming SOLO si la última entrada es texto del mismo agente
-          if (last && last.kind === "text" && last.agent === agent) {
-            return [
-              ...prev.slice(0, -1),
-              { ...last, content: last.content + (event.content ?? "") },
-            ];
-          }
-          return [
-            ...prev,
-            { kind: "text", id: nanoid(), agent, content: event.content ?? "" },
-          ];
-        });
-        break;
-      }
-
-      case "tool_start": {
-        setAgentStates((prev) => ({ ...prev, [agent]: "running" }));
-        setEntries((prev) => [
-          ...prev,
-          {
-            kind: "tool",
-            id: nanoid(),
-            agent,
-            tool: event.tool ?? "unknown",
-            input: event.input ?? {},
-            output: "",
-            status: "running",
-            ts: Date.now(),
-          },
-        ]);
-        break;
-      }
-
-      case "tool_end": {
-        setEntries((prev) => {
-          // Cerrar la última tool-call running que coincida por nombre
-          for (let i = prev.length - 1; i >= 0; i--) {
-            const e = prev[i];
-            if (e.kind === "tool" && e.tool === event.tool && e.status === "running") {
-              const next = [...prev];
-              next[i] = { ...e, output: event.output ?? "", status: "done" };
-              return next;
-            }
-          }
-          return prev;
-        });
-        break;
-      }
-
-      case "tool_confirmation": {
-        // El agente emisor queda esperando decisión HITL.
-        setAgentStates((prev) => ({ ...prev, [agent]: "awaiting" }));
-        const confirmId = event.id ?? nanoid();
-        const planPayload =
-          event.payload && typeof event.payload.plan === "object" && event.payload.plan !== null
-            ? (event.payload.plan as Record<string, unknown>)
-            : null;
-        setEntries((prev) => [
-          ...prev,
-          planPayload
-            ? {
-                // tool_confirmation CON payload.plan → artefacto tipado editable (D-89).
-                kind: "plan_confirm",
-                id: nanoid(),
-                confirmId,
-                plan: planPayload,
-                status: "pending",
-                ts: Date.now(),
-              }
-            : {
-                // sin payload.plan → HITL por clase de consecuencia (D-93).
-                kind: "hitl",
-                id: nanoid(),
-                confirmId,
-                tool: event.tool ?? "acción",
-                hint: event.hint ?? "Esta acción requiere tu confirmación.",
-                status: "pending",
-                ts: Date.now(),
-              },
-        ]);
-        setIsStreaming(false);
-        break;
-      }
-
-      case "agent_transfer": {
-        setEntries((prev) => [
-          ...prev,
-          {
-            kind: "transfer",
-            id: nanoid(),
-            from: event.from ?? AGENT_FALLBACK,
-            to: event.to ?? "design_copilot",
-            ts: Date.now(),
-          },
-        ]);
-        break;
-      }
-
-      case "agent_state": {
-        if (event.agent && event.state) {
-          const mapped: AgentDisplayState = event.state === "blocked" ? "blocked" : event.state;
-          setAgentStates((prev) => ({ ...prev, [event.agent as string]: mapped }));
-        }
-        break;
-      }
-
-      case "verdict": {
-        if (event.verdict) {
-          const v = event.verdict;
-          // Registrar por run_id para el gating de recommend_candidate (D-79).
-          setVerdicts((prev) => ({ ...prev, [v.run_id]: v }));
-          setEntries((prev) => [
-            ...prev,
-            { kind: "verdict", id: nanoid(), verdict: v, ts: Date.now() },
-          ]);
-        }
-        break;
-      }
-
-      case "session_mode": {
-        if (event.mode) setSessionMode(event.mode);
-        break;
-      }
-
-      case "done": {
-        // Todos los agentes en running vuelven a idle al cerrar el turno.
-        setAgentStates((prev) => {
-          const next: AgentStates = {};
-          for (const [name, st] of Object.entries(prev)) {
-            next[name] = st === "running" ? "idle" : st;
-          }
-          return next;
-        });
-        setIsStreaming(false);
-        break;
-      }
-
-      case "error": {
-        setEntries((prev) => [
-          ...prev,
-          {
-            kind: "error",
-            id: nanoid(),
-            tool: event.tool,
-            message: event.content ?? "error desconocido",
-            ts: Date.now(),
-          },
-        ]);
-        setIsStreaming(false);
-        break;
-      }
-
-      default:
-        // Tipo desconocido → no-op (extensión aditiva, Pitfall 9).
-        break;
-    }
-  }, []);
-
+  // Abre el socket ÚNICO (idempotente: si el drawer ya lo abrió, es no-op). NO se
+  // desconecta en el cleanup — el stream debe sobrevivir a la navegación (D-128).
   useEffect(() => {
-    const ws = createAgentWebSocket(handleEvent);
-    wsRef.current = ws;
-    return () => ws.close();
-  }, [handleEvent]);
+    connect();
+  }, [connect]);
 
   // ── Topología (dependencia blanda 04-04): fetch al activar la vista, con reintento ──
   useEffect(() => {
@@ -282,38 +111,22 @@ export function AgentPage({ active }: AgentPageProps) {
     };
   }, [active]);
 
-  // ── Respuesta HITL / plan-confirm: reenvía la decisión por el WS y marca la
-  //    card resuelta en el historial (payload editado sólo en plan-confirm, D-89). ──
+  // ── Respuesta HITL / plan-confirm: el store reenvía la decisión por el WS único
+  //    y marca la card resuelta en el historial (payload editado sólo en
+  //    plan-confirm, D-89). ──
   const respondConfirmation = useCallback(
     (confirmId: string, approved: boolean, payload?: Record<string, unknown>) => {
-      wsRef.current?.sendConfirmation(confirmId, approved, payload);
-      if (approved) setIsStreaming(true); // aprobado → la tool reanuda, el stream sigue
-      setEntries((prev) =>
-        prev.map((e) => {
-          if (e.kind === "plan_confirm" && e.confirmId === confirmId) {
-            return { ...e, status: approved ? "confirmed" : "rejected" };
-          }
-          if (e.kind === "hitl" && e.confirmId === confirmId) {
-            return { ...e, status: approved ? "approved" : "rejected" };
-          }
-          return e;
-        }),
-      );
+      sendConfirmation(confirmId, approved, payload);
     },
-    [],
+    [sendConfirmation],
   );
 
   const sendIntent = useCallback(() => {
     const text = inputValue.trim();
     if (!text || isStreaming) return;
-    setEntries((prev) => [
-      ...prev,
-      { kind: "text", id: nanoid(), agent: "usuario", content: text },
-    ]);
     setInputValue("");
-    setIsStreaming(true);
-    wsRef.current?.send(text, []);
-  }, [inputValue, isStreaming]);
+    sendMessage(text); // el store añade la entrada del usuario al stream compartido
+  }, [inputValue, isStreaming, sendMessage]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {

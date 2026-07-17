@@ -180,13 +180,25 @@ export interface AgentWebSocket {
   close: () => void;
 }
 
-export function createAgentWebSocket(onEvent: (event: AgentEvent) => void): AgentWebSocket {
+/**
+ * `onStatus` (opcional, aditivo — Fase 05.1): notifica apertura/cierre del socket
+ * para que el store exponga `connected` (el dot de conexión del UI-SPEC §8 nunca
+ * comunica el estado sólo por color). Omitirlo deja el comportamiento intacto.
+ */
+export function createAgentWebSocket(
+  onEvent: (event: AgentEvent) => void,
+  onStatus?: (connected: boolean) => void
+): AgentWebSocket {
   let ws: WebSocket | null = null;
   let closed = false;
 
   function connect() {
     if (closed) return;
     ws = new WebSocket(`${WS_BASE}/api/agent/ws`);
+
+    ws.onopen = () => {
+      onStatus?.(true);
+    };
 
     ws.onmessage = (e) => {
       try {
@@ -198,6 +210,7 @@ export function createAgentWebSocket(onEvent: (event: AgentEvent) => void): Agen
     };
 
     ws.onclose = () => {
+      onStatus?.(false);
       if (!closed) {
         // Single reconnect attempt after 1s
         setTimeout(connect, 1000);

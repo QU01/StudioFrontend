@@ -206,6 +206,11 @@ export function AgentPage({ active }: AgentPageProps) {
 
   const [topology, setTopology] = useState<AgentTopology | null>(null);
   const [inputValue, setInputValue] = useState("");
+  // Filtro por agente (D-126): una LENTE DE LECTURA sobre el stream, no un canal.
+  // Vive aquí y NO en el store, ni en localStorage: es una mirada momentánea, no una
+  // preferencia. Reabrir el cockpit filtrado por un agente que hoy no dice nada dejaría
+  // al ingeniero mirando un stream que parece vacío sin haber pedido nada.
+  const [agenteFiltro, setAgenteFiltro] = useState<string | null>(null);
 
   // Abre el socket ÚNICO (idempotente: si el drawer ya lo abrió, es no-op). NO se
   // desconecta en el cleanup — el stream debe sobrevivir a la navegación (D-128).
@@ -250,6 +255,8 @@ export function AgentPage({ active }: AgentPageProps) {
       sendIntent();
     }
   };
+
+  const limpiarFiltro = useCallback(() => setAgenteFiltro(null), []);
 
   const isResearch = sessionMode === "research";
 
@@ -353,7 +360,12 @@ export function AgentPage({ active }: AgentPageProps) {
             }
             storageKey={LS_CARDS_EXPANDED}
           >
-            <AgentCards agentStates={agentStates} topology={topology} />
+            <AgentCards
+              agentStates={agentStates}
+              topology={topology}
+              agenteSeleccionado={agenteFiltro}
+              onSeleccionarAgente={setAgenteFiltro}
+            />
           </CollapsibleSection>
         </div>
 
@@ -372,6 +384,8 @@ export function AgentPage({ active }: AgentPageProps) {
               entries={entries}
               verdicts={verdicts}
               onRespond={respondConfirmation}
+              filtroAgente={agenteFiltro}
+              onLimpiarFiltro={limpiarFiltro}
             />
           </div>
 

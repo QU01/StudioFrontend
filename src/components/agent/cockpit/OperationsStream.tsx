@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight, X } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
 import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 // La MISMA lista de estados terminales que usa el reductor del store: con la
@@ -516,24 +516,125 @@ function PlaceholderEntry({ entry }: { entry: Extract<StreamEntry, { kind: "plac
   );
 }
 
+// ── Filtro por agente: la LENTE de lectura de D-126 ─────────────────────────────
+//
+// SÓLO son filtrables las entradas que TRAEN atribución de agente. Hoy son dos —
+// `text` y `tool`— y las otras SIETE variantes de la union no tienen campo `agent`:
+// son eventos de SISTEMA o del turno entero, no de un agente concreto.
+//
+// La regla se escribe así, por presencia del campo, y NO enumerando a mano las
+// excepciones ("los transfers y las corridas se ven siempre"). La diferencia no es
+// estilística — es la que decide si esto es un control o un agujero:
+//
+//   const visibles = entries.filter(e =>
+//     e.kind === "transfer" || e.kind === "run_progress" || e.agent === filtro);
+//
+// Esa versión —la lista literal de excepciones— OCULTA la card `hitl` en cuanto hay
+// un filtro puesto, porque `hitl` tampoco lleva `agent`. Es decir: esconde el ÚNICO
+// control del camino de comandos (D-115/D-117, el diálogo que 05.1-12 construyó), la
+// card de plan-confirm, el veredicto del verificador y los errores. Una confirmación
+// pendiente quedaría invisible mientras el filtro está puesto — exactamente el modo
+// de fallo que T-05.1-42 prohíbe para el colapso, entrando por la otra puerta.
+//
+// Con la regla por presencia de campo, una variante NUEVA de la union sin `agent`
+// se ve por defecto. La dirección segura del fallo es la que MUESTRA de más.
+function tieneAgente(entry: StreamEntry): entry is Extract<StreamEntry, { agent: string }> {
+  return "agent" in entry;
+}
+
+// Copy VERBATIM del UI-SPEC (tabla de Copywriting: "Viendo: {agente}"). En constante
+// y compuesto en UNA sola cadena: partido en dos nodos de texto, el render inserta
+// separadores entre ellos y la cadena deja de existir tal cual en el DOM.
+const COPY_VIENDO = "Viendo:";
+
+/** Chip del filtro activo — dice qué se está viendo y es la vía para dejar de verlo. */
+function ChipDeFiltro({ agente, onLimpiar }: { agente: string; onLimpiar: () => void }) {
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "4px 8px",
+        borderRadius: "var(--radius-md)",
+        background: "var(--surface-2)",
+        border: "1px solid color-mix(in oklch, var(--electric) 45%, transparent)",
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "12px",
+        lineHeight: 1.5,
+        color: "var(--electric)",
+        maxWidth: "100%",
+      }}
+    >
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {`${COPY_VIENDO} ${agente}`}
+      </span>
+      <span style={{ color: "var(--ink-dim)" }}>·</span>
+      <button
+        type="button"
+        onClick={onLimpiar}
+        aria-label="Quitar filtro"
+        className="hitl-focusable"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "transparent",
+          border: "none",
+          cursor: "pointer",
+          padding: 0,
+          color: "var(--electric)",
+          flexShrink: 0,
+        }}
+      >
+        <X size={12} />
+      </button>
+    </span>
+  );
+}
+
 /**
  * Timeline vertical en vivo del cockpit (D-87): texto atribuido por event.agent
  * (NUNCA el copiloto pintado como QUO — Pitfall 5), tool-calls con args/resultado
  * colapsados por defecto, transfers discretos y errores. aria-live="polite".
+ *
+ * `filtroAgente` es una LENTE DE LECTURA (D-126): cambia lo que se ve y nada más. No
+ * habla con ningún agente, no enruta y no toca el WS.
  */
 interface OperationsStreamProps {
   entries: StreamEntry[];
   verdicts: Record<string, AgentVerdict>;
   onRespond: (confirmId: string, approved: boolean, payload?: Record<string, unknown>) => void;
+  /** Agente por el que se está mirando el stream. `null` = sin filtro (default). */
+  filtroAgente?: string | null;
+  onLimpiarFiltro?: () => void;
 }
 
-export function OperationsStream({ entries, verdicts, onRespond }: OperationsStreamProps) {
+export function OperationsStream({
+  entries,
+  verdicts,
+  onRespond,
+  filtroAgente = null,
+  onLimpiarFiltro,
+}: OperationsStreamProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [entries]);
+  }, [entries, filtroAgente]);
+
+  // Las no coincidentes se OCULTAN, no se atenúan: la lente es limpia (UI-SPEC §2).
+  const visibles = filtroAgente
+    ? entries.filter((e) => !tieneAgente(e) || e.agent === filtroAgente)
+    : entries;
+
+  const chip =
+    filtroAgente && onLimpiarFiltro ? (
+      <div style={{ flexShrink: 0, marginBottom: 12 }}>
+        <ChipDeFiltro agente={filtroAgente} onLimpiar={onLimpiarFiltro} />
+      </div>
+    ) : null;
 
   if (entries.length === 0) {
     return (
@@ -559,19 +660,46 @@ export function OperationsStream({ entries, verdicts, onRespond }: OperationsStr
   }
 
   return (
-    <div
-      ref={scrollRef}
-      aria-live="polite"
-      style={{
-        height: "100%",
-        overflowY: "auto",
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-        paddingRight: 4,
-      }}
-    >
-      {entries.map((entry) => {
+    <div style={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
+      {/* El chip vive FUERA del área con scroll: es la única salida del filtro y no
+          puede irse scrolleando hacia arriba (UI-SPEC §2 lo pide en la cabecera). */}
+      {chip}
+
+      {/* Filtro puesto y nada que enseñar: el vacío se DICE. Reusar aquí "Ningún agente
+          activo" sería mentir —el stream tiene entradas, sólo que de otro agente— y
+          dejaría al ingeniero creyendo que el cockpit se vació (RQ-G-3, E4). */}
+      {visibles.length === 0 ? (
+        <div
+          style={{
+            flex: 1,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            textAlign: "center",
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: "14px",
+            lineHeight: 1.5,
+            color: "var(--ink-muted)",
+            padding: "0 24px",
+          }}
+        >
+          {`Este chat no tiene actividad de ${filtroAgente} todavía. Quita el filtro para ver el stream completo.`}
+        </div>
+      ) : (
+        <div
+          ref={scrollRef}
+          aria-live="polite"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+            paddingRight: 4,
+          }}
+        >
+          {visibles.map((entry) => {
         switch (entry.kind) {
           case "text":
             return <TextEntry key={entry.id} entry={entry} />;
@@ -615,7 +743,9 @@ export function OperationsStream({ entries, verdicts, onRespond }: OperationsStr
           default:
             return null;
         }
-      })}
+          })}
+        </div>
+      )}
     </div>
   );
 }

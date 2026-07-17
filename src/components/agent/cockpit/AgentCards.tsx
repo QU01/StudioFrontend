@@ -1,22 +1,26 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
   AGENT_STATE_COLOR,
   AGENT_STATE_LABEL,
   type AgentStates,
   type AgentDisplayState,
 } from "../AgentPage";
-import type { AgentTopology } from "@/lib/agent-api";
+import type { AgentKind, AgentTopology } from "@/lib/agent-api";
 
 // Agentes conocidos de la topología (fallback cuando el endpoint 04-04 aún no
 // responde — dependencia blanda). Sin lista de tools hasta que llegue el fetch.
-const FALLBACK_AGENTS: Array<{ name: string; role: string }> = [
-  { name: "quo", role: "coordinador" },
-  { name: "design_copilot", role: "sub-agente" },
-  { name: "verification_agent", role: "servicio · verificador" },
+const FALLBACK_AGENTS: Array<{ name: string; role: string; kind: AgentKind }> = [
+  { name: "quo", role: "coordinador", kind: "coordinator" },
+  { name: "design_copilot", role: "sub-agente", kind: "sub_agent" },
+  { name: "verification_agent", role: "servicio · verificador", kind: "service" },
 ];
+
+// Copy VERBATIM — el MISMO que lleva la caja punteada del grafo (TopologyGraph,
+// GroupBoxNode). Colapsada la topología, esta card es donde sobrevive el mensaje.
+const COPY_SERVICIO_INDEPENDIENTE = "servicio independiente";
 
 function StateDot({ state }: { state: AgentDisplayState }) {
   return (
@@ -44,28 +48,75 @@ function StateDot({ state }: { state: AgentDisplayState }) {
   );
 }
 
+/**
+ * Card de un agente. Al clicarla, el stream se mira POR ESE AGENTE (D-126) — es una
+ * lente de lectura: cambia lo que se ve y nada más. No le habla al agente, no enruta
+ * y no toca el WS. Un segundo camino de entrada al verificador es justo lo que D-78
+ * diseñó para que no existiera.
+ */
 function AgentCard({
   name,
   role,
   state,
   tools,
+  esVerificador,
+  transferActivo,
+  seleccionada,
+  onSeleccionar,
 }: {
   name: string;
   role: string;
   state: AgentDisplayState;
   tools: string[] | null;
+  esVerificador: boolean;
+  transferActivo: boolean;
+  seleccionada: boolean;
+  onSeleccionar: () => void;
 }) {
   const [open, setOpen] = useState(false);
+
+  // Borde de SELECCIÓN vs borde de ESTADO: son cosas distintas y no pueden confundirse.
+  // `ejecutando` ya se lee en el dot con pulse + su label; la selección es electric al
+  // 45%. El punteado del verificador gana sobre el color de fondo pero no sobre la
+  // selección: filtrar por él es legítimo (leer no es hablar).
+  const borde = seleccionada
+    ? "1px solid color-mix(in oklch, var(--electric) 45%, transparent)"
+    : esVerificador
+      ? "1px dashed rgba(255,255,255,0.18)"
+      : "1px solid rgba(255,255,255,0.06)";
+
   return (
     <div
       style={{
         borderRadius: "var(--radius-lg)",
         background: "var(--surface-2)",
-        border: "1px solid rgba(255,255,255,0.06)",
+        border: borde,
         padding: "12px",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      {/* La cabecera ES el control de selección. Va como <button> propio y no como
+          card-entera-clicable porque dentro vive el toggle de tools (D-83): un <button>
+          dentro de otro <button> es HTML inválido y React lo rechaza al hidratar. Así
+          el teclado, aria-pressed y el foco visible salen gratis y correctos. */}
+      <button
+        type="button"
+        onClick={onSeleccionar}
+        aria-pressed={seleccionada}
+        aria-label={`Ver el stream de ${name}`}
+        className="hitl-focusable"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          width: "100%",
+          background: "transparent",
+          border: "none",
+          padding: 0,
+          cursor: "pointer",
+          textAlign: "left",
+        }}
+      >
         <div style={{ minWidth: 0 }}>
           <div
             style={{
@@ -91,8 +142,33 @@ function AgentCard({
             {role}
           </div>
         </div>
-        <StateDot state={state} />
-      </div>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          {/* Transfer activo coordinador→sub-agente: lo que el grafo decía con su arista
+              animada, ahora en la card (UI-SPEC §3, expandido). Se deriva de que el
+              sub-agente esté ejecutando — la única arista de la topología es esa, así
+              que un sub-agente corriendo ES el coordinador habiéndole delegado. */}
+          {transferActivo && <ArrowRight size={12} style={{ color: "var(--ink-dim)" }} />}
+          <StateDot state={state} />
+        </span>
+      </button>
+
+      {/* El verificador conserva su tratamiento de "servicio independiente" (D-78): la
+          card absorbe lo que la caja punteada del grafo comunicaba, para que el mensaje
+          no dependa de expandir la topología. */}
+      {esVerificador && (
+        <div
+          style={{
+            marginTop: 6,
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "11px",
+            color: "var(--ink-dim)",
+            textTransform: "uppercase",
+            letterSpacing: "0.08em",
+          }}
+        >
+          {COPY_SERVICIO_INDEPENDIENTE}
+        </div>
+      )}
 
       {/* Lista colapsable de tools permitidas (allow-list D-83) */}
       {tools && tools.length > 0 ? (
@@ -156,6 +232,8 @@ export interface AgenteVisible {
   name: string;
   role: string;
   tools: string[] | null;
+  /** Se conserva del dato real: el ROL decide el tratamiento (D-78), no el nombre. */
+  kind: AgentKind;
 }
 
 /**
@@ -170,12 +248,13 @@ export interface AgenteVisible {
  */
 export function agentesVisibles(topology: AgentTopology | null): AgenteVisible[] {
   if (!topology) {
-    return FALLBACK_AGENTS.map((a) => ({ name: a.name, role: a.role, tools: null }));
+    return FALLBACK_AGENTS.map((a) => ({ name: a.name, role: a.role, tools: null, kind: a.kind }));
   }
   return topology.agents.map((a) => ({
     name: a.name,
     role: a.kind === "coordinator" ? "coordinador" : a.kind === "service" ? "servicio" : "sub-agente",
     tools: a.tools,
+    kind: a.kind,
   }));
 }
 
@@ -188,23 +267,41 @@ export function agentesVisibles(topology: AgentTopology | null): AgenteVisible[]
 export function AgentCards({
   agentStates,
   topology,
+  agenteSeleccionado = null,
+  onSeleccionarAgente,
 }: {
   agentStates: AgentStates;
   topology: AgentTopology | null;
+  /** Agente por el que se está mirando el stream (D-126). `null` = sin filtro. */
+  agenteSeleccionado?: string | null;
+  /** Alterna el filtro. El segundo click sobre la misma card lo limpia. */
+  onSeleccionarAgente?: (name: string | null) => void;
 }) {
   const list = agentesVisibles(topology);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {list.map((a) => (
-        <AgentCard
-          key={a.name}
-          name={a.name}
-          role={a.role}
-          state={agentStates[a.name] ?? "idle"}
-          tools={a.tools}
-        />
-      ))}
+      {list.map((a) => {
+        const state = agentStates[a.name] ?? "idle";
+        return (
+          <AgentCard
+            key={a.name}
+            name={a.name}
+            role={a.role}
+            state={state}
+            tools={a.tools}
+            esVerificador={a.kind === "service"}
+            // El coordinador delegó: la única arista de la topología es
+            // coordinador→sub-agente, así que un sub-agente ejecutando ES ese
+            // transfer estando activo. Se deriva del estado real, no se inventa.
+            transferActivo={a.kind === "sub_agent" && state === "running"}
+            seleccionada={agenteSeleccionado === a.name}
+            onSeleccionar={() =>
+              onSeleccionarAgente?.(agenteSeleccionado === a.name ? null : a.name)
+            }
+          />
+        );
+      })}
     </div>
   );
 }

@@ -307,7 +307,9 @@ export function AgentPage({ active }: AgentPageProps) {
             fontWeight: 600,
             textTransform: "uppercase",
             letterSpacing: "0.12em",
-            padding: "2px 8px",
+            // E3: 4px es el escalón que la §Spacing asigna al "padding inline de
+            // badges y chips". Estaba en 2px, fuera de la escala.
+            padding: "4px 8px",
             borderRadius: "var(--radius-sm)",
             color: isResearch ? "var(--warning)" : "var(--ink-muted)",
             border: `1px solid ${isResearch ? "var(--warning)" : "rgba(255,255,255,0.06)"}`,
@@ -432,7 +434,7 @@ export function AgentPage({ active }: AgentPageProps) {
               disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
               aria-label="Enviar objetivo"
               title={subiendoAdjuntos ? "Esperando a que terminen de subir los adjuntos" : undefined}
-              className="flex-shrink-0 flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              className="hitl-focusable flex-shrink-0 flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               style={{
                 // 36×36 como el botón de adjuntar con el que comparte fila.
                 width: 36,
@@ -441,10 +443,17 @@ export function AgentPage({ active }: AgentPageProps) {
                 background: "linear-gradient(135deg, var(--electric), var(--electric-dim))",
               }}
             >
+              {/* E1: el icono estaba en un hex de 3 dígitos, que el gate `{6}` de esta
+                  fase NO alcanza pero el `{3,8}` que el propio UI-SPEC pide en E1 sí.
+                  05.1-12 lo dejó dicho: «#fff no lo alcanza el gate {6} … es del bloque
+                  E». No hay ningún token blanco puro en el repo (verificado contra las
+                  185 declaraciones reales), y --ink-primary (#F5F7FA) es el token de
+                  tinta primaria: la diferencia es imperceptible y el color deja de ser
+                  un literal suelto. */}
               {isStreaming ? (
-                <Loader2 size={15} className="animate-spin" style={{ color: "#fff" }} />
+                <Loader2 size={15} className="animate-spin" style={{ color: "var(--ink-primary)" }} />
               ) : (
-                <Send size={15} style={{ color: "#fff" }} />
+                <Send size={15} style={{ color: "var(--ink-primary)" }} />
               )}
             </button>
           </AttachmentBar>

@@ -66,9 +66,12 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
         border: "1px solid rgba(255,255,255,0.06)",
       }}
     >
+      {/* E8 — foco visible: este colapsable de auditoría (args/resultado de la tool)
+          se navega con teclado como cualquier otro y no tenía el anillo de la casa. */}
       <button
         onClick={() => hasDetail && setOpen((v) => !v)}
         aria-expanded={open}
+        className="hitl-focusable"
         style={{
           display: "flex",
           alignItems: "center",
@@ -632,6 +635,55 @@ export function OperationsStream({
     ? entries.filter((e) => !tieneAgente(e) || e.agent === filtroAgente)
     : entries;
 
+  // El switch de siempre, extraído tal cual para que el `key` pueda vivir en el
+  // envoltorio de la animación (E6). Mismos componentes y MISMAS props — en
+  // particular `payload`, que es el fichero íntegro y el diff que la card de comando
+  // tiene que enseñar (D-115): sin él, el único control del camino de comandos se
+  // queda sin material y el diálogo pasa a ser decorativo (05.1-12, deviación 1).
+  const renderEntry = (entry: StreamEntry) => {
+    switch (entry.kind) {
+      case "text":
+        return <TextEntry entry={entry} />;
+      case "tool":
+        return <ToolEntry entry={entry} />;
+      case "transfer":
+        return <TransferEntry entry={entry} />;
+      case "error":
+        return <ErrorEntry entry={entry} />;
+      case "plan_confirm":
+        return (
+          <PlanConfirmCard
+            confirmId={entry.confirmId}
+            plan={entry.plan}
+            status={entry.status}
+            onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
+          />
+        );
+      case "verdict":
+        return <VerdictCard verdict={entry.verdict} />;
+      case "run_progress":
+        return <RunProgressEntry entry={entry} />;
+      case "hitl":
+        return (
+          <HitlCard
+            confirmId={entry.confirmId}
+            tool={entry.tool}
+            hint={entry.hint}
+            status={entry.status}
+            verdicts={verdicts}
+            // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
+            // dentro (D-115): sin este prop la card no tiene material que enseñar.
+            payload={entry.payload}
+            onRespond={(approved) => onRespond(entry.confirmId, approved)}
+          />
+        );
+      case "placeholder":
+        return <PlaceholderEntry entry={entry} />;
+      default:
+        return null;
+    }
+  };
+
   const chip =
     filtroAgente && onLimpiarFiltro ? (
       <div style={{ flexShrink: 0, marginBottom: 12 }}>
@@ -702,51 +754,23 @@ export function OperationsStream({
             paddingRight: 4,
           }}
         >
-          {visibles.map((entry) => {
-        switch (entry.kind) {
-          case "text":
-            return <TextEntry key={entry.id} entry={entry} />;
-          case "tool":
-            return <ToolEntry key={entry.id} entry={entry} />;
-          case "transfer":
-            return <TransferEntry key={entry.id} entry={entry} />;
-          case "error":
-            return <ErrorEntry key={entry.id} entry={entry} />;
-          case "plan_confirm":
-            return (
-              <PlanConfirmCard
-                key={entry.id}
-                confirmId={entry.confirmId}
-                plan={entry.plan}
-                status={entry.status}
-                onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
-              />
-            );
-          case "verdict":
-            return <VerdictCard key={entry.id} verdict={entry.verdict} />;
-          case "run_progress":
-            return <RunProgressEntry key={entry.id} entry={entry} />;
-          case "hitl":
-            return (
-              <HitlCard
-                key={entry.id}
-                confirmId={entry.confirmId}
-                tool={entry.tool}
-                hint={entry.hint}
-                status={entry.status}
-                verdicts={verdicts}
-                // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
-                // dentro (D-115): sin este prop la card no tiene material que enseñar.
-                payload={entry.payload}
-                onRespond={(approved) => onRespond(entry.confirmId, approved)}
-              />
-            );
-          case "placeholder":
-            return <PlaceholderEntry key={entry.id} entry={entry} />;
-          default:
-            return null;
-        }
-          })}
+          {/* E6 — microinteracciones: cada entrada entra con `animate-fade-in-up`
+              (0.35s, la utilidad que ya existe en globals.css: ≤ 400ms, sin loop).
+              La clase va en un ENVOLTORIO y no dentro de cada componente porque las
+              cards de confirmación (HitlCard, PlanConfirmCard, VerdictCard) son de
+              otros dueños y este pase no las abre — la de comando, menos que ninguna.
+              El `key` se mantiene en `entry.id`, que es el MISMO id estable de antes:
+              `run_progress` se actualiza en sitio por `runId` (05.1-13) y si el id
+              cambiara, React remontaría la card en cada tick y la animación se
+              redispararía cada 2 s. Verificado que ninguna entrada del stream lleva
+              un descendiente `position: fixed`: el transform que `fade-in-up` deja
+              aplicado (fill-mode `both`) crea containing block, y habría desanclado
+              un overlay fijo en silencio. */}
+          {visibles.map((entry) => (
+            <div key={entry.id} className="animate-fade-in-up">
+              {renderEntry(entry)}
+            </div>
+          ))}
         </div>
       )}
     </div>

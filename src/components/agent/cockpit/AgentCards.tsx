@@ -24,7 +24,13 @@ const COPY_SERVICIO_INDEPENDIENTE = "servicio independiente";
 
 function StateDot({ state }: { state: AgentDisplayState }) {
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+      {/* E6 — el dot activo lleva `animate-status-pulse`, que es la utilidad de la casa
+          (globals.css) y la que el UI-SPEC nombra para los dots de estado. Estaba con
+          `animate-pulse`, que es la de Tailwind por defecto: otra curva, otra duración
+          y otro ritmo que el dot de D-88 del navbar y que el de la pill de D-128 — el
+          MISMO estado latiendo distinto en dos sitios de la misma pantalla. Es el único
+          loop que E6 permite, y por eso tiene que ser el mismo en todas partes. */}
       <span
         style={{
           width: 8,
@@ -32,7 +38,7 @@ function StateDot({ state }: { state: AgentDisplayState }) {
           borderRadius: "50%",
           background: AGENT_STATE_COLOR[state],
         }}
-        className={state === "running" ? "animate-pulse" : undefined}
+        className={state === "running" ? "animate-status-pulse" : undefined}
       />
       <span
         style={{
@@ -136,13 +142,13 @@ function AgentCard({
               color: "var(--ink-dim)",
               textTransform: "uppercase",
               letterSpacing: "0.08em",
-              marginTop: 2,
+              marginTop: 4,
             }}
           >
             {role}
           </div>
         </div>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
           {/* Transfer activo coordinador→sub-agente: lo que el grafo decía con su arista
               animada, ahora en la card (UI-SPEC §3, expandido). Se deriva de que el
               sub-agente esté ejecutando — la única arista de la topología es esa, así
@@ -158,7 +164,7 @@ function AgentCard({
       {esVerificador && (
         <div
           style={{
-            marginTop: 6,
+            marginTop: 8,
             fontFamily: "var(--quasar-font-mono)",
             fontSize: "11px",
             color: "var(--ink-dim)",
@@ -173,14 +179,17 @@ function AgentCard({
       {/* Lista colapsable de tools permitidas (allow-list D-83) */}
       {tools && tools.length > 0 ? (
         <>
+          {/* E8 — foco visible: el toggle de la allow-list de tools (D-83) es un
+              colapsable más y no llevaba el anillo de la casa. */}
           <button
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
+            className="hitl-focusable"
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 6,
-              marginTop: 10,
+              gap: 8,
+              marginTop: 12,
               background: "transparent",
               border: "none",
               cursor: "pointer",
@@ -202,7 +211,7 @@ function AgentCard({
                     fontFamily: "var(--quasar-font-mono)",
                     fontSize: "12px",
                     color: "var(--ink-muted)",
-                    paddingLeft: 18,
+                    paddingLeft: 16,
                   }}
                 >
                   {t}
@@ -214,7 +223,7 @@ function AgentCard({
       ) : (
         <div
           style={{
-            marginTop: 10,
+            marginTop: 12,
             fontFamily: "var(--quasar-font-mono)",
             fontSize: "12px",
             color: "var(--ink-dim)",

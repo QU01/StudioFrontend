@@ -203,6 +203,24 @@ export function AgentPage({ active }: AgentPageProps) {
   const subiendoAdjuntos = useAgentStream((s) =>
     s.pendingAttachments.some((a) => a.status === "uploading"),
   );
+  // E7 — un solo CTA electric visible por contexto. Con una confirmación PENDIENTE, el
+  // botón de enviar cede: el UI-SPEC lo dice literal ("si hay plan-confirm pendiente, es
+  // el único botón electric EN PANTALLA").
+  //
+  // No es cosmético, y el caso que importa no es el plan-confirm sino el de comando:
+  // su CTA es NEUTRO a propósito (D-117, §Color — un botón brillante en el único control
+  // de la fase entrena la aprobación refleja), así que hoy, mientras el diálogo espera,
+  // el único botón electric de la pantalla es el de enviar. La cosa más luminosa
+  // durante una decisión de seguridad es un botón que no tiene nada que ver con ella.
+  //
+  // Ojo con la dirección del arreglo: E7 NO se cumple promoviendo el botón del HITL a
+  // electric "por consistencia" — eso es exactamente lo que E10 prohíbe y lo que el
+  // threat model de este plan registra como T-05.1-37. Se cumple al revés: cediendo
+  // los DEMÁS. `pendingConfirmation` cubre las dos cards (plan-confirm y comando):
+  // las dos nacen del mismo `tool_confirmation`.
+  const confirmacionPendiente = useAgentStream(
+    (s) => s.pendingConfirmation?.status === "pending",
+  );
 
   const [topology, setTopology] = useState<AgentTopology | null>(null);
   const [inputValue, setInputValue] = useState("");
@@ -440,7 +458,13 @@ export function AgentPage({ active }: AgentPageProps) {
                 width: 36,
                 height: 36,
                 borderRadius: "var(--radius-md)",
-                background: "linear-gradient(135deg, var(--electric), var(--electric-dim))",
+                // E7: cede mientras hay una confirmación pendiente (ver arriba). El
+                // botón sigue funcionando igual — sólo deja de ser lo más llamativo
+                // de la pantalla mientras el ingeniero decide.
+                background: confirmacionPendiente
+                  ? "var(--surface-3)"
+                  : "linear-gradient(135deg, var(--electric), var(--electric-dim))",
+                border: confirmacionPendiente ? "1px solid rgba(255,255,255,0.10)" : "none",
               }}
             >
               {/* E1: el icono estaba en un hex de 3 dígitos, que el gate `{6}` de esta

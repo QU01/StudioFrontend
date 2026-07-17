@@ -252,6 +252,8 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const messages = useAgentStream((s) => s.messages);
   const isStreaming = useAgentStream((s) => s.isStreaming);
   const confirmation = useAgentStream((s) => s.pendingConfirmation);
+  /** E7: hay una decisión esperando al ingeniero → ningún otro CTA electric compite. */
+  const confirmacionPendiente = confirmation?.status === "pending";
   const verdictsMap = useAgentStream((s) => s.verdicts);
   const connect = useAgentStream((s) => s.connect);
   const sendMessageToAgent = useAgentStream((s) => s.sendMessage);
@@ -490,9 +492,22 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
             title={subiendoAdjuntos ? "Esperando a que terminen de subir los adjuntos" : undefined}
             // 36×36 como el botón de adjuntar con el que comparte fila.
             className="flex-shrink-0 flex h-9 w-9 items-center justify-center rounded-lg transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed hover:scale-105"
+            // E7 — mismo criterio que el cockpit: con una confirmación PENDIENTE el
+            // botón de enviar cede. Aquí importaba MÁS que allí: este botón además
+            // GLOWEA (`boxShadow`) cuando hay texto escrito y no se está streameando —
+            // que es exactamente el estado mientras el diálogo de comando espera
+            // (`tool_confirmation` pone isStreaming a false). Es decir: junto al único
+            // control de la fase, cuyo CTA es neutro y SIN glow a propósito (D-117),
+            // había un botón brillante Y con halo. El glow se apaga con el mismo flag.
             style={{
-              background: "linear-gradient(135deg, var(--electric), #683cff)",
-              boxShadow: inputValue.trim() && !isStreaming ? "0 0 10px color-mix(in oklch, var(--electric) 35%, transparent)" : "none",
+              background: confirmacionPendiente
+                ? "var(--surface-3)"
+                : "linear-gradient(135deg, var(--electric), #683cff)",
+              border: confirmacionPendiente ? "1px solid rgba(255,255,255,0.10)" : "none",
+              boxShadow:
+                inputValue.trim() && !isStreaming && !confirmacionPendiente
+                  ? "0 0 10px color-mix(in oklch, var(--electric) 35%, transparent)"
+                  : "none",
             }}
           >
             {isStreaming ? (

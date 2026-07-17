@@ -7,12 +7,20 @@ import { useAuth } from "@/components/auth/AuthContext";
 import { onAgentEvent } from "@/lib/agent-events";
 import Link from "next/link";
 import { DataDrawer } from "./DataDrawer";
+import { AgentMiniPanel } from "@/components/agent/AgentMiniPanel";
 
 interface NavbarProps {
   onToggleSidebar?: () => void;
   // Botón QUO (D-88): el chat vive tras un botón de la barra superior.
   chatOpen?: boolean;
   onToggleChat?: () => void;
+  // ── Pill de continuidad cross-vista (D-128) ─────────────────────────────────
+  // La pill se monta aquí porque el navbar es el único cromo persistente en TODAS
+  // las vistas; necesita dos datos que sólo conoce el dueño del layout:
+  /** La vista Agente está activa → la pill no se pinta (redundante). */
+  agentViewActive?: boolean;
+  /** Abre el drawer (idempotente). NO alterna: la pill nunca cierra el chat. */
+  onOpenChat?: () => void;
 }
 
 const notifications = [
@@ -50,7 +58,13 @@ const notifications = [
   },
 ];
 
-export function Navbar({ onToggleSidebar, chatOpen, onToggleChat }: NavbarProps) {
+export function Navbar({
+  onToggleSidebar,
+  chatOpen,
+  onToggleChat,
+  agentViewActive,
+  onOpenChat,
+}: NavbarProps) {
   const { user, logoutUser } = useAuth();
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [sys, setSys] = useState<SystemInfo | null>(null);
@@ -344,8 +358,16 @@ export function Navbar({ onToggleSidebar, chatOpen, onToggleChat }: NavbarProps)
               <Database size={16} />
             </button>
 
+            {/* Pill de continuidad cross-vista (D-128) — inmediatamente a la IZQUIERDA
+                del botón QUO. Se pinta sola sólo cuando hay actividad y el usuario está
+                fuera de la vista Agente; sin actividad no existe y el navbar queda como
+                estaba. Lee el store del WS único: no abre conexiones (AG-10). */}
+            <AgentMiniPanel agentViewActive={agentViewActive} onOpen={onOpenChat} />
+
             {/* Botón QUO — abre/cierra el chat del agente (D-88). Área ≥36×36px;
-                dot --electric de 8px superpuesto cuando hay actividad del agente. */}
+                dot --electric de 8px superpuesto cuando hay actividad del agente.
+                El dot se CONSERVA tal cual: la pill de arriba lo enriquece, no lo
+                sustituye (UI-SPEC §4). */}
             <button
               className="px-3 py-4 h-full min-w-[36px] cursor-pointer flex items-center relative transition-colors"
               style={{ color: chatOpen ? 'var(--ink-primary)' : 'var(--ink-muted)', background: 'none', border: 'none' }}

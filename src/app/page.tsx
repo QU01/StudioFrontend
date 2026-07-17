@@ -60,6 +60,16 @@ export default function Home() {
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
           chatOpen={chatOpen}
           onToggleChat={() => setChatOpen((v) => !v)}
+          // ── Pill de continuidad cross-vista (D-128) ───────────────────────────
+          // La pill vive en el navbar pero su visibilidad depende de la vista activa,
+          // que sólo conoce este componente. Sin este prop la pill se pintaría también
+          // DENTRO de la vista Agente, duplicando lo que el stream ya enseña.
+          agentViewActive={activeView === "agente"}
+          // ABRIR, no alternar: `onToggleChat` cerraría el drawer al hacer click en la
+          // pill con el chat ya abierto — lo contrario de lo que el usuario pide. Y no
+          // se toca `activeView`: si el usuario salió a Pipeline, fue por algo (D-128:
+          // visibilidad sí, interrupción no).
+          onOpenChat={() => setChatOpen(true)}
         />
       </div>
 

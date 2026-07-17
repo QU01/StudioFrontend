@@ -498,7 +498,20 @@ function ErrorEntry({ entry }: { entry: Extract<StreamEntry, { kind: "error" }> 
         lineHeight: 1.5,
       }}
     >
-      La tool <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--error)" }}>{entry.tool ?? "desconocida"}</span> falló: {entry.message}. El agente propondrá cómo continuar.
+      {entry.tool ? (
+        <>
+          La tool{" "}
+          <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--error)" }}>
+            {entry.tool}
+          </span>{" "}
+          falló: {entry.message}. El agente propondrá cómo continuar.
+        </>
+      ) : (
+        // Sin tool no es un fallo de tool: es un error de agente/modelo (p.ej. auth o
+        // proveedor). No se inventa una "tool desconocida" ni se promete que el agente
+        // "propondrá cómo continuar" — ante un error duro de proveedor el agente está mudo.
+        <>El agente encontró un error: {entry.message}</>
+      )}
     </div>
   );
 }

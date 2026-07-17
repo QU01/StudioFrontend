@@ -10,7 +10,8 @@ import {
 } from "@/lib/agent-api";
 import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
-import { AgentCards } from "./cockpit/AgentCards";
+import { AgentCards, agentesVisibles } from "./cockpit/AgentCards";
+import { CollapsibleSection } from "./cockpit/CollapsibleSection";
 import { OperationsStream } from "./cockpit/OperationsStream";
 import { SessionPicker } from "./SessionPicker";
 import { ProviderIndicator } from "./ProviderIndicator";
@@ -41,6 +42,68 @@ export const AGENT_STATE_COLOR: Record<AgentDisplayState, string> = {
 };
 
 export type AgentStates = Record<string, AgentDisplayState>;
+
+// ── Preferencia de colapso de la columna izquierda (D-127) ──────────────────────
+// Claves fijadas por el UI-SPEC §3. Permitido por D-124, que sólo prohíbe guardar
+// SECRETOS en el cliente: esto es una preferencia de UI.
+const LS_TOPOLOGY_EXPANDED = "cockpit.topology.expanded";
+const LS_CARDS_EXPANDED = "cockpit.cards.expanded";
+
+// Copy VERBATIM del UI-SPEC (tabla de Copywriting). En constantes y no incrustado en
+// el JSX: los gates que lo comprueban son greps literales y el formateo del JSX los
+// parte (lección de 05.1-07, deviación 7).
+const COPY_VERIFICADOR_AISLADO = "verificador aislado";
+const COPY_AGENTES = "agentes";
+const COPY_IDLE = "idle";
+
+/**
+ * Resumen de la sección Topología — lo que se lee SIN expandir.
+ *
+ * No es un adorno: con la sección colapsada por defecto, esta línea es el ÚNICO sitio
+ * donde sobrevive el mensaje de D-78 (el verificador es un servicio independiente, no
+ * un agente al que se le habla). El grafo lo dice con una caja punteada; colapsado, lo
+ * dice esta frase. T-05.1-43.
+ */
+function resumenTopologia(nAgentes: number): string {
+  return `${nAgentes} ${COPY_AGENTES} · ${COPY_VERIFICADOR_AISLADO}`;
+}
+
+/**
+ * Resumen de la sección Agentes — estado agregado, y el aviso que no puede faltar.
+ *
+ * `tono: "warning"` cuando hay una confirmación pendiente: un HITL colapsado NO puede
+ * quedar invisible (T-05.1-42). Los labels salen de AGENT_STATE_LABEL, la misma fuente
+ * que pinta cada card: dos copias del mapa acabarían diciendo cosas distintas del mismo
+ * estado en la misma pantalla.
+ */
+function resumenAgentes(
+  nombres: string[],
+  agentStates: AgentStates,
+): { texto: string; tono: "warning" | "muted" } {
+  const estados = nombres.map((n) => agentStates[n] ?? "idle");
+
+  // Prioridad absoluta: una confirmación pendiente se anuncia aunque haya agentes
+  // corriendo. Es el estado que el ingeniero tiene que atender, no el que ilustra.
+  if (estados.includes("awaiting")) {
+    return { texto: AGENT_STATE_LABEL.awaiting, tono: "warning" };
+  }
+  if (estados.includes("blocked")) {
+    return { texto: AGENT_STATE_LABEL.blocked, tono: "warning" };
+  }
+
+  const ejecutando = nombres.filter((n) => (agentStates[n] ?? "idle") === "running");
+  const idle = estados.filter((e) => e === "idle").length;
+  const partes: string[] = [];
+  if (ejecutando.length === 1) {
+    partes.push(`${ejecutando[0]} ${AGENT_STATE_LABEL.running}`);
+  } else if (ejecutando.length > 1) {
+    // Con varios corriendo se dice cuántos: nombrar sólo al primero convertiría a los
+    // demás en trabajo invisible.
+    partes.push(`${ejecutando.length} ${AGENT_STATE_LABEL.running}`);
+  }
+  if (idle > 0) partes.push(`${idle} ${COPY_IDLE}`);
+  return { texto: partes.join(" · "), tono: "muted" };
+}
 
 /** Entradas normalizadas del stream de operaciones (orden de llegada). */
 export type StreamEntry =
@@ -190,6 +253,15 @@ export function AgentPage({ active }: AgentPageProps) {
 
   const isResearch = sessionMode === "research";
 
+  // La MISMA lista que pintan las cards (`agentesVisibles`), para que el resumen de la
+  // sección colapsada no pueda contar unos agentes distintos de los que se ven al
+  // expandir.
+  const listaAgentes = agentesVisibles(topology);
+  const resumen = resumenAgentes(
+    listaAgentes.map((a) => a.name),
+    agentStates,
+  );
+
   return (
     <div
       style={{
@@ -247,20 +319,42 @@ export function AgentPage({ active }: AgentPageProps) {
 
       {/* ── Cuerpo: dos columnas ── */}
       <div style={{ display: "flex", gap: "32px", flex: 1, minHeight: 0 }}>
-        {/* Columna izquierda: topología + cards */}
+        {/* Columna izquierda: DOS colapsables independientes (D-127, UI-SPEC §3).
+            Antes eran el grafo y las cards apilados a pelo, y entre los dos se
+            llevaban todo el alto de la columna con scroll propio mientras el stream
+            —el protagonista— competía con ellos. Ahora arrancan COLAPSADOS: por
+            defecto la columna ocupa dos cabeceras de 36px y el mensaje de cada
+            sección sigue leyéndose en su línea de resumen. */}
         <div
           style={{
             width: "340px",
             flexShrink: 0,
             display: "flex",
             flexDirection: "column",
-            gap: "16px",
+            gap: "12px",
             minHeight: 0,
             overflowY: "auto",
           }}
         >
-          <TopologyGraph agentStates={agentStates} topology={topology} />
-          <AgentCards agentStates={agentStates} topology={topology} />
+          <CollapsibleSection
+            label="Topología"
+            summary={resumenTopologia(listaAgentes.length)}
+            storageKey={LS_TOPOLOGY_EXPANDED}
+          >
+            <TopologyGraph agentStates={agentStates} topology={topology} />
+          </CollapsibleSection>
+
+          <CollapsibleSection
+            label="Agentes"
+            summary={
+              <span style={{ color: resumen.tono === "warning" ? "var(--warning)" : undefined }}>
+                {resumen.texto}
+              </span>
+            }
+            storageKey={LS_CARDS_EXPANDED}
+          >
+            <AgentCards agentStates={agentStates} topology={topology} />
+          </CollapsibleSection>
         </div>
 
         {/* Columna derecha: stream + input de intención */}

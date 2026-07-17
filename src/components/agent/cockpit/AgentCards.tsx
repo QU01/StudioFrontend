@@ -8,7 +8,7 @@ import {
   type AgentStates,
   type AgentDisplayState,
 } from "../AgentPage";
-import type { AgentTopology, AgentTopologyEntry } from "@/lib/agent-api";
+import type { AgentTopology } from "@/lib/agent-api";
 
 // Agentes conocidos de la topología (fallback cuando el endpoint 04-04 aún no
 // responde — dependencia blanda). Sin lista de tools hasta que llegue el fetch.
@@ -151,6 +151,34 @@ function AgentCard({
   );
 }
 
+/** Un agente tal y como el cockpit lo muestra, ya normalizado. */
+export interface AgenteVisible {
+  name: string;
+  role: string;
+  tools: string[] | null;
+}
+
+/**
+ * Los agentes que el cockpit muestra: la lista REAL de la topología y, mientras el
+ * endpoint 04-04 no responde, el conjunto conocido (dependencia blanda).
+ *
+ * Se exporta porque la línea de resumen de la sección colapsada (D-127) tiene que
+ * contar EXACTAMENTE los mismos agentes que pintan las cards. Con la derivación
+ * copiada a mano en los dos sitios, el resumen podría decir "3 agentes" mientras las
+ * cards enseñan otra cosa — la misma clase de fallo que 05.1-13 evitó exportando
+ * TERMINAL_RUN_STATUSES en vez de duplicar la condición en cada consumidor.
+ */
+export function agentesVisibles(topology: AgentTopology | null): AgenteVisible[] {
+  if (!topology) {
+    return FALLBACK_AGENTS.map((a) => ({ name: a.name, role: a.role, tools: null }));
+  }
+  return topology.agents.map((a) => ({
+    name: a.name,
+    role: a.kind === "coordinator" ? "coordinador" : a.kind === "service" ? "servicio" : "sub-agente",
+    tools: a.tools,
+  }));
+}
+
 /**
  * Cards por agente: nombre, dot+label de estado textual (nunca sólo color) y
  * lista colapsable de tools permitidas desde GET /api/agent/topology (D-83).
@@ -164,17 +192,7 @@ export function AgentCards({
   agentStates: AgentStates;
   topology: AgentTopology | null;
 }) {
-  const byName = new Map<string, AgentTopologyEntry>();
-  if (topology) for (const a of topology.agents) byName.set(a.name, a);
-
-  // Preferir la lista real de topología; caer al conjunto conocido si aún no llega.
-  const list = topology
-    ? topology.agents.map((a) => ({
-        name: a.name,
-        role: a.kind === "coordinator" ? "coordinador" : a.kind === "service" ? "servicio" : "sub-agente",
-        tools: a.tools,
-      }))
-    : FALLBACK_AGENTS.map((a) => ({ name: a.name, role: a.role, tools: null as string[] | null }));
+  const list = agentesVisibles(topology);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

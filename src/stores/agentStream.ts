@@ -88,6 +88,15 @@ export interface PendingConfirmation {
   status: "pending" | "approved" | "rejected";
   /** Plan editable (D-89): presente cuando tool_confirmation trae payload.plan. */
   plan?: Record<string, unknown> | null;
+  /**
+   * Payload crudo del tool_confirmation, tal cual llega del backend. `plan` es su
+   * caso especial (D-89); `run_workspace_command` (05.1-09) usa el resto de claves
+   * —`command`/`cwd`/`files`/`diff_since_last_approval`/`first_execution`— para
+   * pintar el ÚNICO control del camino de comandos (D-115/D-117). El store lo pasa
+   * ENTERO en vez de extraer campos: quedarse sólo con lo que hoy se entiende es lo
+   * que dejaba el fichero a ejecutar fuera de la card.
+   */
+  payload?: Record<string, unknown>;
 }
 
 export interface AgentStreamState {
@@ -544,10 +553,23 @@ function reduce(
                 tool,
                 hint,
                 status: "pending",
+                // El payload viaja ÍNTEGRO hasta la card. `run_workspace_command`
+                // (05.1-09) manda aquí el fichero completo que se va a ejecutar y el
+                // diff desde la última aprobación: si el store se los come, la HitlCard
+                // sólo puede enseñar el hint —una línea de texto— y el humano aprueba
+                // sin ver el material. Tras D-117 no hay nada detrás de ese diálogo.
+                payload: event.payload,
                 ts: Date.now(),
               },
         ],
-        pendingConfirmation: { id: confirmId, tool, hint, status: "pending", plan: planPayload },
+        pendingConfirmation: {
+          id: confirmId,
+          tool,
+          hint,
+          status: "pending",
+          plan: planPayload,
+          payload: event.payload,
+        },
         isStreaming: false,
       }));
       break;

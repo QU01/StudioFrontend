@@ -77,6 +77,13 @@ export type StreamEntry =
       tool: string;
       hint: string;
       status: "pending" | "approved" | "rejected";
+      /**
+       * Payload crudo del tool_confirmation. Para `run_workspace_command` trae el
+       * comando, el cwd y el fichero ÍNTEGRO que el humano debe leer antes de
+       * aprobar (D-115) — sin él, la card es un "Aprobar" sin material que revisar,
+       * que es justo lo que D-117 deja como único riesgo.
+       */
+      payload?: Record<string, unknown>;
       ts: number;
     }
   // Veredicto tipado del verification_agent (D-79).

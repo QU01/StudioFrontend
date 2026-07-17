@@ -14,13 +14,44 @@
 //                         + verificación" (--warning, D-91)
 //   recommend_candidate → EXIGE veredicto aprobado visible (run_id + badge success)
 //                         antes de habilitar "Recomendar candidato" (T-04-09-01/D-79)
+//   run_workspace_command → EL ÚNICO CONTROL del camino de comandos (D-115/D-117,
+//                         ADR 0002): comando resuelto, cwd, ARCHIVO ÍNTEGRO con
+//                         scroll y diff desde la última aprobación. Botón NEUTRO.
 //
 // Seguridad: todo se renderiza como texto React escapado (T-04-09-02/03).
+//
+// ── Por qué la variante `command` no se parece a las demás ───────────────────
+// D-117 (ADR 0002) aceptó, con la cadena dibujada, que un adjunto envenenado
+// puede hacer que el agente escriba un script sin fricción y pida ejecutarlo.
+// D-95/RQ-0.1-4 quedan DEROGADOS de facto para este camino: no hay sandbox
+// detrás, ni análisis estático, ni heurística de contenido. Este diálogo es la
+// ÚNICA defensa que queda — su legibilidad ES la seguridad, no es cosmética.
+// Requisitos VINCULANTES (no preferencias estéticas):
+//   · contenido ÍNTEGRO con scroll — truncar es ocultar el payload;
+//   · jamás markdown/HTML — un script no puede estilizarse para parecer inocuo;
+//   · botón NEUTRO, sin foco inicial, sin atajo y sin memoria de decisiones —
+//     cualquier afordancia que entrene el reflejo de aprobar desarma el control
+//     con el payload intacto.
+//
+// Los gates del plan 12 son greps a cero sobre este fichero (foco inicial, memoria
+// de decisiones, markdown/HTML, recortes). Esas cadenas NO se escriben aquí ni
+// siquiera en un comentario que las prohíbe: un gate que ya cuenta 1 por prosa deja
+// de distinguir el 2 del día en que alguien añada la afordancia de verdad.
+// El backend (05.1-09) garantiza que el fichero íntegro LLEGA aquí (probado con
+// igualdad exacta sobre 87.780 caracteres). Que el humano lo VEA es cosa de este
+// fichero: a partir de D-117, el render ES el control.
 
 import { CheckCircle, XCircle, ShieldAlert } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
 
-type HitlVariant = "destructive" | "costly" | "research" | "budget" | "residual" | "recommend";
+type HitlVariant =
+  | "destructive"
+  | "costly"
+  | "research"
+  | "budget"
+  | "residual"
+  | "recommend"
+  | "command";
 
 interface HitlCardProps {
   confirmId: string;
@@ -29,6 +60,12 @@ interface HitlCardProps {
   status: "pending" | "approved" | "rejected";
   /** Veredictos por run_id — gating de recommend_candidate (D-79). */
   verdicts: Record<string, AgentVerdict>;
+  /**
+   * Payload crudo del `tool_confirmation`. Para `run_workspace_command` (05.1-09)
+   * trae `{command, cwd, files:[{path, content}], diff_since_last_approval,
+   * first_execution}` — el material sobre el que el humano decide (D-115).
+   */
+  payload?: Record<string, unknown>;
   onRespond: (approved: boolean) => void;
   compact?: boolean;
 }
@@ -38,10 +75,37 @@ const RESEARCH_WARNING =
   "Cambiar a modo research: los overrides quedan auditados y tiñen la procedencia de las corridas. ¿Continuar?";
 const INERT_BADGE = "INERTE hasta gate + verificación";
 const RESIDUAL_HINT = "Propuesta del agente — INERTE hasta pasar quality gate y verificación independiente";
+const COMMAND_SUBTITLE =
+  "El agente quiere ejecutar un comando en el workspace de este chat. Revisa el archivo completo y el diff antes de aprobar.";
+const COMMAND_FILE_LABEL = "Archivo a ejecutar (completo)";
+const COMMAND_INLINE_LABEL = "Código inline (-c)";
+
+/**
+ * Sentinela que el backend pone en `files[0].path` cuando el "fichero" es código
+ * inline (`python -c`, `node -e`) — `_INLINE_PATH` en platform_tools.py.
+ * Se compara por IGUALDAD y no por `includes("inline")`: un fichero real llamado
+ * `inline_helper.py` se etiquetaría como código inline y el diálogo escondería su
+ * nombre verdadero. Un control no puede enseñar una cosa y ejecutar otra.
+ */
+const INLINE_PATH = "-c inline";
+
+// Estados degradados del payload. NO son controles (la prosa nunca lo es): son la
+// forma honesta de decir que el material sobre el que decidir no está a la vista.
+// La dirección del fallo es la que produce MÁS lectura, nunca menos.
+const PAYLOAD_UNAVAILABLE =
+  "No se pudo leer el contenido de este comando. Sin el archivo a la vista, aprobar sería firmar a ciegas.";
+const NO_FILE_IN_COMMAND =
+  "Este comando no lleva ningún archivo del workspace a revisar: se ejecuta tal cual. Lee la línea de comando completa antes de aprobar.";
 
 function classify(tool: string, hint: string): HitlVariant {
   const t = tool.toLowerCase();
   const h = hint.toLowerCase();
+  // PRIMERA rama, y es deliberado: el hint de esta tool ES la línea de comando, así
+  // que un `python borrar_temporales.py` caería en `destructive` y un `python x.py`
+  // en `costly` — ambos con botón de aprobación llamativo y sin el fichero a la
+  // vista. La clase se decide por el NOMBRE de la tool (dato del backend), nunca
+  // por palabras dentro de un texto que el agente controla.
+  if (t.includes("run_workspace_command")) return "command";
   if (t.includes("session_mode") || t.includes("research")) return "research";
   if (t.includes("residual")) return "residual";
   if (t.includes("recommend")) return "recommend";
@@ -112,8 +176,231 @@ function WarningBadge({ text }: { text: string }) {
   );
 }
 
-export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = false }: HitlCardProps) {
+interface CommandFile {
+  path: string;
+  content: string;
+}
+
+interface CommandPayload {
+  /** argv resuelto: `command[0]` es la ruta ABSOLUTA del binario que se ejecuta. */
+  command: string[];
+  cwd: string;
+  /** Hoy el backend manda 0 o 1 fichero; se renderizan TODOS por si mañana manda 2. */
+  files: CommandFile[];
+  diff: string;
+  firstExecution: boolean;
+}
+
+/**
+ * Lectura DEFENSIVA del payload (llega como `Record<string, unknown>` del WS).
+ *
+ * Devuelve `null` si no hay ni siquiera una línea de comando que enseñar: en ese
+ * caso la card lo dice en voz alta en vez de pintar un bloque vacío. Un hueco en
+ * blanco donde debería estar el material se lee como "no hay nada que revisar" y
+ * produce exactamente la aprobación refleja que D-117 deja como único riesgo.
+ */
+function parseCommandPayload(payload: Record<string, unknown> | undefined): CommandPayload | null {
+  if (!payload) return null;
+
+  const rawCommand = payload.command;
+  const command = Array.isArray(rawCommand)
+    ? rawCommand.filter((arg): arg is string => typeof arg === "string")
+    : [];
+  if (command.length === 0) return null;
+
+  const rawFiles = Array.isArray(payload.files) ? payload.files : [];
+  const files: CommandFile[] = [];
+  for (const entry of rawFiles) {
+    if (entry && typeof entry === "object") {
+      const record = entry as Record<string, unknown>;
+      if (typeof record.path === "string" && typeof record.content === "string") {
+        files.push({ path: record.path, content: record.content });
+      }
+    }
+  }
+
+  return {
+    command,
+    cwd: typeof payload.cwd === "string" ? payload.cwd : "",
+    files,
+    diff: typeof payload.diff_since_last_approval === "string" ? payload.diff_since_last_approval : "",
+    // Sólo un `false` EXPLÍCITO significa "ya aprobaste esto antes". Sin la clave
+    // (backend viejo, payload roto) se asume primera ejecución → el humano lee todo.
+    // La dirección segura del fallo es la que produce más lectura, nunca "sin cambios".
+    firstExecution: payload.first_execution !== false,
+  };
+}
+
+/** Label mono uppercase de metadato — patrón existente ("Presupuesto"). */
+function MonoLabel({ text }: { text: string }) {
+  return (
+    <span
+      style={{
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "11px",
+        textTransform: "uppercase",
+        letterSpacing: "0.12em",
+        color: "var(--ink-dim)",
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+/** Aviso honesto (no es un control): el material no está completo a la vista. */
+function PayloadNotice({ text, tone }: { text: string; tone: "warning" | "error" }) {
+  return (
+    <div
+      style={{
+        fontFamily: "var(--quasar-font-sans)",
+        fontSize: "12px",
+        lineHeight: 1.5,
+        color: tone === "error" ? "var(--error)" : "var(--warning)",
+      }}
+    >
+      {text}
+    </div>
+  );
+}
+
+/**
+ * El fichero que se va a ejecutar, ÍNTEGRO (D-115). Scroll interno de 45vh: el
+ * contenido no se capa, no se resume y no se colapsa — sólo se hace navegable.
+ *
+ * **Wrap y no scroll horizontal, a propósito.** Con `white-space: pre` los números
+ * de línea cuadran gratis, pero una línea rellena de espacios esconde su carga a la
+ * derecha del viewport y el humano lee `x = 1` donde pone
+ * `x = 1                    ; os.system("rm -rf /")`. Eso es truncado con otro
+ * nombre (T-05.1-35), así que cada línea lógica es una fila flex: el número vive en
+ * su gutter y el contenido envuelve. Nada queda fuera de la vista sin scrollear.
+ */
+function FileBlock({ file }: { file: CommandFile }) {
+  const isInline = file.path === INLINE_PATH;
+  const lines = file.content.split("\n");
+  const gutter = `${String(lines.length).length}ch`;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <MonoLabel text={isInline ? COMMAND_INLINE_LABEL : COMMAND_FILE_LABEL} />
+        {/* El path NO se pasa por textTransform: uppercase: `helper.py` y `HELPER.PY`
+            no son el mismo fichero, y este diálogo no puede desfigurar lo que enseña. */}
+        {isInline ? null : (
+          <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}>
+            {`— ${file.path}`}
+          </span>
+        )}
+      </div>
+      <div
+        style={{
+          maxHeight: "45vh",
+          overflowY: "auto",
+          padding: "10px 12px",
+          borderRadius: "var(--radius-sm)",
+          background: "var(--surface-3)",
+        }}
+      >
+        {lines.map((line, i) => (
+          <div
+            key={i}
+            style={{
+              display: "flex",
+              gap: 12,
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              lineHeight: 1.5,
+            }}
+          >
+            <span
+              style={{
+                minWidth: gutter,
+                flexShrink: 0,
+                textAlign: "right",
+                color: "var(--ink-dim)",
+                userSelect: "none",
+              }}
+            >
+              {i + 1}
+            </span>
+            <span
+              style={{
+                flex: 1,
+                minWidth: 0,
+                color: "var(--ink-primary)",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+              }}
+            >
+              {line}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Comando resuelto + directorio + fichero(s) íntegros (UI-SPEC §5, puntos 3-4). */
+function CommandDetails({ data }: { data: CommandPayload }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <MonoLabel text="Comando" />
+        {/* `command` (argv resuelto), NUNCA el hint: el binario va en ruta ABSOLUTA
+            porque es la que se ejecuta. `python` puede no ser el intérprete del venv
+            —`shutil.which` resuelve el primero del PATH— y el humano tiene derecho a
+            ver CUÁL corre, no el nombre bonito que escribió el agente. */}
+        <pre
+          style={{
+            margin: 0,
+            padding: "10px 12px",
+            borderRadius: "var(--radius-sm)",
+            background: "var(--surface-3)",
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "12px",
+            color: "var(--ink-primary)",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+          }}
+        >
+          {data.command.join(" ")}
+        </pre>
+      </div>
+
+      {data.cwd ? (
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+          <MonoLabel text="Directorio" />
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--ink-dim)",
+              wordBreak: "break-all",
+            }}
+          >
+            {data.cwd}
+          </span>
+        </div>
+      ) : null}
+
+      {/* `files` viene vacío cuando ningún argumento resuelve a un fichero de la jaula
+          (`python --version`, `python -m modulo`). No es un error: es un comando sin
+          fichero que leer, y se DICE — un hueco mudo se lee como "no hay nada que
+          revisar" justo donde el riesgo vive en la propia línea de comando. */}
+      {data.files.length === 0 ? (
+        <PayloadNotice text={NO_FILE_IN_COMMAND} tone="warning" />
+      ) : (
+        data.files.map((file) => <FileBlock key={file.path} file={file} />)
+      )}
+    </div>
+  );
+}
+
+export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, compact = false }: HitlCardProps) {
   const variant = classify(tool, hint);
+  const isCommand = variant === "command";
+  const commandData = isCommand ? parseCommandPayload(payload) : null;
   const resolved = status !== "pending";
 
   // ── Estado resuelto: colapsada con badge (patrón Aprobado/Rechazado). ──
@@ -137,6 +424,26 @@ export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = fa
           <XCircle size={14} style={{ color: "var(--error)" }} />
         )}
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)" }}>{tool}</span>
+        {/* El comando sobrevive al colapso para auditoría visual (UI-SPEC §5.7): qué
+            se aprobó exactamente, legible al releer el chat. Aquí sí puede recortarse
+            en pantalla (el título lleva la línea entera): la decisión YA está tomada,
+            así que esto es registro, no el control. */}
+        {commandData ? (
+          <span
+            title={commandData.command.join(" ")}
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--ink-muted)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              minWidth: 0,
+            }}
+          >
+            {commandData.command.join(" ")}
+          </span>
+        ) : null}
         <span style={{ flex: 1 }} />
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: ok ? "var(--success)" : "var(--error)" }}>
           {ok ? "Aprobado" : "Rechazado"}
@@ -150,7 +457,7 @@ export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = fa
   const recommendBlocked = variant === "recommend" && !approvedVerdict;
 
   const budget = variant === "budget" ? extractBudget(hint) : null;
-  const approveLabel = variant === "recommend" ? "Recomendar candidato" : "Aprobar";
+  const approveLabel = isCommand ? "Ejecutar comando" : variant === "recommend" ? "Recomendar candidato" : "Aprobar";
   const approveIsError = variant === "destructive";
   const approveDisabled = recommendBlocked;
 
@@ -189,10 +496,18 @@ export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = fa
                 color: "var(--ink-muted)",
               }}
             >
-              <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
-              {" — "}
-              {/* Cambio a research: advertencia verbatim del tinte (D-92). */}
-              {variant === "research" ? RESEARCH_WARNING : hint}
+              {/* La variante `command` NO enseña el hint: su hint es la línea de comando
+                  y el punto 3 del UI-SPEC ya la pinta entera, resuelta y en mono. */}
+              {isCommand ? (
+                COMMAND_SUBTITLE
+              ) : (
+                <>
+                  <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
+                  {" — "}
+                  {/* Cambio a research: advertencia verbatim del tinte (D-92). */}
+                  {variant === "research" ? RESEARCH_WARNING : hint}
+                </>
+              )}
             </div>
 
             {/* Presupuesto HF visible en mono con unidad (D-93). */}
@@ -213,6 +528,17 @@ export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = fa
                   {budget}
                 </span>
               </div>
+            ) : null}
+
+            {/* EL CONTROL (D-115/D-117): comando resuelto, cwd y fichero íntegro. Si el
+                payload no se puede leer, se dice — jamás un bloque vacío que parezca
+                "no hay nada que revisar". */}
+            {isCommand ? (
+              commandData ? (
+                <CommandDetails data={commandData} />
+              ) : (
+                <PayloadNotice text={PAYLOAD_UNAVAILABLE} tone="error" />
+              )
             ) : null}
 
             {/* ResidualSpec/código INERTE en bloque mono sobre --surface-3 (D-91). */}
@@ -267,6 +593,9 @@ export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = fa
         </div>
       </div>
 
+      {/* Botones SIEMPRE fuera de las zonas de scroll, al fondo de la card (UI-SPEC §5.6).
+          Sin foco inicial, sin atajo de teclado, sin temporizador y sin memoria de
+          decisiones: el reflejo de aprobar es lo único que hay que proteger (D-117). */}
       <div style={{ display: "flex", gap: 8 }}>
         <button
           onClick={() => !approveDisabled && onRespond(true)}
@@ -280,15 +609,20 @@ export function HitlCard({ tool, hint, status, verdicts, onRespond, compact = fa
             gap: 6,
             padding: "9px 12px",
             borderRadius: "var(--radius-md)",
-            border: "none",
+            // Regla de seguridad de color (UI-SPEC §Color, D-117): en el ÚNICO control
+            // del camino de comandos el CTA es NEUTRO — sin electric y sin glow. Un botón
+            // brillante en el sitio donde no hay segunda línea de defensa entrena la
+            // aprobación automática. Es la excepción deliberada y vinculante al patrón
+            // "Aprobar" del HitlCard estándar: no es un descuido de estilo, no lo "arregles".
+            border: isCommand ? "1px solid rgba(255,255,255,0.10)" : "none",
             cursor: approveDisabled ? "not-allowed" : "pointer",
             opacity: approveDisabled ? 0.4 : 1,
             fontFamily: "var(--quasar-font-sans)",
             fontSize: "14px",
             fontWeight: 600,
-            color: approveIsError ? "#fff" : "#0A0E14",
-            background: approveIsError ? "var(--error)" : "var(--electric)",
-            boxShadow: approveIsError ? "none" : "var(--glow-electric)",
+            color: isCommand ? "var(--ink-primary)" : approveIsError ? "#fff" : "var(--surface-0)",
+            background: isCommand ? "var(--surface-3)" : approveIsError ? "var(--error)" : "var(--electric)",
+            boxShadow: isCommand || approveIsError ? "none" : "var(--glow-electric)",
           }}
         >
           <CheckCircle size={15} /> {approveLabel}

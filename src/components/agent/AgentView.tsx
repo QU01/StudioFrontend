@@ -428,6 +428,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
               hint={confirmation.hint}
               status={confirmation.status}
               verdicts={verdictsMap}
+              // Mismo control en el drawer que en el cockpit: el diálogo de comandos
+              // no puede ser más pobre según por dónde entre el ingeniero (D-115).
+              payload={confirmation.payload}
               onRespond={respondConfirmation}
               compact
             />

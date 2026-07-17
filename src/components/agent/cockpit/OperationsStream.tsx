@@ -354,6 +354,9 @@ export function OperationsStream({ entries, verdicts, onRespond }: OperationsStr
                 hint={entry.hint}
                 status={entry.status}
                 verdicts={verdicts}
+                // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
+                // dentro (D-115): sin este prop la card no tiene material que enseñar.
+                payload={entry.payload}
                 onRespond={(approved) => onRespond(entry.confirmId, approved)}
               />
             );

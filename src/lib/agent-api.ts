@@ -143,7 +143,9 @@ export interface AgentEvent {
     | "verdict" // {verdict} ← request_verification (typed data)
     | "session_mode" // {mode} ← production/research provenance tint (D-92)
     // ── Progreso de corrida (Fase 05.1, additive — poller server-side) ─────────
-    | "run_progress"; // {run_id, status, progress} ← RunRegistry.get() snapshot
+    | "run_progress" // {run_id, status, progress} ← RunRegistry.get() snapshot
+    // ── Razonamiento del modelo (Fase 05.1, additive — thought parts de ADK) ────
+    | "thinking"; // {content} ← Part(thought=True): reasoning_content/thinking_blocks
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;

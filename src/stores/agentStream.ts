@@ -458,6 +458,35 @@ function reduce(
       break;
     }
 
+    case "thinking": {
+      // Razonamiento del modelo (thought parts de ADK). Entrada SEPARADA del texto (04-10
+      // probó que mezclarlo rompe el markdown): se acumula por agente en UNA entrada plegable
+      // y NO va al drawer (messages) ni se concatena a la respuesta. Los chunks consecutivos
+      // del mismo agente se funden, igual que el text_chunk.
+      if (!replay) dispatchAgentEvent("activity", { kind: "streaming" });
+      set((s) => {
+        const lastEntry = s.entries[s.entries.length - 1];
+        const entries: StreamEntry[] =
+          lastEntry && lastEntry.kind === "thinking" && lastEntry.agent === agent
+            ? [
+                ...s.entries.slice(0, -1),
+                { ...lastEntry, content: lastEntry.content + (event.content ?? "") },
+              ]
+            : [
+                ...s.entries,
+                {
+                  kind: "thinking",
+                  id: nanoid(),
+                  agent,
+                  content: event.content ?? "",
+                  ts: Date.now(),
+                },
+              ];
+        return { entries, activeAgent: agent };
+      });
+      break;
+    }
+
     case "tool_start": {
       if (!replay) dispatchAgentEvent("activity", { kind: "streaming" }); // dot del navbar (D-88)
       const tool = event.tool ?? "unknown";

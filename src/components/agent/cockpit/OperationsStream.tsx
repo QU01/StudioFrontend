@@ -266,6 +266,43 @@ function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> })
   );
 }
 
+// ── Razonamiento del modelo (thought parts, 05.1) ───────────────────────────────
+// Sección PLEGABLE (colapsada por defecto) y atenuada — subordinada a la respuesta.
+// Va como entrada SEPARADA, nunca concatenada al texto (04-10: mezclarlo rompía el
+// markdown). Se pinta como texto crudo (pre-wrap, mono, --ink-muted): el razonamiento
+// no es markdown limpio, y mostrarlo tal cual es honesto ("esto es lo que pensó").
+function ThinkingEntry({ entry }: { entry: Extract<StreamEntry, { kind: "thinking" }> }) {
+  return (
+    <details style={{ opacity: 0.9 }}>
+      <summary
+        style={{
+          cursor: "pointer",
+          fontFamily: "var(--quasar-font-mono)",
+          fontSize: "12px",
+          color: "var(--ink-muted)",
+        }}
+      >
+        razonamiento del modelo
+      </summary>
+      <div
+        style={{
+          marginTop: 6,
+          paddingLeft: 10,
+          borderLeft: "2px solid color-mix(in oklch, var(--ink-muted) 30%, transparent)",
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          fontFamily: "var(--quasar-font-mono)",
+          fontSize: "12px",
+          lineHeight: 1.55,
+          color: "var(--ink-muted)",
+        }}
+      >
+        {entry.content}
+      </div>
+    </details>
+  );
+}
+
 // ── Citación de corrida: `run {id}` como enlace mono electric ───────────────────
 // MISMOS valores que el tratamiento de cita que ya usa el cockpit (VerdictCard:128,
 // RejectionBlock:81, HitlCard:254) y que `ArtifactCitation` (AgentMarkdown, D-118):
@@ -657,6 +694,8 @@ export function OperationsStream({
     switch (entry.kind) {
       case "text":
         return <TextEntry entry={entry} />;
+      case "thinking":
+        return <ThinkingEntry entry={entry} />;
       case "tool":
         return <ToolEntry entry={entry} />;
       case "transfer":

@@ -134,6 +134,10 @@ export type StreamEntry =
       status: "running" | "done" | "error";
       ts: number;
     }
+  // Razonamiento del modelo (thought parts de ADK, 05.1). Es una entrada SEPARADA del
+  // `text`: 04-10 probó que mezclarlo con la respuesta rompe el markdown. Se acumula por
+  // turno y se pinta en una sección plegable, colapsada por defecto.
+  | { kind: "thinking"; id: string; agent: string; content: string; ts: number }
   | { kind: "transfer"; id: string; from: string; to: string; ts: number }
   | { kind: "error"; id: string; tool?: string; message: string; ts: number }
   // Plan parseado editable (D-89): tool_confirmation CON payload.plan.

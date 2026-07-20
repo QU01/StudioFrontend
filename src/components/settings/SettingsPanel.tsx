@@ -77,12 +77,16 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         provider === "ollama" || provider === "openai_compatible" || provider === "openrouter"
           ? apiBase
           : undefined;
+      // Defensa en la frontera del cliente: un pegado con espacio inicial/final producía un
+      // token Authorization malformado (401 "Missing Authentication header" en OpenRouter). El
+      // backend vuelve a sanear, pero así el valor corrupto no sale ni del navegador.
+      const cleanKey = apiKey.trim() || undefined;
 
       if (hasBridge && bridge) {
         // (1) Encrypt + persist the key (D-25). Skip if the user left it blank
         //     (e.g. re-saving provider/model without changing the key).
-        if (apiKey) {
-          const res = await bridge.keys.set(provider, apiKey);
+        if (cleanKey) {
+          const res = await bridge.keys.set(provider, cleanKey);
           if (!res.ok) {
             if (res.reason === "no-encryption") {
               setEncryptionAvailable(false);
@@ -96,7 +100,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         // (2) Persist the non-secret provider selection.
         await bridge.provider.set({ provider, model_id: modelId, api_base: effectiveApiBase });
         // (3) Apply to the backend: decrypt the key (or use the just-entered one) and POST.
-        const keyToSend = apiKey || (await bridge.keys.get(provider)) || undefined;
+        const keyToSend = cleanKey || (await bridge.keys.get(provider)) || undefined;
         await setProvider({
           provider,
           model_id: modelId,
@@ -110,7 +114,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           provider,
           model_id: modelId,
           api_base: effectiveApiBase,
-          api_key: apiKey || undefined,
+          api_key: cleanKey,
         });
       }
       setApiKey("");

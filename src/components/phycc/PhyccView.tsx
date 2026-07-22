@@ -38,6 +38,8 @@ import {
   listPhyccRuns,
   phyccArtifactUrl,
 } from "@/lib/phycc";
+import PhyccReport from "./PhyccReport";
+import { Badge, SectionTitle, inputStyle, labelStyle } from "./ui";
 
 // Visor STL client-only con import dinámico ssr:false (Pitfall 5, Next 16) — el MISMO
 // visor de 05-06 (conexión directa pedida por el pivote).
@@ -56,68 +58,8 @@ function fmtNum(v: unknown, digits = 3): string {
   return v.toFixed(digits);
 }
 
-const labelStyle: React.CSSProperties = {
-  fontFamily: "var(--quasar-font-mono)",
-  fontSize: "11px",
-  textTransform: "uppercase",
-  letterSpacing: "0.12em",
-  color: "var(--ink-dim)",
-};
-
-const inputStyle: React.CSSProperties = {
-  fontFamily: "var(--quasar-font-mono)",
-  fontSize: "13px",
-  color: "var(--ink-primary)",
-  background: "var(--surface-0)",
-  border: "1px solid rgba(255,255,255,0.10)",
-  borderRadius: "8px",
-  padding: "8px 10px",
-  width: "100%",
-};
-
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <h2
-      style={{
-        fontFamily: "var(--quasar-font-display)",
-        fontSize: "18px",
-        fontWeight: 600,
-        color: "var(--ink-primary)",
-      }}
-    >
-      {children}
-    </h2>
-  );
-}
-
-function Badge({
-  children,
-  tone,
-}: {
-  children: React.ReactNode;
-  tone: "ok" | "warn" | "err" | "dim";
-}) {
-  const palette = {
-    ok: { color: "var(--success, #22c55e)", bg: "rgba(34,197,94,0.12)", border: "rgba(34,197,94,0.35)" },
-    warn: { color: "var(--warning)", bg: "rgba(245,158,11,0.12)", border: "rgba(245,158,11,0.35)" },
-    err: { color: "var(--error)", bg: "rgba(239,68,68,0.12)", border: "rgba(239,68,68,0.35)" },
-    dim: { color: "var(--ink-muted)", bg: "var(--surface-2)", border: "rgba(255,255,255,0.10)" },
-  }[tone];
-  return (
-    <span
-      className="inline-flex items-center rounded-full px-3 py-1"
-      style={{
-        fontFamily: "var(--quasar-font-mono)",
-        fontSize: "12px",
-        color: palette.color,
-        background: palette.bg,
-        border: `1px solid ${palette.border}`,
-      }}
-    >
-      {children}
-    </span>
-  );
-}
+// Las primitivas visuales (labelStyle, inputStyle, SectionTitle, Badge) viven en
+// ./ui — compartidas con PhyccReport para que ambos usen los mismos tokens.
 
 // ── Vista principal ────────────────────────────────────────────────────────────
 
@@ -273,6 +215,9 @@ export function PhyccView({ active }: PhyccViewProps) {
 
       {/* 3 · Entregables Capa 5 */}
       {run && run.status === "done" && run.result ? <DeliverablesPanel run={run} /> : null}
+
+      {/* 3b · Reporte de diseño renderizado DENTRO de la vista (todo 05-09) */}
+      {run && run.status === "done" ? <PhyccReport runId={run.run_id} /> : null}
 
       {/* 4 · Geometría STL + visor 3D existente */}
       {run && run.status === "done" ? (
@@ -593,8 +538,14 @@ function DeliverablesPanel({ run }: { run: PhyccRunSnapshot }) {
           <div className="flex flex-col gap-2">
             <span style={labelStyle}>Entregables (Capa 5)</span>
             <div className="flex flex-wrap gap-2">
+              {/* El HTML descargable es EL MISMO reporte que se renderiza abajo
+                  (mismo modelo report.json) — no una variante divergente. */}
               {deliverables?.report ? (
-                <ArtifactLink runId={run.run_id} relPath={deliverables.report} label="Reporte HTML" />
+                <ArtifactLink
+                  runId={run.run_id}
+                  relPath={deliverables.report}
+                  label="Reporte (HTML descargable)"
+                />
               ) : null}
               {deliverables?.dataset_csv ? (
                 <ArtifactLink
@@ -850,15 +801,21 @@ function GeometryPanel({
       ) : null}
 
       {invocation?.status === "ok" ? (
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        // El visor manda: ocupa todo el ancho del panel y los artefactos van debajo.
+        // A media columna la pieza se veía en miniatura y no se podía inspeccionar.
+        <div className="flex flex-col gap-6">
           <div>
             {viewerUrl ? (
-              <StlViewer url={viewerUrl} filename={viewerFile ?? undefined} />
+              <StlViewer
+                url={viewerUrl}
+                filename={viewerFile ?? undefined}
+                height="min(70vh, 720px)"
+              />
             ) : (
               <div
                 className="flex items-center justify-center rounded-lg px-6 text-center"
                 style={{
-                  minHeight: "360px",
+                  height: "min(70vh, 720px)",
                   background: "var(--surface-0)",
                   border: "1px solid rgba(255,255,255,0.06)",
                   color: "var(--ink-muted)",
@@ -873,7 +830,8 @@ function GeometryPanel({
 
           <div className="flex flex-col gap-2">
             <span style={labelStyle}>Artefactos</span>
-            {stlArtifacts.map((a) => (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {stlArtifacts.map((a) => (
               <div
                 key={a.path}
                 className="flex items-center justify-between gap-3 rounded-lg px-3 py-2"
@@ -901,7 +859,8 @@ function GeometryPanel({
                 </div>
                 <ArtifactLink runId={runId} relPath={a.path} label="Descargar" />
               </div>
-            ))}
+              ))}
+            </div>
             {invocation.duration_s != null ? (
               <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-dim)" }}>
                 generado en {Math.round(invocation.duration_s)} s · voxel {invocation.voxel_mm} mm

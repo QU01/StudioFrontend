@@ -18,6 +18,12 @@ interface StlViewerProps {
   url: string;
   /** Nombre del archivo para el copy de carga ("Cargando geometría… ({archivo}.stl)"). */
   filename?: string;
+  /**
+   * Alto del visor (cualquier unidad CSS). Default 360px — el tamaño de tarjeta con
+   * el que nació en 05-06. Las vistas que le dan el ancho completo lo suben para que
+   * la pieza se inspeccione de verdad.
+   */
+  height?: string;
 }
 
 // Lee un token de color de marca computado (RQ-G-5: cero hex hardcodeados — el color real
@@ -43,7 +49,7 @@ function webglAvailable(): boolean {
   }
 }
 
-export function StlViewer({ url, filename }: StlViewerProps) {
+export function StlViewer({ url, filename, height: viewerHeight = "360px" }: StlViewerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "loaded" | "error">("loading");
   const [webgl] = useState<boolean>(webglAvailable);
@@ -132,13 +138,17 @@ export function StlViewer({ url, filename }: StlViewerProps) {
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
-    window.addEventListener("resize", handleResize);
+    // ResizeObserver, no window.resize: a ancho completo el visor también cambia de
+    // tamaño sin que la ventana lo haga (colapsar el sidebar, abrir un panel), y con
+    // el listener de ventana el canvas se quedaba estirado hasta el siguiente resize.
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(el);
 
     // Cleanup COMPLETO (Pitfall 4): sin fugas de contexto WebGL/geometría al desmontar.
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
-      window.removeEventListener("resize", handleResize);
+      observer.disconnect();
       controls.dispose();
       if (mesh) {
         mesh.geometry.dispose();
@@ -163,7 +173,7 @@ export function StlViewer({ url, filename }: StlViewerProps) {
         aria-label={`Visor 3D no disponible: WebGL no está soportado en este navegador (${label})`}
         className="flex items-center justify-center rounded-lg px-6 text-center"
         style={{
-          minHeight: "360px",
+          minHeight: viewerHeight,
           background: "var(--surface-0)",
           border: "1px solid rgba(255,255,255,0.06)",
           color: "var(--ink-muted)",
@@ -181,7 +191,7 @@ export function StlViewer({ url, filename }: StlViewerProps) {
     <div
       className="relative w-full overflow-hidden rounded-lg"
       style={{
-        minHeight: "360px",
+        height: viewerHeight,
         background: "var(--surface-0)",
         border: "1px solid rgba(255,255,255,0.06)",
       }}
@@ -191,7 +201,7 @@ export function StlViewer({ url, filename }: StlViewerProps) {
         ref={ref}
         role="img"
         aria-label={`Visor 3D del STL del candidato preliminar (${label}). Arrastra para orbitar.`}
-        style={{ width: "100%", height: "100%", minHeight: "360px" }}
+        style={{ width: "100%", height: "100%" }}
       />
 
       {status === "loading" && (

@@ -400,3 +400,111 @@ export function phyrpArtifactUrl(runId: string, relPath: string): string {
   const params = new URLSearchParams({ path: relPath });
   return `${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/artifact?${params.toString()}`;
 }
+
+/**
+ * Descarga un entregable AUTENTICADO como blob URL (visor STL y descargas): el
+ * endpoint exige Bearer y `STLLoader.load(url)` no manda headers, así que el blob
+ * desacopla la carga del visor de la auth. Revocar con `URL.revokeObjectURL`.
+ */
+export async function fetchPhyrpArtifactBlobUrl(
+  runId: string,
+  relPath: string,
+): Promise<string | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(phyrpArtifactUrl(runId, relPath));
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  } catch {
+    return null;
+  }
+}
+
+// ── Geometría STL (Slice B) ───────────────────────────────────────────────────
+
+export interface PhyrpStlArtifact {
+  kind: string;
+  path: string;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+}
+
+export interface PhyrpGeometryInvocation {
+  invocation_id: string;
+  status: "running" | "ok" | "error";
+  stage?: string;
+  voxel_mm?: number;
+  backend?: string;
+  /** Esquema del contrato que consumió el DLL (`phy-rp/1.0`). */
+  contract?: string | null;
+  part_name?: string | null;
+  artifacts?: PhyrpStlArtifact[];
+  duration_s?: number | null;
+  error?: { code?: string; message?: string } | null;
+  log?: string[];
+}
+
+/** Dispara la generación STL vía el geometry bridge (202 → invocation_id). */
+export async function generatePhyrpStl(
+  runId: string,
+  voxelMm: number,
+): Promise<{ ok: true; invocation_id: string } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(
+      `${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/geometry`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voxel_mm: voxelMm }),
+      },
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const detail = body?.detail;
+      if (detail?.errors?.length) {
+        return { error: detail.errors.map((e: { mensaje?: string }) => e.mensaje).join(" · ") };
+      }
+      return {
+        error: typeof detail === "string" ? detail : "No se pudo iniciar la generación STL.",
+      };
+    }
+    const data = (await res.json()) as { invocation_id?: string };
+    if (!data.invocation_id) return { error: "El backend no devolvió un invocation_id." };
+    return { ok: true, invocation_id: data.invocation_id };
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+}
+
+/** Estado de una invocación STL. null si no existe. */
+export async function getPhyrpGeometry(
+  runId: string,
+  invocationId: string,
+): Promise<PhyrpGeometryInvocation | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(
+      `${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/geometry/${encodeURIComponent(invocationId)}`,
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as PhyrpGeometryInvocation;
+  } catch {
+    return null;
+  }
+}
+
+/** Lista las invocaciones STL de una corrida. Tolerante → []. */
+export async function listPhyrpGeometry(runId: string): Promise<PhyrpGeometryInvocation[]> {
+  if (!getAccessToken()) return [];
+  try {
+    const res = await fetchWithAuth(
+      `${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/geometry`,
+    );
+    if (!res.ok) return [];
+    const body = (await res.json()) as { invocations?: PhyrpGeometryInvocation[] };
+    return Array.isArray(body?.invocations) ? body.invocations : [];
+  } catch {
+    return [];
+  }
+}

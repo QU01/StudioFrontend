@@ -17,21 +17,27 @@
 // Cero hex hardcodeados (tokens de marca, RQ-G-5). Sin librerías nuevas.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import type {
   PhyrpEvalResponse,
   PhyrpField,
+  PhyrpGeometryInvocation,
   PhyrpRunSnapshot,
   PhyrpSchema,
   PhyrpTrace,
 } from "@/lib/phyrp";
 import {
   evaluatePhyrpTheta,
+  fetchPhyrpArtifactBlobUrl,
+  generatePhyrpStl,
+  getPhyrpGeometry,
   getPhyrpReport,
   getPhyrpRun,
   getPhyrpSchema,
   getPhyrpTrace,
   launchPhyrpRun,
   listPhyrpArtifacts,
+  listPhyrpGeometry,
   phyrpArtifactUrl,
   listPhyrpRuns,
 } from "@/lib/phyrp";
@@ -48,6 +54,12 @@ import {
 } from "../phycc/ui";
 import PhyReport from "../phy/PhyReport";
 import OptimizerTree from "./OptimizerTree";
+
+// Visor STL client-only con import dinámico ssr:false (Pitfall 5, Next 16) — el
+// MISMO visor que usa Phy-CC.
+const StlViewer = dynamic(() => import("@/components/geometry/StlViewer"), {
+  ssr: false,
+});
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -624,6 +636,11 @@ export function PhyrpView({ active }: PhyrpViewProps) {
         <PhyReport loadModel={loadReport} />
       )}
 
+      {/* ── 4b · Geometría → STL (Slice B) ─────────────────────────────────── */}
+      {run?.status === "done" && run.result?.theta && (
+        <GeometryPanel runId={run.run_id} active={active} />
+      )}
+
       {/* ── 5 · Árbol del optimizador ──────────────────────────────────────── */}
       {trace && (
         <Panel>
@@ -637,6 +654,325 @@ export function PhyrpView({ active }: PhyrpViewProps) {
         </Panel>
       )}
     </div>
+  );
+}
+
+// ── Geometría → STL vía el geometry bridge (Slice B) ──────────────────────────
+
+function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
+  const [voxel, setVoxel] = useState("1.0");
+  const [invocation, setInvocation] = useState<PhyrpGeometryInvocation | null>(null);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  // El visor guarda a QUÉ pieza pertenece su blob: así se descarta un URL viejo
+  // por comparación en el render, sin un setState síncrono dentro del efecto.
+  const [viewer, setViewer] = useState<{ url: string; file: string; path: string } | null>(
+    null,
+  );
+  // null = automático (la pieza más ligera). Sólo guarda la elección EXPLÍCITA
+  // del usuario; la pieza efectiva se deriva, no se sincroniza por efecto.
+  const [partOverride, setPartOverride] = useState<string | null>(null);
+
+  // Invocaciones previas del run (disco=verdad): mostrar la más reciente.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const invs = await listPhyrpGeometry(runId);
+      if (cancelled) return;
+      setInvocation(invs.length > 0 ? invs[invs.length - 1] : null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
+
+  const isGenerating = invocation?.status === "running";
+
+  // Cronómetro + polling mientras genera.
+  useEffect(() => {
+    if (!active || !invocation || invocation.status !== "running") return;
+    const invId = invocation.invocation_id;
+    let cancelled = false;
+    const timer = setInterval(() => setElapsed((e) => e + 1), 1000);
+    const poll = setInterval(async () => {
+      const snap = await getPhyrpGeometry(runId, invId);
+      if (cancelled || !snap) return;
+      if (snap.status !== "running") setInvocation(snap);
+    }, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      clearInterval(poll);
+    };
+  }, [active, invocation, runId]);
+
+  // Piezas STL de la invocación, de la más LIGERA a la más pesada.
+  const stlParts = useMemo(() => {
+    const arts = invocation?.status === "ok" ? (invocation.artifacts ?? []) : [];
+    return arts
+      .filter((a) => a.filename.toLowerCase().endsWith(".stl"))
+      .slice()
+      .sort((a, b) => a.size_bytes - b.size_bytes);
+  }, [invocation]);
+
+  // Pieza efectiva DERIVADA: la elección del usuario si sigue existiendo, si no
+  // la más ligera. Medido en una corrida real a voxel 1.0 mm: Engine 119 MB y
+  // ThrustChamber 117 MB frente a 3,5 MB del InjectorHead — abrir el ensamblaje
+  // por defecto castiga el navegador antes de que nadie lo haya pedido.
+  const selectedPart = useMemo(() => {
+    if (partOverride && stlParts.some((p) => p.path === partOverride)) return partOverride;
+    return stlParts[0]?.path ?? null;
+  }, [partOverride, stlParts]);
+
+  // Carga la pieza seleccionada en el visor por blob URL autenticado.
+  useEffect(() => {
+    if (!selectedPart) return;
+    const stl = stlParts.find((p) => p.path === selectedPart);
+    if (!stl) return;
+    let revoked: string | null = null;
+    let cancelled = false;
+    (async () => {
+      const url = await fetchPhyrpArtifactBlobUrl(runId, stl.path);
+      if (cancelled || !url) return;
+      revoked = url;
+      setViewer({ url, file: stl.filename.replace(/\.stl$/i, ""), path: stl.path });
+    })();
+    return () => {
+      cancelled = true;
+      if (revoked) URL.revokeObjectURL(revoked);
+    };
+  }, [selectedPart, stlParts, runId]);
+
+  // Sólo se muestra si el blob corresponde a la pieza vigente.
+  const viewerUrl = viewer && viewer.path === selectedPart ? viewer.url : null;
+  const viewerFile = viewer && viewer.path === selectedPart ? viewer.file : null;
+
+  const handleGenerate = useCallback(async () => {
+    setGenError(null);
+    setElapsed(0);
+    // Suelta el blob de la generación anterior: son >100 MB y quedarían retenidos.
+    setViewer(null);
+    setPartOverride(null);
+    const v = parseFloat(voxel);
+    const voxelMm = Number.isFinite(v) && v > 0 ? v : 1.0;
+    const outcome = await generatePhyrpStl(runId, voxelMm);
+    if ("ok" in outcome) {
+      setInvocation({
+        invocation_id: outcome.invocation_id,
+        status: "running",
+        voxel_mm: voxelMm,
+      });
+    } else {
+      setGenError(outcome.error);
+    }
+  }, [runId, voxel]);
+
+  const stlArtifacts = invocation?.status === "ok" ? (invocation.artifacts ?? []) : [];
+
+  return (
+    <Panel>
+      <PanelHeader title="Geometría">
+        {/* La geometría es una aproximación imprimible del candidato — nunca el
+            diseño final (RQ-G-3). */}
+        <Badge tone="warn">candidato preliminar</Badge>
+        {invocation?.backend ? <Badge tone="dim">{invocation.backend}</Badge> : null}
+        {invocation?.contract ? <Badge tone="dim">{invocation.contract}</Badge> : null}
+      </PanelHeader>
+
+      <div className="flex items-end gap-3 flex-wrap">
+        <div className="flex flex-col gap-1.5" style={{ width: "160px" }}>
+          <label htmlFor="phyrp-voxel" style={labelStyle}>
+            voxel [mm]
+          </label>
+          <input
+            id="phyrp-voxel"
+            type="number"
+            step="0.1"
+            min="0.1"
+            max="5"
+            value={voxel}
+            onChange={(e) => setVoxel(e.target.value)}
+            style={inputStyle}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={isGenerating}
+          className="rounded-lg px-5 py-2.5 text-[13px] font-medium transition-colors"
+          style={{
+            background: isGenerating ? "var(--surface-3)" : "var(--electric)",
+            color: isGenerating ? "var(--ink-dim)" : "var(--surface-0)",
+            border: `1px solid ${isGenerating ? "var(--surface-3)" : "var(--electric)"}`,
+            cursor: isGenerating ? "not-allowed" : "pointer",
+          }}
+        >
+          {isGenerating ? "Generando…" : "Generar STL"}
+        </button>
+        <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+          θ verificado → contrato phy-rp/1.0 → RocketEngineDesigner (PicoGK) vía
+          Quasar-Bridge
+        </span>
+      </div>
+
+      {genError && <Notice tone="err">{genError}</Notice>}
+
+      {isGenerating && (
+        <div className="flex flex-col gap-3 py-2">
+          <span style={{ ...monoStyle, fontSize: "14px", color: "var(--electric)" }}>
+            Generando geometría… ({elapsed} s)
+          </span>
+          <div
+            className="h-1.5 w-full overflow-hidden rounded-full"
+            style={{ background: "var(--surface-3)" }}
+          >
+            <div
+              className="h-full animate-pulse rounded-full"
+              style={{ width: "40%", background: "var(--electric)" }}
+            />
+          </div>
+        </div>
+      )}
+
+      {invocation?.status === "error" && (
+        <Notice tone="err">
+          La generación falló: {invocation.error?.code ?? "sin código"} —{" "}
+          {invocation.error?.message ?? "sin detalle del backend"}. El fallo del
+          generador suele ser determinista; revisa el candidato antes de reintentar.
+        </Notice>
+      )}
+
+      {invocation?.status === "ok" && (
+        // El visor manda: a media columna la pieza se ve en miniatura y no se
+        // puede inspeccionar (misma decisión que en Phy-CC).
+        <div className="flex flex-col gap-6">
+          {/* Selector de pieza: el ensamblaje puede pesar >100 MB y no se carga
+              sin que el usuario lo pida explícitamente. */}
+          {stlParts.length > 1 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span style={labelStyle}>pieza</span>
+              {stlParts.map((p) => {
+                const isSel = selectedPart === p.path;
+                const mb = p.size_bytes / (1024 * 1024);
+                return (
+                  <button
+                    key={p.path}
+                    type="button"
+                    onClick={() => setPartOverride(p.path)}
+                    className="rounded-lg px-3 py-1.5 transition-colors"
+                    style={{
+                      ...monoStyle,
+                      fontSize: "12px",
+                      color: "var(--ink-primary)",
+                      background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                      border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {p.filename.replace(/\.stl$/i, "").replace(/^.*?_/, "")}{" "}
+                    <span style={{ color: mb > 50 ? "var(--warning)" : "var(--ink-dim)" }}>
+                      {mb.toFixed(1)} MB
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {selectedPart &&
+            (stlParts.find((p) => p.path === selectedPart)?.size_bytes ?? 0) >
+              50 * 1024 * 1024 && (
+              <Notice tone="warn">
+                Esta pieza supera los 50 MB: cargarla en el visor puede tardar y
+                consumir memoria. Subir el voxel en la generación produce mallas
+                más ligeras.
+              </Notice>
+            )}
+
+          {viewerUrl ? (
+            <StlViewer
+              url={viewerUrl}
+              filename={viewerFile ?? undefined}
+              height="min(70vh, 720px)"
+            />
+          ) : (
+            <div
+              className="flex items-center justify-center rounded-lg px-6 text-center"
+              style={{
+                height: "min(70vh, 720px)",
+                background: "var(--surface-0)",
+                border: "1px solid rgba(255,255,255,0.06)",
+                color: "var(--ink-muted)",
+                fontFamily: "var(--quasar-font-sans)",
+                fontSize: "14px",
+              }}
+            >
+              Cargando el STL en el visor…
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <span style={labelStyle}>artefactos</span>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {stlArtifacts.map((a) => (
+                <div
+                  key={a.path}
+                  className="flex items-center justify-between gap-3 rounded-lg px-3 py-2"
+                  style={{
+                    background: "var(--surface-2)",
+                    border: "1px solid rgba(255,255,255,0.06)",
+                  }}
+                >
+                  <div className="flex flex-col gap-0.5 overflow-hidden">
+                    <span
+                      style={{
+                        ...monoStyle,
+                        fontSize: "12px",
+                        color: "var(--ink-primary)",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {a.filename}
+                    </span>
+                    <span
+                      title={a.sha256}
+                      style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}
+                    >
+                      {a.sha256.slice(0, 12)} · {(a.size_bytes / (1024 * 1024)).toFixed(1)} MB
+                    </span>
+                  </div>
+                  <a
+                    href={phyrpArtifactUrl(runId, a.path)}
+                    download={a.filename}
+                    className="rounded-lg px-3 py-1.5"
+                    style={{
+                      ...monoStyle,
+                      fontSize: "12px",
+                      color: "var(--ink-primary)",
+                      background: "var(--surface-0)",
+                      border: "1px solid rgba(255,255,255,0.10)",
+                      textDecoration: "none",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Descargar
+                  </a>
+                </div>
+              ))}
+            </div>
+            {invocation.duration_s != null && (
+              <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+                generado en {Math.round(invocation.duration_s)} s · voxel{" "}
+                {invocation.voxel_mm} mm
+                {invocation.part_name ? ` · ${invocation.part_name}` : ""}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </Panel>
   );
 }
 

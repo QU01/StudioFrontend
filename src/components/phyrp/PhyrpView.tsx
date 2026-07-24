@@ -27,6 +27,7 @@ import type {
   PhyrpTrace,
 } from "@/lib/phyrp";
 import {
+  cancelPhyrpRun,
   evaluatePhyrpTheta,
   fetchPhyrpArtifactBlobUrl,
   generatePhyrpStl,
@@ -77,6 +78,25 @@ const HERO_QOIS = [
 
 const HERO_KEYS: Set<string> = new Set(HERO_QOIS.map((q) => q.key));
 
+/** Etiqueta y tono del badge por estado de corrida. */
+const RUN_STATUS: Record<string, { label: string; tone: "ok" | "warn" | "err" | "dim" }> = {
+  running: { label: "optimizando…", tone: "warn" },
+  done: { label: "terminada", tone: "ok" },
+  failed: { label: "falló", tone: "err" },
+  cancelled: { label: "cancelada", tone: "dim" },
+  interrupted: { label: "interrumpida (reinicio del backend)", tone: "dim" },
+};
+
+/** Segundos → texto humano: "≈ 74 s" · "≈ 12 min" · "≈ 1 h 7 min". */
+function fmtDuration(s: number | null | undefined): string {
+  if (s == null || !Number.isFinite(s)) return "coste sin medir";
+  if (s < 90) return `≈ ${Math.round(s)} s`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `≈ ${min} min`;
+  const h = Math.floor(min / 60);
+  return `≈ ${h} h ${min % 60} min`;
+}
+
 interface PhyrpViewProps {
   active: boolean;
 }
@@ -93,6 +113,9 @@ export function PhyrpView({ active }: PhyrpViewProps) {
   const [schemaError, setSchemaError] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
   const [budget, setBudget] = useState<"quick" | "full">("quick");
+  // Opt-in de coste: se marca por el usuario y se resetea al cambiar de fidelidad
+  // o presupuesto (un "sí" al coste de una config no vale para otra).
+  const [acceptCost, setAcceptCost] = useState(false);
   const [run, setRun] = useState<PhyrpRunSnapshot | null>(null);
   const [trace, setTrace] = useState<PhyrpTrace | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -209,6 +232,12 @@ export function PhyrpView({ active }: PhyrpViewProps) {
   // En su propio useMemo: el `?? []` crearía un array nuevo en cada render.
   const fidelityOptions = useMemo(() => schema?.fidelity.options ?? [], [schema]);
 
+  const selectedFidelity = fidelityOptions.find((o) => o.value === form["fidelity"]);
+  // La fidelidad elegida exige confirmar el coste, y aún no se ha confirmado.
+  const needsCostAck = Boolean(selectedFidelity?.requires_ack) && !acceptCost;
+  // Estimación de tiempo de la fidelidad elegida para el presupuesto elegido.
+  const selectedEstSeconds = selectedFidelity?.estimates?.[budget] ?? null;
+
   const onLaunch = useCallback(async () => {
     if (!schema) return;
     setLaunching(true);
@@ -220,6 +249,7 @@ export function PhyrpView({ active }: PhyrpViewProps) {
       n_init: preset.n_init,
       batch_size: preset.batch_size,
       fidelity: form["fidelity"],
+      accept_cost: acceptCost,
     };
     for (const f of schema.fields) {
       const raw = form[f.name];
@@ -257,7 +287,19 @@ export function PhyrpView({ active }: PhyrpViewProps) {
     setTrace(null);
     const snap = await getPhyrpRun(res.run_id);
     if (snap) setRun(snap);
-  }, [schema, form, budget, fixedVars]);
+  }, [schema, form, budget, fixedVars, acceptCost]);
+
+  const [cancelling, setCancelling] = useState(false);
+  const onCancel = useCallback(async () => {
+    if (!run) return;
+    setCancelling(true);
+    await cancelPhyrpRun(run.run_id);
+    // El polling reflejará el estado final ('cancelled'); el flag sólo bloquea el
+    // botón mientras tanto. Refresco inmediato para que el "cancelando…" se vea ya.
+    const snap = await getPhyrpRun(run.run_id);
+    if (snap) setRun(snap);
+    setCancelling(false);
+  }, [run]);
 
   const onEvaluateTheta = useCallback(async (family: string, theta: number[]) => {
     setEvaluating(true);
@@ -356,18 +398,22 @@ export function PhyrpView({ active }: PhyrpViewProps) {
           ))}
         </div>
 
-        {/* Fidelidad con su coste MEDIDO. */}
+        {/* Fidelidad con su coste ESTIMADO para el presupuesto elegido. */}
         <div className="flex flex-col gap-2">
           <span style={labelStyle}>fidelidad</span>
           <div className="flex flex-wrap gap-2">
             {fidelityOptions.map((o) => {
               const isSel = form["fidelity"] === o.value;
+              const est = o.estimates?.[budget] ?? o.wall_clock_s;
               return (
                 <button
                   key={o.value}
                   type="button"
                   disabled={!o.available}
-                  onClick={() => setField("fidelity", o.value)}
+                  onClick={() => {
+                    setField("fidelity", o.value);
+                    setAcceptCost(false);   // cada fidelidad acusa su propio coste
+                  }}
                   title={o.reason ?? o.note ?? undefined}
                   className="flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition-colors"
                   style={{
@@ -383,12 +429,11 @@ export function PhyrpView({ active }: PhyrpViewProps) {
                 >
                   <span>{o.label}</span>
                   <span style={{ color: "var(--ink-dim)", fontSize: "11px" }}>
-                    {o.wall_clock_s != null
-                      ? `≈ ${Math.round(o.wall_clock_s)} s con el presupuesto mínimo`
-                      : "coste sin medir"}
+                    {fmtDuration(est)} con presupuesto {budget}
+                    {o.requires_ack ? " · confirmación de coste" : ""}
                   </span>
-                  {/* La razón vive DENTRO del botón bloqueado, no como una lista
-                      de líneas grises debajo: se lee junto a lo que explica. */}
+                  {/* La razón vive DENTRO del botón no disponible, junto a lo que
+                      explica; no como una lista de líneas grises debajo. */}
                   {!o.available && o.reason && (
                     <span
                       style={{
@@ -405,6 +450,32 @@ export function PhyrpView({ active }: PhyrpViewProps) {
               );
             })}
           </div>
+
+          {/* Opt-in de coste: la fidelidad cara está disponible, pero el usuario
+              acusa el tiempo estimado antes de poder lanzar. */}
+          {selectedFidelity?.requires_ack && (
+            <label
+              className="flex items-start gap-2 rounded-lg px-3 py-2"
+              style={{
+                background: "rgba(245,158,11,0.08)",
+                border: "1px solid rgba(245,158,11,0.35)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={acceptCost}
+                onChange={(e) => setAcceptCost(e.target.checked)}
+                style={{ marginTop: "2px" }}
+              />
+              <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
+                {selectedFidelity.label} tarda {fmtDuration(selectedEstSeconds)} con el
+                presupuesto {budget}. La corrida es en segundo plano (puedes seguir
+                trabajando), pero tardará. Confirmo que quiero lanzarla.
+              </span>
+            </label>
+          )}
+
           <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
             {schema.fidelity.note}
           </span>
@@ -429,7 +500,10 @@ export function PhyrpView({ active }: PhyrpViewProps) {
                 <button
                   key={b}
                   type="button"
-                  onClick={() => setBudget(b)}
+                  onClick={() => {
+                    setBudget(b);
+                    setAcceptCost(false);   // el coste cambia con el presupuesto
+                  }}
                   className="rounded-lg px-3 py-2 transition-colors"
                   style={{
                     fontFamily: "var(--quasar-font-mono)",
@@ -448,27 +522,39 @@ export function PhyrpView({ active }: PhyrpViewProps) {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={onLaunch}
-            disabled={launching || run?.status === "running"}
-            className="rounded-lg px-5 py-2.5 transition-colors"
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "13px",
-              color: "var(--surface-0)",
-              background:
-                launching || run?.status === "running" ? "var(--ink-dim)" : "var(--electric)",
-              border: "none",
-              cursor: launching || run?.status === "running" ? "wait" : "pointer",
-            }}
-          >
-            {launching
-              ? "lanzando…"
-              : run?.status === "running"
-                ? "corrida en curso…"
-                : "diseñar"}
-          </button>
+          {(() => {
+            const blocked = launching || run?.status === "running" || needsCostAck;
+            return (
+              <button
+                type="button"
+                onClick={onLaunch}
+                disabled={blocked}
+                title={needsCostAck ? "Confirma el coste de la fidelidad elegida" : undefined}
+                className="rounded-lg px-5 py-2.5 transition-colors"
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  fontSize: "13px",
+                  color: "var(--surface-0)",
+                  background: blocked ? "var(--ink-dim)" : "var(--electric)",
+                  border: "none",
+                  cursor:
+                    launching || run?.status === "running"
+                      ? "wait"
+                      : needsCostAck
+                        ? "not-allowed"
+                        : "pointer",
+                }}
+              >
+                {launching
+                  ? "lanzando…"
+                  : run?.status === "running"
+                    ? "corrida en curso…"
+                    : needsCostAck
+                      ? "confirma el coste"
+                      : "diseñar"}
+              </button>
+            );
+          })()}
           {launchError && (
             <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
               {launchError}
@@ -481,20 +567,39 @@ export function PhyrpView({ active }: PhyrpViewProps) {
       {run && (
         <Panel>
           <PanelHeader title="Corrida">
-            <Badge
-              tone={run.status === "done" ? "ok" : run.status === "failed" ? "err" : "warn"}
-            >
-              {run.status === "running"
-                ? "optimizando…"
-                : run.status === "done"
-                  ? "terminada"
-                  : "falló"}
+            <Badge tone={RUN_STATUS[run.status]?.tone ?? "warn"}>
+              {run.progress?.stage === "cancelling" && run.status === "running"
+                ? "cancelando…"
+                : (RUN_STATUS[run.status]?.label ?? run.status)}
             </Badge>
             {run.fidelity ? <Badge tone="dim">fidelidad {run.fidelity}</Badge> : null}
             {run.family ? <Badge tone="dim">{run.family}</Badge> : null}
             <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
               run {run.run_id}
             </span>
+            {run.status === "running" && (
+              <button
+                type="button"
+                onClick={onCancel}
+                disabled={cancelling || run.progress?.stage === "cancelling"}
+                className="rounded-lg px-3 py-1 transition-colors"
+                style={{
+                  ...monoStyle,
+                  fontSize: "12px",
+                  color: "var(--warning)",
+                  background: "transparent",
+                  border: "1px solid rgba(245,158,11,0.35)",
+                  cursor:
+                    cancelling || run.progress?.stage === "cancelling"
+                      ? "wait"
+                      : "pointer",
+                }}
+              >
+                {cancelling || run.progress?.stage === "cancelling"
+                  ? "cancelando…"
+                  : "cancelar"}
+              </button>
+            )}
           </PanelHeader>
 
           {/* Progreso VISUAL, no sólo "Ronda 2/4" en texto: una corrida de

@@ -34,14 +34,18 @@ export interface PhyrpField {
 }
 
 /**
- * Una fidelidad con su coste MEDIDO. `available: false` viene siempre con `reason`
- * — nunca se ofrece una fidelidad cuyo coste no se midió, y L2B queda fuera por
- * exceder el techo interactivo (mide 724 s con el presupuesto mínimo).
+ * Una fidelidad con su coste MEDIDO. `available: false` ⇒ no ofrecible (coste sin
+ * medir o corrida fallida). `requires_ack: true` ⇒ disponible PERO exige confirmar
+ * el coste antes de lanzar (L2B, que supera el techo interactivo). `estimates` da
+ * el tiempo estimado en segundos por preset de presupuesto.
  */
 export interface PhyrpFidelityOption {
   value: string;
   label: string;
   available: boolean;
+  requires_ack?: boolean;
+  estimates?: { quick?: number | null; full?: number | null };
+  est_seconds_min_budget?: number | null;
   wall_clock_s: number | null;
   n_evals?: number | null;
   degraded_candidates?: number | null;
@@ -113,11 +117,18 @@ export interface PhyrpRunConfig {
   n_init: number;
   batch_size: number;
   seed?: number | null;
+  /** Opt-in de coste: obligatorio para una fidelidad con `requires_ack` (L2B). */
+  accept_cost?: boolean;
 }
 
 // ── Snapshot de una corrida (GET /runs/{id}) ──────────────────────────────────
 
-export type PhyrpRunStatus = "running" | "done" | "failed";
+export type PhyrpRunStatus =
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
 
 export interface PhyrpProgress {
   stage?: string;
@@ -294,6 +305,25 @@ export async function getPhyrpTrace(runId: string): Promise<PhyrpTrace | null> {
     return (await res.json()) as PhyrpTrace;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Cancela una corrida en curso (cooperativo). Aborta en el siguiente límite de
+ * ronda — para L2B puede tardar un par de minutos. Idempotente.
+ */
+export async function cancelPhyrpRun(
+  runId: string,
+): Promise<{ ok: boolean; status?: string | null }> {
+  try {
+    const res = await fetchWithAuth(
+      `${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" },
+    );
+    if (!res.ok) return { ok: false };
+    return (await res.json()) as { ok: boolean; status?: string | null };
+  } catch {
+    return { ok: false };
   }
 }
 

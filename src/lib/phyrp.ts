@@ -422,12 +422,28 @@ export async function fetchPhyrpArtifactBlobUrl(
 
 // ── Geometría STL (Slice B) ───────────────────────────────────────────────────
 
+/**
+ * Veredicto de `stl_check` de la fuente portada. Ausente si el chequeo no pudo
+ * correr. Una malla no-manifold se dibuja igual de bien en el visor: sin este
+ * dato, un defecto de fabricación es invisible hasta que llega a la impresora.
+ */
+export interface PhyrpMeshQuality {
+  watertight: boolean;
+  manifold: boolean;
+  degenerate: number;
+  n_boundary_edges: number;
+  n_tris: number;
+  volume_cm3: number | null;
+  printable: boolean;
+}
+
 export interface PhyrpStlArtifact {
   kind: string;
   path: string;
   filename: string;
   sha256: string;
   size_bytes: number;
+  mesh?: PhyrpMeshQuality | null;
 }
 
 export interface PhyrpGeometryInvocation {
@@ -439,6 +455,16 @@ export interface PhyrpGeometryInvocation {
   /** Esquema del contrato que consumió el DLL (`phy-rp/1.0`). */
   contract?: string | null;
   part_name?: string | null;
+  /** Refrigerante y material REALES con los que se dimensionó la camisa. */
+  coolant?: string | null;
+  material?: string | null;
+  /**
+   * `false` ⇒ la refrigeración no cierra: la pieza es geométricamente válida pero
+   * térmicamente imposible. El STL se ve perfectamente bien, así que hay que
+   * decirlo explícitamente (RQ-G-3).
+   */
+  thermally_feasible?: boolean | null;
+  T_wg_max_K?: number | null;
   artifacts?: PhyrpStlArtifact[];
   duration_s?: number | null;
   error?: { code?: string; message?: string } | null;

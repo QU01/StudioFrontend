@@ -777,7 +777,26 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
         <Badge tone="warn">candidato preliminar</Badge>
         {invocation?.backend ? <Badge tone="dim">{invocation.backend}</Badge> : null}
         {invocation?.contract ? <Badge tone="dim">{invocation.contract}</Badge> : null}
+        {/* Con qué fluido se dimensionó la camisa: es lo que distingue una pieza
+            imprimible de una térmicamente imposible con el mismo aspecto. */}
+        {invocation?.coolant ? (
+          <Badge tone="dim">refrigerante {invocation.coolant}</Badge>
+        ) : null}
+        {invocation?.material ? <Badge tone="dim">{invocation.material}</Badge> : null}
       </PanelHeader>
+
+      {/* Un STL térmicamente imposible se ve IGUAL de bien que uno válido. */}
+      {invocation?.thermally_feasible === false && (
+        <Notice tone="err">
+          La refrigeración no cierra con este diseño
+          {invocation.T_wg_max_K != null
+            ? `: la pared alcanza ≈ ${Math.round(invocation.T_wg_max_K)} K`
+            : ""}
+          {invocation.material ? `, por encima del límite del ${invocation.material}` : ""}
+          . La pieza es geométricamente válida pero NO es un candidato imprimible —
+          revisa el refrigerante y el material antes de fabricar nada.
+        </Notice>
+      )}
 
       <div className="flex items-end gap-3 flex-wrap">
         <div className="flex flex-col gap-1.5" style={{ width: "160px" }}>
@@ -942,6 +961,18 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
                     >
                       {a.sha256.slice(0, 12)} · {(a.size_bytes / (1024 * 1024)).toFixed(1)} MB
                     </span>
+                    {/* Veredicto de malla: una pieza no-manifold se ve idéntica
+                        en el visor y falla al imprimir. */}
+                    {a.mesh && !a.mesh.printable && (
+                      <span
+                        title={`${a.mesh.degenerate} triángulos degenerados · ${a.mesh.n_boundary_edges} aristas de borde`}
+                        style={{ ...monoStyle, fontSize: "11px", color: "var(--warning)" }}
+                      >
+                        malla no imprimible
+                        {!a.mesh.manifold ? " · no-manifold" : ""}
+                        {!a.mesh.watertight ? " · no estanca" : ""}
+                      </span>
+                    )}
                   </div>
                   <a
                     href={phyrpArtifactUrl(runId, a.path)}

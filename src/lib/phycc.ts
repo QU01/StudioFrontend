@@ -179,53 +179,17 @@ export interface PhyccArtifact {
 // descargable, para que in-page y descarga nunca diverjan. Las secciones son
 // tipadas por `kind` — el componente recorre la lista, no posiciones fijas.
 
-export interface PhyccReportRow {
-  label: string;
-  value: string;
-}
+// Los tipos del reporte viven en `lib/phyReport.ts` — el contrato es compartido
+// por todos los modelos Phy (ver ese archivo). Aquí se re-exportan con los nombres
+// históricos para no romper a quien ya los importaba desde este módulo.
+export type {
+  PhyPlotSpec as PhyccPlotSpec,
+  PhyReportModel as PhyccReportModel,
+  PhyReportRow as PhyccReportRow,
+  PhyReportSection as PhyccReportSection,
+} from "./phyReport";
 
-/**
- * Especificación Plotly emitida por `phycc_figures` (data + layout, JSON puro).
- * Los colores vienen como `var(--token)`: Plotly no resuelve CSS vars, así que el
- * componente los sustituye leyéndolos del DOM antes de montar la figura.
- */
-export interface PhyccPlotSpec {
-  data: Array<Record<string, unknown>>;
-  layout: Record<string, unknown>;
-}
-
-export type PhyccReportSection = { id: string; index: number; title: string; subtitle?: string; note?: string } & (
-  | { kind: "table"; rows: PhyccReportRow[] }
-  | { kind: "tables"; tables: Array<{ caption: string; note?: string; rows: PhyccReportRow[] }> }
-  | { kind: "plot"; figure: PhyccPlotSpec; rows?: PhyccReportRow[] }
-  | { kind: "plots"; plots: Array<{ id: string; title: string; caption: string; figure: PhyccPlotSpec }> }
-  | {
-      kind: "structural";
-      feasible: boolean;
-      verdict: string;
-      rows: PhyccReportRow[];
-      constraints: Array<{ label: string; value: number; satisfied: boolean }>;
-      constraints_caption: string;
-      warnings: string[];
-      figure: PhyccPlotSpec | null;
-    }
-  | { kind: "code"; language: string; code: string }
-  | { kind: "files"; files: Array<{ kind: string; path: string }> }
-  | { kind: "grid"; columns: string[]; rows: string[][] }
-);
-
-export interface PhyccReportModel {
-  report_version: string;
-  language: string;
-  run_id: string | null;
-  title: string;
-  product: string;
-  generated_at: string;
-  verdict: { feasible: boolean; label: string };
-  honesty: { label: string; note: string };
-  fidelity: { level: string | null; degraded: boolean };
-  sections: PhyccReportSection[];
-}
+import type { PhyReportModel } from "./phyReport";
 
 // ── API ────────────────────────────────────────────────────────────────────────
 
@@ -377,12 +341,12 @@ export async function listPhyccArtifacts(runId: string): Promise<PhyccArtifact[]
  * Modelo del reporte del run (report.json) para renderizarlo DENTRO de la vista.
  * null si la corrida es anterior al reporte in-page (sólo tiene report.html) o sin token.
  */
-export async function getPhyccReport(runId: string): Promise<PhyccReportModel | null> {
+export async function getPhyccReport(runId: string): Promise<PhyReportModel | null> {
   if (!getAccessToken()) return null;
   try {
     const res = await fetchWithAuth(phyccArtifactUrl(runId, "report.json"));
     if (!res.ok) return null;
-    return (await res.json()) as PhyccReportModel;
+    return (await res.json()) as PhyReportModel;
   } catch {
     return null;
   }

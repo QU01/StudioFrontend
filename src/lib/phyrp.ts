@@ -13,6 +13,9 @@
 
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
+import type { PhyReportModel } from "./phyReport";
+
+export type { PhyReportModel } from "./phyReport";
 
 const PHYRP_BASE = `${API_BASE}/api/phy-models/phyrp`;
 
@@ -139,8 +142,22 @@ export interface PhyrpDegradation {
   note: string | null;
 }
 
-export interface PhyrpResult {
+/** Una familia corrida, para comparar bell vs aerospike cuando se corren ambas. */
+export interface PhyrpFamilyResult {
   family: string;
+  Isp_vac: number | null;
+  Isp_SL: number | null;
+  fitness: number | null;
+  feasible: boolean;
+  winner: boolean;
+}
+
+export interface PhyrpResult {
+  /** La familia GANADORA por fitness cuando se corrieron ambas. */
+  family: string;
+  families_run: string[];
+  /** Vacío salvo con `family='both'` — comparar es el motivo de correr las dos. */
+  comparison: PhyrpFamilyResult[];
   record: Record<string, number | string | boolean>;
   /** θ por NOMBRE de variable — POR FAMILIA (bell 14, aerospike 12). */
   theta: Record<string, number>;
@@ -149,6 +166,14 @@ export interface PhyrpResult {
   pareto_front: Array<Record<string, number | string | boolean | null>>;
   degradation: PhyrpDegradation;
   honesty: string;
+}
+
+export interface PhyrpDeliverables {
+  /** Un checkpoint por familia corrida: `family='both'` produce dos. */
+  checkpoint: string[] | null;
+  /** null si el reporte falló: la corrida sigue válida, pero no hay qué ofrecer. */
+  report: string | null;
+  report_json: string | null;
 }
 
 export interface PhyrpRunSnapshot {
@@ -160,7 +185,7 @@ export interface PhyrpRunSnapshot {
   gas_provenance?: PhyrpGasProvenance | null;
   progress?: PhyrpProgress;
   result?: PhyrpResult | null;
-  deliverables?: Record<string, unknown> | null;
+  deliverables?: PhyrpDeliverables | null;
   error?: { message?: string; traceback_tail?: string } | null;
 }
 
@@ -339,6 +364,21 @@ export async function evaluatePhyrpTheta(
     return { ok: true, data: (await res.json()) as PhyrpEvalResponse };
   } catch {
     return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+}
+
+/**
+ * Modelo del reporte del run (`report.json`) para renderizarlo DENTRO de la vista.
+ * null si la corrida falló al generarlo o si es anterior al reporte in-page.
+ */
+export async function getPhyrpReport(runId: string): Promise<PhyReportModel | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(phyrpArtifactUrl(runId, "report.json"));
+    if (!res.ok) return null;
+    return (await res.json()) as PhyReportModel;
+  } catch {
+    return null;
   }
 }
 

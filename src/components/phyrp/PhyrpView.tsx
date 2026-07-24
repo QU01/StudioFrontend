@@ -26,13 +26,18 @@ import type {
 } from "@/lib/phyrp";
 import {
   evaluatePhyrpTheta,
+  getPhyrpReport,
   getPhyrpRun,
   getPhyrpSchema,
   getPhyrpTrace,
   launchPhyrpRun,
+  listPhyrpArtifacts,
+  phyrpArtifactUrl,
   listPhyrpRuns,
 } from "@/lib/phyrp";
+import type { PhyrpArtifact, PhyrpDesignVar } from "@/lib/phyrp";
 import { Badge, SectionTitle, inputStyle, labelStyle, monoStyle } from "../phycc/ui";
+import PhyReport from "../phy/PhyReport";
 import OptimizerTree from "./OptimizerTree";
 
 const POLL_INTERVAL_MS = 2000;
@@ -60,6 +65,11 @@ export function PhyrpView({ active }: PhyrpViewProps) {
   const [evalResult, setEvalResult] = useState<PhyrpEvalResponse | null>(null);
   const [evalError, setEvalError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [artifacts, setArtifacts] = useState<PhyrpArtifact[]>([]);
+  // Diseño custom parametrizado: variables de diseño CLAVADAS por el ingeniero.
+  // El optimizador busca sobre el resto. DesignSpec valida nombres y rechaza fijar
+  // el punto de operación (se fija con los campos del spec).
+  const [fixedVars, setFixedVars] = useState<Record<string, string>>({});
 
   // Carga inicial: schema + última corrida conocida.
   const loadedRef = useRef(false);
@@ -132,6 +142,31 @@ export function PhyrpView({ active }: PhyrpViewProps) {
     };
   }, [active, run]);
 
+  // Entregables descargables, una vez la corrida termina.
+  useEffect(() => {
+    let cancelled = false;
+    // El vaciado va DENTRO del async: un setState síncrono en el cuerpo del efecto
+    // encadena renders (react-hooks/set-state-in-effect).
+    (async () => {
+      if (!active || !run || run.status !== "done") {
+        if (!cancelled) setArtifacts([]);
+        return;
+      }
+      const list = await listPhyrpArtifacts(run.run_id);
+      if (!cancelled) setArtifacts(list);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, run]);
+
+  // Cargador del reporte, estable por run: PhyReport lo tiene en sus dependencias.
+  const runId = run?.run_id;
+  const loadReport = useCallback(
+    () => (runId ? getPhyrpReport(runId) : Promise.resolve(null)),
+    [runId],
+  );
+
   const setField = useCallback((name: string, value: string) => {
     setForm((prev) => ({ ...prev, [name]: value }));
   }, []);
@@ -174,6 +209,15 @@ export function PhyrpView({ active }: PhyrpViewProps) {
         cfg[f.name] = raw;
       }
     }
+    // Sólo las variables con valor: un campo vacío significa "que la optimice".
+    const fixed: Record<string, number> = {};
+    for (const [name, raw] of Object.entries(fixedVars)) {
+      if (raw === "") continue;
+      const n = Number(raw);
+      if (Number.isFinite(n)) fixed[name] = n;
+    }
+    if (Object.keys(fixed).length) cfg["fixed_vars"] = fixed;
+
     const res = await launchPhyrpRun(cfg);
     setLaunching(false);
     if ("error" in res) {
@@ -183,7 +227,7 @@ export function PhyrpView({ active }: PhyrpViewProps) {
     setTrace(null);
     const snap = await getPhyrpRun(res.run_id);
     if (snap) setRun(snap);
-  }, [schema, form, budget]);
+  }, [schema, form, budget, fixedVars]);
 
   const onEvaluateTheta = useCallback(async (family: string, theta: number[]) => {
     setEvaluating(true);
@@ -338,6 +382,15 @@ export function PhyrpView({ active }: PhyrpViewProps) {
             {schema.fidelity.note}
           </span>
         </div>
+
+        {/* Diseño custom: variables clavadas por el ingeniero. */}
+        <FixedVarsForm
+          designVars={schema.design_vars[form["family"] === "both" ? "bell" : form["family"]] ?? []}
+          family={form["family"] ?? "bell"}
+          values={fixedVars}
+          onChange={(name, v) => setFixedVars((prev) => ({ ...prev, [name]: v }))}
+          onClear={() => setFixedVars({})}
+        />
 
         {/* Presupuesto. */}
         <div className="flex flex-col gap-2">
@@ -503,14 +556,26 @@ export function PhyrpView({ active }: PhyrpViewProps) {
             </div>
           </div>
 
-          <span style={{ ...monoStyle, fontSize: "12px" }}>
-            Frente de Pareto: {run.result.pareto.total} puntos ({run.result.pareto.feasible}{" "}
-            factibles)
-          </span>
+          <ParetoTable
+            front={run.result.pareto_front}
+            total={run.result.pareto.total}
+            feasible={run.result.pareto.feasible}
+          />
+
+          <Deliverables
+            runId={run.run_id}
+            deliverables={run.deliverables}
+            artifacts={artifacts}
+          />
         </section>
       )}
 
-      {/* ── 4 · Árbol del optimizador ──────────────────────────────────────── */}
+      {/* ── 4 · Reporte in-page (mismo modelo que el HTML descargable) ─────── */}
+      {run?.status === "done" && run.deliverables?.report_json && (
+        <PhyReport loadModel={loadReport} />
+      )}
+
+      {/* ── 5 · Árbol del optimizador ──────────────────────────────────────── */}
       {trace && (
         <section className="flex flex-col gap-4">
           <OptimizerTree
@@ -525,6 +590,235 @@ export function PhyrpView({ active }: PhyrpViewProps) {
           )}
           {evalResult && <EvalResultPanel result={evalResult} />}
         </section>
+      )}
+    </div>
+  );
+}
+
+// ── Diseño custom: variables de diseño clavadas (fixed_vars) ──────────────────
+
+function FixedVarsForm({
+  designVars,
+  family,
+  values,
+  onChange,
+  onClear,
+}: {
+  designVars: PhyrpDesignVar[];
+  family: string;
+  values: Record<string, string>;
+  onChange: (name: string, value: string) => void;
+  onClear: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // Sólo las fijables: el punto de operación (las 5 últimas) lo rechaza DesignSpec
+  // porque se fija con los campos del spec (pc, Tc, γ, masa molar, rt).
+  const fijables = designVars.filter((v) => v.fixable);
+  const activas = Object.entries(values).filter(([, v]) => v !== "").length;
+
+  if (!fijables.length) return null;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-3 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          style={{
+            ...monoStyle,
+            fontSize: "12px",
+            background: "transparent",
+            border: "1px solid var(--surface-3)",
+            borderRadius: "6px",
+            padding: "5px 10px",
+            cursor: "pointer",
+          }}
+        >
+          {open ? "▾" : "▸"} diseño custom — clavar variables ({fijables.length}{" "}
+          disponibles en {family === "both" ? "bell" : family})
+        </button>
+        {activas > 0 && <Badge tone="ok">{activas} clavadas</Badge>}
+        {activas > 0 && (
+          <button
+            type="button"
+            onClick={onClear}
+            style={{
+              ...monoStyle,
+              fontSize: "11px",
+              background: "transparent",
+              border: "none",
+              color: "var(--ink-dim)",
+              cursor: "pointer",
+              textDecoration: "underline",
+            }}
+          >
+            limpiar
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <>
+          <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+            Deja un campo vacío para que el optimizador lo busque. Las variables del
+            punto de operación no aparecen: se fijan con los campos del spec.
+            {family === "both" &&
+              " Con 'both' se aplican a la familia bell; aerospike tiene otro vector."}
+          </span>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {fijables.map((v) => (
+              <label key={v.name} className="flex flex-col gap-1">
+                <span style={labelStyle}>{v.name}</span>
+                <input
+                  type="number"
+                  value={values[v.name] ?? ""}
+                  placeholder={`${fmtNum(v.lo, 3)} … ${fmtNum(v.hi, 3)}`}
+                  min={v.lo}
+                  max={v.hi}
+                  onChange={(e) => onChange(v.name, e.target.value)}
+                  style={inputStyle}
+                />
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Frente de Pareto tabulado ─────────────────────────────────────────────────
+
+function ParetoTable({
+  front,
+  total,
+  feasible,
+}: {
+  front: Array<Record<string, number | string | boolean | null>>;
+  total: number;
+  feasible: number;
+}) {
+  const cols = ["Isp_vac", "Isp_SL", "CF_vac", "eps", "rt_mm"];
+  const shown = front.slice(0, 12);
+  return (
+    <div className="flex flex-col gap-2">
+      <span style={labelStyle}>
+        frente de Pareto verificado — {total} puntos ({feasible} factibles)
+      </span>
+      {shown.length === 0 ? (
+        <span style={monoStyle}>La corrida no produjo frente.</span>
+      ) : (
+        <div className="overflow-x-auto">
+          <table
+            style={{
+              borderCollapse: "collapse",
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              minWidth: "520px",
+            }}
+          >
+            <thead>
+              <tr>
+                {["#", ...cols, "source"].map((c) => (
+                  <th
+                    key={c}
+                    style={{
+                      textAlign: "left",
+                      padding: "6px 12px 6px 0",
+                      color: "var(--ink-dim)",
+                      fontWeight: 500,
+                      borderBottom: "1px solid rgba(255,255,255,0.10)",
+                    }}
+                  >
+                    {c}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((p, i) => (
+                <tr key={i}>
+                  <td style={{ padding: "5px 12px 5px 0", color: "var(--ink-dim)" }}>
+                    {p.feasible ? "✓" : "·"}
+                  </td>
+                  {cols.map((c) => (
+                    <td
+                      key={c}
+                      style={{
+                        padding: "5px 12px 5px 0",
+                        color: p.feasible ? "var(--ink-primary)" : "var(--ink-muted)",
+                      }}
+                    >
+                      {fmtNum(p[c])}
+                    </td>
+                  ))}
+                  <td style={{ padding: "5px 0", color: "var(--ink-dim)" }}>
+                    {String(p.source ?? "—")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {front.length > shown.length && (
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+          mostrando {shown.length} de {front.length} — el frente completo está en el
+          checkpoint descargable
+        </span>
+      )}
+    </div>
+  );
+}
+
+// ── Entregables descargables ──────────────────────────────────────────────────
+
+function Deliverables({
+  runId,
+  deliverables,
+  artifacts,
+}: {
+  runId: string;
+  deliverables: PhyrpRunSnapshot["deliverables"];
+  artifacts: PhyrpArtifact[];
+}) {
+  if (!artifacts.length) return null;
+  const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
+  // El reporte primero: es el entregable que la gente busca.
+  const orden = (p: string) =>
+    p === "report.html" ? 0 : p === "report.json" ? 1 : p.endsWith(".json") ? 2 : 3;
+  const lista = [...artifacts].sort((a, b) => orden(a.path) - orden(b.path));
+
+  return (
+    <div className="flex flex-col gap-2">
+      <span style={labelStyle}>entregables</span>
+      <div className="flex flex-wrap gap-2">
+        {lista.map((a) => (
+          <a
+            key={a.path}
+            href={phyrpArtifactUrl(runId, a.path)}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-lg px-3 py-2 transition-colors"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--ink-primary)",
+              background: "var(--surface-0)",
+              border: "1px solid rgba(255,255,255,0.10)",
+              textDecoration: "none",
+            }}
+          >
+            {a.path}{" "}
+            <span style={{ color: "var(--ink-dim)" }}>{kb(a.size_bytes)}</span>
+          </a>
+        ))}
+      </div>
+      {deliverables && deliverables.report === null && (
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--warning)" }}>
+          El HTML del reporte no se generó en esta corrida — el resto de entregables
+          sigue siendo válido.
+        </span>
       )}
     </div>
   );

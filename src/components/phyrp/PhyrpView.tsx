@@ -1,0 +1,611 @@
+"use client";
+
+// PhyrpView (pivote D-111) — Phy-RP DIRECTO en Studio, tal como funciona en su CLI.
+//
+// La GUI espeja la experiencia de `Phy-Models/Phy-RP/phyrp_cli.py`:
+//   1. Formulario del spec — renderizado DESDE `spec-schema` (defaults/unidades/
+//      choices del backend, NUNCA inventados aquí). El selector de fidelidad muestra
+//      el coste MEDIDO de cada nivel y deshabilita las no disponibles con su razón.
+//   2. Panel de corrida — lanzamiento + progreso vivo (polling; "Ronda n/m" y el log
+//      que la CLI imprimiría, en mono estilo terminal).
+//   3. Resultado — QoIs, θ nombrado POR FAMILIA, frente de Pareto, y la franja de
+//      honestidad RQ-G-3 con el agregado de degradación de tres vías.
+//   4. Árbol del optimizador — la capacidad nueva (ver OptimizerTree). Se pollea
+//      TAMBIÉN mientras la corrida está viva: la fuente reescribe el checkpoint en
+//      cada ronda, así que la traza es progresiva sin maquinaria extra.
+//
+// Cero hex hardcodeados (tokens de marca, RQ-G-5). Sin librerías nuevas.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  PhyrpEvalResponse,
+  PhyrpField,
+  PhyrpRunSnapshot,
+  PhyrpSchema,
+  PhyrpTrace,
+} from "@/lib/phyrp";
+import {
+  evaluatePhyrpTheta,
+  getPhyrpRun,
+  getPhyrpSchema,
+  getPhyrpTrace,
+  launchPhyrpRun,
+  listPhyrpRuns,
+} from "@/lib/phyrp";
+import { Badge, SectionTitle, inputStyle, labelStyle, monoStyle } from "../phycc/ui";
+import OptimizerTree from "./OptimizerTree";
+
+const POLL_INTERVAL_MS = 2000;
+
+interface PhyrpViewProps {
+  active: boolean;
+}
+
+function fmtNum(v: unknown, digits = 4): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return typeof v === "string" ? v : "—";
+  const abs = Math.abs(v);
+  if (abs !== 0 && (abs < 1e-3 || abs >= 1e6)) return v.toExponential(3);
+  return Number(v.toPrecision(digits)).toString();
+}
+
+export function PhyrpView({ active }: PhyrpViewProps) {
+  const [schema, setSchema] = useState<PhyrpSchema | null>(null);
+  const [schemaError, setSchemaError] = useState(false);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [budget, setBudget] = useState<"quick" | "full">("quick");
+  const [run, setRun] = useState<PhyrpRunSnapshot | null>(null);
+  const [trace, setTrace] = useState<PhyrpTrace | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const [evalResult, setEvalResult] = useState<PhyrpEvalResponse | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
+  const [evaluating, setEvaluating] = useState(false);
+
+  // Carga inicial: schema + última corrida conocida.
+  const loadedRef = useRef(false);
+  useEffect(() => {
+    if (!active || loadedRef.current) return;
+    let cancelled = false;
+    (async () => {
+      const [sch, runs] = await Promise.all([getPhyrpSchema(), listPhyrpRuns()]);
+      if (cancelled) return;
+      if (!sch) {
+        setSchemaError(true);
+        return;
+      }
+      // El ref se marca SOLO tras un fetch exitoso NO cancelado: bajo StrictMode el
+      // efecto se doble-invoca al montar y setearlo antes dejaba la vista en blanco
+      // (mismo bug documentado en PhyccView/PhyModelsView).
+      loadedRef.current = true;
+      setSchemaError(false);
+      setSchema(sch);
+      const initial: Record<string, string> = {};
+      for (const f of sch.fields) {
+        initial[f.name] =
+          f.default == null
+            ? ""
+            : Array.isArray(f.default)
+              ? JSON.stringify(f.default)
+              : String(f.default);
+      }
+      initial["fidelity"] = sch.fidelity.default;
+      setForm(initial);
+      if (runs.length > 0) setRun(runs[runs.length - 1]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active]);
+
+  // Polling del estado mientras corre.
+  useEffect(() => {
+    if (!active || !run || run.status !== "running") return;
+    const runId = run.run_id;
+    let cancelled = false;
+    const poll = setInterval(async () => {
+      const snap = await getPhyrpRun(runId);
+      if (cancelled || !snap) return;
+      setRun(snap);
+    }, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [active, run]);
+
+  // Traza del optimizador: se refresca mientras corre (traza EN VIVO) y una vez más
+  // al terminar. El checkpoint se reescribe por ronda, así que va llenándose sola.
+  useEffect(() => {
+    if (!active || !run) return;
+    const runId = run.run_id;
+    let cancelled = false;
+    const load = async () => {
+      const t = await getPhyrpTrace(runId);
+      if (!cancelled && t) setTrace(t);
+    };
+    load();
+    if (run.status !== "running") return;
+    const poll = setInterval(load, POLL_INTERVAL_MS * 2);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [active, run]);
+
+  const setField = useCallback((name: string, value: string) => {
+    setForm((prev) => ({ ...prev, [name]: value }));
+  }, []);
+
+  // En su propio useMemo: el `?? []` creaba un array nuevo en cada render y
+  // invalidaba el useMemo de abajo siempre.
+  const fidelityOptions = useMemo(() => schema?.fidelity.options ?? [], [schema]);
+  const selectedFidelity = useMemo(
+    () => fidelityOptions.find((o) => o.value === form["fidelity"]),
+    [fidelityOptions, form],
+  );
+
+  const onLaunch = useCallback(async () => {
+    if (!schema) return;
+    setLaunching(true);
+    setLaunchError(null);
+    setEvalResult(null);
+    const preset = schema.budget[budget];
+    const cfg: Record<string, unknown> = {
+      rounds: preset.rounds,
+      n_init: preset.n_init,
+      batch_size: preset.batch_size,
+      fidelity: form["fidelity"],
+    };
+    for (const f of schema.fields) {
+      const raw = form[f.name];
+      if (raw === undefined || raw === "") continue;
+      if (f.type === "number") {
+        const n = Number(raw);
+        if (Number.isFinite(n)) cfg[f.name] = n;
+      } else if (f.type === "profile") {
+        try {
+          cfg[f.name] = JSON.parse(raw);
+        } catch {
+          setLaunchError(`El campo "${f.label}" no es un JSON válido.`);
+          setLaunching(false);
+          return;
+        }
+      } else {
+        cfg[f.name] = raw;
+      }
+    }
+    const res = await launchPhyrpRun(cfg);
+    setLaunching(false);
+    if ("error" in res) {
+      setLaunchError(res.error);
+      return;
+    }
+    setTrace(null);
+    const snap = await getPhyrpRun(res.run_id);
+    if (snap) setRun(snap);
+  }, [schema, form, budget]);
+
+  const onEvaluateTheta = useCallback(async (family: string, theta: number[]) => {
+    setEvaluating(true);
+    setEvalError(null);
+    const res = await evaluatePhyrpTheta(family, theta, "L0");
+    setEvaluating(false);
+    if ("error" in res) {
+      setEvalError(res.error);
+      setEvalResult(null);
+      return;
+    }
+    setEvalResult(res.data);
+  }, []);
+
+  if (schemaError) {
+    return (
+      <div className="p-6">
+        <div
+          className="rounded-lg px-4 py-3"
+          style={{
+            background: "var(--surface-1)",
+            border: "1px solid rgba(239,68,68,0.35)",
+            color: "var(--ink-muted)",
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: "14px",
+          }}
+        >
+          Phy-RP no está disponible. Verifica que el backend esté activo y que
+          <code style={{ fontFamily: "var(--quasar-font-mono)" }}> Phy-Models/Phy-RP </code>
+          exista en el repo (portar la fuente es prerequisito, D-111).
+        </div>
+      </div>
+    );
+  }
+
+  if (!schema) {
+    return (
+      <div className="p-6">
+        <span style={monoStyle}>Cargando el spec de Phy-RP…</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-8 p-6">
+      <header className="flex flex-col gap-2">
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1
+            style={{
+              fontFamily: "var(--quasar-font-display)",
+              fontSize: "24px",
+              fontWeight: 600,
+              color: "var(--ink-primary)",
+              letterSpacing: "0.04em",
+            }}
+          >
+            Phy-RP
+          </h1>
+          <Badge tone="dim">motores cohete · bell / aerospike</Badge>
+        </div>
+        <span style={{ ...monoStyle, fontSize: "12px" }}>contrato: {schema.source}</span>
+        {/* RQ-G-3: el encuadre honesto va arriba, no en letra pequeña al final. */}
+        <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
+          {schema.honesty.note}
+        </span>
+      </header>
+
+      {/* ── 1 · Spec ───────────────────────────────────────────────────────── */}
+      <section className="flex flex-col gap-4">
+        <SectionTitle>Especificación</SectionTitle>
+
+        {/* C-2: procedencia del gas declarada antes de que nadie corra nada. */}
+        {!schema.gas_provenance.is_cea && schema.gas_provenance.note && (
+          <div
+            className="rounded-lg px-4 py-3"
+            style={{
+              background: "rgba(245,158,11,0.08)",
+              border: "1px solid rgba(245,158,11,0.35)",
+              ...monoStyle,
+              fontSize: "12px",
+              color: "var(--warning)",
+            }}
+          >
+            Procedencia del gas: {schema.gas_provenance.sources.join(", ")} —{" "}
+            {schema.gas_provenance.note}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {schema.fields.map((f) => (
+            <SpecField
+              key={f.name}
+              field={f}
+              value={form[f.name] ?? ""}
+              onChange={(v) => setField(f.name, v)}
+            />
+          ))}
+        </div>
+
+        {/* Fidelidad con su coste MEDIDO. */}
+        <div className="flex flex-col gap-2">
+          <span style={labelStyle}>fidelidad</span>
+          <div className="flex flex-wrap gap-2">
+            {fidelityOptions.map((o) => {
+              const isSel = form["fidelity"] === o.value;
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  disabled={!o.available}
+                  onClick={() => setField("fidelity", o.value)}
+                  title={o.reason ?? o.note ?? undefined}
+                  className="flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition-colors"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    color: o.available ? "var(--ink-primary)" : "var(--ink-dim)",
+                    background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                    border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                    cursor: o.available ? "pointer" : "not-allowed",
+                    opacity: o.available ? 1 : 0.55,
+                    maxWidth: "320px",
+                  }}
+                >
+                  <span>{o.label}</span>
+                  <span style={{ color: "var(--ink-dim)", fontSize: "11px" }}>
+                    {o.wall_clock_s != null
+                      ? `≈ ${Math.round(o.wall_clock_s)} s (presupuesto mínimo)`
+                      : "coste sin medir"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {selectedFidelity?.reason && (
+            <span style={{ ...monoStyle, fontSize: "11px", color: "var(--warning)" }}>
+              {selectedFidelity.reason}
+            </span>
+          )}
+          {/* Razón de las fidelidades bloqueadas: por qué no están, con el número. */}
+          {fidelityOptions
+            .filter((o) => !o.available && o.reason)
+            .map((o) => (
+              <span
+                key={o.value}
+                style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}
+              >
+                {o.value}: {o.reason}
+              </span>
+            ))}
+          <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+            {schema.fidelity.note}
+          </span>
+        </div>
+
+        {/* Presupuesto. */}
+        <div className="flex flex-col gap-2">
+          <span style={labelStyle}>presupuesto</span>
+          <div className="flex gap-2">
+            {(["quick", "full"] as const).map((b) => {
+              const p = schema.budget[b];
+              return (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => setBudget(b)}
+                  className="rounded-lg px-3 py-2 transition-colors"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    color: "var(--ink-primary)",
+                    background: budget === b ? "var(--surface-2)" : "var(--surface-0)",
+                    border: `1px solid ${budget === b ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                    cursor: "pointer",
+                  }}
+                >
+                  {b} · {p.rounds} rondas · n_init {p.n_init} · batch {p.batch_size}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={onLaunch}
+            disabled={launching || run?.status === "running"}
+            className="rounded-lg px-5 py-2.5 transition-colors"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              color: "var(--surface-0)",
+              background:
+                launching || run?.status === "running" ? "var(--ink-dim)" : "var(--electric)",
+              border: "none",
+              cursor: launching || run?.status === "running" ? "wait" : "pointer",
+            }}
+          >
+            {launching
+              ? "lanzando…"
+              : run?.status === "running"
+                ? "corrida en curso…"
+                : "diseñar"}
+          </button>
+          {launchError && (
+            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
+              {launchError}
+            </span>
+          )}
+        </div>
+      </section>
+
+      {/* ── 2 · Corrida ────────────────────────────────────────────────────── */}
+      {run && (
+        <section className="flex flex-col gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            <SectionTitle>Corrida</SectionTitle>
+            <Badge
+              tone={run.status === "done" ? "ok" : run.status === "failed" ? "err" : "warn"}
+            >
+              {run.status}
+            </Badge>
+            <span style={{ ...monoStyle, fontSize: "12px" }}>
+              {run.run_id} · {run.family ?? "—"} · {run.fidelity ?? "—"}
+            </span>
+            {run.progress?.rounds ? (
+              <span style={{ ...monoStyle, fontSize: "12px" }}>
+                Ronda {run.progress.round ?? 0}/{run.progress.rounds}
+              </span>
+            ) : null}
+          </div>
+
+          {run.error?.message && (
+            <div
+              className="rounded-lg px-4 py-3"
+              style={{
+                background: "rgba(239,68,68,0.08)",
+                border: "1px solid rgba(239,68,68,0.35)",
+                ...monoStyle,
+                fontSize: "12px",
+                color: "var(--error)",
+              }}
+            >
+              {run.error.message}
+            </div>
+          )}
+
+          {run.progress?.log_tail?.length ? (
+            <pre
+              className="overflow-x-auto rounded-lg p-3"
+              style={{
+                background: "var(--surface-0)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "11px",
+                color: "var(--ink-muted)",
+                maxHeight: "220px",
+                overflowY: "auto",
+              }}
+            >
+              {run.progress.log_tail.join("\n")}
+            </pre>
+          ) : null}
+        </section>
+      )}
+
+      {/* ── 3 · Resultado ──────────────────────────────────────────────────── */}
+      {run?.result && (
+        <section className="flex flex-col gap-4">
+          <div className="flex items-center gap-3 flex-wrap">
+            <SectionTitle>Candidato preliminar</SectionTitle>
+            <Badge tone={run.result.feasible ? "ok" : "err"}>
+              {run.result.feasible ? "factible" : "infactible"}
+            </Badge>
+            <Badge tone="warn">{run.result.honesty}</Badge>
+          </div>
+
+          {/* Franja de honestidad RQ-G-3 — el agregado de tres vías. */}
+          {run.result.degradation?.note && (
+            <div
+              className="rounded-lg px-4 py-3"
+              style={{
+                background: "rgba(245,158,11,0.08)",
+                border: "1px solid rgba(245,158,11,0.35)",
+                ...monoStyle,
+                fontSize: "12px",
+                color: "var(--warning)",
+              }}
+            >
+              {run.result.degradation.note}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+            {Object.entries(run.result.record)
+              .filter(([, v]) => typeof v === "number" || typeof v === "string")
+              .slice(0, 12)
+              .map(([k, v]) => (
+                <div key={k} className="flex flex-col">
+                  <span style={labelStyle}>{k}</span>
+                  <span style={{ ...monoStyle, fontSize: "13px", color: "var(--ink-primary)" }}>
+                    {fmtNum(v)}
+                  </span>
+                </div>
+              ))}
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span style={labelStyle}>vector de diseño θ ({run.result.family})</span>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 sm:grid-cols-3">
+              {Object.entries(run.result.theta).map(([k, v]) => (
+                <span key={k} style={{ ...monoStyle, fontSize: "12px" }}>
+                  <span style={{ color: "var(--ink-dim)" }}>{k}</span> {fmtNum(v)}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <span style={{ ...monoStyle, fontSize: "12px" }}>
+            Frente de Pareto: {run.result.pareto.total} puntos ({run.result.pareto.feasible}{" "}
+            factibles)
+          </span>
+        </section>
+      )}
+
+      {/* ── 4 · Árbol del optimizador ──────────────────────────────────────── */}
+      {trace && (
+        <section className="flex flex-col gap-4">
+          <OptimizerTree
+            trace={trace}
+            onEvaluateTheta={onEvaluateTheta}
+            evaluating={evaluating}
+          />
+          {evalError && (
+            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
+              {evalError}
+            </span>
+          )}
+          {evalResult && <EvalResultPanel result={evalResult} />}
+        </section>
+      )}
+    </div>
+  );
+}
+
+// ── Campo del spec, renderizado desde el schema ───────────────────────────────
+
+function SpecField({
+  field,
+  value,
+  onChange,
+}: {
+  field: PhyrpField;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span style={labelStyle}>
+        {field.label}
+        {field.unit ? ` [${field.unit}]` : ""}
+      </span>
+      {field.type === "choice" ? (
+        <select value={value} onChange={(e) => onChange(e.target.value)} style={inputStyle}>
+          {field.optional && <option value="">—</option>}
+          {(field.choices ?? []).map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          type={field.type === "number" ? "number" : "text"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          style={inputStyle}
+        />
+      )}
+      {field.note && (
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+          {field.note}
+        </span>
+      )}
+    </label>
+  );
+}
+
+// ── Resultado de la evaluación directa de θ (diseño custom) ───────────────────
+
+function EvalResultPanel({ result }: { result: PhyrpEvalResponse }) {
+  return (
+    <div
+      className="flex flex-col gap-3 rounded-lg p-4"
+      style={{ background: "var(--surface-1)", border: "1px solid var(--electric)" }}
+    >
+      <div className="flex items-center gap-3 flex-wrap">
+        <span style={labelStyle}>evaluación directa de θ · {result.family}</span>
+        <Badge tone={result.degraded ? "warn" : "ok"}>
+          {result.degraded ? "degradó de fidelidad" : "sin degradación"}
+        </Badge>
+        <Badge tone="warn">{result.honesty}</Badge>
+      </div>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+        {Object.entries(result.record)
+          .filter(([, v]) => typeof v === "number" || typeof v === "string")
+          .slice(0, 12)
+          .map(([k, v]) => (
+            <div key={k} className="flex flex-col">
+              <span style={labelStyle}>{k}</span>
+              <span style={{ ...monoStyle, fontSize: "13px", color: "var(--ink-primary)" }}>
+                {fmtNum(v)}
+              </span>
+            </div>
+          ))}
+      </div>
+      <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+        source: {result.source}
+      </span>
+    </div>
+  );
+}
+
+export default PhyrpView;

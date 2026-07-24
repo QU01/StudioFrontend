@@ -13,6 +13,7 @@ import { ArrowLeft } from "lucide-react";
 import type { PhyModelInfo } from "@/lib/phycc";
 import { listPhyModels } from "@/lib/phycc";
 import { PhyccView } from "./PhyccView";
+import { PhyrpView } from "../phyrp/PhyrpView";
 
 interface PhyModelsViewProps {
   active: boolean;
@@ -40,8 +41,8 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
     };
   }, [active]);
 
-  // Vista del modelo seleccionado (hoy: solo phycc tiene flujo).
-  if (selected === "phycc") {
+  // Vista del modelo seleccionado (phycc y phyrp tienen flujo en Studio).
+  if (selected === "phycc" || selected === "phyrp") {
     return (
       <div className="flex flex-col">
         <div className="px-6 pt-4">
@@ -59,7 +60,11 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
             <ArrowLeft size={14} /> Phy Models
           </button>
         </div>
-        <PhyccView active={active} />
+        {selected === "phycc" ? (
+          <PhyccView active={active} />
+        ) : (
+          <PhyrpView active={active} />
+        )}
       </div>
     );
   }

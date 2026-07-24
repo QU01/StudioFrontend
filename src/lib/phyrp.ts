@@ -1,0 +1,362 @@
+// Cliente Phy-RP nativo (pivote D-111) — el flujo de la CLI de cohetes como API.
+//
+// Espejo del router backend `/api/phy-models/phyrp` (backend/app/routers/phy_models.py):
+// el contrato es `Phy-Models/Phy-RP/phyrp_cli.py` (spec → run con progreso → frente de
+// Pareto verificado). Mismo patrón que `phycc.ts`:
+//   - todas las llamadas vía fetchWithAuth (Bearer + refresh 401),
+//   - lecturas tolerantes (sin token/errores → [] / null) para el polling,
+//   - NUNCA redefine el schema del backend: los tipos son espejo del router.
+//
+// Dos capacidades que Phy-CC no tiene y que son el encargo nuevo:
+//   - `getPhyrpTrace`      → el árbol del optimizador (contrato phy-trace/1.0).
+//   - `evaluatePhyrpTheta` → diseño custom: evalúa un θ concreto SIN optimizar.
+
+import { fetchWithAuth, getAccessToken } from "./auth";
+import { API_BASE } from "./api";
+
+const PHYRP_BASE = `${API_BASE}/api/phy-models/phyrp`;
+
+// ── Schema del spec (GET /spec-schema — espejo de DesignSpec + parse_args) ─────
+
+export interface PhyrpField {
+  name: string;
+  label: string;
+  type: "number" | "choice" | "profile";
+  default: number | string | number[][] | null;
+  unit: string;
+  choices?: string[];
+  optional?: boolean;
+  note?: string;
+}
+
+/**
+ * Una fidelidad con su coste MEDIDO. `available: false` viene siempre con `reason`
+ * — nunca se ofrece una fidelidad cuyo coste no se midió, y L2B queda fuera por
+ * exceder el techo interactivo (mide 724 s con el presupuesto mínimo).
+ */
+export interface PhyrpFidelityOption {
+  value: string;
+  label: string;
+  available: boolean;
+  wall_clock_s: number | null;
+  n_evals?: number | null;
+  degraded_candidates?: number | null;
+  reason?: string | null;
+  note?: string | null;
+}
+
+/**
+ * Variable de diseño de una familia. Las últimas `N_OPERATING` son punto de
+ * operación: `DesignSpec` las rechaza en `fixed_vars` porque se fijan con los
+ * campos del spec (pc, Tc, γ, masa molar, rt).
+ */
+export interface PhyrpDesignVar {
+  name: string;
+  lo: number;
+  hi: number;
+  operating_point: boolean;
+  fixable: boolean;
+}
+
+/** Procedencia del gas: el LUT portado dice `fallback_lit` — literatura, no CEA. */
+export interface PhyrpGasProvenance {
+  propellant: string;
+  sources: string[];
+  is_cea: boolean;
+  note: string | null;
+}
+
+export interface PhyrpBudgetPreset {
+  rounds: number;
+  n_init: number;
+  batch_size: number;
+}
+
+export interface PhyrpSchema {
+  source: string;
+  fields: PhyrpField[];
+  budget: { quick: PhyrpBudgetPreset; full: PhyrpBudgetPreset };
+  fidelity: {
+    default: string;
+    options: PhyrpFidelityOption[];
+    note: string;
+  };
+  design_vars: Record<string, PhyrpDesignVar[]>;
+  gas_provenance: PhyrpGasProvenance;
+  honesty: { rq_g_3: string; note: string };
+}
+
+// ── Config de corrida (POST /runs — espejo de PhyrpRunRequest) ────────────────
+
+export interface PhyrpRunConfig {
+  family: string;
+  F_target: number;
+  h_ref_km: number;
+  pc: number;
+  propellant: string;
+  MR: number;
+  mission?: number[][] | null;
+  h_min_km: number;
+  L_max_mm?: number | null;
+  De_max_mm?: number | null;
+  areal_density: number;
+  F_tol: number;
+  material?: string | null;
+  coolant?: string | null;
+  fixed_vars?: Record<string, number> | null;
+  fidelity: string;
+  rounds: number;
+  n_init: number;
+  batch_size: number;
+  seed?: number | null;
+}
+
+// ── Snapshot de una corrida (GET /runs/{id}) ──────────────────────────────────
+
+export type PhyrpRunStatus = "running" | "done" | "failed";
+
+export interface PhyrpProgress {
+  stage?: string;
+  round?: number;
+  rounds?: number;
+  log_tail?: string[];
+}
+
+/**
+ * Honestidad RQ-G-3 de TRES vías. `physics_core.evaluate` sólo intenta subir de
+ * fidelidad si el candidato es factible en L0, así que un infactible se queda en
+ * L0 sin tag de divergencia: contarlo como "no degradado" declararía una
+ * fidelidad que nunca tuvo.
+ */
+export interface PhyrpDegradation {
+  requested_fidelity: string;
+  total_candidates: number;
+  reached_requested: number;
+  diverged_candidates: number;
+  not_attempted_candidates: number;
+  degraded_candidates: number;
+  by_source: Record<string, number>;
+  note: string | null;
+}
+
+export interface PhyrpResult {
+  family: string;
+  record: Record<string, number | string | boolean>;
+  /** θ por NOMBRE de variable — POR FAMILIA (bell 14, aerospike 12). */
+  theta: Record<string, number>;
+  feasible: boolean;
+  pareto: { total: number; feasible: number };
+  pareto_front: Array<Record<string, number | string | boolean | null>>;
+  degradation: PhyrpDegradation;
+  honesty: string;
+}
+
+export interface PhyrpRunSnapshot {
+  run_id: string;
+  status: PhyrpRunStatus;
+  config?: Record<string, unknown>;
+  fidelity?: string | null;
+  family?: string | null;
+  gas_provenance?: PhyrpGasProvenance | null;
+  progress?: PhyrpProgress;
+  result?: PhyrpResult | null;
+  deliverables?: Record<string, unknown> | null;
+  error?: { message?: string; traceback_tail?: string } | null;
+}
+
+// ── Árbol del optimizador (GET /runs/{id}/trace — contrato phy-trace/1.0) ──────
+
+/** Una ronda del optimizador, con las métricas del surrogate de esa iteración. */
+export interface PhyrpTraceRound {
+  round: number | null;
+  family: string;
+  best_fitness: number | null;
+  Isp_vac: number | null;
+  Isp_SL: number | null;
+  n_evals: number | null;
+  surrogate: {
+    r2?: Record<string, number>;
+    coverage_2sigma?: number;
+    n_train?: number;
+  } | null;
+}
+
+/** Un candidato evaluado: θ, QoIs, violación agregada y desenlace de fidelidad. */
+export interface PhyrpTraceCandidate {
+  family: string;
+  theta: number[] | null;
+  Isp_vac: number | null;
+  Isp_SL: number | null;
+  CF_vac: number | null;
+  p_we: number | null;
+  /** sum(max(g,0)) — 0 ⇒ factible. Derivada por el backend, sin recalcular física. */
+  violation: number | null;
+  source: string;
+  fidelity_outcome: "reached" | "diverged" | "not_attempted";
+}
+
+export interface PhyrpTrace {
+  run_id?: string;
+  status?: PhyrpRunStatus;
+  contract: string;
+  model: string;
+  families: string[];
+  requested_fidelity: string;
+  rounds: PhyrpTraceRound[];
+  candidates: PhyrpTraceCandidate[];
+  pareto: PhyrpTraceCandidate[];
+  var_names: Record<string, string[]>;
+  degradation: {
+    reached: number;
+    diverged: number;
+    not_attempted: number;
+    total: number;
+    by_source: Record<string, number>;
+  };
+  /** Degradación honesta: gate del surrogate no superado, checkpoint ausente… */
+  warnings: string[];
+}
+
+// ── Evaluación directa de θ (POST /evaluate — diseño custom) ───────────────────
+
+export interface PhyrpEvalResponse {
+  family: string;
+  theta: Record<string, number>;
+  record: Record<string, number | string | boolean>;
+  source: string;
+  degraded: boolean;
+  honesty: string;
+}
+
+export interface PhyrpArtifact {
+  path: string;
+  size_bytes: number;
+}
+
+// ── API ───────────────────────────────────────────────────────────────────────
+
+/** Schema del spec de la CLI. null si el backend no está o Phy-RP no es importable. */
+export async function getPhyrpSchema(): Promise<PhyrpSchema | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/spec-schema`);
+    if (!res.ok) return null;
+    return (await res.json()) as PhyrpSchema;
+  } catch {
+    return null;
+  }
+}
+
+/** Lanza la corrida REAL (202 → run_id). Resultado discriminado (error accionable). */
+export async function launchPhyrpRun(
+  cfg: Partial<PhyrpRunConfig>,
+): Promise<{ ok: true; run_id: string } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cfg),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const detail = body?.detail;
+      if (detail?.errors?.length) {
+        return { error: detail.errors.map((e: { mensaje?: string }) => e.mensaje).join(" · ") };
+      }
+      return {
+        error: typeof detail === "string" ? detail : "No se pudo lanzar la corrida Phy-RP.",
+      };
+    }
+    const data = (await res.json()) as { run_id?: string };
+    if (!data.run_id) return { error: "El backend no devolvió un run_id." };
+    return { ok: true, run_id: data.run_id };
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+}
+
+/** Snapshot pollable de la corrida. null si no existe / sin token. */
+export async function getPhyrpRun(runId: string): Promise<PhyrpRunSnapshot | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/runs/${encodeURIComponent(runId)}`);
+    if (!res.ok) return null;
+    return (await res.json()) as PhyrpRunSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+/** Lista las corridas conocidas (disco=verdad). Tolerante → []. */
+export async function listPhyrpRuns(): Promise<PhyrpRunSnapshot[]> {
+  if (!getAccessToken()) return [];
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/runs`);
+    if (!res.ok) return [];
+    const body = (await res.json()) as { runs?: PhyrpRunSnapshot[] };
+    return Array.isArray(body?.runs) ? body.runs : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * El árbol del optimizador. Sirve también sobre una corrida `running`: la fuente
+ * reescribe el checkpoint en cada ronda, así que la traza es progresiva.
+ */
+export async function getPhyrpTrace(runId: string): Promise<PhyrpTrace | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/trace`);
+    if (!res.ok) return null;
+    return (await res.json()) as PhyrpTrace;
+  } catch {
+    return null;
+  }
+}
+
+/** Diseño custom: evalúa un θ concreto sin optimizar (espejo de `--eval-theta`). */
+export async function evaluatePhyrpTheta(
+  family: string,
+  theta: number[],
+  fidelity: string,
+  hMinKm = 0,
+): Promise<{ ok: true; data: PhyrpEvalResponse } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/evaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ family, theta, fidelity, h_min_km: hMinKm }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const detail = body?.detail;
+      if (detail?.errors?.length) {
+        return { error: detail.errors.map((e: { mensaje?: string }) => e.mensaje).join(" · ") };
+      }
+      return { error: typeof detail === "string" ? detail : "No se pudo evaluar el diseño." };
+    }
+    return { ok: true, data: (await res.json()) as PhyrpEvalResponse };
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+}
+
+/** Inventario de entregables del run. Tolerante → []. */
+export async function listPhyrpArtifacts(runId: string): Promise<PhyrpArtifact[]> {
+  if (!getAccessToken()) return [];
+  try {
+    const res = await fetchWithAuth(`${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/artifacts`);
+    if (!res.ok) return [];
+    const body = (await res.json()) as { artifacts?: PhyrpArtifact[] };
+    return Array.isArray(body?.artifacts) ? body.artifacts : [];
+  } catch {
+    return [];
+  }
+}
+
+/** URL de un entregable (endpoint con guard T-05-02) — `path` relativo al run dir. */
+export function phyrpArtifactUrl(runId: string, relPath: string): string {
+  const params = new URLSearchParams({ path: relPath });
+  return `${PHYRP_BASE}/runs/${encodeURIComponent(runId)}/artifact?${params.toString()}`;
+}

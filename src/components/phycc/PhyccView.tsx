@@ -17,7 +17,7 @@
 // El visor carga por blob URL autenticado (el endpoint exige Bearer; Pitfall 4: nunca
 // base64 embebido en JSON).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import type {
   PhyccField,

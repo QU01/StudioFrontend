@@ -20,7 +20,7 @@
 
 import { useMemo, useState } from "react";
 import type { PhyrpTrace, PhyrpTraceCandidate } from "@/lib/phyrp";
-import { Badge, labelStyle, monoStyle } from "../phycc/ui";
+import { Badge, Notice, labelStyle, monoStyle } from "../phycc/ui";
 
 const PAD = { top: 18, right: 18, bottom: 38, left: 56 };
 const W = 640;
@@ -109,22 +109,11 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerT
 
       {/* Degradación honesta ANTES de cualquier gráfico. */}
       {warnings.length > 0 && (
-        <div
-          className="flex flex-col gap-1 rounded-lg px-4 py-3"
-          style={{
-            background: "rgba(245,158,11,0.08)",
-            border: "1px solid rgba(245,158,11,0.35)",
-          }}
-        >
+        <Notice tone="warn">
           {warnings.map((w, i) => (
-            <span
-              key={i}
-              style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}
-            >
-              {w}
-            </span>
+            <div key={i}>{w}</div>
           ))}
-        </div>
+        </Notice>
       )}
 
       {/* Honestidad RQ-G-3: cuántos candidatos alcanzaron la fidelidad pedida. */}

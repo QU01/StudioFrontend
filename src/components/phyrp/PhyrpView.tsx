@@ -36,11 +36,34 @@ import {
   listPhyrpRuns,
 } from "@/lib/phyrp";
 import type { PhyrpArtifact, PhyrpDesignVar } from "@/lib/phyrp";
-import { Badge, SectionTitle, inputStyle, labelStyle, monoStyle } from "../phycc/ui";
+import {
+  Badge,
+  Notice,
+  Panel,
+  PanelHeader,
+  ProgressBar,
+  inputStyle,
+  labelStyle,
+  monoStyle,
+} from "../phycc/ui";
 import PhyReport from "../phy/PhyReport";
 import OptimizerTree from "./OptimizerTree";
 
 const POLL_INTERVAL_MS = 2000;
+
+/**
+ * Los QoIs que definen un motor cohete, destacados sobre el resto del record.
+ * Isp es LA cifra de mérito del dominio (Sutton §3): enterrarla entre doce
+ * números del mismo tamaño obliga a buscarla en cada corrida.
+ */
+const HERO_QOIS = [
+  { key: "Isp_vac", label: "Isp vacío", unit: "s" },
+  { key: "Isp_SL", label: "Isp nivel del mar", unit: "s" },
+  { key: "F_vac", label: "Empuje en vacío", unit: "N" },
+  { key: "eps", label: "Relación de expansión", unit: "" },
+] as const;
+
+const HERO_KEYS: Set<string> = new Set(HERO_QOIS.map((q) => q.key));
 
 interface PhyrpViewProps {
   active: boolean;
@@ -171,13 +194,8 @@ export function PhyrpView({ active }: PhyrpViewProps) {
     setForm((prev) => ({ ...prev, [name]: value }));
   }, []);
 
-  // En su propio useMemo: el `?? []` creaba un array nuevo en cada render y
-  // invalidaba el useMemo de abajo siempre.
+  // En su propio useMemo: el `?? []` crearía un array nuevo en cada render.
   const fidelityOptions = useMemo(() => schema?.fidelity.options ?? [], [schema]);
-  const selectedFidelity = useMemo(
-    () => fidelityOptions.find((o) => o.value === form["fidelity"]),
-    [fidelityOptions, form],
-  );
 
   const onLaunch = useCallback(async () => {
     if (!schema) return;
@@ -245,20 +263,11 @@ export function PhyrpView({ active }: PhyrpViewProps) {
   if (schemaError) {
     return (
       <div className="p-6">
-        <div
-          className="rounded-lg px-4 py-3"
-          style={{
-            background: "var(--surface-1)",
-            border: "1px solid rgba(239,68,68,0.35)",
-            color: "var(--ink-muted)",
-            fontFamily: "var(--quasar-font-sans)",
-            fontSize: "14px",
-          }}
-        >
-          Phy-RP no está disponible. Verifica que el backend esté activo y que
-          <code style={{ fontFamily: "var(--quasar-font-mono)" }}> Phy-Models/Phy-RP </code>
-          exista en el repo (portar la fuente es prerequisito, D-111).
-        </div>
+        <Notice tone="err">
+          Phy-RP no está disponible. Verifica que el backend esté activo y que{" "}
+          <code>Phy-Models/Phy-RP</code> exista en el repo (portar la fuente es
+          prerequisito, D-111).
+        </Notice>
       </div>
     );
   }
@@ -272,9 +281,9 @@ export function PhyrpView({ active }: PhyrpViewProps) {
   }
 
   return (
-    <div className="flex flex-col gap-8 p-6">
+    <div className="flex flex-col gap-6 p-6">
       <header className="flex flex-col gap-2">
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-baseline gap-3 flex-wrap">
           <h1
             style={{
               fontFamily: "var(--quasar-font-display)",
@@ -286,9 +295,22 @@ export function PhyrpView({ active }: PhyrpViewProps) {
           >
             Phy-RP
           </h1>
-          <Badge tone="dim">motores cohete · bell / aerospike</Badge>
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11px",
+              textTransform: "uppercase",
+              letterSpacing: "0.12em",
+              color: "var(--electric)",
+            }}
+          >
+            propulsion · rocket engine
+          </span>
         </div>
-        <span style={{ ...monoStyle, fontSize: "12px" }}>contrato: {schema.source}</span>
+        <span style={{ ...monoStyle, fontSize: "12px" }}>
+          diseño autónomo de motores cohete — bell y aerospike · contrato:{" "}
+          {schema.source}
+        </span>
         {/* RQ-G-3: el encuadre honesto va arriba, no en letra pequeña al final. */}
         <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
           {schema.honesty.note}
@@ -296,24 +318,19 @@ export function PhyrpView({ active }: PhyrpViewProps) {
       </header>
 
       {/* ── 1 · Spec ───────────────────────────────────────────────────────── */}
-      <section className="flex flex-col gap-4">
-        <SectionTitle>Especificación</SectionTitle>
+      <Panel>
+        <PanelHeader title="Especificación">
+          <span style={{ ...monoStyle, fontSize: "12px" }}>
+            los mismos campos que pide la CLI
+          </span>
+        </PanelHeader>
 
         {/* C-2: procedencia del gas declarada antes de que nadie corra nada. */}
         {!schema.gas_provenance.is_cea && schema.gas_provenance.note && (
-          <div
-            className="rounded-lg px-4 py-3"
-            style={{
-              background: "rgba(245,158,11,0.08)",
-              border: "1px solid rgba(245,158,11,0.35)",
-              ...monoStyle,
-              fontSize: "12px",
-              color: "var(--warning)",
-            }}
-          >
+          <Notice tone="warn">
             Procedencia del gas: {schema.gas_provenance.sources.join(", ")} —{" "}
             {schema.gas_provenance.note}
-          </div>
+          </Notice>
         )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -355,29 +372,27 @@ export function PhyrpView({ active }: PhyrpViewProps) {
                   <span>{o.label}</span>
                   <span style={{ color: "var(--ink-dim)", fontSize: "11px" }}>
                     {o.wall_clock_s != null
-                      ? `≈ ${Math.round(o.wall_clock_s)} s (presupuesto mínimo)`
+                      ? `≈ ${Math.round(o.wall_clock_s)} s con el presupuesto mínimo`
                       : "coste sin medir"}
                   </span>
+                  {/* La razón vive DENTRO del botón bloqueado, no como una lista
+                      de líneas grises debajo: se lee junto a lo que explica. */}
+                  {!o.available && o.reason && (
+                    <span
+                      style={{
+                        color: "var(--warning)",
+                        fontSize: "11px",
+                        lineHeight: 1.45,
+                        whiteSpace: "normal",
+                      }}
+                    >
+                      {o.reason}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-          {selectedFidelity?.reason && (
-            <span style={{ ...monoStyle, fontSize: "11px", color: "var(--warning)" }}>
-              {selectedFidelity.reason}
-            </span>
-          )}
-          {/* Razón de las fidelidades bloqueadas: por qué no están, con el número. */}
-          {fidelityOptions
-            .filter((o) => !o.available && o.reason)
-            .map((o) => (
-              <span
-                key={o.value}
-                style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}
-              >
-                {o.value}: {o.reason}
-              </span>
-            ))}
           <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
             {schema.fidelity.note}
           </span>
@@ -448,92 +463,126 @@ export function PhyrpView({ active }: PhyrpViewProps) {
             </span>
           )}
         </div>
-      </section>
+      </Panel>
 
       {/* ── 2 · Corrida ────────────────────────────────────────────────────── */}
       {run && (
-        <section className="flex flex-col gap-3">
-          <div className="flex items-center gap-3 flex-wrap">
-            <SectionTitle>Corrida</SectionTitle>
+        <Panel>
+          <PanelHeader title="Corrida">
             <Badge
               tone={run.status === "done" ? "ok" : run.status === "failed" ? "err" : "warn"}
             >
-              {run.status}
+              {run.status === "running"
+                ? "optimizando…"
+                : run.status === "done"
+                  ? "terminada"
+                  : "falló"}
             </Badge>
-            <span style={{ ...monoStyle, fontSize: "12px" }}>
-              {run.run_id} · {run.family ?? "—"} · {run.fidelity ?? "—"}
+            {run.fidelity ? <Badge tone="dim">fidelidad {run.fidelity}</Badge> : null}
+            {run.family ? <Badge tone="dim">{run.family}</Badge> : null}
+            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+              run {run.run_id}
             </span>
-            {run.progress?.rounds ? (
-              <span style={{ ...monoStyle, fontSize: "12px" }}>
-                Ronda {run.progress.round ?? 0}/{run.progress.rounds}
-              </span>
-            ) : null}
-          </div>
+          </PanelHeader>
 
-          {run.error?.message && (
-            <div
-              className="rounded-lg px-4 py-3"
-              style={{
-                background: "rgba(239,68,68,0.08)",
-                border: "1px solid rgba(239,68,68,0.35)",
-                ...monoStyle,
-                fontSize: "12px",
-                color: "var(--error)",
-              }}
-            >
-              {run.error.message}
+          {/* Progreso VISUAL, no sólo "Ronda 2/4" en texto: una corrida de
+              minutos necesita comunicar avance de un vistazo. */}
+          {run.status === "running" && (
+            <div className="flex items-center gap-3">
+              <span
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  fontSize: "13px",
+                  color: "var(--electric)",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                Ronda {run.progress?.round ?? 0}/{run.progress?.rounds || "—"}
+              </span>
+              <ProgressBar
+                value={
+                  run.progress?.rounds
+                    ? (run.progress.round ?? 0) / run.progress.rounds
+                    : 0
+                }
+              />
             </div>
           )}
 
+          {run.error?.message && <Notice tone="err">{run.error.message}</Notice>}
+
           {run.progress?.log_tail?.length ? (
             <pre
-              className="overflow-x-auto rounded-lg p-3"
+              className="max-h-56 overflow-y-auto rounded-lg px-4 py-3"
               style={{
                 background: "var(--surface-0)",
-                border: "1px solid rgba(255,255,255,0.08)",
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "11px",
+                border: "1px solid rgba(255,255,255,0.06)",
                 color: "var(--ink-muted)",
-                maxHeight: "220px",
-                overflowY: "auto",
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "12px",
+                lineHeight: 1.6,
+                whiteSpace: "pre-wrap",
               }}
             >
               {run.progress.log_tail.join("\n")}
             </pre>
           ) : null}
-        </section>
+        </Panel>
       )}
 
       {/* ── 3 · Resultado ──────────────────────────────────────────────────── */}
       {run?.result && (
-        <section className="flex flex-col gap-4">
-          <div className="flex items-center gap-3 flex-wrap">
-            <SectionTitle>Candidato preliminar</SectionTitle>
+        <Panel>
+          <PanelHeader title="Candidato preliminar">
             <Badge tone={run.result.feasible ? "ok" : "err"}>
               {run.result.feasible ? "factible" : "infactible"}
             </Badge>
             <Badge tone="warn">{run.result.honesty}</Badge>
-          </div>
+            <Badge tone="dim">{run.result.family}</Badge>
+          </PanelHeader>
 
           {/* Franja de honestidad RQ-G-3 — el agregado de tres vías. */}
           {run.result.degradation?.note && (
-            <div
-              className="rounded-lg px-4 py-3"
-              style={{
-                background: "rgba(245,158,11,0.08)",
-                border: "1px solid rgba(245,158,11,0.35)",
-                ...monoStyle,
-                fontSize: "12px",
-                color: "var(--warning)",
-              }}
-            >
-              {run.result.degradation.note}
-            </div>
+            <Notice tone="warn">{run.result.degradation.note}</Notice>
           )}
+
+          {/* Los QoIs que definen el motor van DESTACADOS; el resto, en la rejilla
+              secundaria. Sin esta jerarquía Isp y empuje se perdían entre doce
+              números del mismo tamaño. */}
+          <div className="flex flex-wrap gap-x-10 gap-y-3">
+            {HERO_QOIS.filter((q) => run.result!.record[q.key] !== undefined).map((q) => (
+              <div key={q.key} className="flex flex-col gap-0.5">
+                <span style={labelStyle}>{q.label}</span>
+                <span
+                  style={{
+                    fontFamily: "var(--quasar-font-display)",
+                    fontSize: "26px",
+                    fontWeight: 600,
+                    color: "var(--ink-primary)",
+                    lineHeight: 1.1,
+                  }}
+                >
+                  {fmtNum(run.result!.record[q.key])}
+                  {q.unit ? (
+                    <span
+                      style={{
+                        fontFamily: "var(--quasar-font-mono)",
+                        fontSize: "13px",
+                        color: "var(--ink-dim)",
+                        marginLeft: "4px",
+                      }}
+                    >
+                      {q.unit}
+                    </span>
+                  ) : null}
+                </span>
+              </div>
+            ))}
+          </div>
 
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
             {Object.entries(run.result.record)
-              .filter(([, v]) => typeof v === "number" || typeof v === "string")
+              .filter(([k, v]) => !HERO_KEYS.has(k) && (typeof v === "number" || typeof v === "string"))
               .slice(0, 12)
               .map(([k, v]) => (
                 <div key={k} className="flex flex-col">
@@ -567,7 +616,7 @@ export function PhyrpView({ active }: PhyrpViewProps) {
             deliverables={run.deliverables}
             artifacts={artifacts}
           />
-        </section>
+        </Panel>
       )}
 
       {/* ── 4 · Reporte in-page (mismo modelo que el HTML descargable) ─────── */}
@@ -577,19 +626,15 @@ export function PhyrpView({ active }: PhyrpViewProps) {
 
       {/* ── 5 · Árbol del optimizador ──────────────────────────────────────── */}
       {trace && (
-        <section className="flex flex-col gap-4">
+        <Panel>
           <OptimizerTree
             trace={trace}
             onEvaluateTheta={onEvaluateTheta}
             evaluating={evaluating}
           />
-          {evalError && (
-            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
-              {evalError}
-            </span>
-          )}
+          {evalError && <Notice tone="err">{evalError}</Notice>}
           {evalResult && <EvalResultPanel result={evalResult} />}
-        </section>
+        </Panel>
       )}
     </div>
   );

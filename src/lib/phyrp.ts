@@ -14,6 +14,7 @@
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
 import type { PhyReportModel } from "./phyReport";
+import type { PhyTrace } from "./phyTrace";
 
 export type { PhyReportModel } from "./phyReport";
 
@@ -190,57 +191,13 @@ export interface PhyrpRunSnapshot {
 }
 
 // ── Árbol del optimizador (GET /runs/{id}/trace — contrato phy-trace/1.0) ──────
-
-/** Una ronda del optimizador, con las métricas del surrogate de esa iteración. */
-export interface PhyrpTraceRound {
-  round: number | null;
-  family: string;
-  best_fitness: number | null;
-  Isp_vac: number | null;
-  Isp_SL: number | null;
-  n_evals: number | null;
-  surrogate: {
-    r2?: Record<string, number>;
-    coverage_2sigma?: number;
-    n_train?: number;
-  } | null;
-}
-
-/** Un candidato evaluado: θ, QoIs, violación agregada y desenlace de fidelidad. */
-export interface PhyrpTraceCandidate {
-  family: string;
-  theta: number[] | null;
-  Isp_vac: number | null;
-  Isp_SL: number | null;
-  CF_vac: number | null;
-  p_we: number | null;
-  /** sum(max(g,0)) — 0 ⇒ factible. Derivada por el backend, sin recalcular física. */
-  violation: number | null;
-  source: string;
-  fidelity_outcome: "reached" | "diverged" | "not_attempted";
-}
-
-export interface PhyrpTrace {
-  run_id?: string;
-  status?: PhyrpRunStatus;
-  contract: string;
-  model: string;
-  families: string[];
-  requested_fidelity: string;
-  rounds: PhyrpTraceRound[];
-  candidates: PhyrpTraceCandidate[];
-  pareto: PhyrpTraceCandidate[];
-  var_names: Record<string, string[]>;
-  degradation: {
-    reached: number;
-    diverged: number;
-    not_attempted: number;
-    total: number;
-    by_source: Record<string, number>;
-  };
-  /** Degradación honesta: gate del surrogate no superado, checkpoint ausente… */
-  warnings: string[];
-}
+//
+// El tipo es COMPARTIDO con Phy-CC (`lib/phyTrace.ts`): un solo componente
+// `OptimizerTree` sirve a ambos modelos. Los QoIs de Phy-RP viajan en el dict
+// genérico `qois` del candidato, y los ejes en `trace.axes`.
+export type { PhyTrace, PhyTraceCandidate, PhyTraceRound } from "./phyTrace";
+/** Alias del contrato compartido — la traza de Phy-RP ES `phy-trace/1.0`. */
+export type PhyrpTrace = PhyTrace;
 
 // ── Evaluación directa de θ (POST /evaluate — diseño custom) ───────────────────
 

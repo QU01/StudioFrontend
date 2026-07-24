@@ -53,7 +53,7 @@ import {
   monoStyle,
 } from "../phycc/ui";
 import PhyReport from "../phy/PhyReport";
-import OptimizerTree from "./OptimizerTree";
+import OptimizerTree from "../phy/OptimizerTree";
 
 // Visor STL client-only con import dinámico ssr:false (Pitfall 5, Next 16) — el
 // MISMO visor que usa Phy-CC.

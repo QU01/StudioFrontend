@@ -1,44 +1,37 @@
 "use client";
 
-// OptimizerTree — el árbol del optimizador de Phy-RP (contrato phy-trace/1.0).
+// OptimizerTree — el árbol del optimizador, COMPARTIDO por todos los modelos Phy.
 //
-// La capacidad nueva del encargo: "ver el árbol completo de cómo el optimizador
-// llegó a la solución". Tres lecturas sobre la misma traza:
+// "Ver el árbol completo de cómo el optimizador llegó a la solución", en tres
+// lecturas sobre el contrato `phy-trace/1.0`:
 //
-//   1. Trayectoria por ronda  — best_fitness / Isp_vac vs ronda, con las métricas
-//      del surrogate de esa iteración en el tooltip.
+//   1. Trayectoria por ronda  — una métrica del modelo vs ronda, con el surrogate
+//      de esa iteración en el tooltip.
 //   2. Nube de candidatos     — TODOS los θ evaluados en 2 QoIs seleccionables,
 //      coloreados por factibilidad y con forma según el desenlace de fidelidad.
-//   3. Frente de Pareto       — resaltado sobre la nube; clic en un candidato abre
-//      su θ nombrado y permite reevaluarlo (cierra el bucle de diseño custom).
+//   3. Frente de Pareto       — el mejor punto factible resaltado; clic en un
+//      candidato abre su θ nombrado (y, si el modelo lo soporta, reevaluarlo).
+//
+// NADA es específico de un modelo: los ejes (`trace.axes`), las métricas de
+// trayectoria (`trace.round_metrics`) y los QoIs de cada candidato (`c.qois`)
+// vienen de la traza. Así Phy-RP (Isp/CF/…) y Phy-CC (PR/η/Mu) comparten UN
+// componente — Decisión Abierta 5 de PHY-MODELS-EXPANSION.md.
 //
 // SVG plano y tokens de marca: sin librerías nuevas, sin hex hardcodeados.
-//
-// Degradación honesta: si `trace.warnings` trae el aviso de historia vacía (el gate
-// del surrogate no pasó en ninguna ronda), la vista 1 se OCULTA y el aviso va
-// encima — nunca un gráfico vacío sin explicación.
 
 import { useMemo, useState } from "react";
-import type { PhyrpTrace, PhyrpTraceCandidate } from "@/lib/phyrp";
+import type { PhyTrace, PhyTraceCandidate, PhyTraceRound } from "@/lib/phyTrace";
 import { Badge, Notice, labelStyle, monoStyle } from "../phycc/ui";
 
 const PAD = { top: 18, right: 18, bottom: 38, left: 56 };
 const W = 640;
 const H = 300;
 
-/** QoIs que se pueden poner en cada eje de la nube. */
-const AXES = [
-  { key: "Isp_vac", label: "Isp vacío [s]" },
-  { key: "Isp_SL", label: "Isp nivel del mar [s]" },
-  { key: "CF_vac", label: "CF vacío" },
-  { key: "p_we", label: "Presión de pared salida [Pa]" },
-  { key: "violation", label: "Violación de restricciones" },
-] as const;
+const VIOLATION_AXIS = { key: "violation", label: "Violación de restricciones" };
 
-type AxisKey = (typeof AXES)[number]["key"];
-
-function valueOf(c: PhyrpTraceCandidate, key: AxisKey): number | null {
-  const v = c[key];
+/** Lee un QoI del candidato, con `violation` como clave especial (universal). */
+function valueOf(c: PhyTraceCandidate, key: string): number | null {
+  const v = key === "violation" ? c.violation : c.qois?.[key];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
@@ -49,8 +42,6 @@ function useScale(values: number[]) {
     let min = Math.min(...finite);
     let max = Math.max(...finite);
     if (min === max) {
-      // Rango degenerado (todos iguales): abre una banda para que el punto no
-      // caiga sobre el eje y el gráfico siga siendo legible.
       const pad = Math.abs(min) * 0.05 || 0.5;
       min -= pad;
       max += pad;
@@ -67,21 +58,38 @@ function fmt(v: number | null | undefined, digits = 4): string {
 }
 
 interface OptimizerTreeProps {
-  trace: PhyrpTrace;
-  /** Reevaluar un θ concreto — cierra el bucle desde la exploración del árbol. */
+  trace: PhyTrace;
+  /** Reevaluar un θ (sólo Phy-RP lo soporta). Ausente ⇒ sin botón. */
   onEvaluateTheta?: (family: string, theta: number[]) => void;
   evaluating?: boolean;
 }
 
 export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerTreeProps) {
-  const [xKey, setXKey] = useState<AxisKey>("Isp_vac");
-  const [yKey, setYKey] = useState<AxisKey>("p_we");
-  const [selected, setSelected] = useState<PhyrpTraceCandidate | null>(null);
-
   const candidates = trace.candidates ?? [];
   const rounds = trace.rounds ?? [];
   const warnings = trace.warnings ?? [];
   const deg = trace.degradation;
+
+  // Ejes desde la traza; se garantiza la violación como opción universal.
+  const axes = useMemo(() => {
+    const list = trace.axes?.length ? trace.axes.slice() : [];
+    if (!list.some((a) => a.key === "violation")) list.push(VIOLATION_AXIS);
+    return list;
+  }, [trace.axes]);
+
+  // Sólo la elección EXPLÍCITA del usuario; el eje efectivo se DERIVA (no se
+  // sincroniza por efecto) del primer/segundo QoI del modelo. Evita el setState
+  // dentro de un efecto y funciona aunque los ejes lleguen tarde (traza en vivo).
+  const [xOverride, setXOverride] = useState<string | null>(null);
+  const [yOverride, setYOverride] = useState<string | null>(null);
+  const [selected, setSelected] = useState<PhyTraceCandidate | null>(null);
+
+  const xKey =
+    xOverride && axes.some((a) => a.key === xOverride) ? xOverride : (axes[0]?.key ?? "");
+  const yKey =
+    yOverride && axes.some((a) => a.key === yOverride)
+      ? yOverride
+      : ((axes[1] ?? axes[0])?.key ?? "");
 
   const paretoKeys = useMemo(
     () => new Set((trace.pareto ?? []).map((p) => JSON.stringify(p.theta))),
@@ -123,26 +131,31 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerT
           <Badge tone="ok">{deg.reached} alcanzaron</Badge>
           {deg.diverged > 0 && <Badge tone="warn">{deg.diverged} divergieron</Badge>}
           {deg.not_attempted > 0 && (
-            <Badge tone="dim">{deg.not_attempted} nunca se intentaron (infactibles en L0)</Badge>
+            <Badge tone="dim">
+              {deg.not_attempted} nunca se intentaron (infactibles en L0)
+            </Badge>
           )}
         </div>
       )}
 
       {/* 1 · Trayectoria por ronda — oculta si no hay historia. */}
-      {rounds.length > 0 && <RoundTrajectory rounds={rounds} />}
+      {rounds.length > 0 && (
+        <RoundTrajectory rounds={rounds} metrics={trace.round_metrics ?? []} />
+      )}
 
       {/* 2+3 · Nube de candidatos con el Pareto resaltado. */}
-      {candidates.length > 0 ? (
+      {candidates.length > 0 && xKey && yKey ? (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3 flex-wrap">
             <span style={labelStyle}>nube de candidatos</span>
-            <AxisPicker label="eje X" value={xKey} onChange={setXKey} />
-            <AxisPicker label="eje Y" value={yKey} onChange={setYKey} />
+            <AxisPicker label="eje X" value={xKey} axes={axes} onChange={setXOverride} />
+            <AxisPicker label="eje Y" value={yKey} axes={axes} onChange={setYOverride} />
           </div>
           <CandidateCloud
             candidates={candidates}
             xKey={xKey}
             yKey={yKey}
+            axes={axes}
             paretoKeys={paretoKeys}
             selected={selected}
             onSelect={setSelected}
@@ -156,6 +169,7 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerT
       {selected && (
         <CandidatePanel
           candidate={selected}
+          axes={axes}
           varNames={trace.var_names?.[selected.family] ?? []}
           onClose={() => setSelected(null)}
           onEvaluate={onEvaluateTheta}
@@ -168,9 +182,31 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerT
 
 // ── 1 · Trayectoria por ronda ─────────────────────────────────────────────────
 
-function RoundTrajectory({ rounds }: { rounds: PhyrpTrace["rounds"] }) {
-  const [metric, setMetric] = useState<"Isp_vac" | "best_fitness">("Isp_vac");
-  const values = rounds.map((r) => (metric === "Isp_vac" ? r.Isp_vac : r.best_fitness) ?? NaN);
+const SELECT_STYLE: React.CSSProperties = {
+  fontFamily: "var(--quasar-font-mono)",
+  fontSize: "12px",
+  color: "var(--ink-primary)",
+  background: "var(--surface-0)",
+  border: "1px solid rgba(255,255,255,0.10)",
+  borderRadius: "6px",
+  padding: "4px 8px",
+};
+
+function RoundTrajectory({
+  rounds,
+  metrics,
+}: {
+  rounds: PhyTraceRound[];
+  metrics: { key: string; label: string }[];
+}) {
+  const opts = metrics.length ? metrics : [{ key: "best_fitness", label: "Mejor fitness" }];
+  const [metric, setMetric] = useState(opts[0].key);
+  const active = opts.some((o) => o.key === metric) ? metric : opts[0].key;
+
+  const valueAt = (r: PhyTraceRound) =>
+    (active === "best_fitness" ? r.best_fitness : r.metrics?.[active]) ?? NaN;
+
+  const values = rounds.map(valueAt);
   const { min, max } = useScale(values);
   const innerW = W - PAD.left - PAD.right;
   const innerH = H - PAD.top - PAD.bottom;
@@ -183,25 +219,22 @@ function RoundTrajectory({ rounds }: { rounds: PhyrpTrace["rounds"] }) {
     .map((v, i) => (Number.isFinite(v) ? `${i === 0 ? "M" : "L"}${x(i)},${y(v)}` : ""))
     .join(" ");
 
+  // Primer QoI del surrogate.r2 para el tooltip (cambia por modelo).
+  const r2Key = (r: PhyTraceRound) => {
+    const r2 = r.surrogate?.r2;
+    return r2 ? Object.keys(r2)[0] : null;
+  };
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-3 flex-wrap">
         <span style={labelStyle}>trayectoria por ronda</span>
-        <select
-          value={metric}
-          onChange={(e) => setMetric(e.target.value as "Isp_vac" | "best_fitness")}
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "12px",
-            color: "var(--ink-primary)",
-            background: "var(--surface-0)",
-            border: "1px solid rgba(255,255,255,0.10)",
-            borderRadius: "6px",
-            padding: "4px 8px",
-          }}
-        >
-          <option value="Isp_vac">Isp vacío</option>
-          <option value="best_fitness">Mejor fitness</option>
+        <select value={active} onChange={(e) => setMetric(e.target.value)} style={SELECT_STYLE}>
+          {opts.map((o) => (
+            <option key={o.key} value={o.key}>
+              {o.label}
+            </option>
+          ))}
         </select>
       </div>
       <svg
@@ -212,23 +245,26 @@ function RoundTrajectory({ rounds }: { rounds: PhyrpTrace["rounds"] }) {
       >
         <Axes min={min} max={max} xLabel="ronda" />
         <path d={path} fill="none" stroke="var(--electric)" strokeWidth={2} />
-        {values.map((v, i) =>
-          Number.isFinite(v) ? (
+        {values.map((v, i) => {
+          if (!Number.isFinite(v)) return null;
+          const r = rounds[i];
+          const k = r2Key(r);
+          return (
             <g key={i}>
               <circle cx={x(i)} cy={y(v)} r={4} fill="var(--electric)" />
               <title>
-                {`Ronda ${rounds[i].round ?? i + 1} · ${fmt(v)}`}
-                {rounds[i].surrogate?.r2?.Isp_vac !== undefined
-                  ? `\nSurrogate R² Isp_vac: ${fmt(rounds[i].surrogate?.r2?.Isp_vac, 3)}`
+                {`Ronda ${r.round ?? i + 1} · ${fmt(v)}`}
+                {k && r.surrogate?.r2?.[k] !== undefined
+                  ? `\nSurrogate R² ${k}: ${fmt(r.surrogate.r2[k], 3)}`
                   : ""}
-                {rounds[i].surrogate?.coverage_2sigma !== undefined
-                  ? `\nCobertura 2σ: ${fmt(rounds[i].surrogate?.coverage_2sigma, 3)}`
+                {r.surrogate?.coverage_2sigma !== undefined
+                  ? `\nCobertura 2σ: ${fmt(r.surrogate.coverage_2sigma, 3)}`
                   : ""}
-                {rounds[i].n_evals !== null ? `\nEvaluaciones: ${rounds[i].n_evals}` : ""}
+                {r.n_evals != null ? `\nEvaluaciones: ${r.n_evals}` : ""}
               </title>
             </g>
-          ) : null,
-        )}
+          );
+        })}
         {rounds.map((r, i) => (
           <text
             key={i}
@@ -252,16 +288,18 @@ function CandidateCloud({
   candidates,
   xKey,
   yKey,
+  axes,
   paretoKeys,
   selected,
   onSelect,
 }: {
-  candidates: PhyrpTraceCandidate[];
-  xKey: AxisKey;
-  yKey: AxisKey;
+  candidates: PhyTraceCandidate[];
+  xKey: string;
+  yKey: string;
+  axes: { key: string; label: string }[];
   paretoKeys: Set<string>;
-  selected: PhyrpTraceCandidate | null;
-  onSelect: (c: PhyrpTraceCandidate) => void;
+  selected: PhyTraceCandidate | null;
+  onSelect: (c: PhyTraceCandidate) => void;
 }) {
   const xs = candidates.map((c) => valueOf(c, xKey) ?? NaN);
   const ys = candidates.map((c) => valueOf(c, yKey) ?? NaN);
@@ -273,7 +311,7 @@ function CandidateCloud({
   const px = (v: number) => PAD.left + ((v - sx.min) / (sx.max - sx.min)) * innerW;
   const py = (v: number) => PAD.top + innerH - ((v - sy.min) / (sy.max - sy.min)) * innerH;
 
-  const xLabel = AXES.find((a) => a.key === xKey)?.label ?? xKey;
+  const xLabel = axes.find((a) => a.key === xKey)?.label ?? xKey;
 
   return (
     <svg
@@ -291,8 +329,8 @@ function CandidateCloud({
         const isPareto = paretoKeys.has(JSON.stringify(c.theta));
         const isSelected = selected === c;
         const color = feasible ? "var(--success)" : "var(--ink-dim)";
-        // Forma por desenlace de fidelidad: alcanzó = círculo, divergió = rombo,
-        // nunca intentado = cuadrado. La honestidad también es visual.
+        // Forma por desenlace: alcanzó = círculo, divergió = rombo, nunca
+        // intentado = cuadrado. La honestidad también es visual.
         const shape = c.fidelity_outcome;
         const r = isPareto ? 6 : 4;
         const common = {
@@ -331,13 +369,7 @@ function CandidateCloud({
 function Axes({ min, max, xLabel }: { min: number; max: number; xLabel: string }) {
   return (
     <g>
-      <line
-        x1={PAD.left}
-        y1={PAD.top}
-        x2={PAD.left}
-        y2={H - PAD.bottom}
-        stroke="rgba(255,255,255,0.14)"
-      />
+      <line x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={H - PAD.bottom} stroke="rgba(255,255,255,0.14)" />
       <line
         x1={PAD.left}
         y1={H - PAD.bottom}
@@ -379,29 +411,19 @@ function Axes({ min, max, xLabel }: { min: number; max: number; xLabel: string }
 function AxisPicker({
   label,
   value,
+  axes,
   onChange,
 }: {
   label: string;
-  value: AxisKey;
-  onChange: (k: AxisKey) => void;
+  value: string;
+  axes: { key: string; label: string }[];
+  onChange: (k: string) => void;
 }) {
   return (
     <label className="flex items-center gap-2">
       <span style={labelStyle}>{label}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as AxisKey)}
-        style={{
-          fontFamily: "var(--quasar-font-mono)",
-          fontSize: "12px",
-          color: "var(--ink-primary)",
-          background: "var(--surface-0)",
-          border: "1px solid rgba(255,255,255,0.10)",
-          borderRadius: "6px",
-          padding: "4px 8px",
-        }}
-      >
-        {AXES.map((a) => (
+      <select value={value} onChange={(e) => onChange(e.target.value)} style={SELECT_STYLE}>
+        {axes.map((a) => (
           <option key={a.key} value={a.key}>
             {a.label}
           </option>
@@ -432,12 +454,14 @@ function Legend() {
 
 function CandidatePanel({
   candidate,
+  axes,
   varNames,
   onClose,
   onEvaluate,
   evaluating,
 }: {
-  candidate: PhyrpTraceCandidate;
+  candidate: PhyTraceCandidate;
+  axes: { key: string; label: string }[];
   varNames: string[];
   onClose: () => void;
   onEvaluate?: (family: string, theta: number[]) => void;
@@ -445,6 +469,8 @@ function CandidatePanel({
 }) {
   const theta = candidate.theta ?? [];
   const feasible = candidate.violation !== null && candidate.violation <= 1e-9;
+  // Los QoIs del modelo (sin la violación, que va como métrica aparte), más ella.
+  const qoiAxes = axes.filter((a) => a.key !== "violation").slice(0, 3);
 
   return (
     <div
@@ -481,9 +507,9 @@ function CandidatePanel({
       </div>
 
       <div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-4">
-        <Metric label="Isp vacío" value={fmt(candidate.Isp_vac)} />
-        <Metric label="Isp nivel mar" value={fmt(candidate.Isp_SL)} />
-        <Metric label="CF vacío" value={fmt(candidate.CF_vac)} />
+        {qoiAxes.map((a) => (
+          <Metric key={a.key} label={a.label} value={fmt(candidate.qois?.[a.key])} />
+        ))}
         <Metric label="violación" value={fmt(candidate.violation)} />
       </div>
 
@@ -492,8 +518,7 @@ function CandidatePanel({
         <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 sm:grid-cols-3">
           {theta.map((v, i) => (
             <span key={i} style={{ ...monoStyle, fontSize: "12px" }}>
-              <span style={{ color: "var(--ink-dim)" }}>{varNames[i] ?? `θ[${i}]`}</span>{" "}
-              {fmt(v)}
+              <span style={{ color: "var(--ink-dim)" }}>{varNames[i] ?? `θ[${i}]`}</span> {fmt(v)}
             </span>
           ))}
         </div>

@@ -27,19 +27,22 @@ import type {
   PhyccSchema,
   PhyccStlArtifact,
 } from "@/lib/phycc";
+import type { PhyTrace } from "@/lib/phycc";
 import {
   fetchPhyccArtifactBlobUrl,
   generatePhyccStl,
   getPhyccGeometry,
   getPhyccRun,
   getPhyccSchema,
+  getPhyccTrace,
   launchPhyccRun,
   listPhyccGeometry,
   listPhyccRuns,
   phyccArtifactUrl,
 } from "@/lib/phycc";
 import PhyccReport from "./PhyccReport";
-import { Badge, SectionTitle, inputStyle, labelStyle } from "./ui";
+import OptimizerTree from "../phy/OptimizerTree";
+import { Badge, Panel, PanelHeader, SectionTitle, inputStyle, labelStyle } from "./ui";
 
 // Visor STL client-only con import dinámico ssr:false (Pitfall 5, Next 16) — el MISMO
 // visor de 05-06 (conexión directa pedida por el pivote).
@@ -218,6 +221,9 @@ export function PhyccView({ active }: PhyccViewProps) {
 
       {/* 3b · Reporte de diseño renderizado DENTRO de la vista (todo 05-09) */}
       {run && run.status === "done" ? <PhyccReport runId={run.run_id} /> : null}
+
+      {/* 3c · Árbol del optimizador — mismo componente que Phy-RP (Slice C) */}
+      {run ? <OptimizerTreePanel runId={run.run_id} running={run.status === "running"} active={active} /> : null}
 
       {/* 4 · Geometría STL + visor 3D existente */}
       {run && run.status === "done" ? (
@@ -617,6 +623,49 @@ function ArtifactLink({ runId, relPath, label }: { runId: string; relPath: strin
 }
 
 // ── 4 · Geometría STL + visor existente ───────────────────────────────────────
+
+// ── 3c · Árbol del optimizador (contrato phy-trace/1.0, compartido) ────────────
+
+function OptimizerTreePanel({
+  runId,
+  running,
+  active,
+}: {
+  runId: string;
+  running: boolean;
+  active: boolean;
+}) {
+  const [trace, setTrace] = useState<PhyTrace | null>(null);
+
+  // Se refresca mientras corre (traza EN VIVO: el checkpoint se reescribe por
+  // ronda) y una vez al terminar. Phy-CC no tiene "evaluar θ", así que
+  // OptimizerTree se monta SIN onEvaluateTheta — el botón no aparece.
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const load = async () => {
+      const t = await getPhyccTrace(runId);
+      if (!cancelled && t) setTrace(t);
+    };
+    load();
+    if (!running) return;
+    const poll = setInterval(load, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [runId, running, active]);
+
+  if (!trace || (trace.candidates.length === 0 && trace.warnings.length === 0)) {
+    return null;
+  }
+  return (
+    <Panel>
+      <PanelHeader title="Árbol del optimizador" />
+      <OptimizerTree trace={trace} />
+    </Panel>
+  );
+}
 
 function GeometryPanel({
   runId,

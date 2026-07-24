@@ -9,6 +9,9 @@
 
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
+import type { PhyTrace } from "./phyTrace";
+
+export type { PhyTrace } from "./phyTrace";
 
 const PHY_MODELS_BASE = `${API_BASE}/api/phy-models`;
 const PHYCC_BASE = `${PHY_MODELS_BASE}/phycc`;
@@ -287,6 +290,22 @@ export async function generatePhyccStl(
     return { ok: true, invocation_id: data.invocation_id };
   } catch {
     return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+}
+
+/**
+ * El árbol del optimizador de Phy-CC (contrato `phy-trace/1.0`, compartido con
+ * Phy-RP). Progresivo sobre una corrida `running`: el checkpoint se reescribe por
+ * ronda. Tolerante → null.
+ */
+export async function getPhyccTrace(runId: string): Promise<PhyTrace | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(`${PHYCC_BASE}/runs/${encodeURIComponent(runId)}/trace`);
+    if (!res.ok) return null;
+    return (await res.json()) as PhyTrace;
+  } catch {
+    return null;
   }
 }
 

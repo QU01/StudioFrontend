@@ -439,7 +439,7 @@ export interface PhyrpGeometryInvocation {
   stage?: string;
   voxel_mm?: number;
   backend?: string;
-  /** Esquema del contrato que consumió el DLL (`phy-rp/1.0`). */
+  /** Esquema del contrato que consumió el DLL (`phy-rp/1.1`). */
   contract?: string | null;
   part_name?: string | null;
   /** Refrigerante y material REALES con los que se dimensionó la camisa. */
@@ -452,6 +452,24 @@ export interface PhyrpGeometryInvocation {
    */
   thermally_feasible?: boolean | null;
   T_wg_max_K?: number | null;
+  /**
+   * `false` ⇒ el circuito regenerativo NO cierra: el refrigerante se descarga
+   * al ambiente en vez de reinyectarse por los inyectores, así que el motor
+   * quema combustible que no empuja. Como el defecto térmico, no se ve en el
+   * STL (RQ-G-3).
+   */
+  circuit_closes?: boolean | null;
+  /** Estado del refrigerante al salir de la camisa. Con RP1 debe seguir
+   * líquido — si vaporiza, coquiza y obstruye el canal. */
+  coolant_phase_out?: string | null;
+  dp_circuit_bar?: number | null;
+  /** Presión de descarga que el circuito exige a la bomba, en fracción de pc. */
+  p_pump_frac_pc?: number | null;
+  /**
+   * Rasgos por debajo de la feature mínima imprimible: la voxelización NO los
+   * resuelve, así que el STL no los contiene aunque el contrato los describa.
+   */
+  unresolved_features?: string[] | null;
   artifacts?: PhyrpStlArtifact[];
   duration_s?: number | null;
   error?: { code?: string; message?: string } | null;

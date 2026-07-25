@@ -934,7 +934,7 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
           {isGenerating ? "Generando…" : "Generar STL"}
         </button>
         <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
-          θ verificado → contrato phy-rp/1.0 → RocketEngineDesigner (PicoGK) vía
+          θ verificado → contrato phy-rp/1.1 → RocketEngineDesigner (PicoGK) vía
           Quasar-Bridge
         </span>
       </div>
@@ -1066,16 +1066,25 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
                     >
                       {a.sha256.slice(0, 12)} · {(a.size_bytes / (1024 * 1024)).toFixed(1)} MB
                     </span>
-                    {/* Veredicto de malla: una pieza no-manifold se ve idéntica
-                        en el visor y falla al imprimir. */}
+                    {/* Veredicto de malla: una pieza NO ESTANCA se ve idéntica
+                        en el visor y falla al imprimir. Las sillas de marching
+                        cubes (manifold=false) no rompen la impresión, así que
+                        no disparan la alerta — sólo se informan. */}
                     {a.mesh && !a.mesh.printable && (
                       <span
-                        title={`${a.mesh.degenerate} triángulos degenerados · ${a.mesh.n_boundary_edges} aristas de borde`}
+                        title={`${a.mesh.n_boundary_edges} aristas de borde · ${a.mesh.degenerate} triángulos degenerados`}
                         style={{ ...monoStyle, fontSize: "11px", color: "var(--warning)" }}
                       >
-                        malla no imprimible
-                        {!a.mesh.manifold ? " · no-manifold" : ""}
-                        {!a.mesh.watertight ? " · no estanca" : ""}
+                        malla no estanca · {a.mesh.n_boundary_edges} aristas de
+                        borde
+                      </span>
+                    )}
+                    {a.mesh && a.mesh.printable && a.mesh.degenerate > 0 && (
+                      <span
+                        title="Triángulos degenerados de marching cubes: no rompen la impresión, pero bajan con un voxel más fino"
+                        style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}
+                      >
+                        {a.mesh.degenerate} degenerados (voxel grueso)
                       </span>
                     )}
                   </div>
@@ -1098,6 +1107,31 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
                 </div>
               ))}
             </div>
+            {/* Circuito regenerativo: si no cierra, el refrigerante se
+                descarga en vez de reinyectarse y el motor quema combustible
+                que no empuja. Como el defecto térmico, no se ve en el STL. */}
+            {invocation.circuit_closes === false && (
+              <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
+                ⚠ circuito abierto · el refrigerante se descarga en vez de
+                reinyectarse
+              </span>
+            )}
+            {invocation.circuit_closes === true && (
+              <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+                circuito cerrado · ΔP {invocation.dp_circuit_bar} bar · bomba{" "}
+                {invocation.p_pump_frac_pc}·pc · refrigerante sale{" "}
+                {invocation.coolant_phase_out}
+              </span>
+            )}
+            {invocation.unresolved_features?.length ? (
+              <span
+                title="La voxelización no resuelve estos rasgos: el STL no los contiene aunque el contrato los describa"
+                style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}
+              >
+                ⚠ ausentes del STL por sub-voxel:{" "}
+                {invocation.unresolved_features.join(", ")}
+              </span>
+            ) : null}
             {invocation.duration_s != null && (
               <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
                 generado en {Math.round(invocation.duration_s)} s · voxel{" "}

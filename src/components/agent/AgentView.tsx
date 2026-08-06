@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
-import dynamic from "next/dynamic";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings } from "lucide-react";
 import {
   restoreProviderFromBridge,
@@ -10,6 +9,11 @@ import {
 } from "@/lib/agent-api";
 import { useAgentStream } from "@/stores/agentStream";
 import { AgentMarkdown } from "@/components/agent/AgentMarkdown";
+import {
+  VisualizationArtifact,
+  parseVisualizationSpec,
+} from "@/components/agent/VisualizationArtifact";
+import { PipelineArtifact, parseAgentPipelineGraph } from "@/components/agent/PipelineArtifact";
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
@@ -18,52 +22,24 @@ import { SessionPicker } from "@/components/agent/SessionPicker";
 import { AttachmentBar } from "@/components/agent/AttachmentBar";
 import { agentSwitchView } from "@/lib/agent-events";
 
-// react-plotly.js requires dynamic import (no SSR)
-const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function parseVisualizationSpec(output: string): object | null {
-  const marker = "VISUALIZATION_SPEC:";
-  if (!output.startsWith(marker)) return null;
-  try {
-    return JSON.parse(output.slice(marker.length));
-  } catch {
-    return null;
-  }
-}
-
 // El puente tool_end → canvases se movió VERBATIM a `lib/agent-canvas-bridge.ts`:
 // con el WS único (05.1-03) el store es el único consumidor de eventos y lo emite
 // él, una sola vez — antes sólo se disparaba si el drawer estaba montado.
+//
+// `VisualizationArtifact`/`parseVisualizationSpec` viven ahora en su propio módulo:
+// el cockpit (OperationsStream) pinta las MISMAS tool-calls y necesitaba el mismo
+// render — duplicar el componente garantizaba que una de las dos vistas se quedara
+// atrás.
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function VisualizationArtifact({ spec }: { spec: object }) {
-  const fig = spec as { data?: unknown[]; layout?: object };
-  return (
-    <div className="mt-2 rounded-lg overflow-hidden border border-white/10">
-      <Plot
-        data={(fig.data ?? []) as Plotly.Data[]}
-        layout={{
-          ...(fig.layout ?? {}),
-          paper_bgcolor: "rgba(0,0,0,0)",
-          plot_bgcolor: "rgba(24,29,35,0.8)",
-          font: { color: "#e2e4e7" },
-          margin: { l: 40, r: 20, t: 30, b: 40 },
-          autosize: true,
-        }}
-        config={{ displayModeBar: false, responsive: true }}
-        style={{ width: "100%", minHeight: 240 }}
-        useResizeHandler
-      />
-    </div>
-  );
-}
-
 function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
   const [expanded, setExpanded] = useState(false);
-  const vizSpec = tc.output ? parseVisualizationSpec(tc.output) : null;
+  const vizSpec = parseVisualizationSpec(tc.output);
+  const pipelineGraph =
+    tc.tool === "run_pipeline_graph" && tc.status === "done"
+      ? parseAgentPipelineGraph(tc.input)
+      : null;
 
   const statusIcon =
     tc.status === "running" ? (
@@ -123,6 +99,7 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
       )}
 
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
+      {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
     </div>
   );
 }

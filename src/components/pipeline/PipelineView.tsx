@@ -784,8 +784,10 @@ export function PipelineView({ activeView }: { activeView?: string }) {
     });
 
     const cleanupLoad = onAgentEvent<LoadPipelineEvent>("pipeline:load", (detail) => {
-      // Remember which pipeline this is so "Save" updates in place (PUT) instead of duplicating (POST)
-      setCurrentPipelineId(typeof detail.id === "number" ? detail.id : null);
+      // Remember which pipeline this is so "Save" updates in place (PUT) instead of duplicating (POST).
+      // id 0 = "aún sin guardar" (plantillas y artefactos del agente lo usan como marcador):
+      // tratarlo como id real mandaba el guardado a PUT /pipelines/0/ → 404 "Failed to save".
+      setCurrentPipelineId(typeof detail.id === "number" && detail.id > 0 ? detail.id : null);
       setCurrentPipelineName(detail.name ?? "");
       // Clear canvas and reconstruct from saved nodes/edges
       setEdges([]);

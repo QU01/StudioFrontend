@@ -9,6 +9,8 @@ import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 // "en curso" para siempre en el stream y terminada en el mini-panel.
 import { TERMINAL_RUN_STATUSES } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
+import { VisualizationArtifact, parseVisualizationSpec } from "../VisualizationArtifact";
+import { PipelineArtifact, parseAgentPipelineGraph } from "../PipelineArtifact";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
@@ -46,6 +48,17 @@ function AgentLabel({ agent }: { agent: string }) {
 // args/resultado colapsados por defecto (auditoría visible sin ruido — D-87). ──
 function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
+  // `create_visualization` devuelve el spec Plotly como texto (VISUALIZATION_SPEC:{...}).
+  // Volcarlo en el <pre> del resultado enseñaba kilobytes de base64 en vez del gráfico:
+  // el artefacto de esa tool ES la figura, así que se pinta como figura.
+  const vizSpec = parseVisualizationSpec(entry.output);
+  // El pipeline que arma `run_pipeline_graph` sólo vivía en el JSON de los args, plegado
+  // bajo "Args": se ejecutaba y no quedaba nada que mirar ni que guardar. Se pinta como
+  // artefacto, con su cadena de nodos y la decisión de guardarlo.
+  const pipelineGraph =
+    entry.tool === "run_pipeline_graph" && entry.status === "done"
+      ? parseAgentPipelineGraph(entry.input)
+      : null;
   const dot =
     entry.status === "running" ? (
       <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
@@ -143,12 +156,17 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
                   wordBreak: "break-all",
                 }}
               >
-                {entry.output}
+                {vizSpec ? "(gráfico renderizado abajo)" : entry.output}
               </pre>
             </div>
           )}
         </div>
       )}
+
+      {/* Gráfico y pipeline van FUERA del colapsable: son el resultado que el ingeniero
+          pidió ver, no un detalle de auditoría que haya que desplegar. */}
+      {vizSpec && <VisualizationArtifact spec={vizSpec} />}
+      {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
     </div>
   );
 }

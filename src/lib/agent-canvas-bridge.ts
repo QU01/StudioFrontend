@@ -7,6 +7,11 @@ import {
   agentModelEvaluation,
 } from "@/lib/agent-events";
 
+// `run_pipeline_graph` NO despacha nada a los canvases a propósito: el grafo que el
+// agente construye se pinta como artefacto en el stream (PipelineArtifact) y es el
+// ingeniero quien decide abrirlo o guardarlo. Volcarlo al canvas por su cuenta lo
+// habría autoguardado en la biblioteca sin preguntar.
+
 // ── Puente tool_end → canvases ──────────────────────────────────────────────────
 // Movido VERBATIM desde AgentView.tsx (04-x) al extraer el WS único a
 // stores/agentStream.ts: el store es ahora el único consumidor de eventos, y no

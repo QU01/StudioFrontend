@@ -72,18 +72,30 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>("en");
 
   useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    } catch {
-      /* storage unavailable (private mode, embedded shell) — keep the default */
-    }
-    if (isLocale(stored)) {
-      setLocaleState(stored);
-      document.documentElement.lang = stored;
-    } else {
-      document.documentElement.lang = "en";
-    }
+    let alive = true;
+    // The read is deferred to a microtask so the setState does not run
+    // synchronously in the effect body (react-hooks/set-state-in-effect — the
+    // same pattern DomainModelsView uses for its initial fetch). It also keeps
+    // the first paint on the static default, which is what makes the
+    // `output: "export"` prerender hydrate cleanly.
+    void Promise.resolve().then(() => {
+      if (!alive) return;
+      let stored: string | null = null;
+      try {
+        stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+      } catch {
+        /* storage unavailable (private mode, embedded shell) — keep the default */
+      }
+      if (isLocale(stored)) {
+        setLocaleState(stored);
+        document.documentElement.lang = stored;
+      } else {
+        document.documentElement.lang = "en";
+      }
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const setLocale = useCallback((next: Locale) => {

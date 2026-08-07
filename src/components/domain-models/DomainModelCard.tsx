@@ -5,11 +5,17 @@
 // --shadow-elevated. Glyph tile Atom en magenta-12% bg (#E23EC0 SOLO en el tile —
 // magenta estrechamente des-reservado por el UI-SPEC). Tipografía por tokens
 // Tailwind (--text-*), NUNCA px inline (lección 2 de la auditoría de Fase 1).
+//
+// Copy vía useT() (D-i18n). El footer expone dos acciones: "Open" (outline que se
+// rellena eléctrico en hover) y "Delete" (ghost) — el camino destructivo deja de
+// esconderse únicamente tras el menú de overflow, que se conserva por paridad.
 
 import { useState } from "react";
-import { MoreVertical, Atom } from "lucide-react";
+import { MoreVertical, Atom, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { removeDomainModel, type DomainModelGroup } from "@/lib/domainModels";
+import { DomainModelApiError } from "@/lib/domainModelErrors";
+import { useT } from "@/lib/i18n";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,32 +37,46 @@ interface DomainModelCardProps {
   onChanged?: () => void;
 }
 
-function latestVersion(m: DomainModelGroup): string {
+function latestEntry(m: DomainModelGroup) {
   const versions = m.versions ?? [];
-  if (versions.length === 0) return "—";
-  return versions[versions.length - 1]?.version ?? "—";
+  return versions.length > 0 ? versions[versions.length - 1] : undefined;
+}
+
+/** Hash truncado a 12 chars — el completo va en el `title`. */
+function truncateHash(sha: string | undefined): string {
+  if (!sha) return "—";
+  return sha.length > 12 ? sha.slice(0, 12) : sha;
 }
 
 export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardProps) {
+  const t = useT();
   const [hover, setHover] = useState(false);
   const [openHover, setOpenHover] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const versionCount = model.versions?.length ?? 0;
-  const chip = `${model.name}@${latestVersion(model)}`;
+  const latest = latestEntry(model);
+  const chip = `${model.name}@${latest?.version ?? "—"}`;
+  // Plural por claves separadas, nunca por concatenación de cadenas.
+  const versionWord = t(
+    versionCount === 1 ? "domainModels.card.versionOne" : "domainModels.card.versionOther",
+  );
 
   async function handleDelete() {
     setDeleting(true);
     try {
       await removeDomainModel(model.name);
-      toast.success(`Modelo de Dominio eliminado: ${model.name}`);
+      toast.success(t("domainModels.card.deleted", { name: model.name }));
       setConfirmDelete(false);
       onChanged?.();
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "No se pudo eliminar el Modelo de Dominio.",
-      );
+      const code =
+        err instanceof DomainModelApiError ? err.code : "deleteFailed";
+      const detail = err instanceof DomainModelApiError ? err.detail : "";
+      toast.error(t(`domainModels.errors.${code}`), {
+        description: detail || undefined,
+      });
     } finally {
       setDeleting(false);
     }
@@ -109,12 +129,14 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
             <DropdownMenuTrigger
               className="flex-shrink-0 rounded-md p-1 transition-colors"
               style={{ color: "var(--ink-dim)" }}
-              aria-label="Acciones del Modelo de Dominio"
+              aria-label={t("domainModels.card.actionsLabel")}
             >
               <MoreVertical size={16} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => onOpen?.(model)}>Abrir</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onOpen?.(model)}>
+                {t("domainModels.card.open")}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 variant="destructive"
                 // Diferir al siguiente tick: el menú devuelve el foco al trigger al
@@ -123,7 +145,7 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
                   setTimeout(() => setConfirmDelete(true), 0);
                 }}
               >
-                Eliminar
+                {t("common.delete")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -146,7 +168,7 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
                 color: "var(--ink-dim)",
               }}
             >
-              {versionCount === 1 ? "versión" : "versiones"}
+              {versionWord}
             </span>
           </div>
 
@@ -155,32 +177,73 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
             style={{ fontFamily: "var(--quasar-font-mono)" }}
           >
             <span style={{ color: "var(--ink-muted)" }}>{model.dominio}</span>
-            <span style={{ color: "var(--ink-dim)" }}>dominio</span>
+            <span style={{ color: "var(--ink-dim)" }}>{t("domainModels.card.domain")}</span>
           </div>
+        </div>
+
+        {/* Fila de metadatos de la última versión: hash truncado + dm_schema_version.
+            Es lo que permite distinguir dos cards sin abrirlas. */}
+        <div
+          className="flex items-center justify-between gap-3 pt-2 text-[length:var(--text-xs)]"
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            color: "var(--ink-dim)",
+            borderTop: "1px solid rgba(255,255,255,0.05)",
+          }}
+        >
+          <span className="truncate" title={latest?.sha256 ?? undefined}>
+            {t("domainModels.card.hash")} {truncateHash(latest?.sha256)}
+          </span>
+          {latest?.dm_schema_version ? (
+            <span className="shrink-0">
+              {t("domainModels.card.schema")} {latest.dm_schema_version}
+            </span>
+          ) : null}
         </div>
       </div>
 
       <div className="mx-6 h-px" style={{ background: "rgba(255,255,255,0.05)" }} />
 
-      {/* Acción de lista: outline que se rellena eléctrico en hover (60/30/10, sin
-          glow a densidad de lista). "Abrir" lleva al detalle (versiones + editor). */}
-      <div className="p-6 pt-4">
+      {/* Footer de dos acciones: "Open" outline que se rellena eléctrico en hover
+          (60/30/10, sin glow a densidad de lista) + "Delete" ghost. */}
+      <div className="p-6 pt-4 flex items-center gap-2">
         <button
           onClick={() => onOpen?.(model)}
           onMouseEnter={() => setOpenHover(true)}
           onMouseLeave={() => setOpenHover(false)}
-          className="w-full py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
+          className="flex-1 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
           style={{
             background: openHover ? "var(--electric)" : "transparent",
             color: openHover ? "var(--surface-0)" : "var(--electric)",
             border: "1px solid rgba(58,160,255,0.45)",
           }}
         >
-          Abrir
+          {t("domainModels.card.open")}
+        </button>
+        <button
+          onClick={() => setConfirmDelete(true)}
+          aria-label={t("domainModels.card.deleteTitle")}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
+          style={{
+            background: "transparent",
+            color: "var(--ink-dim)",
+            border: "1px solid transparent",
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.color = "var(--error)";
+            e.currentTarget.style.background = "var(--surface-3)";
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.color = "var(--ink-dim)";
+            e.currentTarget.style.background = "transparent";
+          }}
+        >
+          <Trash2 size={14} />
+          {t("common.delete")}
         </button>
       </div>
 
-      {/* Diálogo destructivo — copy EXACTO del UI-SPEC + botón verbo+sustantivo. */}
+      {/* Diálogo destructivo — significado EXACTO del UI-SPEC + botón verbo+sustantivo. */}
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <DialogContent
           className="max-w-md"
@@ -190,15 +253,17 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
             <DialogTitle
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--error)" }}
             >
-              Eliminar Modelo de Dominio
+              {t("domainModels.card.deleteTitle")}
             </DialogTitle>
             <DialogDescription
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
             >
-              Esto elimina &apos;{model.name}&apos; y sus {versionCount}{" "}
-              {versionCount === 1 ? "versión" : "versiones"} del registro local. Los
-              Diseñadores que lo referencian por nombre@versión dejarán de resolverlo y
-              sus corridas fallarán con error explícito. Esta acción no se puede deshacer.
+              {t(
+                versionCount === 1
+                  ? "domainModels.card.deleteBodyOne"
+                  : "domainModels.card.deleteBodyOther",
+                { name: model.name, count: versionCount },
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center justify-end gap-2 mt-2">
@@ -209,7 +274,9 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
               className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all disabled:opacity-50"
               style={{ background: "var(--error)", color: "var(--surface-0)" }}
             >
-              {deleting ? "Eliminando…" : "Eliminar Modelo de Dominio"}
+              {deleting
+                ? t("domainModels.card.deleting")
+                : t("domainModels.card.deleteConfirm")}
             </button>
             <button
               type="button"
@@ -221,7 +288,7 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
                 border: "1px solid var(--surface-3)",
               }}
             >
-              Cancelar
+              {t("common.cancel")}
             </button>
           </div>
         </DialogContent>

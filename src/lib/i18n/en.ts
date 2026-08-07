@@ -65,6 +65,69 @@ export const en = {
       bumpVersionHint:
         "Published versions are never overwritten. Raise the version number (for example {version} → a higher one) and save again.",
     },
+    list: {
+      title: "Domain Models",
+      intro:
+        "A Domain Model is a versioned, immutable artifact that encodes one piece of physics: its design variables, the quantities it returns, its graded feasibility rules, its validity envelope, and the sandboxed Python that computes it. Publishing mints a permanent name@version. Designers, pipelines and the agent all reference that exact string, so a run can always be traced back to the physics it used.",
+      searchPlaceholder: "Search by name or domain",
+      sortLabel: "Sort by",
+      sortName: "Name",
+      sortVersions: "Version count",
+      sortDomain: "Domain",
+      newModel: "New Domain Model",
+      noResults: "No Domain Model matches “{query}”.",
+      clearSearch: "Clear search",
+      countLabel: "{count} of {total} models",
+      errorHint:
+        "Check that the local backend is running, then retry. Nothing was lost — the registry lives on disk.",
+      empty: {
+        title: "You don't have any Domain Models yet",
+        body: "Install the turbomachinery template from Templates, or start from scratch by declaring your design variables, quantities of interest, constraints and validity envelope.",
+        templates: "Go to Templates",
+        scratch: "Create from scratch",
+      },
+      dialog: {
+        title: "New Domain Model",
+        description:
+          "Pick a name and the first version. The name is the identifier other artifacts reference; the version is immutable once published.",
+        nameLabel: "Name",
+        namePlaceholder: "compressor-stage",
+        versionLabel: "Initial version",
+        versionPlaceholder: "0.1.0",
+        nameRequired: "Write a name for the Domain Model.",
+        nameTaken: "A Domain Model with that name already exists.",
+        versionRequired: "Write an initial version, for example 0.1.0.",
+        submit: "Open editor",
+      },
+    },
+    card: {
+      versionOne: "version",
+      versionOther: "versions",
+      domain: "domain",
+      hash: "hash",
+      schema: "schema",
+      open: "Open",
+      actionsLabel: "Domain Model actions",
+      deleteTitle: "Delete Domain Model",
+      deleteBodyOne:
+        "This removes ‘{name}’ and its {count} version from the local registry. Designers that reference it by name@version will stop resolving it and their runs will fail with an explicit error. This cannot be undone.",
+      deleteBodyOther:
+        "This removes ‘{name}’ and all {count} versions from the local registry. Designers that reference it by name@version will stop resolving it and their runs will fail with an explicit error. This cannot be undone.",
+      deleteConfirm: "Delete Domain Model",
+      deleting: "Deleting…",
+      deleted: "Domain Model deleted: {name}",
+    },
+    detail: {
+      back: "Back to Domain Models",
+      tabVersions: "Versions",
+      tabEditor: "Editor",
+      colVersion: "version",
+      colHash: "hash",
+      colDomain: "domain",
+      latestLabel: "latest published",
+      immutableNote:
+        "Every published version is immutable — you never edit a version, you publish a new one.",
+    },
   },
 } as const;
 

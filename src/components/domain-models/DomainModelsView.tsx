@@ -1,20 +1,19 @@
 "use client";
 
-// Vista "Modelos de Dominio" (D-45) con los 4 estados de 02-UI-SPEC §Screen 1:
+// Vista "Domain Models" (D-45) con los 4 estados de 02-UI-SPEC §Screen 1:
 //   loading → 3 skeleton cards con shimmer
-//   empty   → estado centrado (icono Atom 48px, copy EXACTO del contrato + botones
-//             "Ir a Plantillas" primary / "Crear desde cero" outline)
-//   error   → alert inline + "Reintentar" (outline, NO slab eléctrico)
-//   populated → grid de DomainModelCard
+//   empty   → estado centrado (icono Atom 48px, las dos vías de entrada)
+//   error   → alert inline + "Retry" (outline, NO slab eléctrico)
+//   populated → toolbar (buscar / ordenar / crear) + grid de DomainModelCard
 // Detalle DENTRO de la vista (export estático, sin router — D-21): header Orbitron
-// 25px + tabs "Versiones" | "Editor". Tabla de versiones inmutable (versión mono,
-// hash truncado 12 chars + tooltip, dominio). El Editor genera del schema del backend.
+// 25px + tabs. Tabla de versiones inmutable (versión mono, hash truncado 12 chars +
+// tooltip, dominio). El Editor genera del schema del backend.
 //
-// Toda la tipografía va por tokens (--text-*), NUNCA px inline (lección 2 auditoría).
+// Todo el copy pasa por useT() (D-i18n). Toda la tipografía va por tokens
+// (--text-*), NUNCA px inline (lección 2 auditoría).
 
-import { useCallback, useEffect, useState } from "react";
-import { Atom } from "lucide-react";
-import { toast } from "sonner";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Atom, Search, Plus, X } from "lucide-react";
 import {
   listDomainModels,
   getDomainModelVersion,
@@ -23,7 +22,15 @@ import {
   type DomainModelGroup,
   type DomainModelSpec,
 } from "@/lib/domainModels";
+import { useT } from "@/lib/i18n";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { DomainModelCard } from "./DomainModelCard";
 import { DomainModelEditor } from "./DomainModelEditor";
 
@@ -33,6 +40,7 @@ interface DomainModelsViewProps {
 
 type LoadState = "loading" | "error" | "ready";
 type DetailTab = "versions" | "editor";
+type SortKey = "name" | "versions" | "domain";
 
 function truncateHash(sha: string | undefined): string {
   if (!sha) return "—";
@@ -50,17 +58,42 @@ function nextVersionSuggestion(model: DomainModelGroup): string {
   return latest;
 }
 
+const inputStyle: React.CSSProperties = {
+  background: "var(--surface-3)",
+  border: "1px solid var(--border)",
+  color: "var(--ink-primary)",
+  fontFamily: "var(--quasar-font-mono)",
+};
+
+const outlineButtonStyle: React.CSSProperties = {
+  background: "transparent",
+  color: "var(--ink-muted)",
+  border: "1px solid var(--surface-3)",
+};
+
 export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
+  const t = useT();
   const [models, setModels] = useState<DomainModelGroup[]>([]);
   const [state, setState] = useState<LoadState>("loading");
   const [selected, setSelected] = useState<DomainModelGroup | null>(null);
   const [tab, setTab] = useState<DetailTab>("versions");
   // Spec cargado para el editor del detalle (versión más reciente o esqueleto).
   const [editorSpec, setEditorSpec] = useState<DomainModelSpec | null>(null);
+  // Versión SUGERIDA para publicar (la siguiente). No es la que existe en disco.
   const [editorVersion, setEditorVersion] = useState("0.1.0");
-  // Flujo "Crear desde cero" del empty state: nombre nuevo + spec esqueleto.
+  // Versión PUBLICADA más reciente. El test bench evalúa contra ésta, no contra
+  // la sugerencia de publicación.
+  const [latestVersion, setLatestVersion] = useState("");
+  // Flujo "Create from scratch": nombre nuevo + spec esqueleto.
   const [creating, setCreating] = useState<{ name: string } | null>(null);
-  const [newName, setNewName] = useState("");
+
+  // Toolbar del registro.
+  const [query, setQuery] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [formName, setFormName] = useState("");
+  const [formVersion, setFormVersion] = useState("0.1.0");
+  const [formError, setFormError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -99,24 +132,168 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
     setEditorSpec(null);
     const latest = model.versions[model.versions.length - 1];
     setEditorVersion(nextVersionSuggestion(model));
+    setLatestVersion(latest?.version ?? "");
     if (latest) {
       const detail = await getDomainModelVersion(model.name, latest.version);
       if (detail) setEditorSpec(detail.spec);
     }
   }, []);
 
-  function startCreate() {
-    const name = newName.trim();
-    if (!name) {
-      toast.error("Escribe un nombre para el Modelo de Dominio.");
-      return;
-    }
-    setCreating({ name });
-    setEditorSpec(skeletonSpec());
-    setEditorVersion("0.1.0");
+  function openCreateDialog() {
+    setFormName("");
+    setFormVersion("0.1.0");
+    setFormError(null);
+    setCreateOpen(true);
   }
 
-  // ── Vista "Crear desde cero" (editor con spec esqueleto) ──
+  /** Mismo efecto que el antiguo `startCreate`, ahora tras un diálogo con gates. */
+  function submitCreate() {
+    const name = formName.trim();
+    const version = formVersion.trim();
+    if (!name) {
+      setFormError(t("domainModels.list.dialog.nameRequired"));
+      return;
+    }
+    if (models.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
+      setFormError(t("domainModels.list.dialog.nameTaken"));
+      return;
+    }
+    if (!version) {
+      setFormError(t("domainModels.list.dialog.versionRequired"));
+      return;
+    }
+    setCreateOpen(false);
+    setCreating({ name });
+    setEditorSpec(skeletonSpec());
+    setEditorVersion(version);
+  }
+
+  // Filtro cliente (nombre + dominio) y orden. `models` ya viene ordenado por nombre.
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? models.filter(
+          (m) =>
+            m.name.toLowerCase().includes(q) ||
+            (m.dominio ?? "").toLowerCase().includes(q),
+        )
+      : models;
+    const sorted = [...filtered];
+    if (sortKey === "versions") {
+      sorted.sort((a, b) => (b.versions?.length ?? 0) - (a.versions?.length ?? 0));
+    } else if (sortKey === "domain") {
+      sorted.sort(
+        (a, b) =>
+          (a.dominio ?? "").localeCompare(b.dominio ?? "") ||
+          a.name.localeCompare(b.name),
+      );
+    } else {
+      sorted.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return sorted;
+  }, [models, query, sortKey]);
+
+  // ── Diálogo de creación (compartido por la toolbar y el empty state) ──
+  const createDialog = (
+    <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <DialogContent
+        className="max-w-md"
+        style={{ background: "var(--surface-2)", color: "var(--ink-primary)" }}
+      >
+        <DialogHeader>
+          <DialogTitle style={{ fontFamily: "var(--quasar-font-sans)" }}>
+            {t("domainModels.list.dialog.title")}
+          </DialogTitle>
+          <DialogDescription
+            style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+          >
+            {t("domainModels.list.dialog.description")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3 mt-1">
+          <label className="flex flex-col gap-1.5">
+            <span
+              className="text-[length:var(--text-xs)] uppercase"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                letterSpacing: "0.20em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              {t("domainModels.list.dialog.nameLabel")}
+            </span>
+            <input
+              autoFocus
+              value={formName}
+              onChange={(e) => {
+                setFormName(e.target.value);
+                setFormError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submitCreate();
+              }}
+              placeholder={t("domainModels.list.dialog.namePlaceholder")}
+              className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+              style={inputStyle}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span
+              className="text-[length:var(--text-xs)] uppercase"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                letterSpacing: "0.20em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              {t("domainModels.list.dialog.versionLabel")}
+            </span>
+            <input
+              value={formVersion}
+              onChange={(e) => {
+                setFormVersion(e.target.value);
+                setFormError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submitCreate();
+              }}
+              placeholder={t("domainModels.list.dialog.versionPlaceholder")}
+              className="w-32 rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+              style={inputStyle}
+            />
+          </label>
+          {formError ? (
+            <span
+              className="text-[length:var(--text-sm)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--error)" }}
+            >
+              {formError}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center justify-end gap-2 mt-3">
+          <button
+            type="button"
+            onClick={() => setCreateOpen(false)}
+            className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
+            style={outlineButtonStyle}
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={submitCreate}
+            className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
+            style={{ background: "var(--electric)", color: "var(--surface-0)" }}
+          >
+            {t("domainModels.list.dialog.submit")}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
+  // ── Vista "Create from scratch" (editor con spec esqueleto) ──
   if (creating && editorSpec) {
     return (
       <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
@@ -129,7 +306,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
             className="mb-4 text-[length:var(--text-sm)] transition-colors"
             style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
           >
-            ← Volver
+            ← {t("common.back")}
           </button>
           <h1
             className="mb-6 text-[length:var(--text-xl)] font-semibold leading-tight"
@@ -152,11 +329,16 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
     );
   }
 
-  // ── Vista de detalle (tabs Versiones | Editor) ──
+  // ── Vista de detalle (tabs) ──
   if (selected) {
     const versionsDesc = [...selected.versions].sort((a, b) =>
       compareSemver(b.version, a.version),
     );
+    // Definición de tabs elevada: añadir una entrada no obliga a tocar el layout.
+    const tabs: { id: DetailTab; labelKey: string }[] = [
+      { id: "versions", labelKey: "domainModels.detail.tabVersions" },
+      { id: "editor", labelKey: "domainModels.detail.tabEditor" },
+    ];
     return (
       <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
         <div className="max-w-7xl mx-auto px-8 pt-10 pb-12">
@@ -165,7 +347,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
             className="mb-4 text-[length:var(--text-sm)] transition-colors"
             style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
           >
-            ← Volver a Modelos de Dominio
+            ← {t("domainModels.detail.back")}
           </button>
 
           <div className="flex items-baseline gap-3 mb-6">
@@ -181,14 +363,24 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
             >
               {selected.dominio}
             </span>
+            {/* La versión PUBLICADA más reciente (no la sugerencia de publicación). */}
+            {latestVersion ? (
+              <span
+                className="text-[length:var(--text-xs)]"
+                style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-dim)" }}
+                title={t("domainModels.detail.latestLabel")}
+              >
+                {t("domainModels.detail.latestLabel")} {latestVersion}
+              </span>
+            ) : null}
           </div>
 
           {/* Tabs */}
-          <div className="flex items-center gap-1 mb-6" style={{ borderBottom: "1px solid var(--border)" }}>
-            {([
-              ["versions", "Versiones"],
-              ["editor", "Editor"],
-            ] as const).map(([id, label]) => {
+          <div
+            className="flex items-center gap-1 mb-6"
+            style={{ borderBottom: "1px solid var(--border)" }}
+          >
+            {tabs.map(({ id, labelKey }) => {
               const active = tab === id;
               return (
                 <button
@@ -203,7 +395,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
                     marginBottom: "-1px",
                   }}
                 >
-                  {label}
+                  {t(labelKey)}
                 </button>
               );
             })}
@@ -223,9 +415,9 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
                   borderBottom: "1px solid var(--border)",
                 }}
               >
-                <span>versión</span>
-                <span>hash</span>
-                <span>dominio</span>
+                <span>{t("domainModels.detail.colVersion")}</span>
+                <span>{t("domainModels.detail.colHash")}</span>
+                <span>{t("domainModels.detail.colDomain")}</span>
               </div>
               {versionsDesc.map((v) => (
                 <div
@@ -252,7 +444,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
                   borderTop: "1px solid var(--border)",
                 }}
               >
-                Cada versión publicada es inmutable — no se edita por versión.
+                {t("domainModels.detail.immutableNote")}
               </div>
             </div>
           )}
@@ -284,24 +476,27 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
   return (
     <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
       <div className="max-w-6xl mx-auto px-8 pt-10 pb-8">
-        <div className="mb-8">
-          <h1
-            className="text-[length:var(--text-xl)] font-semibold leading-tight"
-            style={{ fontFamily: "var(--quasar-font-display)", color: "var(--ink-primary)" }}
-          >
-            Modelos de Dominio
-          </h1>
-          <p
-            className="mt-2 max-w-xl text-[length:var(--text-sm)]"
-            style={{
-              fontFamily: "var(--quasar-font-sans)",
-              color: "var(--ink-muted)",
-              lineHeight: 1.5,
-            }}
-          >
-            Codifica tu física como un artefacto pluggable: θ, QoIs, restricciones
-            graduadas, envelope y hooks. Cada versión publicada es inmutable.
-          </p>
+        {/* Hero. El hueco a la derecha queda reservado para el lanzador del tour. */}
+        <div className="mb-8 flex items-start justify-between gap-6" data-tour="dm-hero">
+          <div>
+            <h1
+              className="text-[length:var(--text-xl)] font-semibold leading-tight"
+              style={{ fontFamily: "var(--quasar-font-display)", color: "var(--ink-primary)" }}
+            >
+              {t("domainModels.list.title")}
+            </h1>
+            <p
+              className="mt-2 max-w-2xl text-[length:var(--text-sm)]"
+              style={{
+                fontFamily: "var(--quasar-font-sans)",
+                color: "var(--ink-muted)",
+                lineHeight: 1.5,
+              }}
+            >
+              {t("domainModels.list.intro")}
+            </p>
+          </div>
+          <div className="shrink-0 flex items-center gap-2" data-tour="dm-hero-actions" />
         </div>
 
         {/* ── Loading: 3 skeleton cards con shimmer ── */}
@@ -325,7 +520,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
           </div>
         )}
 
-        {/* ── Error: alert inline + Reintentar (outline) ── */}
+        {/* ── Error: alert inline + Retry (outline, nunca slab eléctrico) ── */}
         {state === "error" && (
           <div
             className="rounded-xl p-5 flex flex-col gap-3"
@@ -335,29 +530,30 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
             }}
           >
             <p
-              className="text-[length:var(--text-sm)]"
+              className="text-[length:var(--text-sm)] font-semibold"
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-primary)" }}
             >
-              No se pudo cargar el registro de Modelos de Dominio. Verifica que el backend
-              esté activo y reintenta.
+              {t("domainModels.errors.registryUnavailable")}
+            </p>
+            <p
+              className="text-[length:var(--text-sm)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+            >
+              {t("domainModels.list.errorHint")}
             </p>
             <div>
               <button
                 onClick={load}
                 className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-                style={{
-                  background: "transparent",
-                  color: "var(--ink-muted)",
-                  border: "1px solid var(--surface-3)",
-                }}
+                style={outlineButtonStyle}
               >
-                Reintentar
+                {t("common.retry")}
               </button>
             </div>
           </div>
         )}
 
-        {/* ── Empty: estado centrado con copy EXACTO ── */}
+        {/* ── Empty: estado centrado con las dos vías de entrada ── */}
         {state === "ready" && models.length === 0 && (
           <div
             className="flex flex-col items-center justify-center text-center"
@@ -368,7 +564,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
               className="mt-6 text-[length:var(--text-lg)] font-semibold"
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-primary)" }}
             >
-              Aún no tienes Modelos de Dominio
+              {t("domainModels.list.empty.title")}
             </h2>
             <p
               className="mt-2 max-w-md text-[length:var(--text-sm)]"
@@ -378,110 +574,118 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
                 lineHeight: 1.5,
               }}
             >
-              Instala la plantilla de turbomáquinas desde Plantillas, o crea uno desde cero
-              declarando θ, QoIs, restricciones y envelope.
+              {t("domainModels.list.empty.body")}
             </p>
-            <div className="mt-6 flex flex-col items-center gap-3">
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => onNavigate?.("templates")}
-                  className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
-                  style={{ background: "var(--electric)", color: "var(--surface-0)" }}
-                >
-                  Ir a Plantillas
-                </button>
-                <button
-                  onClick={() => {
-                    const el = document.getElementById("dm-create-name");
-                    el?.focus();
-                  }}
-                  className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-                  style={{
-                    background: "transparent",
-                    color: "var(--ink-muted)",
-                    border: "1px solid var(--surface-3)",
-                  }}
-                >
-                  Crear desde cero
-                </button>
-              </div>
-              <div className="flex items-center gap-2 mt-2">
-                <input
-                  id="dm-create-name"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") startCreate();
-                  }}
-                  placeholder="nombre del modelo"
-                  className="w-56 rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
-                  style={{
-                    background: "var(--surface-3)",
-                    border: "1px solid var(--border)",
-                    color: "var(--ink-primary)",
-                    fontFamily: "var(--quasar-font-mono)",
-                  }}
-                />
-                <button
-                  onClick={startCreate}
-                  className="px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-                  style={{
-                    background: "transparent",
-                    color: "var(--electric)",
-                    border: "1px solid rgba(58,160,255,0.45)",
-                  }}
-                >
-                  Abrir editor
-                </button>
-              </div>
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                onClick={() => onNavigate?.("templates")}
+                className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
+                style={{ background: "var(--electric)", color: "var(--surface-0)" }}
+              >
+                {t("domainModels.list.empty.templates")}
+              </button>
+              <button
+                onClick={openCreateDialog}
+                className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
+                style={outlineButtonStyle}
+              >
+                {t("domainModels.list.empty.scratch")}
+              </button>
             </div>
           </div>
         )}
 
-        {/* ── Populated: grid de DomainModelCard ── */}
+        {/* ── Populated: toolbar + grid ── */}
         {state === "ready" && models.length > 0 && (
           <>
-            <div className="mb-5 flex items-center gap-2">
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") startCreate();
-                }}
-                placeholder="nombre del modelo nuevo"
-                className="w-56 rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+            <div
+              className="mb-5 flex flex-wrap items-center gap-2"
+              data-tour="dm-toolbar"
+            >
+              <div className="relative flex-1 min-w-[220px]">
+                <Search
+                  size={14}
+                  style={{
+                    color: "var(--ink-dim)",
+                    position: "absolute",
+                    left: 10,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                  }}
+                />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t("domainModels.list.searchPlaceholder")}
+                  aria-label={t("domainModels.list.searchPlaceholder")}
+                  className="w-full rounded-lg pl-8 pr-8 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
+                  style={inputStyle}
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    aria-label={t("domainModels.list.clearSearch")}
+                    style={{
+                      color: "var(--ink-dim)",
+                      position: "absolute",
+                      right: 8,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </div>
+
+              <select
+                value={sortKey}
+                onChange={(e) => setSortKey(e.target.value as SortKey)}
+                aria-label={t("domainModels.list.sortLabel")}
+                className="rounded-lg px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
                 style={{
                   background: "var(--surface-3)",
                   border: "1px solid var(--border)",
-                  color: "var(--ink-primary)",
-                  fontFamily: "var(--quasar-font-mono)",
-                }}
-              />
-              <button
-                onClick={startCreate}
-                className="px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-                style={{
-                  background: "transparent",
-                  color: "var(--electric)",
-                  border: "1px solid rgba(58,160,255,0.45)",
+                  color: "var(--ink-muted)",
+                  fontFamily: "var(--quasar-font-sans)",
                 }}
               >
-                Crear desde cero
+                <option value="name">{t("domainModels.list.sortName")}</option>
+                <option value="versions">{t("domainModels.list.sortVersions")}</option>
+                <option value="domain">{t("domainModels.list.sortDomain")}</option>
+              </select>
+
+              <button
+                onClick={openCreateDialog}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
+                style={{ background: "var(--electric)", color: "var(--surface-0)" }}
+              >
+                <Plus size={14} />
+                {t("domainModels.list.newModel")}
               </button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-              {models.map((m) => (
-                <DomainModelCard
-                  key={m.name}
-                  model={m}
-                  onOpen={openModel}
-                  onChanged={load}
-                />
-              ))}
-            </div>
+
+            {visible.length === 0 ? (
+              <p
+                className="py-8 text-[length:var(--text-sm)]"
+                style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+              >
+                {t("domainModels.list.noResults", { query })}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                {visible.map((m, i) => (
+                  <div key={m.name} data-tour={i === 0 ? "dm-card" : undefined}>
+                    <DomainModelCard model={m} onOpen={openModel} onChanged={load} />
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         )}
       </div>
+      {createDialog}
     </div>
   );
 }

@@ -5,7 +5,19 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 // ── Provider / model / key wiring (D-24, RQ-X-1) ────────────────────────────────
 
-export type ProviderId = "gemini" | "ollama" | "openai_compatible" | "openrouter";
+export type ProviderId =
+  | "gemini"
+  | "ollama"
+  | "openai_compatible"
+  | "openrouter"
+  | "codex";
+
+/**
+ * Proveedores que NO llevan API key. `codex` usa la suscripción ChatGPT del propio
+ * usuario a través del CLI de Codex (`~/.codex/auth.json`, creado por `codex login`):
+ * pedirle una clave sería pedirle algo que en ese proveedor no existe.
+ */
+export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex"];
 
 export interface ProviderConfig {
   provider: ProviderId;
@@ -78,6 +90,37 @@ export async function fetchProviderStatus(): Promise<ProviderStatus | null> {
     return data;
   } catch {
     return null;
+  }
+}
+
+export interface CodexStatus {
+  /** true → hay sesión de ChatGPT lista para usarse como motor. */
+  available: boolean;
+  /** Tipo de credencial activa (`"chatgpt"` cuando es la suscripción). */
+  account?: string | null;
+  /** Plan de la suscripción (`"plus"`, `"pro"`…). */
+  plan?: string | null;
+  /** Qué falta, cuando `available` es false. */
+  error?: string | null;
+}
+
+/**
+ * GET /api/system/provider/codex-status — ¿está lista la suscripción ChatGPT?
+ *
+ * Tolerante como `fetchProviderStatus`: cualquier fallo → un estado "no disponible"
+ * con el motivo, nunca una excepción que tumbe el panel de ajustes.
+ */
+export async function fetchCodexStatus(): Promise<CodexStatus> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider/codex-status`);
+    if (!res.ok) return { available: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as CodexStatus;
+    if (!data || typeof data.available !== "boolean") {
+      return { available: false, error: "Respuesta inesperada del backend" };
+    }
+    return data;
+  } catch {
+    return { available: false, error: "Sin conexión con el backend" };
   }
 }
 

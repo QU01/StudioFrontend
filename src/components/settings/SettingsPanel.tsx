@@ -5,6 +5,9 @@ import { X, KeyRound, ShieldCheck, ShieldAlert, Loader2, Check } from "lucide-re
 import {
   setProvider,
   getQuasarBridge,
+  fetchCodexStatus,
+  PROVIDERS_SIN_CLAVE,
+  type CodexStatus,
   type ProviderId,
 } from "@/lib/agent-api";
 import { useLocale, useT, type Locale } from "@/lib/i18n";
@@ -37,6 +40,24 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [encryptionAvailable, setEncryptionAvailable] = useState<boolean | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [errorMsg, setErrorMsg] = useState<string>("");
+  /** `undefined` = aún sin consultar (sólo se consulta al elegir Codex). */
+  const [codex, setCodex] = useState<CodexStatus | undefined>(undefined);
+
+  const sinClave = PROVIDERS_SIN_CLAVE.includes(provider);
+
+  // Estado de la suscripción, sólo cuando el proveedor elegido es Codex: levantar el
+  // app-server cuesta ~1 s y no tiene sentido pagarlo si el usuario no va a usarlo.
+  useEffect(() => {
+    if (provider !== "codex") return;
+    let cancelled = false;
+    setCodex(undefined);
+    void fetchCodexStatus().then((st) => {
+      if (!cancelled) setCodex(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider]);
 
   // Load saved provider selection + encryption availability from the Electron bridge.
   useEffect(() => {
@@ -70,6 +91,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     if (provider === "gemini" && !GEMINI_MODELS.some((m) => m.id === modelId)) {
       setModelId(GEMINI_MODELS[0].id);
     }
+    // Un id de Gemini arrastrado a Codex haría fallar el thread al abrirlo. Se limpia para
+    // que la suscripción aplique su modelo por defecto (el selector del cockpit lista los
+    // reales vía /provider/models).
+    if (provider === "codex" && GEMINI_MODELS.some((m) => m.id === modelId)) {
+      setModelId("");
+    }
   }, [provider, modelId]);
 
   async function handleSave() {
@@ -83,7 +110,9 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
       // Defensa en la frontera del cliente: un pegado con espacio inicial/final producía un
       // token Authorization malformado (401 "Missing Authentication header" en OpenRouter). El
       // backend vuelve a sanear, pero así el valor corrupto no sale ni del navegador.
-      const cleanKey = apiKey.trim() || undefined;
+      // Codex no lleva clave: la credencial es la del CLI. Mandar una vacía sería ruido, y
+      // guardarla en el store cifrado, una entrada muerta.
+      const cleanKey = sinClave ? undefined : apiKey.trim() || undefined;
 
       if (hasBridge && bridge) {
         // (1) Encrypt + persist the key (D-25). Skip if the user left it blank
@@ -103,7 +132,9 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         // (2) Persist the non-secret provider selection.
         await bridge.provider.set({ provider, model_id: modelId, api_base: effectiveApiBase });
         // (3) Apply to the backend: decrypt the key (or use the just-entered one) and POST.
-        const keyToSend = cleanKey || (await bridge.keys.get(provider)) || undefined;
+        const keyToSend = sinClave
+          ? undefined
+          : cleanKey || (await bridge.keys.get(provider)) || undefined;
         await setProvider({
           provider,
           model_id: modelId,
@@ -261,6 +292,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 { id: "openrouter", label: "OpenRouter" },
                 { id: "ollama", label: "Ollama" },
                 { id: "openai_compatible", label: "OpenAI-compat" },
+                { id: "codex", label: "Codex (ChatGPT)" },
               ] as { id: ProviderId; label: string }[]
             ).map((p) => {
               const active = provider === p.id;
@@ -325,6 +357,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   ? "llama3.1"
                   : provider === "openrouter"
                   ? "anthropic/claude-3.5-sonnet"
+                  : provider === "codex"
+                  ? "gpt-5.6-sol (vacío = el de tu plan)"
                   : "gpt-4o-mini"
               }
               className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
@@ -358,29 +392,79 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </div>
         )}
 
-        {/* API key */}
-        <div className="space-y-1.5">
-          <label className="text-[11px] uppercase tracking-widest text-white/40">
-            API key {provider === "ollama" && <span className="text-white/25">(opcional)</span>}
-          </label>
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="Pega tu clave (no se muestra tras guardar)"
-            autoComplete="off"
-            className="w-full rounded-lg px-3 py-2 text-sm font-mono focus:outline-none"
-            style={{
-              backgroundColor: "var(--surface-3)",
-              border: "1px solid rgba(255,255,255,0.08)",
-              color: "#fff",
-            }}
-          />
-          <p className="text-[10px] text-white/30 leading-relaxed">
-            La clave viaja solo en memoria al backend local (127.0.0.1). El backend nunca la
-            guarda en disco ni la registra en logs.
-          </p>
-        </div>
+        {/* Estado de la suscripción (Codex) — sustituye al campo de clave, que en este
+            proveedor no existe: la credencial es la del CLI de Codex. */}
+        {sinClave ? (
+          <div className="space-y-1.5">
+            <label className="text-[11px] uppercase tracking-widest text-white/40">
+              Suscripción
+            </label>
+            {codex === undefined ? (
+              <div className="flex items-center gap-2 text-[11px] text-white/40">
+                <Loader2 size={12} className="animate-spin" /> Comprobando sesión de Codex…
+              </div>
+            ) : codex.available ? (
+              <div
+                className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+                style={{
+                  backgroundColor: "color-mix(in oklch, var(--success) 10%, transparent)",
+                  color: "var(--success)",
+                }}
+              >
+                <ShieldCheck size={13} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  Sesión de ChatGPT activa
+                  {codex.plan ? ` (plan ${codex.plan})` : ""}. Los turnos consumen tu
+                  suscripción, no una API de pago.
+                </span>
+              </div>
+            ) : (
+              <div
+                className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+                style={{
+                  backgroundColor: "color-mix(in oklch, var(--warning) 12%, transparent)",
+                  color: "var(--warning)",
+                }}
+              >
+                <ShieldAlert size={13} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  {/* `||`, no `??`: un error vacío debe caer al texto por defecto igual
+                      que uno ausente — si no, el aviso sale en blanco. */}
+                  {codex.error || "Sin sesión de Codex"}. Instala el CLI con{" "}
+                  <code>npm i -g @openai/codex</code> y ejecuta <code>codex login</code>.
+                </span>
+              </div>
+            )}
+            <p className="text-[10px] text-white/30 leading-relaxed">
+              Este proveedor no usa API key: la credencial es la de tu propio Codex. Los
+              límites son por sesión y semanales, no por token. El historial del chat vive
+              mientras el backend siga en marcha.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <label className="text-[11px] uppercase tracking-widest text-white/40">
+              API key {provider === "ollama" && <span className="text-white/25">(opcional)</span>}
+            </label>
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="Pega tu clave (no se muestra tras guardar)"
+              autoComplete="off"
+              className="w-full rounded-lg px-3 py-2 text-sm font-mono focus:outline-none"
+              style={{
+                backgroundColor: "var(--surface-3)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                color: "#fff",
+              }}
+            />
+            <p className="text-[10px] text-white/30 leading-relaxed">
+              La clave viaja solo en memoria al backend local (127.0.0.1). El backend nunca la
+              guarda en disco ni la registra en logs.
+            </p>
+          </div>
+        )}
 
         {saveState === "error" && (
           <div className="text-[11px]" style={{ color: "var(--quasar-error, #EF4444)" }}>

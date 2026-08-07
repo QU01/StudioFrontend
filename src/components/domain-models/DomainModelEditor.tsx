@@ -31,6 +31,7 @@ import { DomainModelApiError } from "@/lib/domainModelErrors";
 import { useT } from "@/lib/i18n";
 import { ValidationPanel } from "@/components/designers/ValidationPanel";
 import { SectionHelp, FieldHelp } from "./FieldHelp";
+import { QuoProposalPanel } from "./QuoProposalPanel";
 import { ConstraintRow } from "./ConstraintRow";
 import { FidelityLadderForm } from "./FidelityLadderForm";
 import { HooksCodePanel, type ResidualSpecEditable } from "./HooksCodePanel";
@@ -305,6 +306,18 @@ export function DomainModelEditor({
           </button>
         </div>
       </div>
+
+      {/* Generación con QUO: el borrador llega INERTE y sólo carga estado del
+          editor. La versión la elige el usuario y el guardado sigue siendo el
+          primary eléctrico de la barra superior — este panel no lo toca. */}
+      <QuoProposalPanel
+        currentDominio={spec.dominio}
+        onApply={(candidate) => {
+          setSpec(candidate);
+          setResidual(residualToEditable(candidate));
+          markDirty();
+        }}
+      />
 
       {/* Conflicto de inmutabilidad (409): accionable, sugiere subir versión. */}
       {conflict ? (

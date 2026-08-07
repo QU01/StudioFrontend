@@ -303,5 +303,39 @@ export const es: Dictionary = {
       noPublishedVersion:
         "Este Modelo de Dominio aún no tiene ninguna versión publicada. Guarda una desde la pestaña Editor.",
     },
+    quo: {
+      trigger: "Generar con QUO",
+      title: "Describe la física",
+      placeholder:
+        "p. ej. Una etapa de compresor centrífugo. Variables de diseño: diámetro del impulsor, velocidad de giro, ángulo de álabe. Magnitudes de interés: relación de presiones, rendimiento isentrópico, gasto másico. Restricción: margen de bombeo de al menos el 10%.",
+      privacy:
+        "Al proveedor viaja SOLO este texto y el esquema del spec — nunca tus datasets ni el estado de la sesión. El proveedor y la clave son los que ya están configurados en Ajustes; la clave no se muestra aquí y el backend nunca la devuelve.",
+      generate: "Generar",
+      generating: "Generando…",
+      inertBadge: "Inerte — propuesta del agente",
+      inertBody:
+        "No se ejecutó nada y no se publicó nada. El código propuesto sólo se compiló dentro del namespace guardado del sandbox para comprobar que sería aceptado en tiempo de ejecución.",
+      provenance: "origin: {origin} · verification_status: {status}",
+      summaryTheta: "variables de diseño",
+      summaryQois: "QoIs",
+      summaryConstraints: "restricciones",
+      summaryLadder: "niveles de fidelidad",
+      summaryResidual: "spec de residual",
+      residualYes: "incluido",
+      residualNo: "ninguno",
+      codeLabel: "forward_src propuesto (solo lectura)",
+      sandboxTitle: "El código propuesto sería rechazado en tiempo de ejecución",
+      sandboxBody:
+        "No compiló dentro del namespace guardado del sandbox — normalmente un import bloqueado o un builtin que allí no existe. Corrígelo en el editor tras aplicarlo, o vuelve a generar.",
+      apply: "Aplicar al editor",
+      applyBlocked:
+        "Corrige los problemas de validación y de sandbox de arriba antes de aplicar este borrador.",
+      applyNote:
+        "Aplicar sólo carga el borrador en el editor. La versión la eliges tú y el Guardar lo pulsas tú.",
+      discard: "Descartar",
+      providerHint:
+        "Si todavía no hay proveedor configurado, configúralo en Ajustes y vuelve a intentarlo.",
+      emptyText: "Escribe primero una descripción.",
+    },
   },
 };

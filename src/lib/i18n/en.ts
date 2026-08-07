@@ -306,6 +306,40 @@ export const en = {
       noPublishedVersion:
         "This Domain Model has no published version yet. Save one from the Editor tab first.",
     },
+    quo: {
+      trigger: "Generate with QUO",
+      title: "Describe the physics",
+      placeholder:
+        "e.g. A centrifugal compressor stage. Design variables: impeller diameter, rotational speed, blade angle. Quantities of interest: pressure ratio, isentropic efficiency, mass flow. Constraint: surge margin at least 10%.",
+      privacy:
+        "Only this text and the spec schema are sent to the provider — never your datasets or session state. The provider and API key are the ones already set in Settings; the key is never shown here and never returned by the backend.",
+      generate: "Generate",
+      generating: "Generating…",
+      inertBadge: "Inert — agent proposal",
+      inertBody:
+        "Nothing was executed and nothing was published. The proposed code was only compiled inside the sandbox's guarded namespace to check it would be accepted at run time.",
+      provenance: "origin: {origin} · verification_status: {status}",
+      summaryTheta: "design variables",
+      summaryQois: "QoIs",
+      summaryConstraints: "constraints",
+      summaryLadder: "fidelity levels",
+      summaryResidual: "residual spec",
+      residualYes: "included",
+      residualNo: "none",
+      codeLabel: "Proposed forward_src (read-only)",
+      sandboxTitle: "The proposed code would be rejected at run time",
+      sandboxBody:
+        "It did not compile inside the sandbox's guarded namespace — usually a blocked import or a builtin that is not available there. Fix it in the editor after applying, or regenerate.",
+      apply: "Apply to editor",
+      applyBlocked:
+        "Fix the validation and sandbox problems above before applying this draft.",
+      applyNote:
+        "Applying only loads the draft into the editor. You still pick the version and press Save yourself.",
+      discard: "Discard",
+      providerHint:
+        "If no provider is configured yet, set one in Settings and try again.",
+      emptyText: "Write a description first.",
+    },
   },
 } as const;
 

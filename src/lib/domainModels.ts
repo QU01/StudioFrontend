@@ -428,6 +428,80 @@ export async function evaluateDomainModel(
   return { ok: true, data: (await res.json()) as EvaluateResponse };
 }
 
+// ── Generación con QUO (POST /api/domain-model-compiler — inerte, TB-4) ───────
+
+export interface GeneratedProposal {
+  /** Candidato INERTE. `null` si el proveedor no devolvió JSON parseable. */
+  candidate: DomainModelSpec | null;
+  validation: ValidationError[];
+  /** El código propuesto no compiló dentro del namespace guardado del sandbox. */
+  sandboxErrors: ValidationError[];
+  /** Procedencia asignada por el SERVIDOR — el modelo no la controla (D-90). */
+  origin: string;
+  verificationStatus: string;
+}
+
+export type GenerateResult =
+  | { ok: true; data: GeneratedProposal }
+  | { failed: DomainModelFailure };
+
+/**
+ * Pide a QUO un borrador de spec desde texto libre. El backend devuelve el
+ * candidato sellado como `origin: agent` / `verification_status: inerte`; no
+ * ejecuta, no persiste y no publica nada. La clave de API es la ya configurada en
+ * Ajustes y nunca vuelve al cliente (D-124).
+ */
+export async function generateDomainModelSpec(
+  text: string,
+  dominio = "",
+): Promise<GenerateResult> {
+  if (!getAccessToken()) {
+    return { failed: { code: "networkFailed", detail: "" } };
+  }
+
+  let res: Response;
+  try {
+    res = await fetchWithAuth(`${API_BASE}/api/domain-model-compiler`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, dominio }),
+    });
+  } catch (err) {
+    return {
+      failed: {
+        code: classifyBackendDetail(0, ""),
+        detail: err instanceof Error ? err.message : "",
+      },
+    };
+  }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    // Un 502 mapea a `providerFailed`: el proveedor no respondió.
+    return { failed: { code: classifyBackendDetail(res.status, detail), detail } };
+  }
+
+  const body = (await res.json()) as {
+    candidate: DomainModelSpec | null;
+    validation?: ValidationError[];
+    sandbox_errors?: ValidationError[];
+    origin?: string;
+    verification_status?: string;
+  };
+
+  return {
+    ok: true,
+    data: {
+      candidate: body.candidate,
+      validation: Array.isArray(body.validation) ? body.validation : [],
+      sandboxErrors: Array.isArray(body.sandbox_errors) ? body.sandbox_errors : [],
+      origin: body.origin ?? "agent",
+      verificationStatus: body.verification_status ?? "inerte",
+    },
+  };
+}
+
 // ── Spec esqueleto mínimo válido (flujo "Crear desde cero" del empty state) ────
 
 /**

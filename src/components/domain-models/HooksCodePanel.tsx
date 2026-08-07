@@ -179,7 +179,9 @@ export function HooksCodePanel({
                     color: "var(--ink-dim)",
                   }}
                 >
-                  thetas · fidelity · seed · ctx → outputs = {"{"}&quot;records&quot;: [{"{"}
+                  inputs[&quot;thetas&quot;] · inputs[&quot;fidelity&quot;] ·
+                  inputs[&quot;seed&quot;] · inputs[&quot;ctx&quot;] → outputs ={" "}
+                  {"{"}&quot;records&quot;: [{"{"}
                   &lt;qoi&gt;, &quot;g&quot;: [...], &quot;source&quot;: &quot;...&quot;{"}"}]{"}"}
                 </code>
               </div>

@@ -211,11 +211,11 @@ export const es: Dictionary = {
       featuresEyebrow: "features_src · opcional",
       contractTitle: "El contrato que impone el sandbox",
       contractInputs:
-        "Tu código recibe thetas (un array de NumPy con una fila por evaluación y una columna por variable de diseño declarada), fidelity, seed y ctx (que lleva model_ref).",
+        "El sandbox te da np (NumPy, ya importado) y un dict llamado inputs. Todo lo del turno vive dentro de ese dict — inputs[\"thetas\"] (un array de NumPy con una fila por evaluación y una columna por variable de diseño declarada), inputs[\"fidelity\"], inputs[\"seed\"] y inputs[\"ctx\"] (que lleva model_ref). No existe un nombre suelto thetas: leerlo lanza NameError. Empieza con thetas = np.asarray(inputs[\"thetas\"], dtype=float).",
       contractForward:
-        "El hook forward debe asignar outputs a un dict con records: una lista con exactamente una entrada por fila de thetas. Cada entrada debe contener cada QoI declarada, una clave g cuyo valor es una lista de un float por restricción declarada, y un source str no vacío. Una violación del shape aflora como error accionable — nunca como éxito silencioso.",
+        "El hook forward debe asignar outputs a un dict con records: una lista con exactamente una entrada por fila de la matriz θ. Cada entrada debe contener cada QoI declarada, una clave g cuyo valor es una lista de un float por restricción declarada, y un source str no vacío. Una violación del shape aflora como error accionable — nunca como éxito silencioso.",
       contractFeatures:
-        "El hook features (opcional) debe asignar outputs a un dict con features: un array 2-D con una fila por fila de thetas. Si lo dejas vacío, la plataforma normaliza θ al intervalo unidad usando los bounds declarados.",
+        "El hook features (opcional) lee el mismo dict inputs y debe asignar outputs a un dict con features: un array 2-D con una fila por fila de θ. Si lo dejas vacío, la plataforma normaliza θ al intervalo unidad usando los bounds declarados.",
       contractExecution:
         "Hechos de ejecución: un subproceso por batch, un tope de 120 segundos de reloj, un tope de memoria y una allow-list de módulos. El editor es solo texto y nunca ejecuta nada.",
       residualsHelp:

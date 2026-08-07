@@ -215,11 +215,11 @@ export const en = {
       featuresEyebrow: "features_src · optional",
       contractTitle: "The contract the sandbox enforces",
       contractInputs:
-        "Your code receives thetas (a NumPy array with one row per evaluation and one column per declared design variable), fidelity, seed, and ctx (which carries model_ref).",
+        "The sandbox gives your code np (NumPy, already imported) and a dict named inputs. Everything for the turn lives inside that dict — inputs[\"thetas\"] (a NumPy array with one row per evaluation and one column per declared design variable), inputs[\"fidelity\"], inputs[\"seed\"] and inputs[\"ctx\"] (which carries model_ref). There is no bare thetas name in scope: reading one raises NameError. Start with thetas = np.asarray(inputs[\"thetas\"], dtype=float).",
       contractForward:
-        "The forward hook must assign outputs to a dict holding records: a list with exactly one entry per row of thetas. Every entry must contain each declared QoI name, a g key whose value is a list of one float per declared constraint, and a non-empty source string. A shape violation surfaces as an actionable error — never as a silent success.",
+        "The forward hook must assign outputs to a dict holding records: a list with exactly one entry per row of the θ matrix. Every entry must contain each declared QoI name, a g key whose value is a list of one float per declared constraint, and a non-empty source string. A shape violation surfaces as an actionable error — never as a silent success.",
       contractFeatures:
-        "The optional features hook must assign outputs to a dict holding features: a 2-D array with one row per thetas row. If you leave it empty, the platform normalises θ to the unit interval using your declared bounds.",
+        "The optional features hook reads the same inputs dict and must assign outputs to a dict holding features: a 2-D array with one row per θ row. If you leave it empty, the platform normalises θ to the unit interval using your declared bounds.",
       contractExecution:
         "Execution facts: one subprocess per batch, a 120-second wall-clock cap, a memory cap, and a module allow-list. The editor is text only and never runs anything.",
       residualsHelp:

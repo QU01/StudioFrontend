@@ -7,6 +7,8 @@
 
 import { Plus, Trash2 } from "lucide-react";
 import type { FidelityLevel } from "@/lib/domainModels";
+import { useT } from "@/lib/i18n";
+import { FieldHelp } from "./FieldHelp";
 
 interface FidelityLadderFormProps {
   levels: FidelityLevel[];
@@ -21,6 +23,7 @@ const inputStyle: React.CSSProperties = {
 };
 
 export function FidelityLadderForm({ levels, onChange }: FidelityLadderFormProps) {
+  const t = useT();
   function update(idx: number, patch: Partial<FidelityLevel>) {
     onChange(levels.map((lv, i) => (i === idx ? { ...lv, ...patch } : lv)));
   }
@@ -44,7 +47,7 @@ export function FidelityLadderForm({ levels, onChange }: FidelityLadderFormProps
               <input
                 value={lv.nombre}
                 onChange={(e) => update(idx, { nombre: e.target.value })}
-                placeholder="nombre del nivel"
+                placeholder={t("domainModels.editor.sections.ladder.namePlaceholder")}
                 className="flex-1 min-w-0 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
                 style={{ ...inputStyle, fontFamily: "var(--quasar-font-mono)" }}
               />
@@ -59,11 +62,12 @@ export function FidelityLadderForm({ levels, onChange }: FidelityLadderFormProps
                 <option value="barato">barato</option>
                 <option value="caro">caro</option>
               </select>
+              <FieldHelp text={t("domainModels.editor.sections.ladder.costHelp")} />
             </div>
             <input
               value={lv.descripcion ?? ""}
               onChange={(e) => update(idx, { descripcion: e.target.value })}
-              placeholder="qué modelo evalúa este nivel"
+              placeholder={t("domainModels.editor.sections.ladder.descriptionPlaceholder")}
               className="w-full rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
               style={{ ...inputStyle, color: "var(--ink-muted)" }}
             />
@@ -71,7 +75,7 @@ export function FidelityLadderForm({ levels, onChange }: FidelityLadderFormProps
           <button
             type="button"
             onClick={() => remove(idx)}
-            aria-label="Eliminar nivel de fidelidad"
+            aria-label={t("domainModels.editor.sections.ladder.removeLabel")}
             className="mt-1 shrink-0 rounded p-1 transition-colors"
             style={{ color: "var(--ink-dim)" }}
           >
@@ -85,7 +89,7 @@ export function FidelityLadderForm({ levels, onChange }: FidelityLadderFormProps
         className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium transition-colors"
         style={{ color: "var(--electric)" }}
       >
-        <Plus size={14} /> Añadir nivel
+        <Plus size={14} /> {t("domainModels.editor.sections.ladder.add")}
       </button>
     </div>
   );

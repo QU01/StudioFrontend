@@ -128,6 +128,107 @@ export const en = {
       immutableNote:
         "Every published version is immutable — you never edit a version, you publish a new one.",
     },
+    editor: {
+      unsaved: "Unsaved changes",
+      versionEyebrow: "version",
+      schemaTitle: "The backend schema this editor is generated from (D-39)",
+      immutableNote: "Every published version is immutable.",
+      publishing: "Publishing…",
+      publish: "Save Domain Model",
+      published: "Domain Model published: {ref}",
+      sections: {
+        core: {
+          title: "Model",
+          eyebrow: "core",
+          help: "A Domain Model is one piece of physics, packaged so the rest of the platform can use it. Saving publishes an immutable name@version: Designers, pipelines and the agent reference that exact string, and it can never change afterwards. To correct something you publish a higher version.",
+          domainLabel: "dominio",
+          domainPlaceholder: "e.g. turbomaquinas",
+          domainHelp:
+            "The family this model belongs to (turbomaquinas, combustion, …). It groups the registry and is a persisted data key, so keep it short and stable.",
+          descriptionLabel: "descripción",
+          descriptionHelp:
+            "One or two sentences on what this model computes and where it is trustworthy. This is what a colleague reads before choosing it.",
+        },
+        theta: {
+          title: "Design variables (θ)",
+          eyebrow: "bounds = envelope",
+          help: "The knobs the design engine is allowed to move. Each one needs a unit and a min/max, and those bounds ARE the validity envelope — the engine never proposes a θ outside them.",
+          namePlaceholder: "name",
+          unitPlaceholder: "unit",
+          unitHelp:
+            "Declare a real unit (m, kg/s, K, -). Units are forced into the agent's context, so a wrong or empty unit produces wrong reasoning downstream.",
+          boundsHelp:
+            "Min and max define this variable's slice of the validity envelope. The design engine never proposes a value outside the range, and points far outside are rejected as extrapolation rather than silently evaluated.",
+          removeLabel: "Remove design variable",
+          add: "Add design variable",
+        },
+        qois: {
+          title: "Quantities of interest (QoIs)",
+          help: "What the forward model returns for each θ. Every QoI declared here must appear in every record the forward hook produces — the backend checks it and fails loudly if one is missing.",
+          namePlaceholder: "name",
+          unitPlaceholder: "unit",
+          transformHelp:
+            "Choose log when the quantity is strictly positive and spans orders of magnitude, so the surrogate models its logarithm instead of the raw value. Otherwise leave none.",
+          removeLabel: "Remove QoI",
+          add: "Add QoI",
+        },
+        constraints: {
+          title: "Graded constraints",
+          eyebrow: "g ≤ 0 ⇔ feasible",
+          help: "Constraints here are never boolean. The forward hook returns a margin g for each one, and g ≤ 0 means feasible. Grading is what lets candidates be ranked by how badly they violate, instead of being thrown away as a flat 'infeasible'.",
+          namePlaceholder: "name",
+          unitPlaceholder: "unit",
+          descriptionPlaceholder:
+            "direction and threshold, e.g. 'surge margin at least 10% → g = 0.10 − margin'",
+          removeLabel: "Remove constraint",
+          add: "Add constraint",
+        },
+        envelope: {
+          title: "Validity envelope",
+          eyebrow: "derived from θ",
+          help: "Read-only. The min/max of every design variable are the envelope — edit them in the design variables section above. Anything outside is extrapolation, and the platform labels it as such rather than pretending the model still holds.",
+        },
+        ladder: {
+          title: "Fidelity ladder",
+          eyebrow: "cheap → expensive",
+          help: "Levels ordered from cheap to expensive. The backend requires at least one level whose costo is barato, because that is the level a run always falls back to. When a run cannot reach the level it asked for, it is reported as a labelled degradation instead of quietly returning cheaper numbers.",
+          namePlaceholder: "level name",
+          descriptionPlaceholder: "what this level actually evaluates",
+          costHelp:
+            "barato = the fast, always-available level (analytic, correlation). caro = the expensive one (CFD, FEA). At least one barato level is required.",
+          removeLabel: "Remove fidelity level",
+          add: "Add level",
+        },
+        ml: {
+          title: "ML configuration — Domain Model defaults",
+          eyebrow: "D-50",
+          help: "The author's defaults for the surrogate the platform trains on this model. Every run may override them, and the override is recorded with the run — these are starting points, not a lock.",
+        },
+      },
+    },
+    hooks: {
+      tabForward: "Forward model",
+      tabResiduals: "Residuals",
+      sandboxNotice:
+        "This code always runs in Quasar's sandbox (physics-extras tier).",
+      forwardEyebrow: "forward_src · θ → QoIs",
+      featuresEyebrow: "features_src · optional",
+      contractTitle: "The contract the sandbox enforces",
+      contractInputs:
+        "Your code receives thetas (a NumPy array with one row per evaluation and one column per declared design variable), fidelity, seed, and ctx (which carries model_ref).",
+      contractForward:
+        "The forward hook must assign outputs to a dict holding records: a list with exactly one entry per row of thetas. Every entry must contain each declared QoI name, a g key whose value is a list of one float per declared constraint, and a non-empty source string. A shape violation surfaces as an actionable error — never as a silent success.",
+      contractFeatures:
+        "The optional features hook must assign outputs to a dict holding features: a 2-D array with one row per thetas row. If you leave it empty, the platform normalises θ to the unit interval using your declared bounds.",
+      contractExecution:
+        "Execution facts: one subprocess per batch, a 120-second wall-clock cap, a memory cap, and a module allow-list. The editor is text only and never runs anything.",
+      residualsHelp:
+        "Residual terms (PINN). Each term uses a known template or your own fn_src, with a weight and a soft/hard kind.",
+      templatePlaceholder: "— template —",
+      weightLabel: "weight",
+      removeTermLabel: "Remove residual term",
+      addTerm: "Add term",
+    },
   },
 } as const;
 

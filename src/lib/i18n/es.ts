@@ -124,5 +124,106 @@ export const es: Dictionary = {
       immutableNote:
         "Cada versión publicada es inmutable — nunca se edita una versión, se publica una nueva.",
     },
+    editor: {
+      unsaved: "Cambios sin guardar",
+      versionEyebrow: "versión",
+      schemaTitle: "Esquema del backend que genera este editor (D-39)",
+      immutableNote: "Cada versión publicada es inmutable.",
+      publishing: "Publicando…",
+      publish: "Guardar Modelo de Dominio",
+      published: "Modelo de Dominio publicado: {ref}",
+      sections: {
+        core: {
+          title: "Modelo",
+          eyebrow: "core",
+          help: "Un Modelo de Dominio es una pieza de física empaquetada para que el resto de la plataforma pueda usarla. Guardar publica un name@version inmutable: Diseñadores, pipelines y el agente referencian esa cadena exacta y ya nunca puede cambiar. Para corregir algo se publica una versión superior.",
+          domainLabel: "dominio",
+          domainPlaceholder: "p. ej. turbomaquinas",
+          domainHelp:
+            "La familia a la que pertenece este modelo (turbomaquinas, combustion, …). Agrupa el registro y es una clave de datos persistida, así que mantenla corta y estable.",
+          descriptionLabel: "descripción",
+          descriptionHelp:
+            "Una o dos frases sobre qué calcula este modelo y dónde es fiable. Es lo que lee un compañero antes de elegirlo.",
+        },
+        theta: {
+          title: "Variables de diseño (θ)",
+          eyebrow: "bounds = envelope",
+          help: "Las perillas que el motor de diseño puede mover. Cada una necesita unidad y min/max, y esos bounds SON el envelope de validez — el motor nunca propone una θ fuera de ellos.",
+          namePlaceholder: "nombre",
+          unitPlaceholder: "unidad",
+          unitHelp:
+            "Declara una unidad real (m, kg/s, K, -). Las unidades entran a la fuerza en el contexto del agente, así que una unidad errónea o vacía produce razonamiento erróneo aguas abajo.",
+          boundsHelp:
+            "Min y max definen la porción del envelope de validez de esta variable. El motor de diseño nunca propone un valor fuera del rango, y los puntos muy alejados se rechazan como extrapolación en lugar de evaluarse en silencio.",
+          removeLabel: "Eliminar variable de diseño",
+          add: "Añadir variable de diseño",
+        },
+        qois: {
+          title: "Cantidades de interés (QoIs)",
+          help: "Lo que el forward model devuelve para cada θ. Cada QoI declarada aquí debe aparecer en cada record que produzca el hook forward — el backend lo comprueba y falla en voz alta si falta alguna.",
+          namePlaceholder: "nombre",
+          unitPlaceholder: "unidad",
+          transformHelp:
+            "Elige log cuando la magnitud es estrictamente positiva y abarca órdenes de magnitud, para que el surrogate modele su logaritmo en vez del valor crudo. Si no, deja none.",
+          removeLabel: "Eliminar QoI",
+          add: "Añadir QoI",
+        },
+        constraints: {
+          title: "Restricciones graduadas",
+          eyebrow: "g ≤ 0 ⇔ factible",
+          help: "Aquí las restricciones nunca son booleanas. El hook forward devuelve un margen g por cada una, y g ≤ 0 significa factible. Graduar es lo que permite ordenar candidatos por cuánto violan, en vez de descartarlos con un 'infactible' plano.",
+          namePlaceholder: "nombre",
+          unitPlaceholder: "unidad",
+          descriptionPlaceholder:
+            "dirección y umbral, p. ej. 'margen de bombeo al menos 10% → g = 0,10 − margen'",
+          removeLabel: "Eliminar restricción",
+          add: "Añadir restricción",
+        },
+        envelope: {
+          title: "Envelope de validez",
+          eyebrow: "derivado de θ",
+          help: "Solo lectura. El min/max de cada variable de diseño es el envelope — edítalos en la sección de variables de arriba. Todo lo que quede fuera es extrapolación, y la plataforma lo etiqueta como tal en lugar de fingir que el modelo sigue valiendo.",
+        },
+        ladder: {
+          title: "Escalera de fidelidad",
+          eyebrow: "barato → caro",
+          help: "Niveles ordenados de barato a caro. El backend exige al menos un nivel con costo barato, porque es el nivel al que una corrida siempre puede replegarse. Cuando una corrida no alcanza el nivel pedido se reporta como degradación etiquetada, en vez de devolver números más baratos en silencio.",
+          namePlaceholder: "nombre del nivel",
+          descriptionPlaceholder: "qué evalúa realmente este nivel",
+          costHelp:
+            "barato = el nivel rápido y siempre disponible (analítico, correlación). caro = el costoso (CFD, FEA). Se exige al menos un nivel barato.",
+          removeLabel: "Eliminar nivel de fidelidad",
+          add: "Añadir nivel",
+        },
+        ml: {
+          title: "Configuración ML — defaults del Modelo de Dominio",
+          eyebrow: "D-50",
+          help: "Los defaults del autor para el surrogate que la plataforma entrena sobre este modelo. Cada corrida puede overridearlos y el override queda registrado con la corrida — son puntos de partida, no un candado.",
+        },
+      },
+    },
+    hooks: {
+      tabForward: "Forward model",
+      tabResiduals: "Residuales",
+      sandboxNotice:
+        "Este código corre siempre en el sandbox de Quasar (tier physics-extras).",
+      forwardEyebrow: "forward_src · θ → QoIs",
+      featuresEyebrow: "features_src · opcional",
+      contractTitle: "El contrato que impone el sandbox",
+      contractInputs:
+        "Tu código recibe thetas (un array de NumPy con una fila por evaluación y una columna por variable de diseño declarada), fidelity, seed y ctx (que lleva model_ref).",
+      contractForward:
+        "El hook forward debe asignar outputs a un dict con records: una lista con exactamente una entrada por fila de thetas. Cada entrada debe contener cada QoI declarada, una clave g cuyo valor es una lista de un float por restricción declarada, y un source str no vacío. Una violación del shape aflora como error accionable — nunca como éxito silencioso.",
+      contractFeatures:
+        "El hook features (opcional) debe asignar outputs a un dict con features: un array 2-D con una fila por fila de thetas. Si lo dejas vacío, la plataforma normaliza θ al intervalo unidad usando los bounds declarados.",
+      contractExecution:
+        "Hechos de ejecución: un subproceso por batch, un tope de 120 segundos de reloj, un tope de memoria y una allow-list de módulos. El editor es solo texto y nunca ejecuta nada.",
+      residualsHelp:
+        "Términos del residual (PINN). Cada término usa un template conocido o un fn_src propio, con peso y tipo soft/hard.",
+      templatePlaceholder: "— template —",
+      weightLabel: "peso",
+      removeTermLabel: "Eliminar término de residual",
+      addTerm: "Añadir término",
+    },
   },
 };

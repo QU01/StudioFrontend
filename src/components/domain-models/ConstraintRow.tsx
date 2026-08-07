@@ -6,6 +6,7 @@
 
 import { Trash2 } from "lucide-react";
 import type { ConstraintSpec } from "@/lib/domainModels";
+import { useT } from "@/lib/i18n";
 
 interface ConstraintRowProps {
   constraint: ConstraintSpec;
@@ -21,6 +22,7 @@ const inputStyle: React.CSSProperties = {
 };
 
 export function ConstraintRow({ constraint, onChange, onRemove }: ConstraintRowProps) {
+  const t = useT();
   return (
     <div
       className="flex items-start gap-2 rounded-lg p-3"
@@ -31,7 +33,7 @@ export function ConstraintRow({ constraint, onChange, onRemove }: ConstraintRowP
           <input
             value={constraint.nombre}
             onChange={(e) => onChange({ ...constraint, nombre: e.target.value })}
-            placeholder="nombre"
+            placeholder={t("domainModels.editor.sections.constraints.namePlaceholder")}
             className="flex-1 min-w-0 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
             style={{ ...inputStyle, fontFamily: "var(--quasar-font-mono)" }}
           />
@@ -40,7 +42,7 @@ export function ConstraintRow({ constraint, onChange, onRemove }: ConstraintRowP
             onChange={(e) =>
               onChange({ ...constraint, unidad: e.target.value || null })
             }
-            placeholder="unidad"
+            placeholder={t("domainModels.editor.sections.constraints.unitPlaceholder")}
             className="w-24 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
             style={{
               ...inputStyle,
@@ -52,7 +54,7 @@ export function ConstraintRow({ constraint, onChange, onRemove }: ConstraintRowP
         <input
           value={constraint.descripcion ?? ""}
           onChange={(e) => onChange({ ...constraint, descripcion: e.target.value })}
-          placeholder="dirección y umbral, p. ej. 'margen de bombeo ≥ 10%' (g ≤ 0 ⇔ factible)"
+          placeholder={t("domainModels.editor.sections.constraints.descriptionPlaceholder")}
           className="w-full rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
           style={{ ...inputStyle, color: "var(--ink-muted)" }}
         />
@@ -60,7 +62,7 @@ export function ConstraintRow({ constraint, onChange, onRemove }: ConstraintRowP
       <button
         type="button"
         onClick={onRemove}
-        aria-label="Eliminar restricción"
+        aria-label={t("domainModels.editor.sections.constraints.removeLabel")}
         className="mt-1 shrink-0 rounded p-1 transition-colors"
         style={{ color: "var(--ink-dim)" }}
       >

@@ -30,6 +30,7 @@ import {
 import { DomainModelApiError } from "@/lib/domainModelErrors";
 import { useT } from "@/lib/i18n";
 import { ValidationPanel } from "@/components/designers/ValidationPanel";
+import { SectionHelp, FieldHelp } from "./FieldHelp";
 import { ConstraintRow } from "./ConstraintRow";
 import { FidelityLadderForm } from "./FidelityLadderForm";
 import { HooksCodePanel, type ResidualSpecEditable } from "./HooksCodePanel";
@@ -211,7 +212,11 @@ export function DomainModelEditor({
         return;
       }
       setState("saved");
-      toast.success(`Modelo de Dominio publicado: ${result.data.name}@${result.data.version}`);
+      toast.success(
+        t("domainModels.editor.published", {
+          ref: `${result.data.name}@${result.data.version}`,
+        }),
+      );
       onPublished?.(result.data.version);
     } catch (err) {
       setConflict(
@@ -244,7 +249,7 @@ export function DomainModelEditor({
               color: "var(--ink-dim)",
             }}
           >
-            versión
+            {t("domainModels.editor.versionEyebrow")}
           </span>
           <input
             value={version}
@@ -260,7 +265,7 @@ export function DomainModelEditor({
             <span
               className="text-[length:var(--text-xs)]"
               style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-dim)" }}
-              title="Esquema del backend que genera este editor (D-39)"
+              title={t("domainModels.editor.schemaTitle")}
             >
               schema {schemaVersion}
             </span>
@@ -276,7 +281,7 @@ export function DomainModelEditor({
               fontFamily: "var(--quasar-font-mono)",
             }}
           >
-            Cambios sin guardar
+            {t("domainModels.editor.unsaved")}
           </span>
         ) : null}
 
@@ -285,7 +290,7 @@ export function DomainModelEditor({
             className="text-[length:var(--text-xs)]"
             style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-dim)" }}
           >
-            Cada versión publicada es inmutable.
+            {t("domainModels.editor.immutableNote")}
           </span>
           <button
             type="button"
@@ -294,7 +299,9 @@ export function DomainModelEditor({
             className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all disabled:opacity-60"
             style={{ background: "var(--electric)", color: "var(--surface-0)" }}
           >
-            {validating ? "Publicando…" : "Guardar Modelo de Dominio"}
+            {validating
+              ? t("domainModels.editor.publishing")
+              : t("domainModels.editor.publish")}
           </button>
         </div>
       </div>
@@ -339,33 +346,39 @@ export function DomainModelEditor({
         {/* ── Columna izquierda: formularios declarativos ── */}
         <div className="flex flex-col gap-4">
           {/* Dominio + descripción */}
-          <Section title="Modelo" eyebrow="core">
+          <Section
+            title={t("domainModels.editor.sections.core.title")}
+            eyebrow={t("domainModels.editor.sections.core.eyebrow")}
+          >
+            <SectionHelp>{t("domainModels.editor.sections.core.help")}</SectionHelp>
             <label
-              className="text-[length:var(--text-xs)] uppercase"
+              className="flex items-center gap-1.5 text-[length:var(--text-xs)] uppercase"
               style={{
                 fontFamily: "var(--quasar-font-mono)",
                 letterSpacing: "0.20em",
                 color: "var(--ink-dim)",
               }}
             >
-              dominio
+              {t("domainModels.editor.sections.core.domainLabel")}
+              <FieldHelp text={t("domainModels.editor.sections.core.domainHelp")} />
             </label>
             <input
               value={spec.dominio}
               onChange={(e) => patchSpec({ dominio: e.target.value })}
-              placeholder="p. ej. turbomaquinas"
+              placeholder={t("domainModels.editor.sections.core.domainPlaceholder")}
               className="rounded px-2 py-1.5 text-[length:var(--text-sm)] focus:outline-none"
               style={monoInputStyle}
             />
             <label
-              className="text-[length:var(--text-xs)] uppercase mt-2"
+              className="flex items-center gap-1.5 text-[length:var(--text-xs)] uppercase mt-2"
               style={{
                 fontFamily: "var(--quasar-font-mono)",
                 letterSpacing: "0.20em",
                 color: "var(--ink-dim)",
               }}
             >
-              descripción
+              {t("domainModels.editor.sections.core.descriptionLabel")}
+              <FieldHelp text={t("domainModels.editor.sections.core.descriptionHelp")} />
             </label>
             <textarea
               value={spec.descripcion ?? ""}
@@ -377,20 +390,47 @@ export function DomainModelEditor({
           </Section>
 
           {/* θ */}
-          <Section title="Variables de diseño (θ)" eyebrow="bounds = envelope">
+          <Section
+            title={t("domainModels.editor.sections.theta.title")}
+            eyebrow={t("domainModels.editor.sections.theta.eyebrow")}
+          >
+            <div data-tour="dm-editor-theta" className="flex flex-col gap-2">
+            <SectionHelp>{t("domainModels.editor.sections.theta.help")}</SectionHelp>
+            {/* Cabecera de columnas: el glifo Info lleva la explicación completa. */}
+            <div
+              className="flex items-center gap-2 text-[length:var(--text-xs)] uppercase"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                letterSpacing: "0.20em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              <span className="flex-1 min-w-0">nombre</span>
+              <span className="w-20 flex items-center gap-1">
+                unidad
+                <FieldHelp text={t("domainModels.editor.sections.theta.unitHelp")} />
+              </span>
+              <span className="w-24 flex items-center gap-1">
+                min
+                <FieldHelp text={t("domainModels.editor.sections.theta.boundsHelp")} />
+              </span>
+              <span className="w-24">max</span>
+              <span className="w-6" />
+            </div>
             {spec.theta_vars.map((v, idx) => (
               <div key={idx} className="flex items-center gap-2">
                 <input
                   value={v.nombre}
                   onChange={(e) => updateTheta(idx, { nombre: e.target.value })}
-                  placeholder="nombre"
+                  placeholder={t("domainModels.editor.sections.theta.namePlaceholder")}
                   className="flex-1 min-w-0 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
                   style={monoInputStyle}
                 />
                 <input
                   value={v.unidad}
                   onChange={(e) => updateTheta(idx, { unidad: e.target.value })}
-                  placeholder="unidad"
+                  placeholder={t("domainModels.editor.sections.theta.unitPlaceholder")}
+                  title={t("domainModels.editor.sections.theta.unitHelp")}
                   className="w-20 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                   style={{ ...monoInputStyle, color: "var(--ink-muted)" }}
                 />
@@ -399,6 +439,7 @@ export function DomainModelEditor({
                   value={v.min}
                   onChange={(e) => updateTheta(idx, { min: Number(e.target.value) })}
                   aria-label="min"
+                  title={t("domainModels.editor.sections.theta.boundsHelp")}
                   className="w-24 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                   style={monoInputStyle}
                 />
@@ -407,13 +448,14 @@ export function DomainModelEditor({
                   value={v.max}
                   onChange={(e) => updateTheta(idx, { max: Number(e.target.value) })}
                   aria-label="max"
+                  title={t("domainModels.editor.sections.theta.boundsHelp")}
                   className="w-24 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                   style={monoInputStyle}
                 />
                 <button
                   type="button"
                   onClick={() => removeTheta(idx)}
-                  aria-label="Eliminar variable"
+                  aria-label={t("domainModels.editor.sections.theta.removeLabel")}
                   className="shrink-0 rounded p-1"
                   style={{ color: "var(--ink-dim)" }}
                 >
@@ -427,31 +469,50 @@ export function DomainModelEditor({
               className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium"
               style={{ color: "var(--electric)" }}
             >
-              <Plus size={14} /> Añadir variable
+              <Plus size={14} /> {t("domainModels.editor.sections.theta.add")}
             </button>
+            </div>
           </Section>
 
           {/* QoIs */}
-          <Section title="Cantidades de interés (QoIs)">
+          <Section title={t("domainModels.editor.sections.qois.title")}>
+            <SectionHelp>{t("domainModels.editor.sections.qois.help")}</SectionHelp>
+            <div
+              className="flex items-center gap-2 text-[length:var(--text-xs)] uppercase"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                letterSpacing: "0.20em",
+                color: "var(--ink-dim)",
+              }}
+            >
+              <span className="flex-1 min-w-0">nombre</span>
+              <span className="w-20">unidad</span>
+              <span className="flex items-center gap-1">
+                transform
+                <FieldHelp text={t("domainModels.editor.sections.qois.transformHelp")} />
+              </span>
+              <span className="w-6" />
+            </div>
             {spec.qois.map((q, idx) => (
               <div key={idx} className="flex items-center gap-2">
                 <input
                   value={q.nombre}
                   onChange={(e) => updateQoI(idx, { nombre: e.target.value })}
-                  placeholder="nombre"
+                  placeholder={t("domainModels.editor.sections.qois.namePlaceholder")}
                   className="flex-1 min-w-0 rounded px-2 py-1 text-[length:var(--text-sm)] focus:outline-none"
                   style={monoInputStyle}
                 />
                 <input
                   value={q.unidad ?? ""}
                   onChange={(e) => updateQoI(idx, { unidad: e.target.value })}
-                  placeholder="unidad"
+                  placeholder={t("domainModels.editor.sections.qois.unitPlaceholder")}
                   className="w-20 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                   style={{ ...monoInputStyle, color: "var(--ink-muted)" }}
                 />
                 <select
                   value={q.transform}
                   onChange={(e) => updateQoI(idx, { transform: e.target.value as QoISpec["transform"] })}
+                  title={t("domainModels.editor.sections.qois.transformHelp")}
                   className="rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                   style={monoInputStyle}
                 >
@@ -461,7 +522,7 @@ export function DomainModelEditor({
                 <button
                   type="button"
                   onClick={() => removeQoI(idx)}
-                  aria-label="Eliminar QoI"
+                  aria-label={t("domainModels.editor.sections.qois.removeLabel")}
                   className="shrink-0 rounded p-1"
                   style={{ color: "var(--ink-dim)" }}
                 >
@@ -475,12 +536,16 @@ export function DomainModelEditor({
               className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium"
               style={{ color: "var(--electric)" }}
             >
-              <Plus size={14} /> Añadir QoI
+              <Plus size={14} /> {t("domainModels.editor.sections.qois.add")}
             </button>
           </Section>
 
           {/* Restricciones graduadas */}
-          <Section title="Restricciones graduadas" eyebrow="g ≤ 0 ⇔ factible">
+          <Section
+            title={t("domainModels.editor.sections.constraints.title")}
+            eyebrow={t("domainModels.editor.sections.constraints.eyebrow")}
+          >
+            <SectionHelp>{t("domainModels.editor.sections.constraints.help")}</SectionHelp>
             {spec.constraints.map((c, idx) => (
               <ConstraintRow
                 key={idx}
@@ -505,19 +570,17 @@ export function DomainModelEditor({
               className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium"
               style={{ color: "var(--electric)" }}
             >
-              <Plus size={14} /> Añadir restricción
+              <Plus size={14} /> {t("domainModels.editor.sections.constraints.add")}
             </button>
           </Section>
 
           {/* Envelope (read-only derivado de los bounds de θ) */}
-          <Section title="Envelope de validez" eyebrow="derivado de θ" defaultOpen={false}>
-            <p
-              className="text-[length:var(--text-sm)]"
-              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
-            >
-              Los bounds de cada variable θ SON el envelope. Se muestran de solo lectura —
-              edítalos en la sección θ.
-            </p>
+          <Section
+            title={t("domainModels.editor.sections.envelope.title")}
+            eyebrow={t("domainModels.editor.sections.envelope.eyebrow")}
+            defaultOpen={false}
+          >
+            <SectionHelp>{t("domainModels.editor.sections.envelope.help")}</SectionHelp>
             <div className="flex flex-col gap-1.5">
               {derivedEnvelope.map((e, i) => (
                 <div
@@ -535,7 +598,11 @@ export function DomainModelEditor({
           </Section>
 
           {/* Escalera de fidelidad */}
-          <Section title="Escalera de fidelidad" eyebrow="barato → caro">
+          <Section
+            title={t("domainModels.editor.sections.ladder.title")}
+            eyebrow={t("domainModels.editor.sections.ladder.eyebrow")}
+          >
+            <SectionHelp>{t("domainModels.editor.sections.ladder.help")}</SectionHelp>
             <FidelityLadderForm
               levels={spec.fidelity_ladder}
               onChange={(next) => patchSpec({ fidelity_ladder: next })}
@@ -543,14 +610,11 @@ export function DomainModelEditor({
           </Section>
 
           {/* Configuración ML — defaults del Modelo de Dominio (D-50) */}
-          <Section title="Configuración ML — defaults del Modelo de Dominio" eyebrow="D-50">
-            <p
-              className="text-[length:var(--text-sm)]"
-              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
-            >
-              El autor fija estos defaults; cada corrida puede overridearlos (queda
-              registrado).
-            </p>
+          <Section
+            title={t("domainModels.editor.sections.ml.title")}
+            eyebrow={t("domainModels.editor.sections.ml.eyebrow")}
+          >
+            <SectionHelp>{t("domainModels.editor.sections.ml.help")}</SectionHelp>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="flex flex-col gap-1.5">
                 <label

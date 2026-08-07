@@ -11,6 +11,7 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { ShieldCheck, Plus, Trash2 } from "lucide-react";
+import { useT } from "@/lib/i18n";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
 
@@ -63,11 +64,13 @@ export function HooksCodePanel({
   residual,
   onResidualChange,
 }: HooksCodePanelProps) {
+  const t = useT();
   const [tab, setTab] = useState<Tab>("forward");
 
   function updateTerm(idx: number, patch: Partial<ResidualTerm>) {
     onResidualChange({
-      terms: residual.terms.map((t, i) => (i === idx ? { ...t, ...patch } : t)),
+      // `term` (no `t`) — `t` es el traductor en este scope.
+      terms: residual.terms.map((term, i) => (i === idx ? { ...term, ...patch } : term)),
     });
   }
   function removeTerm(idx: number) {
@@ -90,13 +93,14 @@ export function HooksCodePanel({
     <div
       className="flex flex-col rounded-xl overflow-hidden h-full min-h-0"
       style={{ background: "var(--surface-1)", border: "1px solid var(--border)" }}
+      data-tour="dm-hooks"
     >
       {/* Tabs */}
       <div className="flex items-center gap-1 px-3 pt-3 shrink-0">
         {([
-          ["forward", "Forward model"],
-          ["residuals", "Residuales"],
-        ] as const).map(([id, label]) => {
+          ["forward", "domainModels.hooks.tabForward"],
+          ["residuals", "domainModels.hooks.tabResiduals"],
+        ] as const).map(([id, labelKey]) => {
           const active = tab === id;
           return (
             <button
@@ -111,7 +115,7 @@ export function HooksCodePanel({
                 borderBottom: active ? "2px solid var(--electric)" : "2px solid transparent",
               }}
             >
-              {label}
+              {t(labelKey)}
             </button>
           );
         })}
@@ -130,7 +134,7 @@ export function HooksCodePanel({
           className="text-[length:var(--text-xs)]"
           style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
         >
-          Este código corre siempre en el sandbox de Quasar (tier physics-extras).
+          {t("domainModels.hooks.sandboxNotice")}
         </span>
       </div>
 
@@ -138,6 +142,48 @@ export function HooksCodePanel({
       <div className="flex-1 min-h-0 p-3">
         {tab === "forward" && (
           <div className="flex flex-col h-full min-h-0 gap-2">
+            {/* Contrato EXACTO que impone el sandbox (runtime.py `_run_hook`,
+                `_validate_records`, `physics_features`). Es lo que permite escribir
+                un forward_src que funcione sin leer el backend. */}
+            <details
+              className="rounded-md shrink-0"
+              style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
+              open
+            >
+              <summary
+                className="cursor-pointer px-3 py-2 text-[length:var(--text-xs)] uppercase"
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  letterSpacing: "0.20em",
+                  color: "var(--ink-muted)",
+                }}
+              >
+                {t("domainModels.hooks.contractTitle")}
+              </summary>
+              <div
+                className="flex flex-col gap-2 px-3 pb-3 text-[length:var(--text-xs)]"
+                style={{
+                  fontFamily: "var(--quasar-font-sans)",
+                  color: "var(--ink-muted)",
+                  lineHeight: 1.5,
+                }}
+              >
+                <p>{t("domainModels.hooks.contractInputs")}</p>
+                <p>{t("domainModels.hooks.contractForward")}</p>
+                <p>{t("domainModels.hooks.contractFeatures")}</p>
+                <p>{t("domainModels.hooks.contractExecution")}</p>
+                {/* Los nombres del contrato, en mono: son identificadores, no copy. */}
+                <code
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    color: "var(--ink-dim)",
+                  }}
+                >
+                  thetas · fidelity · seed · ctx → outputs = {"{"}&quot;records&quot;: [{"{"}
+                  &lt;qoi&gt;, &quot;g&quot;: [...], &quot;source&quot;: &quot;...&quot;{"}"}]{"}"}
+                </code>
+              </div>
+            </details>
             <span
               className="text-[length:var(--text-xs)] uppercase"
               style={{
@@ -146,7 +192,7 @@ export function HooksCodePanel({
                 color: "var(--ink-dim)",
               }}
             >
-              forward_src · θ → QoIs
+              {t("domainModels.hooks.forwardEyebrow")}
             </span>
             <div
               className="flex-1 min-h-0 rounded-md overflow-hidden"
@@ -169,7 +215,7 @@ export function HooksCodePanel({
                 color: "var(--ink-dim)",
               }}
             >
-              features_src · opcional
+              {t("domainModels.hooks.featuresEyebrow")}
             </span>
             <div
               className="rounded-md overflow-hidden"
@@ -193,10 +239,7 @@ export function HooksCodePanel({
               className="text-[length:var(--text-sm)]"
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
             >
-              Términos del residual (PINN). Cada término usa un template conocido o un
-              <code style={{ fontFamily: "var(--quasar-font-mono)" }}> fn_src</code> propio,
-              con peso y tipo <code style={{ fontFamily: "var(--quasar-font-mono)" }}>soft</code>/
-              <code style={{ fontFamily: "var(--quasar-font-mono)" }}>hard</code>.
+              {t("domainModels.hooks.residualsHelp")}
             </p>
             {residual.terms.map((term, idx) => (
               <div
@@ -211,9 +254,9 @@ export function HooksCodePanel({
                     className="rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                     style={inputStyle}
                   >
-                    {KNOWN_RESIDUAL_TEMPLATES.map((t) => (
-                      <option key={t} value={t}>
-                        {t === "" ? "— template —" : t}
+                    {KNOWN_RESIDUAL_TEMPLATES.map((tpl) => (
+                      <option key={tpl} value={tpl}>
+                        {tpl === "" ? t("domainModels.hooks.templatePlaceholder") : tpl}
                       </option>
                     ))}
                   </select>
@@ -223,8 +266,8 @@ export function HooksCodePanel({
                     onChange={(e) => updateTerm(idx, { weight: Number(e.target.value) })}
                     className="w-24 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
                     style={inputStyle}
-                    aria-label="peso"
-                    placeholder="peso"
+                    aria-label={t("domainModels.hooks.weightLabel")}
+                    placeholder={t("domainModels.hooks.weightLabel")}
                   />
                   <select
                     value={term.kind}
@@ -240,7 +283,7 @@ export function HooksCodePanel({
                   <button
                     type="button"
                     onClick={() => removeTerm(idx)}
-                    aria-label="Eliminar término de residual"
+                    aria-label={t("domainModels.hooks.removeTermLabel")}
                     className="ml-auto shrink-0 rounded p-1 transition-colors"
                     style={{ color: "var(--ink-dim)" }}
                   >
@@ -270,7 +313,7 @@ export function HooksCodePanel({
               className="inline-flex items-center gap-1.5 self-start text-[length:var(--text-sm)] font-medium transition-colors"
               style={{ color: "var(--electric)" }}
             >
-              <Plus size={14} /> Añadir término
+              <Plus size={14} /> {t("domainModels.hooks.addTerm")}
             </button>
           </div>
         )}

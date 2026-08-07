@@ -267,5 +267,41 @@ export const es: Dictionary = {
         },
       },
     },
+    testBench: {
+      tab: "Banco de pruebas",
+      title: "Ejecuta este Modelo de Dominio",
+      help: "Evalúa la versión publicada a través del sandbox del backend. Elige cómo se construye la matriz θ y ejecuta — el mismo endpoint atiende los tres modos.",
+      modeSingle: "Punto único",
+      modeSweep: "Barrido",
+      modeSample: "Muestra aleatoria",
+      modeSingleHelp:
+        "Una evaluación, con cada variable de diseño en el valor que fijes. Precargado en el punto medio de cada rango declarado.",
+      modeSweepHelp:
+        "Recorre una variable linealmente de su min a su max mientras las demás se mantienen en su punto medio — una curva de respuesta 1-D, la forma más rápida de ver si el forward model está bien conectado.",
+      modeSampleHelp:
+        "Extracciones uniformes dentro del envelope de validez. La semilla hace la muestra reproducible.",
+      variableLabel: "Variable",
+      pointsLabel: "Puntos",
+      fidelityLabel: "Fidelidad",
+      seedLabel: "Semilla",
+      run: "Ejecutar",
+      running: "Ejecutando…",
+      sandboxNote:
+        "El código corrió en el sandbox del backend como proceso aparte, con un tope de 120 segundos. En tu navegador no se ejecutó nada.",
+      degradationTitle: "Corrida degradada",
+      degradationBody:
+        "No se alcanzó la fidelidad solicitada «{requested}». Motivo que reporta el backend: {reason}",
+      colFeasible: "ok",
+      colSource: "source",
+      feasibleYes: "Factible — todos los márgenes están en cero o por debajo",
+      feasibleNo: "Infactible — al menos un margen es positivo",
+      marginsLabel: "márgenes (g)",
+      downloadCsv: "Descargar CSV",
+      outputTitle: "Salida del hook (stdout / stderr)",
+      emptyTitle: "Todavía no hay resultados",
+      emptyBody: "Elige un modo y pulsa Ejecutar para evaluar la versión publicada.",
+      noPublishedVersion:
+        "Este Modelo de Dominio aún no tiene ninguna versión publicada. Guarda una desde la pestaña Editor.",
+    },
   },
 };

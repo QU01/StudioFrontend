@@ -348,6 +348,86 @@ export async function instantiateTemplate(
   return { ok: true, data };
 }
 
+// ── Evaluación (banco de pruebas — POST /{name}/{version}/evaluate) ───────────
+
+/** Un record devuelto por el hook forward, enriquecido por el backend. */
+export interface EvaluateRecord {
+  [qoi: string]: unknown;
+  /** Márgenes graduados, uno por restricción declarada (g ≤ 0 ⇔ factible). */
+  g: number[];
+  /** Etiqueta de procedencia del valor (analítico, cfd, cfd_unavailable…). */
+  source: string;
+  /** Derivada por el backend a partir de `g` — la UI no reimplementa la regla. */
+  feasible: boolean;
+}
+
+export interface EvaluateResponse {
+  records: EvaluateRecord[];
+  degradation: { requested: string; reason: string } | null;
+  stdout: string;
+  stderr: string;
+  fidelity: string;
+  theta_names: string[];
+  qoi_names: string[];
+  constraint_names: string[];
+}
+
+export type EvaluateResult =
+  | { ok: true; data: EvaluateResponse }
+  | { validationErrors: ValidationError[] }
+  | { failed: DomainModelFailure };
+
+/**
+ * Evalúa un Modelo de Dominio PUBLICADO. Unión discriminada en el mismo estilo que
+ * `publishDomainModel`. La ejecución ocurre íntegramente en el sandbox del backend
+ * (subproceso, 120 s) — aquí sólo viaja la matriz θ.
+ */
+export async function evaluateDomainModel(
+  name: string,
+  version: string,
+  body: { thetas: number[][]; fidelity?: string; seed?: number },
+): Promise<EvaluateResult> {
+  if (!getAccessToken()) {
+    return { failed: { code: "networkFailed", detail: "" } };
+  }
+
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${API_BASE}/api/domain-models/${encodeURIComponent(name)}/${encodeURIComponent(
+        version,
+      )}/evaluate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+  } catch (err) {
+    // `fetch` lanzó: no hubo respuesta en absoluto (status 0 por convención).
+    return {
+      failed: {
+        code: classifyBackendDetail(0, ""),
+        detail: err instanceof Error ? err.message : "",
+      },
+    };
+  }
+
+  if (res.status === 422) {
+    const bodyJson = await res.json().catch(() => ({}));
+    const errors = (bodyJson?.detail?.errors ?? []) as ValidationError[];
+    return { validationErrors: Array.isArray(errors) ? errors : [] };
+  }
+
+  if (!res.ok) {
+    const bodyJson = await res.json().catch(() => ({}));
+    const detail = typeof bodyJson?.detail === "string" ? bodyJson.detail : "";
+    return { failed: { code: classifyBackendDetail(res.status, detail), detail } };
+  }
+
+  return { ok: true, data: (await res.json()) as EvaluateResponse };
+}
+
 // ── Spec esqueleto mínimo válido (flujo "Crear desde cero" del empty state) ────
 
 /**

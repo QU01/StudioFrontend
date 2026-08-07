@@ -35,13 +35,14 @@ import { useTourStore } from "@/store/tourStore";
 import { DomainModelCard } from "./DomainModelCard";
 import { DomainModelEditor } from "./DomainModelEditor";
 import { DomainModelsTour, DOMAIN_MODELS_TOUR_ID } from "./DomainModelsTour";
+import { TestBenchPanel } from "./TestBenchPanel";
 
 interface DomainModelsViewProps {
   onNavigate?: (view: string) => void;
 }
 
 type LoadState = "loading" | "error" | "ready";
-type DetailTab = "versions" | "editor";
+type DetailTab = "versions" | "editor" | "test";
 type SortKey = "name" | "versions" | "domain";
 
 function truncateHash(sha: string | undefined): string {
@@ -354,6 +355,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
     const tabs: { id: DetailTab; labelKey: string }[] = [
       { id: "versions", labelKey: "domainModels.detail.tabVersions" },
       { id: "editor", labelKey: "domainModels.detail.tabEditor" },
+      { id: "test", labelKey: "domainModels.testBench.tab" },
     ];
     return (
       <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
@@ -475,6 +477,23 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
                   load();
                   void openModel(selected);
                 }}
+              />
+            ) : (
+              <div className="flex flex-col gap-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-16 w-full" />
+                ))}
+              </div>
+            ))}
+
+          {/* Banco de pruebas: evalúa la versión PUBLICADA (latestVersion), no la
+              sugerencia de publicación que usa el editor. */}
+          {tab === "test" &&
+            (editorSpec ? (
+              <TestBenchPanel
+                name={selected.name}
+                version={latestVersion}
+                spec={editorSpec}
               />
             ) : (
               <div className="flex flex-col gap-3">

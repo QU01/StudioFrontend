@@ -270,6 +270,42 @@ export const en = {
         },
       },
     },
+    testBench: {
+      tab: "Test bench",
+      title: "Run this Domain Model",
+      help: "Evaluates the published version through the backend sandbox. Pick how the θ matrix is built, then run — the same endpoint handles all three modes.",
+      modeSingle: "Single point",
+      modeSweep: "Sweep",
+      modeSample: "Random sample",
+      modeSingleHelp:
+        "One evaluation, with every design variable at the value you set. Prefilled at the midpoint of each declared range.",
+      modeSweepHelp:
+        "Steps one variable linearly from its min to its max while the others hold at their midpoints — a 1-D response curve, the fastest way to see whether the forward model is wired correctly.",
+      modeSampleHelp:
+        "Uniform draws inside the validity envelope. The seed makes the sample reproducible.",
+      variableLabel: "Variable",
+      pointsLabel: "Points",
+      fidelityLabel: "Fidelity",
+      seedLabel: "Seed",
+      run: "Run",
+      running: "Running…",
+      sandboxNote:
+        "The code ran in the backend sandbox as a separate process, with a 120-second cap. Nothing executed in your browser.",
+      degradationTitle: "Degraded run",
+      degradationBody:
+        "The requested fidelity ‘{requested}’ was not reached. Reason reported by the backend: {reason}",
+      colFeasible: "ok",
+      colSource: "source",
+      feasibleYes: "Feasible — every constraint margin is at or below zero",
+      feasibleNo: "Infeasible — at least one constraint margin is positive",
+      marginsLabel: "margins (g)",
+      downloadCsv: "Download CSV",
+      outputTitle: "Hook output (stdout / stderr)",
+      emptyTitle: "No results yet",
+      emptyBody: "Choose a mode and press Run to evaluate the published version.",
+      noPublishedVersion:
+        "This Domain Model has no published version yet. Save one from the Editor tab first.",
+    },
   },
 } as const;
 

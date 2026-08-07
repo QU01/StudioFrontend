@@ -159,7 +159,9 @@ export function TemplateGallery({ onNavigate }: Props) {
       }
       if ("conflict" in result) {
         // 409: versión ya existe → mensaje accionable sugiriendo otra versión.
-        setInstConflict(`${result.conflict} Prueba con otra versión (p. ej. ${bumpVersion(instVersion)}).`);
+        setInstConflict(
+          `${result.conflict.detail} Prueba con otra versión (p. ej. ${bumpVersion(instVersion)}).`,
+        );
         return;
       }
       toast.success(`Modelo de Dominio creado: ${result.data.name}@${result.data.version}`, {

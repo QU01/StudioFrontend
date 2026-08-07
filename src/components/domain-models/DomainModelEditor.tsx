@@ -25,7 +25,10 @@ import {
   type QoISpec,
   type MLDefaults,
   type ValidationError,
+  type DomainModelFailure,
 } from "@/lib/domainModels";
+import { DomainModelApiError } from "@/lib/domainModelErrors";
+import { useT } from "@/lib/i18n";
 import { ValidationPanel } from "@/components/designers/ValidationPanel";
 import { ConstraintRow } from "./ConstraintRow";
 import { FidelityLadderForm } from "./FidelityLadderForm";
@@ -131,8 +134,9 @@ export function DomainModelEditor({
   const [version, setVersion] = useState(initialVersion);
   const [state, setState] = useState<EditorState>("pristine");
   const [errors, setErrors] = useState<ValidationError[]>([]);
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<DomainModelFailure | null>(null);
   const [schemaVersion, setSchemaVersion] = useState<string | null>(null);
+  const t = useT();
 
   // Cargar la versión del schema del backend (D-39): confirma que el editor se
   // genera contra el contrato del backend, no un esquema redefinido en el cliente.
@@ -210,8 +214,14 @@ export function DomainModelEditor({
       toast.success(`Modelo de Dominio publicado: ${result.data.name}@${result.data.version}`);
       onPublished?.(result.data.version);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "No se pudo publicar el Modelo de Dominio.";
-      setConflict(msg);
+      setConflict(
+        err instanceof DomainModelApiError
+          ? { code: err.code, detail: err.detail }
+          : {
+              code: "publishFailed",
+              detail: err instanceof Error ? err.message : String(err),
+            },
+      );
       setState("dirty");
     }
   }
@@ -301,15 +311,22 @@ export function DomainModelEditor({
               className="text-[length:var(--text-sm)] font-semibold"
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--error)" }}
             >
-              No se pudo publicar
+              {t(`domainModels.errors.${conflict.code}`)}
             </span>
             <span
               className="text-[length:var(--text-sm)]"
               style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
             >
-              {conflict} Sube el número de versión (p. ej. {version} → una superior) y vuelve a
-              guardar.
+              {t("domainModels.client.bumpVersionHint", { version })}
             </span>
+            {conflict.detail ? (
+              <span
+                className="text-[length:var(--text-xs)]"
+                style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-dim)" }}
+              >
+                {t("domainModels.client.technicalDetail")}: {conflict.detail}
+              </span>
+            ) : null}
           </div>
         </div>
       ) : null}

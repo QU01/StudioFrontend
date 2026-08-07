@@ -6,7 +6,22 @@ import {
   LayoutDashboard, Database, GitBranch, Brain,
   Settings, User, Mail, LogOut,
   ChevronDown, LayoutPanelTop, LibraryBig, Package, Atom, Bot, Fan,
+  type LucideIcon,
 } from "lucide-react";
+import { useT } from "@/lib/i18n";
+
+/**
+ * A nav entry. `labelKey` is opt-in: only the sections already migrated to the
+ * i18n layer carry one; every other item keeps its literal `label` until its own
+ * migration lands (D-i18n, incremental by decision).
+ */
+interface NavItem {
+  icon: LucideIcon;
+  label: string;
+  id: string;
+  hasSubmenu: boolean;
+  labelKey?: string;
+}
 
 interface SidebarProps {
   activeView: string;
@@ -18,7 +33,7 @@ interface SidebarProps {
   onToggleChat?: () => void;
 }
 
-const navSections = [
+const navSections: { header: string; items: NavItem[] }[] = [
   {
     header: "Main",
     items: [
@@ -35,7 +50,7 @@ const navSections = [
       { icon: LayoutPanelTop, label: "Dashboard Builder", id: "dashboard-builder",hasSubmenu: false },
       { icon: LibraryBig,     label: "Plantillas",        id: "templates",        hasSubmenu: false },
       { icon: Package,        label: "Diseñadores",       id: "designers",        hasSubmenu: false },
-      { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    hasSubmenu: false },
+      { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    hasSubmenu: false, labelKey: "domainModels.nav.label" },
       { icon: Fan,            label: "Phy Models",        id: "phy-models",       hasSubmenu: false },
     ],
   },
@@ -49,6 +64,7 @@ const navSections = [
 
 export function Sidebar({ activeView, onViewChange, isOpen }: SidebarProps) {
   const [openUserMenu, setOpenUserMenu] = useState(false);
+  const t = useT();
 
   return (
     <div
@@ -199,12 +215,13 @@ export function Sidebar({ activeView, onViewChange, isOpen }: SidebarProps) {
                 {section.items.map((item) => {
                   const isActive = activeView === item.id;
                   const handleClick = () => onViewChange(item.id);
+                  const label = item.labelKey ? t(item.labelKey) : item.label;
 
                   return (
                     <button
                       key={item.id}
                       onClick={handleClick}
-                      title={!isOpen ? item.label : undefined}
+                      title={!isOpen ? label : undefined}
                       className={`w-full flex items-center ${isOpen ? 'text-left px-3' : 'justify-center px-0'} py-[9px] my-0.5 rounded transition-all relative group`}
                       style={{
                         fontFamily: 'var(--quasar-font-sans)',
@@ -252,7 +269,7 @@ export function Sidebar({ activeView, onViewChange, isOpen }: SidebarProps) {
 
                       {isOpen && (
                         <span className="flex-1 whitespace-nowrap overflow-hidden text-ellipsis tracking-wide">
-                          {item.label}
+                          {label}
                         </span>
                       )}
                     </button>

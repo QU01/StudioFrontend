@@ -28,4 +28,38 @@ export const es: Dictionary = {
         "Se aplica a la sección de Modelos de Dominio. El resto de secciones se irán migrando.",
     },
   },
+  domainModels: {
+    nav: {
+      label: "Modelos de Dominio",
+    },
+    errors: {
+      registryUnavailable: "No se pudo leer el registro de Modelos de Dominio",
+      conflictImmutable: "Esa versión ya existe con contenido distinto",
+      registryIntegrity: "El registro no coincide con lo que hay en disco",
+      notFound: "Esa versión del Modelo de Dominio no existe",
+      templateUnknown: "Esa plantilla no está disponible",
+      publishFailed: "No se pudo publicar el Modelo de Dominio",
+      deleteFailed: "No se pudo eliminar el Modelo de Dominio",
+      instantiateFailed: "No se pudo instanciar la plantilla",
+      providerFailed: "El proveedor de IA no respondió",
+      networkFailed: "No se puede contactar con el backend",
+    },
+    validation: {
+      title: "Spec inválido — corrígelo antes de continuar",
+      too_short: "Necesita al menos una entrada.",
+      missing: "Este campo es obligatorio.",
+      string_too_short: "Este texto no puede estar vacío.",
+      value_error: "El valor no cumple la regla de este campo.",
+      literal_error: "Aquí solo se acepta uno de los valores permitidos.",
+      int_parsing: "Se esperaba un número entero.",
+      float_parsing: "Se esperaba un número.",
+      extra_forbidden: "Esta clave no pertenece al spec.",
+    },
+    client: {
+      technicalDetail: "Detalle del backend",
+      retryHint: "Comprueba que el backend esté en marcha y vuelve a intentarlo.",
+      bumpVersionHint:
+        "Las versiones publicadas nunca se sobrescriben. Sube el número de versión (p. ej. {version} → una superior) y vuelve a guardar.",
+    },
+  },
 };

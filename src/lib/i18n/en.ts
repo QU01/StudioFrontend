@@ -32,6 +32,40 @@ export const en = {
         "Applies to the Domain Models section. Other sections follow as they are migrated.",
     },
   },
+  domainModels: {
+    nav: {
+      label: "Domain Models",
+    },
+    errors: {
+      registryUnavailable: "The Domain Model registry could not be read",
+      conflictImmutable: "That version already exists with different content",
+      registryIntegrity: "The registry does not match what is on disk",
+      notFound: "That Domain Model version does not exist",
+      templateUnknown: "That template is not available",
+      publishFailed: "The Domain Model could not be published",
+      deleteFailed: "The Domain Model could not be deleted",
+      instantiateFailed: "The template could not be instantiated",
+      providerFailed: "The AI provider did not answer",
+      networkFailed: "The backend is unreachable",
+    },
+    validation: {
+      title: "Invalid spec — fix before continuing",
+      too_short: "Needs at least one entry.",
+      missing: "This field is required.",
+      string_too_short: "This text cannot be empty.",
+      value_error: "The value does not satisfy this field's rule.",
+      literal_error: "Only one of the allowed values is accepted here.",
+      int_parsing: "Expected a whole number.",
+      float_parsing: "Expected a number.",
+      extra_forbidden: "This key does not belong to the spec.",
+    },
+    client: {
+      technicalDetail: "Backend detail",
+      retryHint: "Check that the backend is running, then try again.",
+      bumpVersionHint:
+        "Published versions are never overwritten. Raise the version number (for example {version} → a higher one) and save again.",
+    },
+  },
 } as const;
 
 /**

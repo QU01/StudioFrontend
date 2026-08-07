@@ -12,6 +12,11 @@
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
 import type { ValidationError } from "./designers";
+import {
+  DomainModelApiError,
+  classifyBackendDetail,
+  type DomainModelErrorCode,
+} from "./domainModelErrors";
 
 export type { ValidationError };
 
@@ -116,10 +121,16 @@ export interface PublishSuccess {
   path?: string | null;
 }
 
+/** A failure carrying a translatable code plus the raw backend text (D-i18n-err). */
+export interface DomainModelFailure {
+  code: DomainModelErrorCode;
+  detail: string;
+}
+
 export type PublishResult =
   | { ok: true; data: PublishSuccess }
   | { validationErrors: ValidationError[] }
-  | { conflict: string };
+  | { conflict: DomainModelFailure };
 
 // ── Schema (FastAPI — D-39) ────────────────────────────────────────────────────
 
@@ -233,20 +244,17 @@ export async function publishDomainModel(
 
   if (res.status === 409) {
     const body = await res.json().catch(() => ({}));
-    const detail =
-      typeof body?.detail === "string"
-        ? body.detail
-        : "Conflicto de inmutabilidad: esa versión ya existe con otro contenido.";
-    return { conflict: detail };
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    return { conflict: { code: classifyBackendDetail(409, detail), detail } };
   }
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const detail =
-      typeof body?.detail === "string"
-        ? body.detail
-        : "No se pudo publicar el Modelo de Dominio.";
-    throw new Error(detail);
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    throw new DomainModelApiError(
+      classifyBackendDetail(res.status, detail, "publishFailed"),
+      detail,
+    );
   }
 
   const data = (await res.json()) as PublishSuccess;
@@ -262,7 +270,12 @@ export async function removeDomainModel(name: string): Promise<number> {
     { method: "DELETE" },
   );
   if (!res.ok) {
-    throw new Error("No se pudo eliminar el Modelo de Dominio del registry.");
+    const body = await res.json().catch(() => ({}));
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    throw new DomainModelApiError(
+      classifyBackendDetail(res.status, detail, "deleteFailed"),
+      detail,
+    );
   }
   const body = (await res.json().catch(() => ({}))) as { deleted_versions?: number };
   return body.deleted_versions ?? 0;
@@ -310,18 +323,25 @@ export async function instantiateTemplate(
 
   if (res.status === 409) {
     const body = await res.json().catch(() => ({}));
-    const detail =
-      typeof body?.detail === "string" ? body.detail : "Conflicto de inmutabilidad.";
-    return { conflict: detail };
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    return { conflict: { code: classifyBackendDetail(409, detail), detail } };
+  }
+
+  // A 404 here means the template id is unknown (router L154). It is a
+  // conflict-shaped outcome for the caller: actionable, not a thrown error.
+  if (res.status === 404) {
+    const body = await res.json().catch(() => ({}));
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    return { conflict: { code: classifyBackendDetail(404, detail), detail } };
   }
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const detail =
-      typeof body?.detail === "string"
-        ? body.detail
-        : "No se pudo instanciar la plantilla.";
-    throw new Error(detail);
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    throw new DomainModelApiError(
+      classifyBackendDetail(res.status, detail, "instantiateFailed"),
+      detail,
+    );
   }
 
   const data = (await res.json()) as PublishSuccess;

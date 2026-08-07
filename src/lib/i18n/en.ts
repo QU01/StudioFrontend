@@ -229,6 +229,47 @@ export const en = {
       removeTermLabel: "Remove residual term",
       addTerm: "Add term",
     },
+    tour: {
+      launch: "Guided tour",
+      stepOf: "Step {current} of {total}",
+      next: "Next",
+      finish: "Finish",
+      skip: "Skip",
+      inviteTitle: "First time here?",
+      inviteBody: "Take the 7-step tour of how a Domain Model is declared, tested and published.",
+      inviteStart: "Start the tour",
+      inviteDismiss: "Not now",
+      steps: {
+        hero: {
+          title: "What a Domain Model is",
+          body: "One piece of physics, packaged: the design variables it accepts, the quantities it returns, its feasibility margins, the region where it is valid, and the code that computes it. Publishing mints an immutable name@version — that exact string is what Designers, pipelines and the agent reference, so any run can be traced back to the physics behind it.",
+        },
+        toolbar: {
+          title: "Finding and creating models",
+          body: "Search filters by name and domain, and the sort control reorders the grid. There are two ways in: instantiate a first-party template from the Templates section for a working starting point, or start from scratch here and declare everything yourself.",
+        },
+        card: {
+          title: "Reading a card",
+          body: "The large numeral is how many immutable versions exist. Underneath you get the domain, the truncated SHA-256 of the latest version (hover for the full hash) and the schema version it was published against — enough to tell two similar models apart without opening either.",
+        },
+        editorTheta: {
+          title: "Design variables and the envelope",
+          body: "Each design variable needs a real unit and a min/max. Those bounds are not a suggestion: they ARE the validity envelope. The design engine never proposes a value outside them, and points far outside are labelled extrapolation instead of being quietly evaluated.",
+        },
+        hooks: {
+          title: "The forward hook and the sandbox",
+          body: "This is where you write the Python that turns θ into quantities of interest. Read the contract block above the editor: one record per θ row, every declared QoI present, a g list of one float per constraint, and a non-empty source. The editor never runs anything — execution happens in a separate sandboxed process on the backend, one invocation per batch, with a 120-second cap.",
+        },
+        testbench: {
+          title: "Running the model",
+          body: "The Test bench evaluates the published version from here: a single point, a 1-D sweep along one variable, or a random sample inside the envelope. You get the QoIs, a feasibility dot per row driven by the constraint margins, the source tag, any degradation the backend reports, and whatever your hook printed.",
+        },
+        quo: {
+          title: "Drafting a spec with QUO",
+          body: "Describe the physics in plain language and QUO returns a candidate spec. It arrives stamped inert by the server: nothing was executed, nothing was published. You review it, apply it to the editor if it is sound, and publish it yourself.",
+        },
+      },
+    },
   },
 } as const;
 

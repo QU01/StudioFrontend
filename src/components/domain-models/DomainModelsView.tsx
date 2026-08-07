@@ -13,7 +13,7 @@
 // (--text-*), NUNCA px inline (lección 2 auditoría).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Atom, Search, Plus, X } from "lucide-react";
+import { Atom, Search, Plus, X, GraduationCap } from "lucide-react";
 import {
   listDomainModels,
   getDomainModelVersion,
@@ -31,8 +31,10 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { useTourStore } from "@/store/tourStore";
 import { DomainModelCard } from "./DomainModelCard";
 import { DomainModelEditor } from "./DomainModelEditor";
+import { DomainModelsTour, DOMAIN_MODELS_TOUR_ID } from "./DomainModelsTour";
 
 interface DomainModelsViewProps {
   onNavigate?: (view: string) => void;
@@ -94,6 +96,20 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
   const [formName, setFormName] = useState("");
   const [formVersion, setFormVersion] = useState("0.1.0");
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Tour guiado (TB-1).
+  const startTour = useTourStore((s) => s.start);
+  const tourCompleted = useTourStore((s) => s.completed);
+  const hydrateTours = useTourStore((s) => s.hydrate);
+  const [inviteDismissed, setInviteDismissed] = useState(false);
+
+  // hydrate() lee localStorage — jamás durante el render (export estático, D-21).
+  useEffect(() => {
+    hydrateTours();
+  }, [hydrateTours]);
+
+  const showTourInvite =
+    !inviteDismissed && !tourCompleted.includes(DOMAIN_MODELS_TOUR_ID);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -468,6 +484,9 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
               </div>
             ))}
         </div>
+        {/* El tour también corre aquí: los pasos del editor (θ, hooks) sólo tienen
+            ancla en esta rama; los de la lista se saltan solos. */}
+        <DomainModelsTour />
       </div>
     );
   }
@@ -496,8 +515,65 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
               {t("domainModels.list.intro")}
             </p>
           </div>
-          <div className="shrink-0 flex items-center gap-2" data-tour="dm-hero-actions" />
+          {/* Lanzador del tour: ghost/outline — el primary eléctrico de la
+              pantalla sigue siendo "New Domain Model". */}
+          <div className="shrink-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => startTour(DOMAIN_MODELS_TOUR_ID)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
+              style={outlineButtonStyle}
+            >
+              <GraduationCap size={14} />
+              {t("domainModels.tour.launch")}
+            </button>
+          </div>
         </div>
+
+        {/* Invitación al tour: OFRECE, nunca autoarranca. Descartable. */}
+        {showTourInvite && state === "ready" && (
+          <div
+            className="mb-5 flex items-center gap-3 rounded-lg px-4 py-2.5"
+            style={{
+              background: "color-mix(in srgb, var(--electric) 8%, var(--surface-2))",
+              border: "1px solid color-mix(in srgb, var(--electric) 25%, transparent)",
+            }}
+          >
+            <GraduationCap size={16} style={{ color: "var(--electric)", flexShrink: 0 }} />
+            <span
+              className="text-[length:var(--text-sm)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+            >
+              <strong style={{ color: "var(--ink-primary)" }}>
+                {t("domainModels.tour.inviteTitle")}
+              </strong>{" "}
+              {t("domainModels.tour.inviteBody")}
+            </span>
+            <div className="ml-auto flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => startTour(DOMAIN_MODELS_TOUR_ID)}
+                className="px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
+                style={{
+                  background: "transparent",
+                  color: "var(--electric)",
+                  border: "1px solid rgba(58,160,255,0.45)",
+                }}
+              >
+                {t("domainModels.tour.inviteStart")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInviteDismissed(true)}
+                aria-label={t("domainModels.tour.inviteDismiss")}
+                className="rounded p-1 transition-colors"
+                style={{ color: "var(--ink-dim)" }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ── Loading: 3 skeleton cards con shimmer ── */}
         {state === "loading" && (
@@ -686,6 +762,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
         )}
       </div>
       {createDialog}
+      <DomainModelsTour />
     </div>
   );
 }

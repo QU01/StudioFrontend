@@ -225,5 +225,47 @@ export const es: Dictionary = {
       removeTermLabel: "Eliminar término de residual",
       addTerm: "Añadir término",
     },
+    tour: {
+      launch: "Tour guiado",
+      stepOf: "Paso {current} de {total}",
+      next: "Siguiente",
+      finish: "Terminar",
+      skip: "Saltar",
+      inviteTitle: "¿Primera vez por aquí?",
+      inviteBody:
+        "Haz el tour de 7 pasos sobre cómo se declara, se prueba y se publica un Modelo de Dominio.",
+      inviteStart: "Empezar el tour",
+      inviteDismiss: "Ahora no",
+      steps: {
+        hero: {
+          title: "Qué es un Modelo de Dominio",
+          body: "Una pieza de física empaquetada: las variables de diseño que acepta, las magnitudes que devuelve, sus márgenes de factibilidad, la región donde vale y el código que la calcula. Publicar acuña un name@version inmutable — esa cadena exacta es la que referencian Diseñadores, pipelines y el agente, así que cualquier corrida se puede trazar hasta la física que hay detrás.",
+        },
+        toolbar: {
+          title: "Encontrar y crear modelos",
+          body: "La búsqueda filtra por nombre y dominio, y el control de orden reordena la rejilla. Hay dos vías de entrada: instanciar una plantilla first-party desde Plantillas para tener un punto de partida que ya funciona, o crear uno desde cero aquí y declararlo todo tú.",
+        },
+        card: {
+          title: "Cómo se lee una card",
+          body: "El numeral grande es cuántas versiones inmutables existen. Debajo tienes el dominio, el SHA-256 truncado de la última versión (pasa el ratón para el hash completo) y la versión de esquema con la que se publicó — suficiente para distinguir dos modelos parecidos sin abrir ninguno.",
+        },
+        editorTheta: {
+          title: "Variables de diseño y envelope",
+          body: "Cada variable de diseño necesita una unidad real y un min/max. Esos bounds no son una sugerencia: SON el envelope de validez. El motor de diseño nunca propone un valor fuera de ellos, y los puntos muy alejados se etiquetan como extrapolación en vez de evaluarse en silencio.",
+        },
+        hooks: {
+          title: "El hook forward y el sandbox",
+          body: "Aquí escribes el Python que convierte θ en magnitudes de interés. Lee el bloque de contrato sobre el editor: un record por fila de θ, todas las QoIs declaradas presentes, una lista g con un float por restricción, y un source no vacío. El editor no ejecuta nada — la ejecución ocurre en un proceso sandboxed aparte en el backend, una invocación por batch, con un tope de 120 segundos.",
+        },
+        testbench: {
+          title: "Ejecutar el modelo",
+          body: "El banco de pruebas evalúa la versión publicada desde aquí: un punto único, un barrido 1-D sobre una variable, o una muestra aleatoria dentro del envelope. Obtienes las QoIs, un punto de factibilidad por fila guiado por los márgenes, la etiqueta source, la degradación que reporte el backend y lo que tu hook haya impreso.",
+        },
+        quo: {
+          title: "Redactar un spec con QUO",
+          body: "Describe la física en lenguaje llano y QUO devuelve un spec candidato. Llega sellado como inerte por el servidor: no se ejecutó nada y no se publicó nada. Tú lo revisas, lo aplicas al editor si es sólido, y lo publicas a mano.",
+        },
+      },
+    },
   },
 };

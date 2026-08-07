@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth/AuthContext";
 import { DemoMode } from "@/components/demo/DemoMode";
+import { LocaleProvider } from "@/lib/i18n";
 
 const orbitron = Orbitron({
   weight: ["500", "600", "700", "800"],
@@ -40,10 +41,12 @@ export default function RootLayout({
     >
       <body className={`h-screen overflow-hidden ${inter.className} bg-[#181D23] text-[#F5F7FA]`}>
         <AuthProvider>
-          <DemoMode>
-            {children}
-            <Toaster theme="dark" position="bottom-right" richColors />
-          </DemoMode>
+          <LocaleProvider>
+            <DemoMode>
+              {children}
+              <Toaster theme="dark" position="bottom-right" richColors />
+            </DemoMode>
+          </LocaleProvider>
         </AuthProvider>
       </body>
     </html>

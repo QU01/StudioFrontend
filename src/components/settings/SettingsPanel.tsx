@@ -7,6 +7,7 @@ import {
   getQuasarBridge,
   type ProviderId,
 } from "@/lib/agent-api";
+import { useLocale, useT, type Locale } from "@/lib/i18n";
 
 // Model catalogs (RESEARCH, current 2026). NO gemini-2.0-* (discontinued 2026-06-01).
 const GEMINI_MODELS = [
@@ -26,6 +27,8 @@ interface SettingsPanelProps {
 export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const bridge = getQuasarBridge();
   const hasBridge = Boolean(bridge);
+  const { locale, setLocale } = useLocale();
+  const t = useT();
 
   const [provider, setProviderId] = useState<ProviderId>("gemini");
   const [modelId, setModelId] = useState<string>(GEMINI_MODELS[0].id);
@@ -164,6 +167,45 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar">
+        {/* Language (i18n, D-i18n). Same visual language as the provider selector below. */}
+        <div className="space-y-1.5">
+          <label className="text-[11px] uppercase tracking-widest text-white/40">
+            {t("settings.language.label")}
+          </label>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { id: "en", labelKey: "settings.language.english" },
+                { id: "es", labelKey: "settings.language.spanish" },
+              ] as { id: Locale; labelKey: string }[]
+            ).map((l) => {
+              const active = locale === l.id;
+              return (
+                <button
+                  key={l.id}
+                  onClick={() => setLocale(l.id)}
+                  aria-pressed={active}
+                  className="rounded-lg px-2 py-2 text-[11px] font-medium transition-all"
+                  style={{
+                    backgroundColor: active
+                      ? "color-mix(in oklch, var(--electric) 18%, var(--surface-3))"
+                      : "var(--surface-3)",
+                    border: active
+                      ? "1px solid color-mix(in oklch, var(--electric) 50%, transparent)"
+                      : "1px solid rgba(255,255,255,0.06)",
+                    color: active ? "var(--electric)" : "rgba(255,255,255,0.7)",
+                  }}
+                >
+                  {t(l.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-white/30 leading-relaxed">
+            {t("settings.language.helper")}
+          </p>
+        </div>
+
         {/* Encryption status */}
         {hasBridge && encryptionAvailable === true && (
           <div

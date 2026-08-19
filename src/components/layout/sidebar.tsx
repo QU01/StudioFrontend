@@ -5,7 +5,7 @@ import { useState } from "react";
 import {
   LayoutDashboard, Database, GitBranch, Brain,
   Settings, User, Mail, LogOut,
-  ChevronDown, LayoutPanelTop, LibraryBig, Package, Atom, Bot, Fan,
+  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -49,7 +49,9 @@ const navSections: { header: string; items: NavItem[] }[] = [
       { icon: Brain,          label: "Neural Net",        id: "neural",           hasSubmenu: false },
       { icon: LayoutPanelTop, label: "Dashboard Builder", id: "dashboard-builder",hasSubmenu: false },
       { icon: LibraryBig,     label: "Plantillas",        id: "templates",        hasSubmenu: false },
-      { icon: Package,        label: "Diseñadores",       id: "designers",        hasSubmenu: false },
+      // Entrada unificada "Design": campañas + corridas + catálogo de artefactos
+      // (la antigua vista "Diseñadores" vive embebida en su pestaña Artefactos).
+      { icon: Workflow,       label: "Design",            id: "design-workflows", hasSubmenu: false, labelKey: "designWorkflows.nav.label" },
       { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    hasSubmenu: false, labelKey: "domainModels.nav.label" },
       { icon: Fan,            label: "Phy Models",        id: "phy-models",       hasSubmenu: false },
     ],

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { useCallback, useEffect, useState, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Navbar } from "@/components/layout/navbar";
@@ -9,8 +9,11 @@ import { DataView } from "@/components/data/DataView";
 import { PipelineView } from "@/components/pipeline/PipelineView";
 import { DashboardBuilderView } from "@/components/dashboard-builder/DashboardBuilderView";
 import { TemplateGallery } from "@/components/templates/TemplateGallery";
-import { DesignersView } from "@/components/designers/DesignersView";
 import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
+import {
+  DesignWorkflowsView,
+  requestDesignTab,
+} from "@/components/design-workflows/DesignWorkflowsView";
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
 import { PhyModelsView } from "@/components/phycc/PhyModelsView";
@@ -30,12 +33,25 @@ export default function Home() {
   const [chatOpen, setChatOpen] = useState(false);
   const { isDemoMode } = useDemoStore();
 
+  // Alias defensivo (unificación Diseñadores → Design): "designers" ya no es una
+  // vista propia — su catálogo vive embebido en la pestaña Artefactos de
+  // "design-workflows". Cualquier navegación que aún llegue con "designers"
+  // (switchView del agente, vistas antiguas) aterriza allí, en esa pestaña.
+  const navigateTo = useCallback((view: string) => {
+    if (view === "designers") {
+      requestDesignTab("artefactos");
+      setActiveView("design-workflows");
+      return;
+    }
+    setActiveView(view);
+  }, []);
+
   // Agent can request a view switch
   useEffect(() => {
     return onAgentEvent<{ view: string }>("switchView", ({ view }) => {
-      if (view && view !== "agent") setActiveView(view);
+      if (view && view !== "agent") navigateTo(view);
     });
-  }, []);
+  }, [navigateTo]);
 
   const drawerWidth = 420;
 
@@ -44,7 +60,7 @@ export default function Home() {
       {/* Fixed left sidebar — el trigger del chat migró al navbar (D-88) */}
       <Sidebar
         activeView={activeView}
-        onViewChange={setActiveView}
+        onViewChange={navigateTo}
         isOpen={sidebarOpen}
       />
 
@@ -89,13 +105,13 @@ export default function Home() {
         <div style={{ display: activeView === "neural"    ? "flex" : "none", height: "100%", flexDirection: "column" }}><NeuralNetView activeView={activeView} /></div>
         <div style={{ display: activeView === "dashboard-builder" ? "flex" : "none", height: "100%", flexDirection: "column" }}><DashboardBuilderView /></div>
         <div style={{ display: activeView === "templates" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <TemplateGallery onNavigate={setActiveView} />
-        </div>
-        <div style={{ display: activeView === "designers" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <DesignersView onNavigate={setActiveView} />
+          <TemplateGallery onNavigate={navigateTo} />
         </div>
         <div style={{ display: activeView === "domain-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <DomainModelsView onNavigate={setActiveView} />
+          <DomainModelsView onNavigate={navigateTo} />
+        </div>
+        <div style={{ display: activeView === "design-workflows" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <DesignWorkflowsView onNavigate={navigateTo} active={activeView === "design-workflows"} />
         </div>
         <div style={{ display: activeView === "agente" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
           <AgentPage active={activeView === "agente"} />

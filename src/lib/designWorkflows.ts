@@ -43,8 +43,10 @@ export interface LearningSpec {
 
 /** Estrategia de mejora (búsqueda) y número de arranques. */
 export interface ImprovementSpec {
-  strategy: "nsga2" | "gradient" | "chained";
+  strategy: "nsga2" | "gradient" | "chained" | "custom";
   n_starts: number;
+  /** Script `propose_candidates(inputs)` del usuario — sólo relevante si strategy="custom". */
+  custom_src?: string | null;
 }
 
 /** Criterio de convergencia por estancamiento del hipervolumen. */
@@ -399,11 +401,75 @@ export function skeletonWorkflowSpec(domainModelRef = ""): DesignWorkflowSpec {
     aprendizaje: {
       fidelity: { mode: "fixed", level: null, init_level: null, verify_level: null },
     },
-    mejora: { strategy: "nsga2", n_starts: 8 },
+    mejora: { strategy: "nsga2", n_starts: 8, custom_src: null },
     aceptacion: { convergencia: null },
     pareto: { objectives: [], constraints_enabled: null, extra_constraints: [] },
     presupuesto: { n_evals: 64, wall_clock_s: null },
     seed: 71,
     metadatos: {},
+  };
+}
+
+// ── Redactar estrategia "custom" con QUO (POST /api/strategy-compiler) ────────
+//
+// Espeja `generateDomainModelSpec` (lib/domainModels.ts, TB-4): QUO redacta, el
+// humano aplica y publica. El candidato llega SELLADO por el servidor como
+// origin="agent" / verification_status="inerte" (D-90) — el frontend nunca lo
+// ejecuta ni lo publica por su cuenta, sólo lo copia al editor si el humano
+// pulsa "Aplicar".
+
+/** Resultado discriminado de pedirle a QUO un script de estrategia. */
+export type StrategyCompileResult =
+  | {
+      ok: true;
+      candidateSrc: string;
+      validation: ValidationError[];
+      origin: string;
+      verificationStatus: string;
+    }
+  | { error: string };
+
+/**
+ * Pide a QUO un borrador de `propose_candidates(inputs)` desde texto libre
+ * (POST /api/strategy-compiler). El backend nunca ejecuta el script — sólo lo
+ * valida y lo sella como inerte. `candidate_src: null` (el proveedor no
+ * devolvió código parseable) se traduce a `{ error }`, igual que una red caída.
+ */
+export async function compileStrategy(text: string): Promise<StrategyCompileResult> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(`${API_BASE}/api/strategy-compiler`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const detail =
+      typeof body?.detail === "string" ? body.detail : "No se pudo generar la estrategia.";
+    return { error: detail };
+  }
+
+  const body = (await res.json()) as {
+    candidate_src?: string | null;
+    validation?: ValidationError[];
+    origin?: string;
+    verification_status?: string;
+  };
+
+  if (!body.candidate_src) {
+    return { error: "El proveedor no devolvió código válido." };
+  }
+
+  return {
+    ok: true,
+    candidateSrc: body.candidate_src,
+    validation: Array.isArray(body.validation) ? body.validation : [],
+    origin: body.origin ?? "agent",
+    verificationStatus: body.verification_status ?? "inerte",
   };
 }

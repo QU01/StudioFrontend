@@ -496,9 +496,39 @@ export const es: Dictionary = {
         nsga2Subtitle: "Global multiobjetivo",
         gradientSubtitle: "Local, requiere backend core",
         chainedSubtitle: "Global → refinamiento local",
-        customSubtitle: "Llega en F3.",
+        customSubtitle: "Tu propio script de propuesta de candidatos",
         multiStartEyebrow: "Multi-start",
         nStartsHint: "Arranques independientes del refinamiento local.",
+        custom: {
+          contractTitle: "Contrato",
+          contractInputs:
+            "Inputs disponibles: bounds_lo/hi, theta_names, qoi_names, objectives, constraints, rng_seed, max_candidates.",
+          contractOutputs:
+            "Output esperado: un dict con una única clave \"candidates\" — una lista de filas θ (una lista de floats por candidato).",
+          contractEngineNote:
+            "El motor conserva el loop, los gates y el presupuesto — tu script sólo propone candidatos.",
+          sandboxNote:
+            "Este código corre en un subprocess aislado del backend; el frontend nunca lo ejecuta.",
+          editorEyebrow: "Fuente de propose_candidates(inputs)",
+        },
+        quo: {
+          trigger: "Redactar con QUO",
+          title: "Describe la estrategia",
+          placeholder:
+            "p. ej. Sesga la búsqueda primero hacia la región θ más barata, y amplía el muestreo en cuanto aparezca un candidato factible.",
+          generate: "Generar",
+          generating: "Generando…",
+          inertBadge: "Inerte — propuesta del agente",
+          provenance: "origin: {origin} · verification_status: {status}",
+          codeLabel: "Script propuesto (solo lectura)",
+          apply: "Aplicar al editor",
+          applyBlocked:
+            "Corrige los problemas de validación de arriba antes de aplicar este borrador.",
+          applyNote:
+            "Aplicar sólo carga el borrador en el editor. Sigues siendo tú quien lo revisa y publica.",
+          discard: "Descartar",
+          emptyText: "Escribe primero una descripción.",
+        },
       },
       aceptacion: {
         gatesEyebrow: "Gates de calidad",

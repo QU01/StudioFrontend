@@ -93,6 +93,13 @@ export function dispatchCanvasEvent(
       });
     } else if (tool === "get_model_evaluation") {
       agentModelEvaluation({ metrics: { raw: output } });
+    } else if (tool === "propose_design_workflow" || tool === "launch_design_workflow") {
+      // F6: sólo navegación, igual que el precedente de `run_pipeline_graph` de
+      // arriba. El agente puede proponer o lanzar una Campaña de Diseño, pero
+      // nada de eso se vuelca ni se guarda aquí — el humano sigue siendo quien
+      // publica en WorkflowBuilder. Esto sólo abre la pestaña Design para que
+      // el ingeniero vea lo que el agente hizo/propuso y decida.
+      agentSwitchView("design-workflows");
     }
   } catch {
     // Silently ignore dispatch errors — canvas update is best-effort

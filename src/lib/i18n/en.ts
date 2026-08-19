@@ -499,9 +499,37 @@ export const en = {
         nsga2Subtitle: "Global multi-objective",
         gradientSubtitle: "Local, requires the core backend",
         chainedSubtitle: "Global → local refinement",
-        customSubtitle: "Coming in F3.",
+        customSubtitle: "Your own candidate-proposal script",
         multiStartEyebrow: "Multi-start",
         nStartsHint: "Independent starts of the local refinement.",
+        custom: {
+          contractTitle: "Contract",
+          contractInputs:
+            "Available inputs: bounds_lo/hi, theta_names, qoi_names, objectives, constraints, rng_seed, max_candidates.",
+          contractOutputs:
+            "Expected output: a dict with a single \"candidates\" key — a list of θ rows (one list of floats per candidate).",
+          contractEngineNote:
+            "The engine keeps the loop, the gates and the budget — your script only proposes candidates.",
+          sandboxNote:
+            "This code runs in an isolated backend subprocess; the frontend never executes it.",
+          editorEyebrow: "propose_candidates(inputs) source",
+        },
+        quo: {
+          trigger: "Draft with QUO",
+          title: "Describe the strategy",
+          placeholder:
+            "e.g. Bias the search toward the cheapest θ region first, then widen the sampling once a feasible candidate is found.",
+          generate: "Generate",
+          generating: "Generating…",
+          inertBadge: "Inert — agent proposal",
+          provenance: "origin: {origin} · verification_status: {status}",
+          codeLabel: "Proposed script (read-only)",
+          apply: "Apply to editor",
+          applyBlocked: "Fix the validation problems above before applying this draft.",
+          applyNote: "Applying only loads the draft into the editor. You still review and publish it yourself.",
+          discard: "Discard",
+          emptyText: "Write a description first.",
+        },
       },
       aceptacion: {
         gatesEyebrow: "Quality gates",

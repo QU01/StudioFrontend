@@ -764,8 +764,13 @@ export function PhyrpView({ active }: PhyrpViewProps) {
 
 // ── Geometría → STL vía el geometry bridge (Slice B) ──────────────────────────
 
+// Tope del voxel que acepta RocketEngineDesigner: por encima de 0.4 mm el DLL
+// rechaza el contrato ("V2 requiere voxel <= 0.4 mm para representar los
+// nervios de 1.15 mm") y la generación muere con exit_3762504530 (0xE0434352).
+const VOXEL_MAX_MM = 0.4;
+
 function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
-  const [voxel, setVoxel] = useState("1.0");
+  const [voxel, setVoxel] = useState(String(VOXEL_MAX_MM));
   const [invocation, setInvocation] = useState<PhyrpGeometryInvocation | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -858,8 +863,14 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
     // Suelta el blob de la generación anterior: son >100 MB y quedarían retenidos.
     setViewer(null);
     setPartOverride(null);
-    const v = parseFloat(voxel);
-    const voxelMm = Number.isFinite(v) && v > 0 ? v : 1.0;
+    const voxelMm = parseFloat(voxel);
+    if (!Number.isFinite(voxelMm) || voxelMm <= 0 || voxelMm > VOXEL_MAX_MM + 1e-9) {
+      setGenError(
+        `El voxel debe ser menor o igual a ${VOXEL_MAX_MM} mm: el generador ` +
+          "rechaza valores mayores porque no representan los nervios de 1.15 mm.",
+      );
+      return;
+    }
     const outcome = await generatePhyrpStl(runId, voxelMm);
     if ("ok" in outcome) {
       setInvocation({
@@ -911,13 +922,16 @@ function GeometryPanel({ runId, active }: { runId: string; active: boolean }) {
           <input
             id="phyrp-voxel"
             type="number"
-            step="0.1"
+            step="0.05"
             min="0.1"
-            max="5"
+            max={VOXEL_MAX_MM}
             value={voxel}
             onChange={(e) => setVoxel(e.target.value)}
             style={inputStyle}
           />
+          <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+            máximo {VOXEL_MAX_MM} mm
+          </span>
         </div>
         <button
           type="button"

@@ -21,7 +21,7 @@
 
 import { useMemo, useState } from "react";
 import type { PhyTrace, PhyTraceCandidate, PhyTraceRound } from "@/lib/phyTrace";
-import { Badge, Notice, labelStyle, monoStyle } from "../phycc/ui";
+import { Badge, Notice, labelStyle, monoStyle } from "./ui";
 
 const PAD = { top: 18, right: 18, bottom: 38, left: 56 };
 const W = 640;

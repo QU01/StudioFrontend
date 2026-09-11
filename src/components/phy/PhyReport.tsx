@@ -20,7 +20,7 @@ import type {
   PhyReportRow,
   PhyReportSection,
 } from "@/lib/phyReport";
-import { Badge, SectionTitle, labelStyle, monoStyle } from "../phycc/ui";
+import { Badge, SectionTitle, labelStyle, monoStyle } from "./ui";
 
 // react-plotly.js requiere import dinámico ssr:false (patrón TrainingMonitor/ParetoPanel).
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
@@ -34,23 +34,30 @@ export interface PhyReportProps {
 }
 
 export function PhyReport({ loadModel }: PhyReportProps) {
-  const [model, setModel] = useState<PhyReportModel | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  // El resultado se guarda junto con el `loadModel` que lo produjo: `loaded` se
+  // DERIVA comparándolos (un loader nuevo ⇒ no cargado) en vez de resetear
+  // estado dentro del efecto (react-hooks/set-state-in-effect). Mismo
+  // comportamiento: al cambiar el loader la sección desaparece hasta recargar.
+  const [result, setResult] = useState<{
+    loader: PhyReportProps["loadModel"];
+    model: PhyReportModel | null;
+  } | null>(null);
   const [open, setOpen] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    setLoaded(false);
     (async () => {
       const report = await loadModel();
       if (cancelled) return;
-      setModel(report);
-      setLoaded(true);
+      setResult({ loader: loadModel, model: report });
     })();
     return () => {
       cancelled = true;
     };
   }, [loadModel]);
+
+  const loaded = result !== null && result.loader === loadModel;
+  const model = loaded ? result.model : null;
 
   if (!loaded) return null;
 

@@ -358,7 +358,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   : provider === "openrouter"
                   ? "anthropic/claude-3.5-sonnet"
                   : provider === "codex"
-                  ? "gpt-5.6-sol (vacío = el de tu plan)"
+                  ? "gpt-6-astra (vacío = el de tu plan)"
                   : "gpt-4o-mini"
               }
               className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"

@@ -407,17 +407,31 @@ function detailMessage(detail: unknown, fallback: string): string {
 
 // ── API: índice e historial ───────────────────────────────────────────────────
 
-/** Lista los modelos Phy registrados (registry-driven, cinco estados). Tolerante → []. */
-export async function listPhyModels(): Promise<PhyModelInfo[]> {
-  if (!getAccessToken()) return [];
+/**
+ * Índice de modelos con la causa del fallo cuando lo hay: el selector (S1)
+ * distingue "sin modelos registrados" (lista vacía, backend vivo) de "no se pudo
+ * cargar" (`Notice err` + Reintentar). `listPhyModels` es la lectura tolerante.
+ */
+export async function fetchPhyModelsIndex(): Promise<{
+  models: PhyModelInfo[];
+  error: string | null;
+}> {
+  if (!getAccessToken()) return { models: [], error: "Sin sesión activa." };
   try {
     const res = await fetchWithAuth(`${PHY_MODELS_BASE}/`);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      return { models: [], error: `El backend respondió ${res.status} al listar los modelos Phy.` };
+    }
     const body = (await res.json()) as { models?: PhyModelInfo[] };
-    return Array.isArray(body?.models) ? body.models : [];
+    return { models: Array.isArray(body?.models) ? body.models : [], error: null };
   } catch {
-    return [];
+    return { models: [], error: "No se pudo contactar el backend. Verifica que esté activo." };
   }
+}
+
+/** Lista los modelos Phy registrados (registry-driven, cinco estados). Tolerante → []. */
+export async function listPhyModels(): Promise<PhyModelInfo[]> {
+  return (await fetchPhyModelsIndex()).models;
 }
 
 /** Historial unificado de TODOS los modelos (D-136); `model` filtra. Tolerante → []. */

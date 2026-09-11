@@ -16,7 +16,7 @@ import {
 } from "@/components/design-workflows/DesignWorkflowsView";
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
-import { PhyModelsView } from "@/components/phycc/PhyModelsView";
+import { PhyModelsView } from "@/components/phy/PhyModelsView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(

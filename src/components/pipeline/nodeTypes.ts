@@ -28,7 +28,9 @@ export type NodeKind =
   // ── Física (D-55, plan 02-08) — espejo de backend/app/services/io_contracts.py ──
   | "domainModel"
   | "pinnResidual"
-  | "neuralOperatorSurrogate";
+  | "neuralOperatorSurrogate"
+  // ── phycore (D-138 #3, PHYF-9, plan 08-32) — espejo de io_contracts.py (08-27) ──
+  | "phycoreDesign";
 
 export type IOPortType =
   | "DataFrame"
@@ -129,6 +131,15 @@ export const IO_CONTRACTS: Record<NodeKind, IOContract> = {
   pinnResidual:       { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "model", type: "TorchModel" }, { name: "metrics", type: "Dict" }] },
   // neuralOperatorSurrogate: operador neuronal (physicsnemo, opcional/degradable NFR-6).
   neuralOperatorSurrogate: { inputs: [{ name: "df", type: "DataFrame" }], outputs: [{ name: "model", type: "TorchModel" }] },
+  // phycoreDesign (D-138 #3, PHYF-9, plan 08-32): nodo FUENTE de Física que corre
+  //   phycore.design de punta a punta sobre el Modelo de Dominio de params.ref
+  //   (name@version), MISMO patrón que domainModel. Desviación declarada del
+  //   UI-SPEC §S5 (08-27): ningún nodo del canvas emite el tipo DomainModel, así que
+  //   un puerto de entrada de ese tipo sería inconectable; el modelo entra por
+  //   params.ref y el copy sin modelo es «Selecciona un Modelo de Dominio en el
+  //   panel del nodo». Salidas en el ORDEN del backend: theta (θ recomendado),
+  //   qois (QoIs de ese θ), design (DesignResult + phy-trace/1.0), dataset (población).
+  phycoreDesign:      { inputs: [], outputs: [{ name: "theta", type: "Theta" }, { name: "qois", type: "QoIs" }, { name: "design", type: "Dict" }, { name: "dataset", type: "DataFrame" }] },
 };
 
 // Contrato efectivo de un nodo: el dinámico de customPython (params.io_contract)
@@ -211,6 +222,10 @@ export const NODE_META: Record<NodeKind, NodeMeta> = {
   domainModel:             { label: "Modelo de Dominio",      color: "#E23EC0", iconName: "Atom",      category: "Física" },
   pinnResidual:            { label: "PINN (residual-defined)", color: "#E23EC0", iconName: "Sigma",     category: "Física" },
   neuralOperatorSurrogate: { label: "Neural Operator Surrogate", color: "#E23EC0", iconName: "Waves", category: "Física" },
+  // phycoreDesign (D-138 #3, plan 08-32): misma identidad magenta de la categoría
+  // Física (dato de NODE_META, no estilo — única excepción de hex del UI-SPEC);
+  // icono Compass (A5 del UI-SPEC: Atom ya lo usa domainModel).
+  phycoreDesign:           { label: "Diseño phycore",           color: "#E23EC0", iconName: "Compass",   category: "Física" },
 };
 
 export const NODE_KIND_ORDER: NodeKind[] = [
@@ -244,6 +259,7 @@ export const NODE_KIND_ORDER: NodeKind[] = [
   "domainModel",
   "pinnResidual",
   "neuralOperatorSurrogate",
+  "phycoreDesign",
 ];
 
 export function defaultParams(kind: NodeKind): Record<string, unknown> {
@@ -344,6 +360,21 @@ export function defaultParams(kind: NodeKind): Record<string, unknown> {
       backend: "physicsnemo",
       model_name: "FNO",
       model_config: {} as Record<string, unknown>,
+    };
+    // ── phycore (D-138 #3, plan 08-32) — claves IDÉNTICAS a las que lee
+    //    _execute_phycore_design_node (08-27); defaults y topes del backend
+    //    (_PHYCORE_NODE_DEFAULTS / _PHYCORE_NODE_CAPS). pop/generations vacíos →
+    //    el backend los deriva del presupuesto (search_plan). ──
+    case "phycoreDesign":      return {
+      ref: "",                 // "nombre@versión" del registro; vacío → aviso en el panel
+      search: "nsga2",         // "nsga2" | "psl" (psl exige torch; el backend lo re-valida)
+      fidelity: null,          // nombre del nivel de la escalera; null → 0 (más barato)
+      n_init: 24,
+      rounds: 2,
+      batch_size: 8,
+      pop: null,               // null → derivado por search_plan
+      generations: null,       // null → derivado por search_plan
+      seed: 71,
     };
   }
 }

@@ -5,7 +5,7 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart, Eye, Trash2,
   Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary, PlayCircle,
-  Type, Book, AlignJustify, Download, Atom, Sigma, Waves,
+  Type, Book, AlignJustify, Download, Atom, Sigma, Waves, Compass,
 } from "lucide-react";
 import { NODE_META, IO_PORT_COLORS, contractFor, type NodeKind, type DatasetInfo, type IOPort } from "../nodeTypes";
 import type { NodeResult } from "@/lib/api";
@@ -14,7 +14,7 @@ import { useNodeHalo } from "@/components/demo/NodeHalo";
 const ICON_MAP: Record<string, React.ElementType> = {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
   Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary,
-  Type, Book, AlignJustify, Download, Atom, Sigma, Waves,
+  Type, Book, AlignJustify, Download, Atom, Sigma, Waves, Compass,
 };
 
 export interface PipelineNodeData extends Record<string, unknown> {

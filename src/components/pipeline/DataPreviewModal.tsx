@@ -2,7 +2,10 @@
 
 import { useEffect, useCallback, useState } from "react";
 import dynamic from "next/dynamic";
-import { X, AlertCircle, Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart } from "lucide-react";
+import {
+  X, AlertCircle, Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
+  Atom, Sigma, Waves, Compass,
+} from "lucide-react";
 import { NODE_META, type NodeKind } from "./nodeTypes";
 import type { NodeResult } from "@/lib/api";
 
@@ -13,6 +16,8 @@ const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
 const ICON_MAP: Record<string, React.ElementType> = {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
+  // Física (D-55) + phycore (08-32): sin estos 4 el preview caía al fallback Database.
+  Atom, Sigma, Waves, Compass,
 };
 
 interface DataPreviewModalProps {

@@ -112,6 +112,34 @@ function serializeDefault(f: PhyField): string {
   return String(f.default);
 }
 
+/**
+ * Familia de control de un campo. Los schemas reales declaran alias del mismo
+ * tipo (`integer`/`float` → numérico, `boolean` → bool, `string` → texto); un
+ * tipo que no se conoce se edita como texto y nunca se oculta.
+ */
+type FieldKind = "number" | "choice" | "profile" | "bool" | "path" | "text";
+function fieldKind(f: PhyField): FieldKind {
+  switch (String(f.type)) {
+    case "number":
+    case "integer":
+    case "int":
+    case "float":
+      return "number";
+    case "choice":
+    case "enum":
+      return f.choices?.length ? "choice" : "text";
+    case "profile":
+      return "profile";
+    case "bool":
+    case "boolean":
+      return "bool";
+    case "path":
+      return "path";
+    default:
+      return "text";
+  }
+}
+
 function fmtBound(v: number): string {
   if (!Number.isFinite(v)) return "—";
   const abs = Math.abs(v);
@@ -121,9 +149,10 @@ function fmtBound(v: number): string {
 
 /** `fuera de rango: {lo}–{hi} {unidad}` si el campo declara rango y el valor lo viola. */
 function rangeError(f: PhyField, raw: string): string | null {
-  if (f.type !== "number" || raw === "") return null;
+  if (fieldKind(f) !== "number" || raw === "") return null;
   const n = Number(raw);
   if (!Number.isFinite(n)) return "no es un número";
+  if (String(f.type) === "integer" && !Number.isInteger(n)) return "debe ser un entero";
   const lo = typeof f.min === "number" ? f.min : null;
   const hi = typeof f.max === "number" ? f.max : null;
   if (lo == null && hi == null) return null;
@@ -135,7 +164,7 @@ function rangeError(f: PhyField, raw: string): string | null {
 }
 
 function profileError(f: PhyField, raw: string): string | null {
-  if (f.type !== "profile" || raw === "") return null;
+  if (fieldKind(f) !== "profile" || raw === "") return null;
   try {
     const v = JSON.parse(raw);
     return Array.isArray(v) ? null : "no es una tabla";
@@ -336,7 +365,7 @@ export function PhyGenericView({
     const out: string[] = [];
     for (const f of visibleFields) {
       const raw = form[f.name] ?? "";
-      if (raw === "" && !f.optional && f.type !== "bool") out.push(f.name);
+      if (raw === "" && !f.optional && fieldKind(f) !== "bool") out.push(f.name);
       else if (rangeError(f, raw) || profileError(f, raw)) out.push(f.name);
     }
     return out;
@@ -401,12 +430,13 @@ export function PhyGenericView({
     for (const f of visibleFields) {
       const raw = form[f.name];
       if (raw === undefined || raw === "") continue;
-      if (f.type === "number") {
+      const kind = fieldKind(f);
+      if (kind === "number") {
         const n = Number(raw);
         if (Number.isFinite(n)) cfg[f.name] = n;
-      } else if (f.type === "bool") {
+      } else if (kind === "bool") {
         cfg[f.name] = raw === "true";
-      } else if (f.type === "profile") {
+      } else if (kind === "profile") {
         try {
           cfg[f.name] = JSON.parse(raw);
         } catch {
@@ -803,14 +833,16 @@ function SpecField({
   const borderColor = error ? "var(--error)" : "rgba(255,255,255,0.10)";
   const control = { ...inputStyle, borderColor };
 
+  const kind = fieldKind(field);
+  const integer = String(field.type) === "integer" || String(field.type) === "int";
   let input: React.ReactNode;
-  switch (field.type) {
+  switch (kind) {
     case "number":
       input = (
         <input
           type="number"
-          inputMode="decimal"
-          step="any"
+          inputMode={integer ? "numeric" : "decimal"}
+          step={integer ? 1 : "any"}
           value={value}
           min={typeof field.min === "number" ? field.min : undefined}
           max={typeof field.max === "number" ? field.max : undefined}
@@ -892,7 +924,7 @@ function SpecField({
         {field.optional ? " · opcional" : ""}
       </span>
       {input}
-      {field.type === "path" ? (
+      {kind === "path" ? (
         <span style={helpStyle}>Ruta en la máquina del backend, tal como la pide la CLI.</span>
       ) : null}
       {field.note ? <span style={helpStyle}>{field.note}</span> : null}

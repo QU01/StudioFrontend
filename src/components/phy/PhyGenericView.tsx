@@ -24,6 +24,7 @@ import type {
   PhyRunSnapshot,
   PhySchema,
   PhySchemaError,
+  PhySearchOption,
   PhySlot,
   PhyValidationError,
 } from "@/lib/phyModels";
@@ -1051,11 +1052,308 @@ interface LaunchBlockProps {
   onLaunch: () => void;
 }
 
-// Task 3 (08-12) completa este bloque: chips de fidelidad con coste, opt-in,
-// presupuesto, estrategia y el CTA "Diseñar" con sus estados.
-function LaunchBlock(props: LaunchBlockProps) {
-  void props;
-  return null;
+/**
+ * Bloque S2.3: nada se lanza sin que el coste sea visible. Chips de fidelidad
+ * con el coste del catálogo MEDIDO por presupuesto (`estimates[preset]`); una
+ * fidelidad sin coste medido se muestra deshabilitada con su razón DENTRO del
+ * chip (se muestra, no se ofrece — D-137); `requires_ack` exige el opt-in, que
+ * se resetea al cambiar fidelidad o presupuesto (D-107). La estrategia de
+ * búsqueda sólo aparece si el schema la declara (D-141).
+ */
+function LaunchBlock({
+  schema,
+  budget,
+  fidelity,
+  acceptCost,
+  search,
+  launching,
+  runStatus,
+  invalidCount,
+  launchError,
+  fieldError,
+  onFidelity,
+  onBudget,
+  onAcceptCost,
+  onSearch,
+  onLaunch,
+}: LaunchBlockProps) {
+  const fidelityOptions = schema.fidelity?.options ?? [];
+  const selected = fidelityOptions.find((o) => o.value === fidelity) ?? null;
+  const selectedEst = selected?.estimates?.[budget] ?? selected?.wall_clock_s ?? null;
+  const needsCostAck = Boolean(selected?.requires_ack) && !acceptCost;
+  const presets = Object.entries(schema.budget ?? {});
+  const searchOptions = normalizeSearchOptions(schema.search?.options);
+
+  // Precedencia del label del CTA (UI-SPEC §S2.3).
+  const running = runStatus === "running" || runStatus === "cancelling";
+  const label = launching
+    ? "lanzando…"
+    : running
+      ? "corrida en curso…"
+      : needsCostAck
+        ? "confirma el coste"
+        : invalidCount > 0
+          ? `completa ${invalidCount} ${invalidCount === 1 ? "campo" : "campos"}`
+          : "Diseñar";
+  const blockedReason = launching
+    ? "La corrida se está lanzando"
+    : running
+      ? "Hay una corrida en curso: espera a que termine o cancélala"
+      : needsCostAck
+        ? "Confirma el coste de la fidelidad elegida"
+        : invalidCount > 0
+          ? `${invalidCount} ${
+              invalidCount === 1
+                ? "campo obligatorio está vacío o fuera de rango"
+                : "campos obligatorios están vacíos o fuera de rango"
+            }`
+          : null;
+  const blocked = blockedReason !== null;
+
+  return (
+    <>
+      {/* (a) fidelidad con su coste ESTIMADO para el presupuesto elegido */}
+      <div className="flex flex-col gap-2">
+        <span style={labelStyle}>fidelidad</span>
+        <div className="flex flex-wrap gap-2">
+          {fidelityOptions.map((o) => {
+            const isSel = fidelity === o.value;
+            const est = o.estimates?.[budget] ?? o.wall_clock_s;
+            return (
+              <button
+                key={o.value}
+                type="button"
+                disabled={!o.available}
+                aria-pressed={isSel}
+                onClick={() => onFidelity(o.value)}
+                title={!o.available ? (o.reason ?? undefined) : (o.note ?? undefined)}
+                className={`flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
+                  o.available ? "cursor-pointer" : "cursor-not-allowed opacity-55"
+                }`}
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  fontSize: "12px",
+                  color: o.available ? "var(--ink-primary)" : "var(--ink-dim)",
+                  background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                  border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                  maxWidth: "320px",
+                }}
+              >
+                <span>{o.label}</span>
+                <span style={{ color: "var(--ink-dim)", fontSize: "11px" }}>
+                  {fmtDuration(est)} con presupuesto {budget}
+                  {o.requires_ack ? " · confirmación de coste" : ""}
+                </span>
+                {/* La razón vive DENTRO del chip no disponible, junto a lo que explica. */}
+                {!o.available ? (
+                  <span
+                    style={{
+                      color: "var(--warning)",
+                      fontSize: "11px",
+                      lineHeight: 1.45,
+                      whiteSpace: "normal",
+                    }}
+                  >
+                    {o.reason ? `${o.reason} — ` : ""}
+                    no se ofrece en modo interactivo mientras su coste no esté medido
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* (b) opt-in de coste: disponible, pero el usuario acusa el tiempo antes de lanzar */}
+        {selected?.requires_ack ? (
+          <label
+            className="flex items-start gap-2 rounded-lg px-3 py-2"
+            style={{
+              background: "rgba(245,158,11,0.08)",
+              border: "1px solid rgba(245,158,11,0.35)",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={acceptCost}
+              onChange={(e) => onAcceptCost(e.target.checked)}
+              style={{ marginTop: "2px" }}
+            />
+            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
+              {selected.label} tarda {fmtDuration(selectedEst)} con el presupuesto {budget}.{" "}
+              La corrida es en segundo plano (puedes seguir trabajando), pero tardará.{" "}
+              Confirmo que quiero lanzarla.
+            </span>
+          </label>
+        ) : null}
+        {fieldError ? <span style={errorTextStyle}>{fieldError}</span> : null}
+      </div>
+
+      {/* (c) presupuesto: parámetros reales del schema */}
+      {presets.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <span style={labelStyle}>presupuesto</span>
+          <div className="flex flex-wrap gap-2">
+            {presets.map(([name, p]) => {
+              const isSel = budget === name;
+              const extras = Object.entries(p as unknown as Record<string, unknown>).filter(
+                ([k]) => !["rounds", "n_init", "batch_size"].includes(k),
+              );
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={isSel}
+                  onClick={() => onBudget(name)}
+                  className="rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    color: "var(--ink-primary)",
+                    background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                    border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                    cursor: "pointer",
+                  }}
+                >
+                  {name} · {p.rounds} rondas · n_init {p.n_init} · batch {p.batch_size}
+                  {extras.map(([k, v]) => ` · ${k} ${String(v)}`).join("")}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {/* (d) estrategia de búsqueda, sólo si el schema la declara */}
+      {searchOptions.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <span style={labelStyle}>estrategia de búsqueda</span>
+          <div className="flex flex-wrap gap-2">
+            {searchOptions.map((o) => {
+              const isSel = (search ?? schema.search?.default ?? null) === o.value;
+              const reason = o.available
+                ? null
+                : (o.reason ?? "Instala torch para habilitar la búsqueda PSL");
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  disabled={!o.available}
+                  aria-pressed={isSel}
+                  onClick={() => onSearch(o.value)}
+                  title={reason ?? undefined}
+                  className={`flex flex-col items-start gap-1 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
+                    o.available ? "cursor-pointer" : "cursor-not-allowed opacity-55"
+                  }`}
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    color: o.available ? "var(--ink-primary)" : "var(--ink-dim)",
+                    background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                    border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                    maxWidth: "320px",
+                  }}
+                >
+                  <span className="flex items-center gap-2 flex-wrap">
+                    {o.label}
+                    {o.research ? <Badge tone="warn">investigación</Badge> : null}
+                  </span>
+                  {o.cost_note ? (
+                    <span
+                      style={{ color: "var(--ink-dim)", fontSize: "11px", whiteSpace: "normal" }}
+                    >
+                      {o.cost_note}
+                    </span>
+                  ) : null}
+                  {reason ? (
+                    <span
+                      style={{
+                        color: "var(--warning)",
+                        fontSize: "11px",
+                        lineHeight: 1.45,
+                        whiteSpace: "normal",
+                      }}
+                    >
+                      {reason}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {/* (e) nota de fidelidad del schema */}
+      {schema.fidelity?.note ? (
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+          {schema.fidelity.note}
+        </span>
+      ) : null}
+
+      {/* CTA: un solo botón electric visible por pantalla */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <button
+          type="button"
+          onClick={onLaunch}
+          disabled={blocked}
+          title={blockedReason ?? undefined}
+          className="rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "13px",
+            padding: "10px 20px",
+            color: "var(--surface-0)",
+            background: blocked ? "var(--ink-dim)" : "var(--electric)",
+            border: "none",
+            cursor: launching || running ? "wait" : blocked ? "not-allowed" : "pointer",
+          }}
+        >
+          {label}
+        </button>
+        {launchError ? (
+          <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
+            {launchError}
+          </span>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+/** Opciones de estrategia tal como las declara el schema (objetos del bridge o ids planos). */
+function normalizeSearchOptions(raw: unknown): PhySearchOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((o): PhySearchOption | null => {
+      if (typeof o === "string") {
+        return {
+          id: o,
+          value: o,
+          label: o,
+          available: true,
+          research: false,
+          reason: null,
+          cost_note: null,
+        };
+      }
+      if (o && typeof o === "object") {
+        const x = o as Partial<PhySearchOption>;
+        const value = String(x.value ?? x.id ?? "");
+        if (!value) return null;
+        return {
+          id: String(x.id ?? value),
+          value,
+          label: typeof x.label === "string" && x.label ? x.label : value,
+          available: x.available !== false,
+          research: x.research === true,
+          reason: typeof x.reason === "string" ? x.reason : null,
+          cost_note: typeof x.cost_note === "string" ? x.cost_note : null,
+        };
+      }
+      return null;
+    })
+    .filter((o): o is PhySearchOption => o !== null);
 }
 
 export default PhyGenericView;

@@ -1,0 +1,1061 @@
+"use client";
+
+// PhyGenericView (08-12, UI-SPEC §S2) — la superficie ÚNICA de los modelos Phy,
+// dirigida por schema (D-134, D-39, PHYF-5). Secciones apiladas con riel de
+// etapas persistente (no wizard): las seis etapas existen siempre, en orden, y
+// cada `Panel` lleva su número en el título.
+//
+// La etapa 1 (Especificación) se construye ÍNTEGRAMENTE desde
+// `GET /api/phy-models/{id}/spec-schema`: campos por `type`, avisos de
+// procedencia, slots tipados por `kind` (SlotRenderer) y el bloque de fidelidad/
+// coste/presupuesto/estrategia + CTA "Diseñar". Defaults y unidades vienen
+// SIEMPRE del schema; aquí no hay ninguna rama por id de modelo (V1).
+// Las etapas 2–6 muestran en esta versión su estado vacío (08-13 las completa).
+//
+// Todo texto del backend (reason, note, provenance, errores 422) se pinta como
+// texto React escapado — jamás HTML (T-08-44).
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, History } from "lucide-react";
+import type {
+  PhyDesignVar,
+  PhyField,
+  PhyProvenance,
+  PhyRunSnapshot,
+  PhySchema,
+  PhySchemaError,
+  PhySlot,
+  PhyValidationError,
+} from "@/lib/phyModels";
+import { fetchPhySchema, getPhyRun, launchPhyRun } from "@/lib/phyModels";
+import { Badge, Notice, Panel, PanelHeader, inputStyle, labelStyle, monoStyle } from "./ui";
+import {
+  PhyStageRail,
+  phyStageElementId,
+  type PhyStageId,
+  type PhyStageState,
+} from "./PhyStageRail";
+import { SlotRenderer, slotKey, type SlotContext } from "./slots/SlotRenderer";
+import { defaultFamily } from "./slots/ChoiceFamilySlot";
+
+const POLL_INTERVAL_MS = 3000;
+
+/** Segundos → texto humano: "≈ 74 s" · "≈ 12 min" · "≈ 1 h 7 min". */
+export function fmtDuration(s: number | null | undefined): string {
+  if (s == null || !Number.isFinite(s)) return "coste sin medir";
+  if (s < 90) return `≈ ${Math.round(s)} s`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `≈ ${min} min`;
+  const h = Math.floor(min / 60);
+  return `≈ ${h} h ${min % 60} min`;
+}
+
+/** Etiqueta y tono del badge por estado de corrida (mapa verbatim, UI-SPEC §S2.4). */
+const RUN_STATUS: Record<string, { label: string; tone: "ok" | "warn" | "err" | "dim" }> = {
+  running: { label: "optimizando…", tone: "warn" },
+  cancelling: { label: "cancelando…", tone: "warn" },
+  done: { label: "terminada", tone: "ok" },
+  failed: { label: "falló", tone: "err" },
+  cancelled: { label: "cancelada", tone: "dim" },
+  interrupted: { label: "interrumpida (reinicio del backend)", tone: "dim" },
+};
+
+const HAIRLINE = "1px solid rgba(255,255,255,0.10)";
+
+const ghostButtonStyle: React.CSSProperties = {
+  background: "transparent",
+  color: "var(--ink-muted)",
+  border: "1px solid var(--surface-3)",
+  cursor: "pointer",
+};
+
+const GHOST_CLASS =
+  "flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]";
+
+const displayStyle: React.CSSProperties = {
+  fontFamily: "var(--quasar-font-display)",
+  fontSize: "24px",
+  fontWeight: 600,
+  color: "var(--ink-primary)",
+  letterSpacing: "0.04em",
+  lineHeight: 1.15,
+};
+
+const bodyStyle: React.CSSProperties = {
+  fontFamily: "var(--quasar-font-sans)",
+  fontSize: "14px",
+  color: "var(--ink-muted)",
+  lineHeight: 1.5,
+};
+
+const helpStyle: React.CSSProperties = {
+  fontFamily: "var(--quasar-font-sans)",
+  fontSize: "12px",
+  color: "var(--ink-dim)",
+  lineHeight: 1.5,
+};
+
+const errorTextStyle: React.CSSProperties = {
+  fontFamily: "var(--quasar-font-sans)",
+  fontSize: "12px",
+  color: "var(--error)",
+  lineHeight: 1.5,
+};
+
+// ── Helpers de formulario (sin ramas por modelo) ──────────────────────────────
+
+/** Serializa el default del schema al valor de formulario (texto). */
+function serializeDefault(f: PhyField): string {
+  if (f.default == null) return "";
+  if (Array.isArray(f.default)) return JSON.stringify(f.default);
+  return String(f.default);
+}
+
+function fmtBound(v: number): string {
+  if (!Number.isFinite(v)) return "—";
+  const abs = Math.abs(v);
+  if (abs !== 0 && (abs < 1e-3 || abs >= 1e6)) return v.toExponential(2);
+  return Number(v.toPrecision(4)).toString();
+}
+
+/** `fuera de rango: {lo}–{hi} {unidad}` si el campo declara rango y el valor lo viola. */
+function rangeError(f: PhyField, raw: string): string | null {
+  if (f.type !== "number" || raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return "no es un número";
+  const lo = typeof f.min === "number" ? f.min : null;
+  const hi = typeof f.max === "number" ? f.max : null;
+  if (lo == null && hi == null) return null;
+  if ((lo != null && n < lo) || (hi != null && n > hi)) {
+    const unit = f.unit ? ` ${f.unit}` : "";
+    return `fuera de rango: ${lo == null ? "−∞" : fmtBound(lo)}–${hi == null ? "∞" : fmtBound(hi)}${unit}`;
+  }
+  return null;
+}
+
+function profileError(f: PhyField, raw: string): string | null {
+  if (f.type !== "profile" || raw === "") return null;
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? null : "no es una tabla";
+  } catch {
+    return "no es una tabla válida";
+  }
+}
+
+/** Fuentes y nota de un aviso de procedencia (estático o dinámico) sin reformular. */
+function provenanceParts(p: PhyProvenance): { sources: string[]; note: string | null } {
+  const dyn =
+    p.value && typeof p.value === "object"
+      ? (p.value as { sources?: unknown; note?: unknown })
+      : null;
+  const sources = Array.isArray(p.sources)
+    ? p.sources.map(String)
+    : Array.isArray(dyn?.sources)
+      ? (dyn.sources as unknown[]).map(String)
+      : p.source && !dyn
+        ? [String(p.source)]
+        : [];
+  const note =
+    typeof p.note === "string" ? p.note : typeof dyn?.note === "string" ? dyn.note : null;
+  return { sources, note };
+}
+
+/** Segmentos consecutivos del schema por `group` (el orden del schema manda). */
+function segmentFields(fields: PhyField[]): { group: string | null; fields: PhyField[] }[] {
+  const out: { group: string | null; fields: PhyField[] }[] = [];
+  for (const f of fields) {
+    const group = f.group ?? null;
+    const last = out[out.length - 1];
+    if (last && last.group === group) last.fields.push(f);
+    else out.push({ group, fields: [f] });
+  }
+  return out;
+}
+
+// ── Vista ─────────────────────────────────────────────────────────────────────
+
+export interface PhyGenericViewProps {
+  modelId: string;
+  modelName: string;
+  /** Directorio de la fuente portada (`Phy-Models/{dir}`), para el copy de error. */
+  modelDir?: string | null;
+  active: boolean;
+  /** Corrida a reabrir desde el historial (08-14). */
+  initialRunId?: string | null;
+  onOpenHistory: () => void;
+  onBack: () => void;
+}
+
+export function PhyGenericView({
+  modelId,
+  modelName,
+  modelDir,
+  active,
+  initialRunId,
+  onOpenHistory,
+  onBack,
+}: PhyGenericViewProps) {
+  const [schema, setSchema] = useState<PhySchema | null>(null);
+  const [schemaError, setSchemaError] = useState<PhySchemaError | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [form, setForm] = useState<Record<string, string>>({});
+  const [family, setFamilyState] = useState<string | null>(null);
+  const [fixedVars, setFixedVars] = useState<Record<string, string>>({});
+  const [resultFields, setResultFields] = useState<Record<string, string>>({});
+  const [budget, setBudget] = useState<string>("quick");
+  const [fidelity, setFidelity] = useState<string>("");
+  // Opt-in de coste: lo marca el usuario y se resetea al cambiar fidelidad,
+  // presupuesto o familia (un "sí" al coste de una config no vale para otra).
+  const [acceptCost, setAcceptCost] = useState(false);
+  const [search, setSearch] = useState<string | null>(null);
+  const [siblingRun] = useState<{ model_id: string; run_id: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [run, setRun] = useState<PhyRunSnapshot | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
+  const [activeStage, setActiveStage] = useState<PhyStageId>("spec");
+
+  // ── Carga del schema cuando la vista está activa (una vez por modelo) ───────
+  const loadedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || (loadedRef.current === modelId && reloadTick === 0)) return;
+    let cancelled = false;
+    (async () => {
+      const [{ schema: sch, error }, initialRun] = await Promise.all([
+        fetchPhySchema(modelId),
+        initialRunId ? getPhyRun(modelId, initialRunId) : Promise.resolve(null),
+      ]);
+      if (cancelled) return;
+      if (!sch) {
+        setSchemaError(error);
+        return;
+      }
+      // El ref se marca SOLO tras un fetch exitoso NO cancelado (bug StrictMode
+      // documentado en PhyccView/PhyModelsView).
+      loadedRef.current = modelId;
+      setSchemaError(null);
+      setSchema(sch);
+      setForm(Object.fromEntries(sch.fields.map((f) => [f.name, serializeDefault(f)])));
+      const famSlot = (sch.slots ?? []).find((s) => s.kind === "choice_family") ?? null;
+      setFamilyState(famSlot ? defaultFamily(famSlot, sch) : null);
+      setFixedVars({});
+      setResultFields({});
+      setFieldErrors({});
+      setFidelity(sch.fidelity.default);
+      const presets = Object.keys(sch.budget ?? {});
+      setBudget(presets.includes("quick") ? "quick" : (presets[0] ?? "quick"));
+      setSearch(sch.search?.default ?? null);
+      setAcceptCost(false);
+      if (initialRun) setRun(initialRun);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, modelId, initialRunId, reloadTick]);
+
+  // Polling del snapshot mientras corre: el CTA sólo dice "corrida en curso…"
+  // mientras sea verdad. La etapa 2 completa (log, progreso, cancelar) es 08-13.
+  useEffect(() => {
+    if (!active || !run || (run.status !== "running" && run.status !== "cancelling")) return;
+    const runId = run.run_id;
+    let cancelled = false;
+    const poll = setInterval(async () => {
+      const snap = await getPhyRun(modelId, runId);
+      if (cancelled || !snap) return;
+      setRun(snap);
+    }, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [active, modelId, run]);
+
+  const retry = useCallback(() => {
+    setSchema(null);
+    setSchemaError(null);
+    setReloadTick((t) => t + 1);
+  }, []);
+
+  const setField = useCallback((name: string, value: string) => {
+    setForm((prev) => ({ ...prev, [name]: value }));
+    setFieldErrors((prev) => {
+      if (!(name in prev)) return prev;
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+  }, []);
+
+  const resetCostAck = useCallback(() => setAcceptCost(false), []);
+
+  // Cambiar de familia reconstruye el sub-formulario (filtro por `field.family`)
+  // y vacía las variables clavadas (son del vector de la familia anterior).
+  const setFamily = useCallback((next: string | null) => {
+    setFamilyState(next);
+    setFixedVars({});
+    setFieldErrors({});
+  }, []);
+
+  const setResultField = useCallback((key: string, value: string) => {
+    setResultFields((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  // ── Derivados del schema ────────────────────────────────────────────────────
+  const slots = useMemo<PhySlot[]>(() => schema?.slots ?? [], [schema]);
+  const familySlot = useMemo(
+    () => slots.find((s) => s.kind === "choice_family") ?? null,
+    [slots],
+  );
+  const familyField = familySlot
+    ? typeof familySlot.field === "string" && familySlot.field
+      ? familySlot.field
+      : "family"
+    : null;
+
+  /** Variables de diseño de la familia activa (o el único vector si no hay familias). */
+  const designVars = useMemo<PhyDesignVar[]>(() => {
+    const dv = schema?.design_vars;
+    if (!dv) return [];
+    if (family && Array.isArray(dv[family])) return dv[family];
+    const first = Object.values(dv).find((rows) => Array.isArray(rows));
+    return first ?? [];
+  }, [schema, family]);
+
+  /** Campos visibles: sin familia o de la familia activa; el del slot de familia lo pinta el slot. */
+  const visibleFields = useMemo<PhyField[]>(() => {
+    if (!schema) return [];
+    return schema.fields.filter(
+      (f) => (!f.family || !family || f.family === family) && f.name !== familyField,
+    );
+  }, [schema, family, familyField]);
+
+  /** Campos obligatorios vacíos o inválidos (deshabilitan el CTA con su cuenta). */
+  const invalidFields = useMemo(() => {
+    const out: string[] = [];
+    for (const f of visibleFields) {
+      const raw = form[f.name] ?? "";
+      if (raw === "" && !f.optional && f.type !== "bool") out.push(f.name);
+      else if (rangeError(f, raw) || profileError(f, raw)) out.push(f.name);
+    }
+    return out;
+  }, [visibleFields, form]);
+
+  const slotCtx: SlotContext | null = schema
+    ? {
+        modelId,
+        schema,
+        form,
+        setField,
+        fixedVars,
+        setFixedVars,
+        designVars,
+        family,
+        setFamily,
+        resetCostAck,
+        resultFields,
+        setResultField,
+      }
+    : null;
+
+  // ── Estados del riel ───────────────────────────────────────────────────────
+  const geometryState = schema?.geometry?.state;
+  const traceAvailable = schema?.trace?.available !== false;
+  const stageStates: Record<PhyStageId, PhyStageState> = {
+    spec: run ? "complete" : "active",
+    run: run
+      ? run.status === "running" || run.status === "cancelling"
+        ? "active"
+        : "complete"
+      : "pending",
+    candidate: run?.result ? "complete" : "pending",
+    tree: !traceAvailable ? "not_applicable" : "pending",
+    geometry:
+      geometryState === "not_supported"
+        ? "not_applicable"
+        : geometryState === "missing_dll" || geometryState === "missing_sdk"
+          ? "degraded"
+          : "pending",
+    report: "pending",
+  };
+  const stageReasons: Partial<Record<PhyStageId, string>> = {
+    tree: schema?.trace?.reason ?? undefined,
+    geometry: schema?.geometry?.reason ?? undefined,
+  };
+
+  // ── Lanzamiento (S2.3) ──────────────────────────────────────────────────────
+  const onLaunch = useCallback(async () => {
+    if (!schema) return;
+    setLaunching(true);
+    setLaunchError(null);
+    setFieldErrors({});
+    const preset = schema.budget?.[budget] ?? {};
+    const cfg: Record<string, unknown> = {
+      fidelity,
+      budget,
+      ...preset,
+      accept_cost: acceptCost,
+      seed: 71,
+    };
+    for (const f of visibleFields) {
+      const raw = form[f.name];
+      if (raw === undefined || raw === "") continue;
+      if (f.type === "number") {
+        const n = Number(raw);
+        if (Number.isFinite(n)) cfg[f.name] = n;
+      } else if (f.type === "bool") {
+        cfg[f.name] = raw === "true";
+      } else if (f.type === "profile") {
+        try {
+          cfg[f.name] = JSON.parse(raw);
+        } catch {
+          setFieldErrors({ [f.name]: "no es una tabla válida" });
+          setLaunchError(`El campo "${f.label}" no es una tabla válida.`);
+          setLaunching(false);
+          return;
+        }
+      } else {
+        cfg[f.name] = raw;
+      }
+    }
+    if (familyField && family) cfg[familyField] = family;
+    // Sólo las variables con valor: una clavada vacía significa "que la optimice".
+    const fixed: Record<string, number> = {};
+    for (const [name, raw] of Object.entries(fixedVars)) {
+      if (raw === "") continue;
+      const n = Number(raw);
+      if (Number.isFinite(n)) fixed[name] = n;
+    }
+    if (Object.keys(fixed).length) cfg["fixed_vars"] = fixed;
+    if (search) cfg["search"] = search;
+    if (siblingRun) cfg["sibling_run"] = siblingRun;
+
+    const res = await launchPhyRun(modelId, cfg);
+    setLaunching(false);
+    if (res === null) {
+      setLaunchError("no se pudo lanzar la corrida");
+      return;
+    }
+    if ("errors" in res) {
+      const byField: Record<string, string> = {};
+      for (const e of res.errors as PhyValidationError[]) {
+        if (e.campo && !(e.campo in byField)) byField[e.campo] = e.mensaje;
+      }
+      setFieldErrors(byField);
+      setLaunchError(res.errors.map((e) => `${e.campo}: ${e.mensaje}`).join(" · "));
+      return;
+    }
+    setRun({ run_id: res.run_id, model_id: modelId, status: "running" });
+    setActiveStage("run");
+    if (typeof document !== "undefined") {
+      document
+        .getElementById(phyStageElementId("run"))
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [
+    schema,
+    budget,
+    fidelity,
+    acceptCost,
+    visibleFields,
+    form,
+    familyField,
+    family,
+    fixedVars,
+    search,
+    siblingRun,
+    modelId,
+  ]);
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+  return (
+    <div className="flex flex-col gap-6 p-6">
+      {/* Cabecera: navegación, nombre, dominio y encuadre honesto ARRIBA */}
+      <header className="flex flex-col gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button type="button" onClick={onBack} className={GHOST_CLASS} style={ghostButtonStyle}>
+            <ArrowLeft size={14} /> Phy Models
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className={GHOST_CLASS}
+            style={ghostButtonStyle}
+          >
+            <History size={14} /> Corridas Phy
+          </button>
+        </div>
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 style={displayStyle}>{modelName}</h1>
+          {schema?.model?.domain ? (
+            <span style={{ ...labelStyle, color: "var(--electric)" }}>{schema.model.domain}</span>
+          ) : null}
+        </div>
+        {schema ? (
+          <span style={{ ...bodyStyle, color: "var(--warning)" }}>
+            candidato preliminar — degradaciones declaradas por candidato
+            {schema.honesty?.note ? ` · ${schema.honesty.note}` : ""}
+          </span>
+        ) : null}
+      </header>
+
+      {schema === null && schemaError === null ? (
+        <span style={{ ...monoStyle, fontSize: "13px" }}>Cargando el spec de {modelName}…</span>
+      ) : schema === null ? (
+        <SchemaUnavailable
+          modelName={modelName}
+          modelDir={modelDir ?? modelId}
+          error={schemaError}
+          onRetry={retry}
+        />
+      ) : (
+        <div className="flex flex-col gap-6 xl:flex-row xl:gap-8">
+          <PhyStageRail
+            states={stageStates}
+            active={activeStage}
+            reasons={stageReasons}
+            onSelect={setActiveStage}
+          />
+
+          <div className="flex min-w-0 flex-1 flex-col gap-6">
+            {/* Cada etapa vive en un contenedor con id="phy-stage-{id}"
+                (phyStageElementId): es el destino del scroll del riel. */}
+            {/* ── 1 · Especificación ─────────────────────────────────────── */}
+            <div id={phyStageElementId("spec")} className="scroll-mt-6">
+              <Panel>
+                <PanelHeader title="1 · Especificación">
+                  <span style={{ ...monoStyle, fontSize: "12px" }}>
+                    los mismos campos que pide la CLI
+                  </span>
+                  <Badge tone="dim">{schema.source}</Badge>
+                </PanelHeader>
+
+                {/* Avisos de procedencia: antes de cualquier campo, texto del backend. */}
+                {(schema.provenance ?? []).map((p, i) => {
+                  const { sources, note } = provenanceParts(p);
+                  return (
+                    <Notice key={`${p.title}-${i}`} tone="warn">
+                      {p.title}
+                      {sources.length ? `: ${sources.join(", ")}` : ""}
+                      {note ? ` — ${note}` : ""}
+                    </Notice>
+                  );
+                })}
+
+                {/* Slots de la etapa spec ANTES de la grilla, en el orden del schema
+                    (fixed_vars va después de los campos: clava sobre el vector activo). */}
+                {slotCtx
+                  ? slots.map((s, i) =>
+                      (s.stage === "spec" || s.stage == null) && s.kind !== "fixed_vars" ? (
+                        <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
+                      ) : null,
+                    )
+                  : null}
+
+                {segmentFields(visibleFields).map((seg, i) => (
+                  <div key={`${seg.group ?? "_"}-${i}`} className="flex flex-col gap-3">
+                    {seg.group ? <span style={labelStyle}>{seg.group}</span> : null}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {seg.fields.map((f) => (
+                        <SpecField
+                          key={f.name}
+                          field={f}
+                          value={form[f.name] ?? ""}
+                          serverError={fieldErrors[f.name] ?? null}
+                          onChange={(v) => setField(f.name, v)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                {slotCtx
+                  ? slots.map((s, i) =>
+                      s.kind === "fixed_vars" && (s.stage === "spec" || s.stage == null) ? (
+                        <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
+                      ) : null,
+                    )
+                  : null}
+
+                <LaunchBlock
+                  schema={schema}
+                  budget={budget}
+                  fidelity={fidelity}
+                  acceptCost={acceptCost}
+                  search={search}
+                  launching={launching}
+                  runStatus={run?.status ?? null}
+                  invalidCount={invalidFields.length}
+                  launchError={launchError}
+                  fieldError={fieldErrors["fidelity"] ?? fieldErrors["config"] ?? null}
+                  onFidelity={(v) => {
+                    setFidelity(v);
+                    setAcceptCost(false); // cada fidelidad acusa su propio coste
+                  }}
+                  onBudget={(b) => {
+                    setBudget(b);
+                    setAcceptCost(false); // el coste cambia con el presupuesto
+                  }}
+                  onAcceptCost={setAcceptCost}
+                  onSearch={setSearch}
+                  onLaunch={onLaunch}
+                />
+              </Panel>
+            </div>
+
+            {/* ── 2 · Corrida (panel ausente antes de lanzar) ─────────────── */}
+            {run ? (
+              <div id={phyStageElementId("run")} className="scroll-mt-6">
+                <Panel>
+                  <PanelHeader title="2 · Corrida">
+                    <Badge tone={RUN_STATUS[run.status]?.tone ?? "dim"}>
+                      {RUN_STATUS[run.status]?.label ?? String(run.status)}
+                    </Badge>
+                    {run.fidelity ? <Badge tone="dim">fidelidad {run.fidelity}</Badge> : null}
+                    {run.family ? <Badge tone="dim">{run.family}</Badge> : null}
+                    {run.search ? <Badge tone="dim">estrategia {run.search}</Badge> : null}
+                    <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+                      run{" "}
+                      <span
+                        style={{
+                          color: "var(--electric)",
+                          borderBottom: "1px dotted var(--electric)",
+                        }}
+                      >
+                        {run.run_id}
+                      </span>
+                    </span>
+                  </PanelHeader>
+                  {run.error?.message ? <Notice tone="err">{run.error.message}</Notice> : null}
+                  <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+                    Progreso, log y cancelación llegan en la siguiente versión de esta etapa.
+                  </span>
+                </Panel>
+              </div>
+            ) : null}
+
+            {/* ── 3 · Candidato preliminar (panel ausente hasta que hay resultado) ── */}
+            {run?.result ? (
+              <div id={phyStageElementId("candidate")} className="scroll-mt-6">
+                <Panel>
+                  <PanelHeader title="3 · Candidato preliminar">
+                    <Badge tone={run.result.feasible ? "ok" : "err"}>
+                      {run.result.feasible ? "factible" : "infactible"}
+                    </Badge>
+                    {run.result.honesty ? <Badge tone="warn">{run.result.honesty}</Badge> : null}
+                  </PanelHeader>
+                  {slotCtx
+                    ? slots.map((s, i) =>
+                        s.stage === "result" ? (
+                          <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
+                        ) : null,
+                      )
+                    : null}
+                  <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+                    QoIs, fidelidad pedida frente a alcanzada y frente de Pareto llegan en la
+                    siguiente versión de esta etapa.
+                  </span>
+                </Panel>
+              </div>
+            ) : null}
+
+            {/* ── 4 · Árbol del optimizador ──────────────────────────────── */}
+            <div id={phyStageElementId("tree")} className="scroll-mt-6">
+              <Panel>
+                <PanelHeader title="4 · Árbol del optimizador">
+                  {!traceAvailable ? <Badge tone="dim">no aplica</Badge> : null}
+                </PanelHeader>
+                {!traceAvailable ? (
+                  <Notice tone="info">
+                    Este modelo no persiste la historia del optimizador, así que no hay árbol que
+                    mostrar{schema.trace?.reason ? `: ${schema.trace.reason}` : ""}.
+                  </Notice>
+                ) : (
+                  <span style={{ ...monoStyle, fontSize: "13px" }}>sin traza todavía</span>
+                )}
+              </Panel>
+            </div>
+
+            {/* ── 5 · Geometría (degradación declarada, D-131) ───────────── */}
+            <div id={phyStageElementId("geometry")} className="scroll-mt-6">
+              <Panel>
+                <PanelHeader title="5 · Geometría">
+                  <Badge tone="warn">candidato preliminar</Badge>
+                  {geometryState === "not_supported" ? <Badge tone="dim">no aplica</Badge> : null}
+                  {geometryState === "missing_dll" || geometryState === "missing_sdk" ? (
+                    <Badge tone="warn">deshabilitada en esta máquina</Badge>
+                  ) : null}
+                </PanelHeader>
+                {geometryState === "not_supported" ? (
+                  <Notice tone="info">
+                    {schema.geometry?.reason ??
+                      `${modelName} no genera geometría: su fuente no incluye capa de voxels. Las demás etapas funcionan completas.`}
+                  </Notice>
+                ) : geometryState === "missing_dll" || geometryState === "missing_sdk" ? (
+                  <Notice tone="warn">
+                    {schema.geometry?.reason ??
+                      `${modelName} no puede generar geometría en esta máquina.`}
+                    {schema.geometry?.remedy_command ? (
+                      <CommandBlock command={schema.geometry.remedy_command} />
+                    ) : null}
+                    {"\n"}El resto del flujo (spec, optimización, árbol y reporte) funciona sin él.
+                  </Notice>
+                ) : (
+                  <span style={{ ...monoStyle, fontSize: "13px" }}>
+                    Sin candidato todavía: la geometría se genera sobre el θ verificado de una
+                    corrida terminada.
+                  </span>
+                )}
+              </Panel>
+            </div>
+
+            {/* ── 6 · Reporte y entregables ──────────────────────────────── */}
+            <div id={phyStageElementId("report")} className="scroll-mt-6">
+              <Panel>
+                <PanelHeader title="6 · Reporte y entregables" />
+                <span style={{ ...monoStyle, fontSize: "13px" }}>
+                  Sin entregables todavía. Lanza una corrida para producir reporte y dataset.
+                </span>
+              </Panel>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Schema no disponible (S2.1 error) ─────────────────────────────────────────
+
+function SchemaUnavailable({
+  modelName,
+  modelDir,
+  error,
+  onRetry,
+}: {
+  modelName: string;
+  modelDir: string;
+  error: PhySchemaError | null;
+  onRetry: () => void;
+}) {
+  const reason = error?.detail?.reason ?? null;
+  const remedy = error?.detail?.remedy_command ?? null;
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <Notice tone="err">
+        {reason ? (
+          <>
+            {reason}
+            {remedy ? <CommandBlock command={remedy} /> : null}
+          </>
+        ) : (
+          <>
+            {modelName} no está disponible. Verifica que el backend esté activo y que Phy-Models/
+            {modelDir} exista en el repo (portar la fuente es prerequisito, D-111).
+            {error?.message ? `\n${error.message}` : ""}
+          </>
+        )}
+      </Notice>
+      <button type="button" onClick={onRetry} className={GHOST_CLASS} style={ghostButtonStyle}>
+        Reintentar
+      </button>
+    </div>
+  );
+}
+
+/** Comando de remedio en bloque mono seleccionable: se copia a mano, nunca se ejecuta. */
+function CommandBlock({ command }: { command: string }) {
+  return (
+    <code
+      className="mt-2 block rounded-md px-3 py-2"
+      style={{
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "12px",
+        color: "var(--ink-primary)",
+        background: "var(--surface-0)",
+        border: HAIRLINE,
+        userSelect: "text",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-all",
+      }}
+    >
+      {command}
+    </code>
+  );
+}
+
+// ── Campo del spec, renderizado desde el schema por `type` ────────────────────
+
+function SpecField({
+  field,
+  value,
+  serverError,
+  onChange,
+}: {
+  field: PhyField;
+  value: string;
+  serverError: string | null;
+  onChange: (v: string) => void;
+}) {
+  const localError = rangeError(field, value) ?? profileError(field, value);
+  const error = serverError ?? localError;
+  const borderColor = error ? "var(--error)" : "rgba(255,255,255,0.10)";
+  const control = { ...inputStyle, borderColor };
+
+  let input: React.ReactNode;
+  switch (field.type) {
+    case "number":
+      input = (
+        <input
+          type="number"
+          inputMode="decimal"
+          step="any"
+          value={value}
+          min={typeof field.min === "number" ? field.min : undefined}
+          max={typeof field.max === "number" ? field.max : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={Boolean(error)}
+          style={control}
+        />
+      );
+      break;
+    case "choice": {
+      const choices = field.choices ?? [];
+      input =
+        choices.length <= 4 ? (
+          <div className="flex flex-wrap gap-2" role="group" aria-label={field.label}>
+            {field.optional ? (
+              <ChoiceChip label="—" selected={value === ""} onClick={() => onChange("")} />
+            ) : null}
+            {choices.map((c) => (
+              <ChoiceChip key={c} label={c} selected={value === c} onClick={() => onChange(c)} />
+            ))}
+          </div>
+        ) : (
+          <select value={value} onChange={(e) => onChange(e.target.value)} style={control}>
+            {field.optional || !choices.includes(value) ? <option value="">—</option> : null}
+            {choices.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        );
+      break;
+    }
+    case "profile":
+      input = <ProfileTable value={value} onChange={onChange} error={Boolean(error)} />;
+      break;
+    case "bool":
+      input = (
+        <span className="flex items-center gap-2" style={{ minHeight: "38px" }}>
+          <input
+            type="checkbox"
+            checked={value === "true"}
+            onChange={(e) => onChange(e.target.checked ? "true" : "false")}
+          />
+          <span style={{ ...monoStyle, fontSize: "12px" }}>{value === "true" ? "sí" : "no"}</span>
+        </span>
+      );
+      break;
+    case "path":
+      input = (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          spellCheck={false}
+          aria-invalid={Boolean(error)}
+          style={control}
+        />
+      );
+      break;
+    default:
+      // Un `type` que esta versión no conoce se edita como texto: nunca se oculta.
+      input = (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={Boolean(error)}
+          style={control}
+        />
+      );
+  }
+
+  return (
+    <label className="flex min-w-0 flex-col gap-1.5">
+      <span style={labelStyle}>
+        {field.label}
+        {field.unit ? ` [${field.unit}]` : ""}
+        {field.optional ? " · opcional" : ""}
+      </span>
+      {input}
+      {field.type === "path" ? (
+        <span style={helpStyle}>Ruta en la máquina del backend, tal como la pide la CLI.</span>
+      ) : null}
+      {field.note ? <span style={helpStyle}>{field.note}</span> : null}
+      {error ? <span style={errorTextStyle}>{error}</span> : null}
+    </label>
+  );
+}
+
+function ChoiceChip({
+  label,
+  selected,
+  onClick,
+}: {
+  label: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      className="rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+      style={{
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "12px",
+        color: "var(--ink-primary)",
+        background: selected ? "var(--surface-2)" : "var(--surface-0)",
+        border: `1px solid ${selected ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+        cursor: "pointer",
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * Tabla editable mono compacta para un campo `profile` (patrón `mission` de
+ * Phy-RP: filas de números, p. ej. `[(km, peso)]`). El valor del formulario es el
+ * JSON serializado; las columnas salen del propio dato, nunca se inventan.
+ */
+function ProfileTable({
+  value,
+  onChange,
+  error,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  error: boolean;
+}) {
+  let rows: string[][] = [];
+  let parseOk = true;
+  try {
+    const parsed = value ? JSON.parse(value) : [];
+    if (Array.isArray(parsed)) {
+      rows = parsed.map((r) => (Array.isArray(r) ? r.map((c) => String(c)) : [String(r)]));
+    } else parseOk = false;
+  } catch {
+    parseOk = false;
+  }
+  const cols = rows.reduce((m, r) => Math.max(m, r.length), 0) || 2;
+
+  const emit = (next: string[][]) => {
+    onChange(JSON.stringify(next.map((r) => r.map((c) => (c === "" ? null : Number(c))))));
+  };
+  const setCell = (ri: number, ci: number, v: string) => {
+    const next = rows.map((r) => [...r]);
+    next[ri][ci] = v;
+    emit(next);
+  };
+
+  if (!parseOk) {
+    return (
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ ...inputStyle, borderColor: "var(--error)" }}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-col gap-1 rounded-lg p-2"
+      style={{
+        background: "var(--surface-0)",
+        border: `1px solid ${error ? "var(--error)" : "rgba(255,255,255,0.10)"}`,
+      }}
+    >
+      {rows.map((r, ri) => (
+        <div key={ri} className="flex items-center gap-1">
+          {Array.from({ length: cols }, (_, ci) => (
+            <input
+              key={ci}
+              type="number"
+              inputMode="decimal"
+              step="any"
+              value={r[ci] ?? ""}
+              onChange={(e) => setCell(ri, ci, e.target.value)}
+              style={{ ...inputStyle, padding: "4px 6px", fontSize: "12px", minWidth: 0 }}
+            />
+          ))}
+          <button
+            type="button"
+            aria-label={`quitar fila ${ri + 1}`}
+            onClick={() => emit(rows.filter((_, i) => i !== ri))}
+            style={{
+              ...monoStyle,
+              fontSize: "12px",
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+            }}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() => emit([...rows, Array.from({ length: cols }, () => "")])}
+        className="self-start"
+        style={{
+          ...monoStyle,
+          fontSize: "11px",
+          background: "transparent",
+          border: "none",
+          cursor: "pointer",
+          textDecoration: "underline",
+        }}
+      >
+        + fila
+      </button>
+    </div>
+  );
+}
+
+// ── S2.3 · Fidelidad, coste, presupuesto, estrategia y CTA ────────────────────
+
+interface LaunchBlockProps {
+  schema: PhySchema;
+  budget: string;
+  fidelity: string;
+  acceptCost: boolean;
+  search: string | null;
+  launching: boolean;
+  runStatus: string | null;
+  invalidCount: number;
+  launchError: string | null;
+  fieldError: string | null;
+  onFidelity: (v: string) => void;
+  onBudget: (b: string) => void;
+  onAcceptCost: (v: boolean) => void;
+  onSearch: (v: string | null) => void;
+  onLaunch: () => void;
+}
+
+// Task 3 (08-12) completa este bloque: chips de fidelidad con coste, opt-in,
+// presupuesto, estrategia y el CTA "Diseñar" con sus estados.
+function LaunchBlock(props: LaunchBlockProps) {
+  void props;
+  return null;
+}
+
+export default PhyGenericView;

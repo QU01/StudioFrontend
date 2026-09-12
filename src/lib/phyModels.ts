@@ -89,6 +89,9 @@ export interface PhyField {
   group?: string;
   /** Campo que sólo aplica a una familia concreta. */
   family?: string;
+  /** Rango declarado por el modelo (validación `fuera de rango: {lo}–{hi}`). */
+  min?: number | null;
+  max?: number | null;
 }
 
 /**
@@ -450,16 +453,54 @@ export async function listAllPhyRuns(model?: string): Promise<PhyRunRow[]> {
 
 // ── API: schema y disponibilidad de geometría ─────────────────────────────────
 
-/** Schema del spec de la CLI del modelo. null si el backend no está o el modelo no es importable. */
-export async function getPhySchema(modelId: string): Promise<PhySchema | null> {
-  if (!getAccessToken()) return null;
+/** Causa de un schema no disponible: `status` HTTP y el `detail` del router (503: `{state, reason, remedy_command}`). */
+export interface PhySchemaError {
+  status: number | null;
+  detail: { state?: string | null; reason?: string | null; remedy_command?: string | null } | null;
+  message: string;
+}
+
+/**
+ * Schema del spec CON la causa del fallo: la etapa 1 (S2.1) distingue "backend
+ * caído" de "modelo no disponible (503 con reason + remedy_command)" y pinta el
+ * comando de remedio en vez de un aviso genérico. `getPhySchema` es la lectura
+ * tolerante.
+ */
+export async function fetchPhySchema(
+  modelId: string,
+): Promise<{ schema: PhySchema | null; error: PhySchemaError | null }> {
+  if (!getAccessToken()) {
+    return { schema: null, error: { status: null, detail: null, message: "Sin sesión activa." } };
+  }
   try {
     const res = await fetchWithAuth(`${modelBase(modelId)}/spec-schema`);
-    if (!res.ok) return null;
-    return (await res.json()) as PhySchema;
+    if (!res.ok) {
+      const detail = await readDetail(res);
+      const obj =
+        detail && typeof detail === "object"
+          ? (detail as PhySchemaError["detail"])
+          : null;
+      return {
+        schema: null,
+        error: {
+          status: res.status,
+          detail: obj,
+          message: detailMessage(detail, `El backend respondió ${res.status} al pedir el spec.`),
+        },
+      };
+    }
+    return { schema: (await res.json()) as PhySchema, error: null };
   } catch {
-    return null;
+    return {
+      schema: null,
+      error: { status: null, detail: null, message: "No se pudo contactar el backend. Verifica que esté activo." },
+    };
   }
+}
+
+/** Schema del spec de la CLI del modelo. null si el backend no está o el modelo no es importable. */
+export async function getPhySchema(modelId: string): Promise<PhySchema | null> {
+  return (await fetchPhySchema(modelId)).schema;
 }
 
 /** Estado de la etapa Geometría del modelo (D-131). null si no se pudo leer. */

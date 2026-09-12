@@ -8,18 +8,18 @@
 // pinta `state`, `reason` y `remedy_command` tal cual llegan (texto React
 // escapado — el comando se muestra, jamás se ejecuta). Un modelo no seleccionable
 // se atenúa y explica su causa DENTRO de la card; nunca se oculta (RQ-G-3).
-// Cualquier id con `api_base` abre la vista del modelo (D-135). Botón hermano
-// "Corridas Phy" para el historial unificado (S3, componente en 08-14).
-// Kit único `./ui`, tokens de marca, sin librerías nuevas.
+// Cualquier id con `api_base` abre la vista genérica `PhyGenericView` (D-134,
+// D-135): desde 08-12 no queda ninguna rama por id de modelo en este árbol; las
+// vistas legacy de Phy-CC/Phy-RP sólo se montan detrás del toggle de
+// comparación que 08-14 cablea. Botón hermano "Corridas Phy" para el historial
+// unificado (S3, componente en 08-14). Kit único `./ui`, tokens de marca.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, History } from "lucide-react";
 import type { PhyModelInfo } from "@/lib/phyModels";
 import { fetchPhyModelsIndex } from "@/lib/phyModels";
 import { Badge, Notice, labelStyle, monoStyle } from "./ui";
-// TEMPORAL hasta 08-12: PhyGenericView sustituye estas dos importaciones
-import { PhyccView } from "../phycc/PhyccView";
-import { PhyrpView } from "../phyrp/PhyrpView";
+import { PhyGenericView } from "./PhyGenericView";
 
 interface PhyModelsViewProps {
   active: boolean;
@@ -57,7 +57,7 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
       const { models: list, error } = await fetchPhyModelsIndex();
       if (cancelled) return;
       // Set el ref tras el fetch NO cancelado (no antes): evita el bug StrictMode
-      // de doble-invocación al montar que dejaba la vista en blanco (ver PhyccView).
+      // de doble-invocación al montar que dejaba la vista en blanco (ver la vista legacy de Phy-CC).
       loadedRef.current = true;
       setLoadError(error);
       setModels(list);
@@ -110,32 +110,20 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
   }
 
   // ── Vista del modelo seleccionado (sólo con api_base y disponible) ──────────
+  // La vista genérica pinta su propia cabecera (← Phy Models · Corridas Phy).
   if (view === "model" && selectedModel && selectedModel.available && selectedModel.api_base) {
     return (
-      <div className="flex flex-col">
-        <div className="flex items-center gap-2 px-6 pt-4 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              setSelected(null);
-              setView("selector");
-            }}
-            className={GHOST_CLASS}
-            style={ghostButtonStyle}
-          >
-            <ArrowLeft size={14} /> Phy Models
-          </button>
-          <button
-            type="button"
-            onClick={() => openHistory(selectedModel.id)}
-            className={GHOST_CLASS}
-            style={ghostButtonStyle}
-          >
-            <History size={14} /> Corridas Phy
-          </button>
-        </div>
-        <LegacyModelBridge model={selectedModel} active={active} />
-      </div>
+      <PhyGenericView
+        modelId={selectedModel.id}
+        modelName={selectedModel.nombre}
+        modelDir={selectedModel.dir}
+        active={active}
+        onBack={() => {
+          setSelected(null);
+          setView("selector");
+        }}
+        onOpenHistory={() => openHistory(selectedModel.id)}
+      />
     );
   }
 
@@ -206,27 +194,6 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-// ── Puente temporal a las vistas legacy ───────────────────────────────────────
-
-/**
- * TEMPORAL hasta 08-12: PhyGenericView sustituye estas dos importaciones. Es la
- * ÚNICA rama por id de modelo permitida en `components/phy/` (documentada en el
- * plan 08-11); desaparece con las vistas legacy (08-16). Un modelo con
- * `api_base` que todavía no tiene vista se declara, no se finge.
- */
-function LegacyModelBridge({ model, active }: { model: PhyModelInfo; active: boolean }) {
-  if (model.id === "phycc") return <PhyccView active={active} />;
-  if (model.id === "phyrp") return <PhyrpView active={active} />;
-  return (
-    <div className="p-6">
-      <Notice tone="info">
-        La vista genérica de {model.nombre} llega en el siguiente plan: su flujo API ya está
-        registrado ({model.api_base}), pero esta versión de Studio aún no lo pinta.
-      </Notice>
     </div>
   );
 }

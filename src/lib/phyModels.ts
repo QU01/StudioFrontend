@@ -439,18 +439,32 @@ export async function listPhyModels(): Promise<PhyModelInfo[]> {
   return (await fetchPhyModelsIndex()).models;
 }
 
-/** Historial unificado de TODOS los modelos (D-136); `model` filtra. Tolerante → []. */
-export async function listAllPhyRuns(model?: string): Promise<PhyRunRow[]> {
-  if (!getAccessToken()) return [];
+/**
+ * Historial unificado de TODOS los modelos (D-136) CON causa del fallo: el
+ * historial (S3) debe distinguir "sin corridas" de "no se pudo cargar" para
+ * ofrecer `Reintentar` (mismo patrón que `fetchPhyModelsIndex`).
+ */
+export async function fetchAllPhyRuns(model?: string): Promise<{
+  runs: PhyRunRow[];
+  error: string | null;
+}> {
+  if (!getAccessToken()) return { runs: [], error: "Sin sesión activa." };
   try {
     const params = model ? `?${new URLSearchParams({ model }).toString()}` : "";
     const res = await fetchWithAuth(`${PHY_MODELS_BASE}/runs${params}`);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      return { runs: [], error: `El backend respondió ${res.status} al listar las corridas Phy.` };
+    }
     const body = (await res.json()) as { runs?: PhyRunRow[] };
-    return Array.isArray(body?.runs) ? body.runs : [];
+    return { runs: Array.isArray(body?.runs) ? body.runs : [], error: null };
   } catch {
-    return [];
+    return { runs: [], error: "No se pudo contactar el backend. Verifica que esté activo." };
   }
+}
+
+/** Historial unificado de TODOS los modelos (D-136); `model` filtra. Tolerante → []. */
+export async function listAllPhyRuns(model?: string): Promise<PhyRunRow[]> {
+  return (await fetchAllPhyRuns(model)).runs;
 }
 
 // ── API: schema y disponibilidad de geometría ─────────────────────────────────

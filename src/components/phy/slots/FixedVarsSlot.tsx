@@ -2,7 +2,8 @@
 
 // FixedVarsSlot (08-12, UI-SPEC §S2.2 `fixed_vars`) — diseño custom: variables
 // de diseño CLAVADAS por el ingeniero; el optimizador busca sobre el resto.
-// Extraído de `FixedVarsForm` (PhyrpView) y generalizado: la lista de
+// Extraído de `FixedVarsForm` (vista legacy de Phy-RP, retirada en 08-16) y
+// generalizado: la lista de
 // variables con `lo/hi` viene de `design_vars` de la familia activa (schema), el
 // backend valida nombres y rechaza fijar el punto de operación.
 //

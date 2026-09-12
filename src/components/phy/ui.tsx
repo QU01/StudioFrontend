@@ -2,10 +2,10 @@
 
 // Kit ÚNICO de la superficie Phy (08-11, UI-SPEC §Design System): ningún
 // componente nuevo re-inventa tarjeta, aviso, badge ni barra. Movido desde
-// `components/phycc/ui.tsx` (que queda como re-export temporal hasta 08-16).
+// `components/phycc/ui.tsx` (re-export temporal retirado en 08-16).
 //
 // Primitivas visuales compartidas por las vistas de modelos Phy, el selector, el
-// riel de etapas y el reporte in-page. Extraídas de PhyccView al añadir
+// riel de etapas y el reporte in-page. Extraídas de la vista legacy de Phy-CC al añadir
 // PhyccReport (todo 05-09) para que todas usen EXACTAMENTE los mismos tokens de
 // marca — cero hex hardcodeados (RQ-G-5).
 //
@@ -135,7 +135,7 @@ export function Notice({
  *
  * Excepción de espaciado DECLARADA (recomendación 3 del Checker Sign-Off del
  * 08-UI-SPEC): la barra se queda a 6px (1.5 en la escala de Tailwind, no múltiplo de 4) porque es la
- * primitiva verbatim que aparece en las capturas de `PhyccView`/`PhyrpView`
+ * primitiva verbatim que aparece en las capturas de las vistas legacy de Phy-CC/Phy-RP
  * contra las que 08-15 verifica la paridad visual exigida por D-134. La barra
  * de 4px del cockpit (05.1-UI-SPEC) es OTRO componente en OTRA superficie: los
  * dos valores quedan declarados en sus UI-SPEC respectivos. Normalizarla a 4/8px

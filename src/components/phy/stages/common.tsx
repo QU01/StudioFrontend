@@ -2,8 +2,9 @@
 
 // Piezas compartidas por las etapas 2–6 de `PhyGenericView` (08-13): formato de
 // números y duraciones, descarga autenticada de un entregable y el panel de
-// resultado de la evaluación directa de θ. Generalizadas desde `PhyrpView` /
-// `PhyccView` sin ninguna rama por id de modelo (V1) y sólo con tokens de marca
+// resultado de la evaluación directa de θ. Generalizadas desde las vistas
+// legacy de Phy-RP y Phy-CC (retiradas en 08-16) sin ninguna rama por id de
+// modelo (V1) y sólo con tokens de marca
 // (cero hex, RQ-G-5). Todo texto del backend se pinta como texto React escapado.
 
 import { useCallback, useState, type ReactNode } from "react";

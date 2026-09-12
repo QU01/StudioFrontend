@@ -5,7 +5,7 @@
 // (backend/app/routers/phy_models.py, 08-08): el servicio se resuelve en el
 // backend por id de modelo y aquí NO existe ninguna rama por id — el `modelId`
 // es siempre el PRIMER parámetro y se interpola en la URL. Sustituye a
-// `phycc.ts` y `phyrp.ts` (que se retiran con las vistas legacy, 08-16). Mismas
+// `phycc.ts` y `phyrp.ts` (retirados con las vistas legacy en 08-16). Mismas
 // tres reglas de siempre:
 //   - todas las llamadas vía fetchWithAuth (Bearer + refresh 401),
 //   - lecturas tolerantes (sin token/errores → [] / null) para el polling,

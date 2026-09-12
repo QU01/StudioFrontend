@@ -6,7 +6,7 @@
 // fijas, así que un modelo nuevo (Phy-RP, Phy-AC, …) reusa el renderizador entero
 // aportando sólo qué secciones construye su backend.
 //
-// Extraído de `lib/phycc.ts` al añadir el reporte de Phy-RP, igual que
+// Extraído de `lib/phycc.ts` (retirado en 08-16) al añadir el reporte de Phy-RP, igual que
 // `phy-trace/1.0` con el árbol del optimizador.
 
 export interface PhyReportRow {

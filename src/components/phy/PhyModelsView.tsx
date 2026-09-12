@@ -12,20 +12,17 @@
 // D-135): desde 08-12 no queda ninguna rama por id de modelo en este árbol.
 // Botón hermano "Corridas Phy" para el historial unificado (S3, D-136):
 // `Reabrir` fija `reopen` y la vista del modelo lo recibe como `initialRunId`.
-//
-// TEMPORAL (08-14 → se retira en 08-16): con el hash `#phy-legacy` en la URL y
-// un modelo con vista legacy (`LEGACY_VIEWS`, único módulo con ids literales),
-// se monta la legacy en lugar de la genérica, con un aviso arriba, para que el
-// checkpoint 08-15 compare la paridad con ambas en pantalla. Kit único `./ui`.
+// Desde 08-16 (checkpoint 08-15 aprobado, D-134) no queda ninguna vista por
+// modelo ni toggle de comparación: `PhyGenericView` es la única vista. Kit
+// único `./ui`.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowLeft, History } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { History } from "lucide-react";
 import type { PhyModelInfo } from "@/lib/phyModels";
 import { fetchPhyModelsIndex } from "@/lib/phyModels";
 import { Badge, Notice, labelStyle, monoStyle } from "./ui";
 import { PhyGenericView } from "./PhyGenericView";
 import { PhyRunsHistory } from "./PhyRunsHistory";
-import { LEGACY_VIEWS } from "./legacyViews";
 
 interface PhyModelsViewProps {
   active: boolean;
@@ -36,24 +33,6 @@ type View = "selector" | "model" | "history";
 interface ReopenTarget {
   modelId: string;
   runId: string;
-}
-
-// ── Toggle TEMPORAL de comparación con las vistas legacy (08-14 → 08-16) ──────
-// El hash es estado de vista, no de ruta (export estático). Se lee con
-// `useSyncExternalStore` para no escribir estado dentro de un efecto.
-const LEGACY_HASH = "#phy-legacy";
-
-function subscribeHash(onChange: () => void) {
-  window.addEventListener("hashchange", onChange);
-  return () => window.removeEventListener("hashchange", onChange);
-}
-
-function readLegacyToggle(): boolean {
-  return typeof window !== "undefined" && window.location.hash === LEGACY_HASH;
-}
-
-function useLegacyCompareToggle(): boolean {
-  return useSyncExternalStore(subscribeHash, readLegacyToggle, () => false);
 }
 
 const HAIRLINE = "1px solid rgba(255,255,255,0.06)";
@@ -79,7 +58,6 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
   // historial; viaja como `initialRunId` sólo si es del modelo seleccionado.
   const [reopen, setReopen] = useState<ReopenTarget | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const legacyCompare = useLegacyCompareToggle();
 
   // Carga del índice al activar la vista (una vez); "Reintentar" fuerza otra.
   const loadedRef = useRef(false);
@@ -90,7 +68,8 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
       const { models: list, error } = await fetchPhyModelsIndex();
       if (cancelled) return;
       // Set el ref tras el fetch NO cancelado (no antes): evita el bug StrictMode
-      // de doble-invocación al montar que dejaba la vista en blanco (ver la vista legacy de Phy-CC).
+      // de doble-invocación al montar que dejaba la vista en blanco (heredado de la
+      // vista legacy de Phy-CC, retirada en 08-16).
       loadedRef.current = true;
       setLoadError(error);
       setModels(list);
@@ -146,32 +125,6 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
 
   // ── Vista del modelo seleccionado (sólo con api_base y disponible) ──────────
   if (view === "model" && selectedModel && selectedModel.available && selectedModel.api_base) {
-    // TEMPORAL 08-14 → 08-16: comparación de paridad con la vista legacy.
-    const Legacy = legacyCompare ? LEGACY_VIEWS[selectedModel.id] : undefined;
-    if (Legacy) {
-      return (
-        <div className="flex flex-col gap-4 p-6">
-          <div className="flex items-center gap-2 flex-wrap">
-            <button type="button" onClick={backToSelector} className={GHOST_CLASS} style={ghostButtonStyle}>
-              <ArrowLeft size={14} /> Phy Models
-            </button>
-            <button
-              type="button"
-              onClick={() => openHistory(selectedModel.id)}
-              className={GHOST_CLASS}
-              style={ghostButtonStyle}
-            >
-              <History size={14} /> Corridas Phy
-            </button>
-          </div>
-          <Notice tone="warn">
-            Vista legacy (sólo para comparar paridad; se retira al aprobar el checkpoint).
-            Quita {LEGACY_HASH} de la URL para volver a la vista genérica.
-          </Notice>
-          <Legacy active={active} />
-        </div>
-      );
-    }
     // La vista genérica pinta su propia cabecera (← Phy Models · Corridas Phy).
     return (
       <PhyGenericView

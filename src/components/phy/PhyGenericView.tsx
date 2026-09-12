@@ -313,7 +313,7 @@ export function PhyGenericView({
         return;
       }
       // El ref se marca SOLO tras un fetch exitoso NO cancelado (bug StrictMode
-      // documentado en PhyccView/PhyModelsView).
+      // documentado en PhyModelsView; heredado de la vista legacy de Phy-CC).
       loadedRef.current = modelId;
       setSchemaError(null);
       setSchema(sch);
@@ -407,7 +407,8 @@ export function PhyGenericView({
     };
   }, [active, schema, modelId, modelName, initialRunId]);
 
-  // Polling del snapshot mientras corre (patrón `cancelled` guard de PhyrpView).
+  // Polling del snapshot mientras corre (patrón `cancelled` guard heredado de la
+  // vista legacy de Phy-RP, retirada en 08-16).
   // Al terminar con resultado, la etapa activa pasa al candidato.
   useEffect(() => {
     if (!active || !run || !isLive(run.status)) return;
@@ -494,7 +495,8 @@ export function PhyGenericView({
     [runEvaluation],
   );
   // El árbol evalúa al suelo de la escalera: reevaluar un punto es barato ahí y
-  // el resultado declara su fidelidad real (mismo criterio que PhyrpView).
+  // el resultado declara su fidelidad real (mismo criterio que la vista legacy
+  // de Phy-RP, retirada en 08-16).
   const onEvaluateFromTree = useCallback(
     (family: string, theta: number[]) =>
       runEvaluation("tree", family, theta, schema?.fidelity?.options?.[0]?.value ?? "L0"),

@@ -188,7 +188,7 @@ export interface DesignMLOverrides {
 }
 
 /** Estrategia de búsqueda (elección libre, D-52). */
-export type DesignStrategy = "nsga2" | "gradient" | "chained";
+export type DesignStrategy = "nsga2" | "gradient" | "chained" | "phycore_nsga2" | "phycore_psl";
 
 /** Config de una corrida de diseño (espejo de DesignRunConfig, engine.py). */
 export interface DesignRunConfig {

@@ -2,18 +2,24 @@
 
 // Etapa 4 · Mejora — estrategia de optimización de la campaña: nsga2 (global
 // multiobjetivo), gradient (local, requiere backend core), chained (global →
-// refinamiento local) o custom (F3/F6: el humano — o QUO, bajo su revisión —
+// refinamiento local), custom (F3/F6: el humano — o QUO, bajo su revisión —
 // aporta un script `propose_candidates(inputs)`; el motor conserva el loop,
-// los gates y el presupuesto, el script sólo propone candidatos).
+// los gates y el presupuesto, el script sólo propone candidatos) o las dos de
+// phycore (08-UI-SPEC §S4.1, D-138/D-141): phycore_nsga2 (motor de la familia
+// Phy, determinista) y phycore_psl (búsqueda neuronal, investigación; requiere
+// torch — el backend lo verifica y aquí se pregunta al probe de capacidades,
+// nunca se asume). Con phycore elegido se declara el coste medido (F7b).
 //
 // SEGURIDAD: el editor Monaco es sólo texto. El script nunca se evalúa en el
 // navegador — corre en el subprocess aislado del backend, igual que los hooks
 // de Modelos de Dominio (HooksCodePanel).
 
 import dynamic from "next/dynamic";
-import { Code2, GitBranch, Route, ShieldCheck, TrendingDown } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Code2, Compass, GitBranch, Route, ShieldCheck, TrendingDown } from "lucide-react";
 import type { ImprovementSpec } from "@/lib/designWorkflows";
 import { useT } from "@/lib/i18n";
+import { findBackend, getPhysicsCapabilities } from "@/lib/physicsCapabilities";
 import { Eyebrow, NumberField, cardStyle } from "../bits/controls";
 import { Section } from "../bits/Section";
 import { QuoStrategyPanel } from "../bits/QuoStrategyPanel";
@@ -45,6 +51,8 @@ const STRATEGIES: {
   title: string;
   subtitleKey: string;
   icon: typeof Route;
+  /** Badge junto al título (sólo psl: "investigación"). */
+  badgeKey?: string;
 }[] = [
   {
     id: "nsga2",
@@ -70,12 +78,40 @@ const STRATEGIES: {
     subtitleKey: "designWorkflows.builder.mejora.customSubtitle",
     icon: Code2,
   },
+  {
+    id: "phycore_nsga2",
+    title: "phycore_nsga2",
+    subtitleKey: "designWorkflows.builder.mejora.phycoreNsga2Subtitle",
+    icon: Compass,
+  },
+  {
+    id: "phycore_psl",
+    title: "phycore_psl",
+    subtitleKey: "designWorkflows.builder.mejora.phycorePslSubtitle",
+    icon: Compass,
+    badgeKey: "designWorkflows.builder.mejora.researchBadge",
+  },
 ];
 
 export function StageMejora({ improvement, onChange }: StageMejoraProps) {
   const t = useT();
   const showNStarts = improvement.strategy === "gradient" || improvement.strategy === "chained";
   const isCustom = improvement.strategy === "custom";
+  const isPhycore = improvement.strategy.startsWith("phycore");
+
+  // Disponibilidad de torch para `phycore_psl`: la única verdad es el backend.
+  // `core` es CoreTorchBackend (importa torch) → `core.available` es el proxy
+  // honesto; el backend rechaza psl sin torch con el mismo helper de todos modos.
+  const [pslAvailable, setPslAvailable] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    getPhysicsCapabilities().then((caps) => {
+      if (alive) setPslAvailable(findBackend(caps, "core")?.available ?? false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <div className="flex flex-col gap-4">
@@ -85,20 +121,27 @@ export function StageMejora({ improvement, onChange }: StageMejoraProps) {
           {STRATEGIES.map((s) => {
             const active = improvement.strategy === s.id;
             const Icon = s.icon;
+            const disabled = s.id === "phycore_psl" && !pslAvailable;
             return (
               <button
                 key={s.id}
                 type="button"
-                onClick={() => onChange({ ...improvement, strategy: s.id })}
+                disabled={disabled}
+                aria-disabled={disabled || undefined}
+                onClick={() => {
+                  if (!disabled) onChange({ ...improvement, strategy: s.id });
+                }}
                 className="flex flex-col items-start gap-2 rounded-lg p-4 text-left transition-all"
                 style={{
                   background: active ? "rgba(58,160,255,0.1)" : "var(--surface-1)",
                   border: active
                     ? "1px solid var(--electric)"
                     : "1px solid rgba(255,255,255,0.06)",
+                  opacity: disabled ? 0.55 : 1,
+                  cursor: disabled ? "not-allowed" : "pointer",
                 }}
               >
-                <span className="inline-flex items-center gap-2">
+                <span className="inline-flex items-center gap-2 flex-wrap">
                   <Icon
                     size={16}
                     style={{ color: active ? "var(--electric)" : "var(--ink-dim)" }}
@@ -112,6 +155,20 @@ export function StageMejora({ improvement, onChange }: StageMejoraProps) {
                   >
                     {s.title}
                   </span>
+                  {s.badgeKey ? (
+                    <span
+                      className="inline-flex items-center rounded-full px-2 py-0.5"
+                      style={{
+                        fontFamily: "var(--quasar-font-mono)",
+                        fontSize: "var(--text-xs)",
+                        color: "var(--warning)",
+                        background: "color-mix(in srgb, var(--warning) 12%, var(--surface-2))",
+                        border: "1px solid color-mix(in srgb, var(--warning) 35%, transparent)",
+                      }}
+                    >
+                      {t(s.badgeKey)}
+                    </span>
+                  ) : null}
                 </span>
                 <span
                   style={{
@@ -121,12 +178,24 @@ export function StageMejora({ improvement, onChange }: StageMejoraProps) {
                     lineHeight: 1.5,
                   }}
                 >
-                  {t(s.subtitleKey)}
+                  {disabled ? t("designWorkflows.builder.mejora.pslNeedsTorch") : t(s.subtitleKey)}
                 </span>
               </button>
             );
           })}
         </div>
+        {/* Coste declarado de la estrategia phycore elegida (F7b): fila mono bajo el grid. */}
+        {isPhycore ? (
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "var(--text-xs)",
+              color: "var(--ink-dim)",
+            }}
+          >
+            {t("designWorkflows.builder.mejora.phycoreCostNote")}
+          </span>
+        ) : null}
       </div>
 
       {isCustom && (

@@ -113,6 +113,13 @@ export const es: Dictionary = {
       deleting: "Eliminando…",
       deleted: "Modelo de Dominio eliminado: {name}",
     },
+    phy: {
+      badge: "Modelo Phy · {name}",
+      invoked: "su física vive en el CLI portado — se invoca, no se edita",
+      open: "Abrir en Phy Models",
+      readOnlyHint:
+        "Derivado del CLI de {name}: estos campos no se editan en Studio (la fuente portada es la autoridad).",
+    },
     detail: {
       back: "Volver a Modelos de Dominio",
       tabVersions: "Versiones",
@@ -497,6 +504,11 @@ export const es: Dictionary = {
         gradientSubtitle: "Local, requiere backend core",
         chainedSubtitle: "Global → refinamiento local",
         customSubtitle: "Tu propio script de propuesta de candidatos",
+        phycoreNsga2Subtitle: "Motor de la familia Phy — NSGA-II determinista, paridad con Phy-HX",
+        phycorePslSubtitle: "Búsqueda neuronal del conjunto de Pareto (investigación)",
+        researchBadge: "investigación",
+        pslNeedsTorch: "Instala torch para habilitar la búsqueda PSL",
+        phycoreCostNote: "medido: ≈ 60,9 s frente a ≈ 7,0 s del método actual en Phy-HX",
         multiStartEyebrow: "Multi-start",
         nStartsHint: "Arranques independientes del refinamiento local.",
         custom: {

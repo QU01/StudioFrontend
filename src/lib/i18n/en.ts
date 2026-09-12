@@ -117,6 +117,13 @@ export const en = {
       deleting: "Deleting…",
       deleted: "Domain Model deleted: {name}",
     },
+    phy: {
+      badge: "Phy model · {name}",
+      invoked: "its physics lives in the ported CLI — it is invoked, not edited",
+      open: "Open in Phy Models",
+      readOnlyHint:
+        "Derived from the {name} CLI: these fields are not edited in Studio (the ported source is the authority).",
+    },
     detail: {
       back: "Back to Domain Models",
       tabVersions: "Versions",
@@ -500,6 +507,11 @@ export const en = {
         gradientSubtitle: "Local, requires the core backend",
         chainedSubtitle: "Global → local refinement",
         customSubtitle: "Your own candidate-proposal script",
+        phycoreNsga2Subtitle: "Phy family engine — deterministic NSGA-II, parity with Phy-HX",
+        phycorePslSubtitle: "Neural Pareto-set search (research)",
+        researchBadge: "research",
+        pslNeedsTorch: "Install torch to enable PSL search",
+        phycoreCostNote: "measured: ≈ 60.9 s vs ≈ 7.0 s of the current method on Phy-HX",
         multiStartEyebrow: "Multi-start",
         nStartsHint: "Independent starts of the local refinement.",
         custom: {

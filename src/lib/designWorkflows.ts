@@ -43,7 +43,7 @@ export interface LearningSpec {
 
 /** Estrategia de mejora (búsqueda) y número de arranques. */
 export interface ImprovementSpec {
-  strategy: "nsga2" | "gradient" | "chained" | "custom";
+  strategy: "nsga2" | "gradient" | "chained" | "custom" | "phycore_nsga2" | "phycore_psl";
   n_starts: number;
   /** Script `propose_candidates(inputs)` del usuario — sólo relevante si strategy="custom". */
   custom_src?: string | null;

@@ -35,6 +35,7 @@ import {
   type DomainModelGroup,
   type DomainModelSpec,
 } from "@/lib/domainModels";
+import { findBackend, getPhysicsCapabilities } from "@/lib/physicsCapabilities";
 import { ValidationPanel } from "./ValidationPanel";
 import { StrategyPicker } from "./StrategyPicker";
 import { BudgetField } from "./BudgetField";
@@ -80,6 +81,23 @@ export function DesignRunConfigurator({
   const [launching, setLaunching] = useState(false);
   const [serverErrors, setServerErrors] = useState<ValidationError[]>([]);
   const [launchError, setLaunchError] = useState<string>("");
+
+  // Disponibilidad de torch para `phycore_psl` (08-28, S4.1). La ÚNICA verdad
+  // es el backend: `GET /api/system/physics-capabilities` no reporta torch por
+  // separado, pero el backend `core` ES CoreTorchBackend (importa torch), así
+  // que `core.available` es el proxy honesto. Si torch faltara, el backend
+  // rechaza psl de todos modos con el mismo helper (search_no_disponible).
+  const [pslAvailable, setPslAvailable] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    getPhysicsCapabilities().then((caps) => {
+      if (!alive) return;
+      setPslAvailable(findBackend(caps, "core")?.available ?? false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Cargar el registro de Modelos de Dominio.
   useEffect(() => {
@@ -585,7 +603,7 @@ export function DesignRunConfigurator({
 
               {/* Estrategia */}
               <Section title="Estrategia">
-                <StrategyPicker value={strategy} onChange={setStrategy} />
+                <StrategyPicker value={strategy} onChange={setStrategy} pslAvailable={pslAvailable} />
               </Section>
 
               {/* Presupuesto */}

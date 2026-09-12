@@ -1,0 +1,99 @@
+"use client";
+
+// SlotRenderer (08-12, UI-SPEC §S2.2) — despacho por `slot.kind` a un componente
+// por kind. Lo único de cada modelo se DECLARA en el schema (`slots[]`) y aquí
+// no existe ninguna rama por id de modelo (V1 del UI-SPEC, D-134).
+//
+//   fixed_vars     → FixedVarsSlot
+//   choice_family  → ChoiceFamilySlot   (reconstruye el sub-formulario + resetea el opt-in)
+//   field_select   → FieldSelectSlot    (stage "result": el contenedor decide dónde va)
+//   note           → NoteSlot
+//   sibling_run    → SiblingRunSlot     // 08-14: hasta entonces cae al fallback
+//   (otro)         → Notice info honesto: nunca pantalla en blanco ni `undefined`.
+
+import type { PhyDesignVar, PhySchema, PhySlot } from "@/lib/phyModels";
+import { Notice } from "../ui";
+import { ChoiceFamilySlot, familyChoices } from "./ChoiceFamilySlot";
+import { FieldSelectSlot } from "./FieldSelectSlot";
+import { FixedVarsSlot } from "./FixedVarsSlot";
+import { NoteSlot } from "./NoteSlot";
+
+/** Todo lo que un slot puede leer o mutar del estado de `PhyGenericView`. */
+export interface SlotContext {
+  modelId: string;
+  schema: PhySchema;
+  form: Record<string, string>;
+  setField: (name: string, value: string) => void;
+  fixedVars: Record<string, string>;
+  setFixedVars: (next: Record<string, string>) => void;
+  /** Variables de diseño de la familia activa (ya resueltas por el contenedor). */
+  designVars: PhyDesignVar[];
+  family: string | null;
+  setFamily: (family: string | null) => void;
+  /** Un "sí" al coste de una configuración no vale para otra (D-107). */
+  resetCostAck: () => void;
+  /** Valores de los slots de resultado (`field_select`), por clave de slot. */
+  resultFields: Record<string, string>;
+  setResultField: (key: string, value: string) => void;
+}
+
+/** Clave estable de un slot dentro del schema (título + kind; sin ids de modelo). */
+export function slotKey(slot: PhySlot, index: number): string {
+  return `${slot.kind}:${slot.title || index}`;
+}
+
+export function SlotRenderer({
+  slot,
+  ctx,
+  index = 0,
+}: {
+  slot: PhySlot;
+  ctx: SlotContext;
+  index?: number;
+}) {
+  switch (slot.kind) {
+    case "fixed_vars":
+      return (
+        <FixedVarsSlot
+          slot={slot}
+          designVars={ctx.designVars}
+          value={ctx.fixedVars}
+          onChange={ctx.setFixedVars}
+        />
+      );
+    case "choice_family": {
+      const field = typeof slot.field === "string" && slot.field ? slot.field : "family";
+      return (
+        <ChoiceFamilySlot
+          slot={{ ...slot, field, choices: familyChoices(slot, ctx.schema) }}
+          value={ctx.family}
+          onChange={ctx.setFamily}
+          resetCostAck={ctx.resetCostAck}
+        />
+      );
+    }
+    case "field_select": {
+      const key = slotKey(slot, index);
+      return (
+        <FieldSelectSlot
+          slot={slot}
+          value={ctx.resultFields[key] ?? ""}
+          onChange={(v) => ctx.setResultField(key, v)}
+        />
+      );
+    }
+    case "note":
+      return <NoteSlot slot={slot} />;
+    // case "sibling_run": SiblingRunSlot — 08-14 (S3 historial unificado como fuente)
+    default:
+      return (
+        <Notice tone="info">
+          {slot.title ? <span style={{ fontWeight: 600 }}>{slot.title}: </span> : null}
+          Este modelo declara una capacidad que esta versión de Studio aún no sabe pintar:{" "}
+          {String(slot.kind)}.
+        </Notice>
+      );
+  }
+}
+
+export default SlotRenderer;

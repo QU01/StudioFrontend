@@ -11,6 +11,7 @@ import { type TrainConfig, TrainConfigModal } from "../neural/TrainConfigModal";
 import { InverseDesignConfigModal } from "./InverseDesignConfigModal";
 import { DomainModelNodeConfig } from "./DomainModelNodeConfig";
 import { PhysicsNodeConfig } from "./PhysicsNodeConfig";
+import { PhycoreDesignNodeConfig } from "./PhycoreDesignNodeConfig";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -752,6 +753,10 @@ function NodeConfig({
     case "pinnResidual":
     case "neuralOperatorSurrogate":
       return <PhysicsNodeConfig kind={kind} params={params} columnNames={columnNames} onChange={onChange} />;
+
+    // ── phycore (D-138 #3, plan 08-32): ref del registro + search + fidelidad + presupuesto ──
+    case "phycoreDesign":
+      return <PhycoreDesignNodeConfig params={params} onChange={onChange} />;
 
     case "replayBuffer":
       return (

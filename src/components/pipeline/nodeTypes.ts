@@ -363,8 +363,8 @@ export function defaultParams(kind: NodeKind): Record<string, unknown> {
     };
     // ── phycore (D-138 #3, plan 08-32) — claves IDÉNTICAS a las que lee
     //    _execute_phycore_design_node (08-27); defaults y topes del backend
-    //    (_PHYCORE_NODE_DEFAULTS / _PHYCORE_NODE_CAPS). pop/generations vacíos →
-    //    el backend los deriva del presupuesto (search_plan). ──
+    //    (_PHYCORE_NODE_DEFAULTS / _PHYCORE_NODE_CAPS); pop/generations/seed con los
+    //    defaults del plan 08-32 (32 / 12 / 71). ──
     case "phycoreDesign":      return {
       ref: "",                 // "nombre@versión" del registro; vacío → aviso en el panel
       search: "nsga2",         // "nsga2" | "psl" (psl exige torch; el backend lo re-valida)
@@ -372,8 +372,8 @@ export function defaultParams(kind: NodeKind): Record<string, unknown> {
       n_init: 24,
       rounds: 2,
       batch_size: 8,
-      pop: null,               // null → derivado por search_plan
-      generations: null,       // null → derivado por search_plan
+      pop: 32,                 // vaciar el campo en el panel → null → derivado por search_plan
+      generations: 12,         // ídem
       seed: 71,
     };
   }

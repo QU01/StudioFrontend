@@ -46,6 +46,9 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
   const [view, setView] = useState<View>("selector");
   /** Modelo con el que se abrió el historial (filtro inicial de S3), si lo hay. */
   const [historyModel, setHistoryModel] = useState<string | null>(null);
+  // Corrida a reabrir en la vista del modelo (D-136): la fija el historial en
+  // 08-14 (`Reabrir`); aquí sólo viaja como `initialRunId` de PhyGenericView.
+  const [reopenRunId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   // Carga del índice al activar la vista (una vez); "Reintentar" fuerza otra.
@@ -118,6 +121,7 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
         modelName={selectedModel.nombre}
         modelDir={selectedModel.dir}
         active={active}
+        initialRunId={reopenRunId}
         onBack={() => {
           setSelected(null);
           setView("selector");

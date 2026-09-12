@@ -109,6 +109,14 @@ const errorTextStyle: React.CSSProperties = {
 
 // ── Helpers de formulario (sin ramas por modelo) ──────────────────────────────
 
+/** Serializa un valor de `snapshot.config` al formulario (texto), sin inventar. */
+function serializeConfigValue(v: unknown): string {
+  if (v == null) return "";
+  if (Array.isArray(v)) return JSON.stringify(v);
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
 /** Serializa el default del schema al valor de formulario (texto). */
 function serializeDefault(f: PhyField): string {
   if (f.default == null) return "";
@@ -215,8 +223,13 @@ export interface PhyGenericViewProps {
   /** Directorio de la fuente portada (`Phy-Models/{dir}`), para el copy de error. */
   modelDir?: string | null;
   active: boolean;
-  /** Corrida a reabrir desde el historial (08-14). */
+  /**
+   * Corrida a reabrir desde el historial (D-136): restaura spec (sólo lectura),
+   * candidato, árbol, geometría y reporte con el riel en sus estados reales.
+   */
   initialRunId?: string | null;
+  /** Usar la corrida abierta como corrida hermana de otro modelo (la cablea 08-14). */
+  onUseAsSibling?: (run: { model_id: string; run_id: string }) => void;
   onOpenHistory: () => void;
   onBack: () => void;
 }
@@ -262,6 +275,10 @@ export function PhyGenericView({
   const [evalOrigin, setEvalOrigin] = useState<"candidate" | "tree">("candidate");
   // Estado agregado de la etapa Geometría (lo reporta GeometryStage) para el riel.
   const [geometryStatus, setGeometryStatus] = useState<GeometryStageStatus>("idle");
+  // Corrida reabierta desde el historial: etapa 1 en sólo lectura hasta
+  // `Editar y re-lanzar`; `Badge dim` `corrida guardada` en la etapa 2.
+  const [reopened, setReopened] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
 
   // ── Carga del schema cuando la vista está activa (una vez por modelo) ───────
   const loadedRef = useRef<string | null>(null);
@@ -269,10 +286,7 @@ export function PhyGenericView({
     if (!active || (loadedRef.current === modelId && reloadTick === 0)) return;
     let cancelled = false;
     (async () => {
-      const [{ schema: sch, error }, initialRun] = await Promise.all([
-        fetchPhySchema(modelId),
-        initialRunId ? getPhyRun(modelId, initialRunId) : Promise.resolve(null),
-      ]);
+      const { schema: sch, error } = await fetchPhySchema(modelId);
       if (cancelled) return;
       if (!sch) {
         setSchemaError(error);
@@ -294,12 +308,83 @@ export function PhyGenericView({
       setBudget(presets.includes("quick") ? "quick" : (presets[0] ?? "quick"));
       setSearch(sch.search?.default ?? null);
       setAcceptCost(false);
-      if (initialRun) setRun(initialRun);
     })();
     return () => {
       cancelled = true;
     };
-  }, [active, modelId, initialRunId, reloadTick]);
+  }, [active, modelId, reloadTick]);
+
+  // ── Reabrir una corrida guardada (D-136, UI-SPEC §S3) ───────────────────────
+  // Con el schema cargado y un `initialRunId`, el snapshot restaura el
+  // formulario desde `config` (sólo los campos que el schema conoce), la
+  // fidelidad/presupuesto/estrategia/familia/variables clavadas, y deja que
+  // las etapas 4–6 restauren lo suyo (traza, invocaciones, entregables).
+  const reopenedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !schema || !initialRunId || reopenedRef.current === initialRunId) return;
+    let cancelled = false;
+    (async () => {
+      const snap = await getPhyRun(modelId, initialRunId);
+      if (cancelled) return;
+      reopenedRef.current = initialRunId;
+      if (!snap) {
+        setReopenError(
+          `No se encontró la corrida ${initialRunId} de ${modelName}: puede haberse borrado del disco.`,
+        );
+        return;
+      }
+      const cfg = (snap.config ?? {}) as Record<string, unknown>;
+      setForm(
+        Object.fromEntries(
+          schema.fields.map((f) => [
+            f.name,
+            f.name in cfg ? serializeConfigValue(cfg[f.name]) : serializeDefault(f),
+          ]),
+        ),
+      );
+      const famSlot = (schema.slots ?? []).find((sl) => sl.kind === "choice_family") ?? null;
+      if (famSlot) {
+        const famField =
+          typeof famSlot.field === "string" && famSlot.field ? famSlot.field : "family";
+        const fam = cfg[famField];
+        setFamilyState(
+          typeof fam === "string" && fam
+            ? fam
+            : (snap.family ?? snap.result?.family ?? defaultFamily(famSlot, schema)),
+        );
+      }
+      const fixed = cfg["fixed_vars"];
+      setFixedVars(
+        fixed && typeof fixed === "object"
+          ? Object.fromEntries(
+              Object.entries(fixed as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")]),
+            )
+          : {},
+      );
+      const fid = typeof cfg["fidelity"] === "string" ? (cfg["fidelity"] as string) : snap.fidelity;
+      setFidelity(fid ?? schema.fidelity.default);
+      const presets = Object.keys(schema.budget ?? {});
+      const bud = typeof cfg["budget"] === "string" ? (cfg["budget"] as string) : null;
+      if (bud && presets.includes(bud)) setBudget(bud);
+      const srch = typeof cfg["search"] === "string" ? (cfg["search"] as string) : snap.search;
+      setSearch(srch ?? schema.search?.default ?? null);
+      setAcceptCost(false);
+      setFieldErrors({});
+      setLaunchError(null);
+      setTrace(null);
+      setEvalResult(null);
+      setEvalError(null);
+      setCancelling(false);
+      setGeometryStatus("idle");
+      setReopenError(null);
+      setRun(snap);
+      setReopened(true);
+      setActiveStage(snap.result ? "candidate" : "run");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, schema, modelId, modelName, initialRunId]);
 
   // Polling del snapshot mientras corre (patrón `cancelled` guard de PhyrpView).
   // Al terminar con resultado, la etapa activa pasa al candidato.
@@ -592,6 +677,7 @@ export function PhyGenericView({
     setEvalError(null);
     setCancelling(false);
     setGeometryStatus("idle");
+    setReopened(false);
     setRun({ run_id: res.run_id, model_id: modelId, status: "running", fidelity });
     setActiveStage("run");
     if (typeof document !== "undefined") {
@@ -646,6 +732,8 @@ export function PhyGenericView({
         ) : null}
       </header>
 
+      {reopenError ? <Notice tone="err">{reopenError}</Notice> : null}
+
       {schema === null && schemaError === null ? (
         <span style={{ ...monoStyle, fontSize: "13px" }}>Cargando el spec de {modelName}…</span>
       ) : schema === null ? (
@@ -675,6 +763,7 @@ export function PhyGenericView({
                     los mismos campos que pide la CLI
                   </span>
                   <Badge tone="dim">{schema.source}</Badge>
+                  {reopened ? <Badge tone="dim">sólo lectura · corrida guardada</Badge> : null}
                 </PanelHeader>
 
                 {/* Avisos de procedencia: antes de cualquier campo, texto del backend. */}
@@ -691,13 +780,21 @@ export function PhyGenericView({
 
                 {/* Slots de la etapa spec ANTES de la grilla, en el orden del schema
                     (fixed_vars va después de los campos: clava sobre el vector activo). */}
-                {slotCtx
-                  ? slots.map((s, i) =>
+                {/* Los slots se deshabilitan en bloque al reabrir (`inert` +
+                    aria-disabled): sus componentes no cambian (08-12). */}
+                {slotCtx ? (
+                  <div
+                    inert={reopened}
+                    aria-disabled={reopened || undefined}
+                    className={`flex flex-col gap-4 ${reopened ? "opacity-70" : ""}`}
+                  >
+                    {slots.map((s, i) =>
                       (s.stage === "spec" || s.stage == null) && s.kind !== "fixed_vars" ? (
                         <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
                       ) : null,
-                    )
-                  : null}
+                    )}
+                  </div>
+                ) : null}
 
                 {segmentFields(visibleFields).map((seg, i) => (
                   <div key={`${seg.group ?? "_"}-${i}`} className="flex flex-col gap-3">
@@ -709,6 +806,7 @@ export function PhyGenericView({
                           field={f}
                           value={form[f.name] ?? ""}
                           serverError={fieldErrors[f.name] ?? null}
+                          readOnly={reopened}
                           onChange={(v) => setField(f.name, v)}
                         />
                       ))}
@@ -716,13 +814,19 @@ export function PhyGenericView({
                   </div>
                 ))}
 
-                {slotCtx
-                  ? slots.map((s, i) =>
+                {slotCtx ? (
+                  <div
+                    inert={reopened}
+                    aria-disabled={reopened || undefined}
+                    className={`flex flex-col gap-4 ${reopened ? "opacity-70" : ""}`}
+                  >
+                    {slots.map((s, i) =>
                       s.kind === "fixed_vars" && (s.stage === "spec" || s.stage == null) ? (
                         <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
                       ) : null,
-                    )
-                  : null}
+                    )}
+                  </div>
+                ) : null}
 
                 <LaunchBlock
                   schema={schema}
@@ -746,6 +850,8 @@ export function PhyGenericView({
                   onAcceptCost={setAcceptCost}
                   onSearch={setSearch}
                   onLaunch={onLaunch}
+                  readOnly={reopened}
+                  onEdit={() => setReopened(false)}
                 />
               </Panel>
             </div>
@@ -763,6 +869,7 @@ export function PhyGenericView({
                     )}
                     cancelling={cancelling}
                     onCancel={onCancel}
+                    reopened={reopened}
                   />
                 </Panel>
               </div>
@@ -962,11 +1069,14 @@ function SpecField({
   field,
   value,
   serverError,
+  readOnly = false,
   onChange,
 }: {
   field: PhyField;
   value: string;
   serverError: string | null;
+  /** Corrida reabierta: los valores se muestran pero no se editan. */
+  readOnly?: boolean;
   onChange: (v: string) => void;
 }) {
   const localError = rangeError(field, value) ?? profileError(field, value);
@@ -988,6 +1098,7 @@ function SpecField({
           min={typeof field.min === "number" ? field.min : undefined}
           max={typeof field.max === "number" ? field.max : undefined}
           onChange={(e) => onChange(e.target.value)}
+          readOnly={readOnly}
           aria-invalid={Boolean(error)}
           style={control}
         />
@@ -999,14 +1110,30 @@ function SpecField({
         choices.length <= 4 ? (
           <div className="flex flex-wrap gap-2" role="group" aria-label={field.label}>
             {field.optional ? (
-              <ChoiceChip label="—" selected={value === ""} onClick={() => onChange("")} />
+              <ChoiceChip
+                label="—"
+                selected={value === ""}
+                disabled={readOnly}
+                onClick={() => onChange("")}
+              />
             ) : null}
             {choices.map((c) => (
-              <ChoiceChip key={c} label={c} selected={value === c} onClick={() => onChange(c)} />
+              <ChoiceChip
+                key={c}
+                label={c}
+                selected={value === c}
+                disabled={readOnly}
+                onClick={() => onChange(c)}
+              />
             ))}
           </div>
         ) : (
-          <select value={value} onChange={(e) => onChange(e.target.value)} style={control}>
+          <select
+            value={value}
+            disabled={readOnly}
+            onChange={(e) => onChange(e.target.value)}
+            style={control}
+          >
             {field.optional || !choices.includes(value) ? <option value="">—</option> : null}
             {choices.map((c) => (
               <option key={c} value={c}>
@@ -1018,7 +1145,14 @@ function SpecField({
       break;
     }
     case "profile":
-      input = <ProfileTable value={value} onChange={onChange} error={Boolean(error)} />;
+      input = (
+        <ProfileTable
+          value={value}
+          onChange={onChange}
+          error={Boolean(error)}
+          readOnly={readOnly}
+        />
+      );
       break;
     case "bool":
       input = (
@@ -1026,6 +1160,7 @@ function SpecField({
           <input
             type="checkbox"
             checked={value === "true"}
+            disabled={readOnly}
             onChange={(e) => onChange(e.target.checked ? "true" : "false")}
           />
           <span style={{ ...monoStyle, fontSize: "12px" }}>{value === "true" ? "sí" : "no"}</span>
@@ -1038,6 +1173,7 @@ function SpecField({
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          readOnly={readOnly}
           spellCheck={false}
           aria-invalid={Boolean(error)}
           style={control}
@@ -1051,6 +1187,7 @@ function SpecField({
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          readOnly={readOnly}
           aria-invalid={Boolean(error)}
           style={control}
         />
@@ -1077,25 +1214,30 @@ function SpecField({
 function ChoiceChip({
   label,
   selected,
+  disabled = false,
   onClick,
 }: {
   label: string;
   selected: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={disabled ? undefined : onClick}
       aria-pressed={selected}
-      className="rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+      aria-disabled={disabled || undefined}
+      className={`rounded-lg px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
+        disabled && !selected ? "opacity-55" : ""
+      }`}
       style={{
         fontFamily: "var(--quasar-font-mono)",
         fontSize: "12px",
         color: "var(--ink-primary)",
         background: selected ? "var(--surface-2)" : "var(--surface-0)",
         border: `1px solid ${selected ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
-        cursor: "pointer",
+        cursor: disabled ? "default" : "pointer",
       }}
     >
       {label}
@@ -1112,10 +1254,12 @@ function ProfileTable({
   value,
   onChange,
   error,
+  readOnly = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   error: boolean;
+  readOnly?: boolean;
 }) {
   let rows: string[][] = [];
   let parseOk = true;
@@ -1143,6 +1287,7 @@ function ProfileTable({
       <input
         type="text"
         value={value}
+        readOnly={readOnly}
         onChange={(e) => onChange(e.target.value)}
         style={{ ...inputStyle, borderColor: "var(--error)" }}
       />
@@ -1166,41 +1311,46 @@ function ProfileTable({
               inputMode="decimal"
               step="any"
               value={r[ci] ?? ""}
+              readOnly={readOnly}
               onChange={(e) => setCell(ri, ci, e.target.value)}
               style={{ ...inputStyle, padding: "4px 6px", fontSize: "12px", minWidth: 0 }}
             />
           ))}
-          <button
-            type="button"
-            aria-label={`quitar fila ${ri + 1}`}
-            onClick={() => emit(rows.filter((_, i) => i !== ri))}
-            style={{
-              ...monoStyle,
-              fontSize: "12px",
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-            }}
-          >
-            ×
-          </button>
+          {!readOnly ? (
+            <button
+              type="button"
+              aria-label={`quitar fila ${ri + 1}`}
+              onClick={() => emit(rows.filter((_, i) => i !== ri))}
+              style={{
+                ...monoStyle,
+                fontSize: "12px",
+                background: "transparent",
+                border: "none",
+                cursor: "pointer",
+              }}
+            >
+              ×
+            </button>
+          ) : null}
         </div>
       ))}
-      <button
-        type="button"
-        onClick={() => emit([...rows, Array.from({ length: cols }, () => "")])}
-        className="self-start"
-        style={{
-          ...monoStyle,
-          fontSize: "11px",
-          background: "transparent",
-          border: "none",
-          cursor: "pointer",
-          textDecoration: "underline",
-        }}
-      >
-        + fila
-      </button>
+      {!readOnly ? (
+        <button
+          type="button"
+          onClick={() => emit([...rows, Array.from({ length: cols }, () => "")])}
+          className="self-start"
+          style={{
+            ...monoStyle,
+            fontSize: "11px",
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+            textDecoration: "underline",
+          }}
+        >
+          + fila
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -1223,6 +1373,9 @@ interface LaunchBlockProps {
   onAcceptCost: (v: boolean) => void;
   onSearch: (v: string | null) => void;
   onLaunch: () => void;
+  /** Corrida reabierta: el bloque se muestra deshabilitado y el CTA es `Editar y re-lanzar`. */
+  readOnly?: boolean;
+  onEdit?: () => void;
 }
 
 /**
@@ -1249,6 +1402,8 @@ function LaunchBlock({
   onAcceptCost,
   onSearch,
   onLaunch,
+  readOnly = false,
+  onEdit,
 }: LaunchBlockProps) {
   const fidelityOptions = schema.fidelity?.options ?? [];
   const selected = fidelityOptions.find((o) => o.value === fidelity) ?? null;
@@ -1285,137 +1440,28 @@ function LaunchBlock({
 
   return (
     <>
-      {/* (a) fidelidad con su coste ESTIMADO para el presupuesto elegido */}
-      <div className="flex flex-col gap-2">
-        <span style={labelStyle}>fidelidad</span>
-        <div className="flex flex-wrap gap-2">
-          {fidelityOptions.map((o) => {
-            const isSel = fidelity === o.value;
-            const est = o.estimates?.[budget] ?? o.wall_clock_s;
-            return (
-              <button
-                key={o.value}
-                type="button"
-                disabled={!o.available}
-                aria-pressed={isSel}
-                onClick={() => onFidelity(o.value)}
-                title={!o.available ? (o.reason ?? undefined) : (o.note ?? undefined)}
-                className={`flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
-                  o.available ? "cursor-pointer" : "cursor-not-allowed opacity-55"
-                }`}
-                style={{
-                  fontFamily: "var(--quasar-font-mono)",
-                  fontSize: "12px",
-                  color: o.available ? "var(--ink-primary)" : "var(--ink-dim)",
-                  background: isSel ? "var(--surface-2)" : "var(--surface-0)",
-                  border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
-                  maxWidth: "320px",
-                }}
-              >
-                <span>{o.label}</span>
-                <span style={{ color: "var(--ink-dim)", fontSize: "11px" }}>
-                  {fmtDuration(est)} con presupuesto {budget}
-                  {o.requires_ack ? " · confirmación de coste" : ""}
-                </span>
-                {/* La razón vive DENTRO del chip no disponible, junto a lo que explica. */}
-                {!o.available ? (
-                  <span
-                    style={{
-                      color: "var(--warning)",
-                      fontSize: "11px",
-                      lineHeight: 1.45,
-                      whiteSpace: "normal",
-                    }}
-                  >
-                    {o.reason ? `${o.reason} — ` : ""}
-                    no se ofrece en modo interactivo mientras su coste no esté medido
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* (b) opt-in de coste: disponible, pero el usuario acusa el tiempo antes de lanzar */}
-        {selected?.requires_ack ? (
-          <label
-            className="flex items-start gap-2 rounded-lg px-3 py-2"
-            style={{
-              background: "rgba(245,158,11,0.08)",
-              border: "1px solid rgba(245,158,11,0.35)",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={acceptCost}
-              onChange={(e) => onAcceptCost(e.target.checked)}
-              style={{ marginTop: "2px" }}
-            />
-            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
-              {selected.label} tarda {fmtDuration(selectedEst)} con el presupuesto {budget}.{" "}
-              La corrida es en segundo plano (puedes seguir trabajando), pero tardará.{" "}
-              Confirmo que quiero lanzarla.
-            </span>
-          </label>
-        ) : null}
-        {fieldError ? <span style={errorTextStyle}>{fieldError}</span> : null}
-      </div>
-
-      {/* (c) presupuesto: parámetros reales del schema */}
-      {presets.length > 0 ? (
+      {/* Al reabrir, (a)–(e) se muestran tal como se lanzaron, sin editar. */}
+      <div
+        inert={readOnly}
+        aria-disabled={readOnly || undefined}
+        className={`flex flex-col gap-4 ${readOnly ? "opacity-70" : ""}`}
+      >
+        {/* (a) fidelidad con su coste ESTIMADO para el presupuesto elegido */}
         <div className="flex flex-col gap-2">
-          <span style={labelStyle}>presupuesto</span>
+          <span style={labelStyle}>fidelidad</span>
           <div className="flex flex-wrap gap-2">
-            {presets.map(([name, p]) => {
-              const isSel = budget === name;
-              const extras = Object.entries(p as unknown as Record<string, unknown>).filter(
-                ([k]) => !["rounds", "n_init", "batch_size"].includes(k),
-              );
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  aria-pressed={isSel}
-                  onClick={() => onBudget(name)}
-                  className="rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-                  style={{
-                    fontFamily: "var(--quasar-font-mono)",
-                    fontSize: "12px",
-                    color: "var(--ink-primary)",
-                    background: isSel ? "var(--surface-2)" : "var(--surface-0)",
-                    border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
-                    cursor: "pointer",
-                  }}
-                >
-                  {name} · {p.rounds} rondas · n_init {p.n_init} · batch {p.batch_size}
-                  {extras.map(([k, v]) => ` · ${k} ${String(v)}`).join("")}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
-
-      {/* (d) estrategia de búsqueda, sólo si el schema la declara */}
-      {searchOptions.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <span style={labelStyle}>estrategia de búsqueda</span>
-          <div className="flex flex-wrap gap-2">
-            {searchOptions.map((o) => {
-              const isSel = (search ?? schema.search?.default ?? null) === o.value;
-              const reason = o.available
-                ? null
-                : (o.reason ?? "Instala torch para habilitar la búsqueda PSL");
+            {fidelityOptions.map((o) => {
+              const isSel = fidelity === o.value;
+              const est = o.estimates?.[budget] ?? o.wall_clock_s;
               return (
                 <button
                   key={o.value}
                   type="button"
                   disabled={!o.available}
                   aria-pressed={isSel}
-                  onClick={() => onSearch(o.value)}
-                  title={reason ?? undefined}
-                  className={`flex flex-col items-start gap-1 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
+                  onClick={() => onFidelity(o.value)}
+                  title={!o.available ? (o.reason ?? undefined) : (o.note ?? undefined)}
+                  className={`flex flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
                     o.available ? "cursor-pointer" : "cursor-not-allowed opacity-55"
                   }`}
                   style={{
@@ -1427,18 +1473,13 @@ function LaunchBlock({
                     maxWidth: "320px",
                   }}
                 >
-                  <span className="flex items-center gap-2 flex-wrap">
-                    {o.label}
-                    {o.research ? <Badge tone="warn">investigación</Badge> : null}
+                  <span>{o.label}</span>
+                  <span style={{ color: "var(--ink-dim)", fontSize: "11px" }}>
+                    {fmtDuration(est)} con presupuesto {budget}
+                    {o.requires_ack ? " · confirmación de coste" : ""}
                   </span>
-                  {o.cost_note ? (
-                    <span
-                      style={{ color: "var(--ink-dim)", fontSize: "11px", whiteSpace: "normal" }}
-                    >
-                      {o.cost_note}
-                    </span>
-                  ) : null}
-                  {reason ? (
+                  {/* La razón vive DENTRO del chip no disponible, junto a lo que explica. */}
+                  {!o.available ? (
                     <span
                       style={{
                         color: "var(--warning)",
@@ -1447,49 +1488,188 @@ function LaunchBlock({
                         whiteSpace: "normal",
                       }}
                     >
-                      {reason}
+                      {o.reason ? `${o.reason} — ` : ""}
+                      no se ofrece en modo interactivo mientras su coste no esté medido
                     </span>
                   ) : null}
                 </button>
               );
             })}
           </div>
+
+          {/* (b) opt-in de coste: disponible, pero el usuario acusa el tiempo antes de lanzar */}
+          {selected?.requires_ack ? (
+            <label
+              className="flex items-start gap-2 rounded-lg px-3 py-2"
+              style={{
+                background: "rgba(245,158,11,0.08)",
+                border: "1px solid rgba(245,158,11,0.35)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={acceptCost}
+                onChange={(e) => onAcceptCost(e.target.checked)}
+                style={{ marginTop: "2px" }}
+              />
+              <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>
+                {selected.label} tarda {fmtDuration(selectedEst)} con el presupuesto {budget}.{" "}
+                La corrida es en segundo plano (puedes seguir trabajando), pero tardará.{" "}
+                Confirmo que quiero lanzarla.
+              </span>
+            </label>
+          ) : null}
+          {fieldError ? <span style={errorTextStyle}>{fieldError}</span> : null}
         </div>
-      ) : null}
 
-      {/* (e) nota de fidelidad del schema */}
-      {schema.fidelity?.note ? (
-        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
-          {schema.fidelity.note}
-        </span>
-      ) : null}
+        {/* (c) presupuesto: parámetros reales del schema */}
+        {presets.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span style={labelStyle}>presupuesto</span>
+            <div className="flex flex-wrap gap-2">
+              {presets.map(([name, p]) => {
+                const isSel = budget === name;
+                const extras = Object.entries(p as unknown as Record<string, unknown>).filter(
+                  ([k]) => !["rounds", "n_init", "batch_size"].includes(k),
+                );
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={isSel}
+                    onClick={() => onBudget(name)}
+                    className="rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                    style={{
+                      fontFamily: "var(--quasar-font-mono)",
+                      fontSize: "12px",
+                      color: "var(--ink-primary)",
+                      background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                      border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {name} · {p.rounds} rondas · n_init {p.n_init} · batch {p.batch_size}
+                    {extras.map(([k, v]) => ` · ${k} ${String(v)}`).join("")}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
 
-      {/* CTA: un solo botón electric visible por pantalla */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <button
-          type="button"
-          onClick={onLaunch}
-          disabled={blocked}
-          title={blockedReason ?? undefined}
-          className="rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "13px",
-            padding: "10px 20px",
-            color: "var(--surface-0)",
-            background: blocked ? "var(--ink-dim)" : "var(--electric)",
-            border: "none",
-            cursor: launching || running ? "wait" : blocked ? "not-allowed" : "pointer",
-          }}
-        >
-          {label}
-        </button>
-        {launchError ? (
-          <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
-            {launchError}
+        {/* (d) estrategia de búsqueda, sólo si el schema la declara */}
+        {searchOptions.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span style={labelStyle}>estrategia de búsqueda</span>
+            <div className="flex flex-wrap gap-2">
+              {searchOptions.map((o) => {
+                const isSel = (search ?? schema.search?.default ?? null) === o.value;
+                const reason = o.available
+                  ? null
+                  : (o.reason ?? "Instala torch para habilitar la búsqueda PSL");
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    disabled={!o.available}
+                    aria-pressed={isSel}
+                    onClick={() => onSearch(o.value)}
+                    title={reason ?? undefined}
+                    className={`flex flex-col items-start gap-1 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
+                      o.available ? "cursor-pointer" : "cursor-not-allowed opacity-55"
+                    }`}
+                    style={{
+                      fontFamily: "var(--quasar-font-mono)",
+                      fontSize: "12px",
+                      color: o.available ? "var(--ink-primary)" : "var(--ink-dim)",
+                      background: isSel ? "var(--surface-2)" : "var(--surface-0)",
+                      border: `1px solid ${isSel ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                      maxWidth: "320px",
+                    }}
+                  >
+                    <span className="flex items-center gap-2 flex-wrap">
+                      {o.label}
+                      {o.research ? <Badge tone="warn">investigación</Badge> : null}
+                    </span>
+                    {o.cost_note ? (
+                      <span
+                        style={{ color: "var(--ink-dim)", fontSize: "11px", whiteSpace: "normal" }}
+                      >
+                        {o.cost_note}
+                      </span>
+                    ) : null}
+                    {reason ? (
+                      <span
+                        style={{
+                          color: "var(--warning)",
+                          fontSize: "11px",
+                          lineHeight: 1.45,
+                          whiteSpace: "normal",
+                        }}
+                      >
+                        {reason}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* (e) nota de fidelidad del schema */}
+        {schema.fidelity?.note ? (
+          <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+            {schema.fidelity.note}
           </span>
         ) : null}
       </div>
+
+      {/* CTA: un solo botón electric visible por pantalla. Al reabrir, un ghost
+          `Editar y re-lanzar` devuelve el formulario editable con sus valores. */}
+      {readOnly ? (
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={onEdit}
+            className={GHOST_CLASS}
+            style={ghostButtonStyle}
+            title="Vuelve el spec editable con los valores de esta corrida; el historial conserva la original"
+          >
+            Editar y re-lanzar
+          </button>
+          <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+            spec de la corrida guardada, en sólo lectura
+          </span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={onLaunch}
+            disabled={blocked}
+            title={blockedReason ?? undefined}
+            className="rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              padding: "10px 20px",
+              color: "var(--surface-0)",
+              background: blocked ? "var(--ink-dim)" : "var(--electric)",
+              border: "none",
+              cursor: launching || running ? "wait" : blocked ? "not-allowed" : "pointer",
+            }}
+          >
+            {label}
+          </button>
+          {launchError ? (
+            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>
+              {launchError}
+            </span>
+          ) : null}
+        </div>
+      )}
     </>
   );
 }

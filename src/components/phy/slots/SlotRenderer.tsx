@@ -8,7 +8,7 @@
 //   choice_family  → ChoiceFamilySlot   (reconstruye el sub-formulario + resetea el opt-in)
 //   field_select   → FieldSelectSlot    (stage "result": el contenedor decide dónde va)
 //   note           → NoteSlot
-//   sibling_run    → SiblingRunSlot     // 08-14: hasta entonces cae al fallback
+//   sibling_run    → SiblingRunSlot     (historial unificado S3 como selector; sólo {model_id, run_id})
 //   (otro)         → Notice info honesto: nunca pantalla en blanco ni `undefined`.
 
 import type { PhyDesignVar, PhySchema, PhySlot } from "@/lib/phyModels";
@@ -17,6 +17,7 @@ import { ChoiceFamilySlot, familyChoices } from "./ChoiceFamilySlot";
 import { FieldSelectSlot } from "./FieldSelectSlot";
 import { FixedVarsSlot } from "./FixedVarsSlot";
 import { NoteSlot } from "./NoteSlot";
+import { SiblingRunSlot, type SiblingRunValue } from "./SiblingRunSlot";
 
 /** Todo lo que un slot puede leer o mutar del estado de `PhyGenericView`. */
 export interface SlotContext {
@@ -35,6 +36,11 @@ export interface SlotContext {
   /** Valores de los slots de resultado (`field_select`), por clave de slot. */
   resultFields: Record<string, string>;
   setResultField: (key: string, value: string) => void;
+  /** Corrida hermana elegida del historial (D-144): sólo ids; el backend acopla. */
+  siblingRun: SiblingRunValue | null;
+  setSiblingRun: (next: SiblingRunValue | null) => void;
+  /** Nombres de modelo del índice (`id → nombre`) para el copy de los slots. */
+  modelNames: Record<string, string>;
 }
 
 /** Clave estable de un slot dentro del schema (título + kind; sin ids de modelo). */
@@ -84,7 +90,15 @@ export function SlotRenderer({
     }
     case "note":
       return <NoteSlot slot={slot} />;
-    // case "sibling_run": SiblingRunSlot — 08-14 (S3 historial unificado como fuente)
+    case "sibling_run":
+      return (
+        <SiblingRunSlot
+          slot={slot}
+          value={ctx.siblingRun}
+          onChange={ctx.setSiblingRun}
+          modelNames={ctx.modelNames}
+        />
+      );
     default:
       return (
         <Notice tone="info">

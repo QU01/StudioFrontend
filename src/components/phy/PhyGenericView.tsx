@@ -215,6 +215,15 @@ function segmentFields(fields: PhyField[]): { group: string | null; fields: PhyF
   return out;
 }
 
+/** `cfg.sibling_run` de un snapshot guardado → `{model_id, run_id}` o null (sin inventar). */
+function readSiblingRun(raw: unknown): { model_id: string; run_id: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { model_id, run_id } = raw as { model_id?: unknown; run_id?: unknown };
+  return typeof model_id === "string" && model_id && typeof run_id === "string" && run_id
+    ? { model_id, run_id }
+    : null;
+}
+
 // ── Vista ─────────────────────────────────────────────────────────────────────
 
 export interface PhyGenericViewProps {
@@ -228,7 +237,16 @@ export interface PhyGenericViewProps {
    * candidato, árbol, geometría y reporte con el riel en sus estados reales.
    */
   initialRunId?: string | null;
-  /** Usar la corrida abierta como corrida hermana de otro modelo (la cablea 08-14). */
+  /**
+   * Nombres de modelo del índice (`id → nombre`), para el copy de los slots que
+   * nombran otros modelos (`sibling_run`). Sin índice se muestra el id.
+   */
+  modelNames?: Record<string, string>;
+  /**
+   * Usar la corrida abierta como corrida hermana de otro modelo. Declarada para
+   * el contenedor; el flujo de acople vigente (D-144) es elegir la fila desde el
+   * slot `sibling_run` del modelo receptor, así que la vista no la invoca.
+   */
   onUseAsSibling?: (run: { model_id: string; run_id: string }) => void;
   onOpenHistory: () => void;
   onBack: () => void;
@@ -240,6 +258,7 @@ export function PhyGenericView({
   modelDir,
   active,
   initialRunId,
+  modelNames,
   onOpenHistory,
   onBack,
 }: PhyGenericViewProps) {
@@ -256,7 +275,8 @@ export function PhyGenericView({
   // presupuesto o familia (un "sí" al coste de una config no vale para otra).
   const [acceptCost, setAcceptCost] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
-  const [siblingRun] = useState<{ model_id: string; run_id: string } | null>(null);
+  // Corrida hermana (D-144): sólo `{model_id, run_id}`; el backend valida y acopla.
+  const [siblingRun, setSiblingRun] = useState<{ model_id: string; run_id: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [run, setRun] = useState<PhyRunSnapshot | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -368,6 +388,7 @@ export function PhyGenericView({
       if (bud && presets.includes(bud)) setBudget(bud);
       const srch = typeof cfg["search"] === "string" ? (cfg["search"] as string) : snap.search;
       setSearch(srch ?? schema.search?.default ?? null);
+      setSiblingRun(readSiblingRun(cfg["sibling_run"]));
       setAcceptCost(false);
       setFieldErrors({});
       setLaunchError(null);
@@ -564,6 +585,9 @@ export function PhyGenericView({
         resetCostAck,
         resultFields,
         setResultField,
+        siblingRun,
+        setSiblingRun,
+        modelNames: modelNames ?? {},
       }
     : null;
 

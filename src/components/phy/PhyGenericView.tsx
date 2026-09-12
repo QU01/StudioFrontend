@@ -10,7 +10,9 @@
 // procedencia, slots tipados por `kind` (SlotRenderer) y el bloque de fidelidad/
 // coste/presupuesto/estrategia + CTA "Diseñar". Defaults y unidades vienen
 // SIEMPRE del schema; aquí no hay ninguna rama por id de modelo (V1).
-// Las etapas 2–6 muestran en esta versión su estado vacío (08-13 las completa).
+// Las etapas 2–6 son componentes de etapa (`stages/*`, 08-13) dirigidos por el
+// snapshot de corrida, la traza y el schema; esta vista sólo orquesta el estado
+// (polling, cancelación, evaluación de θ) y el riel.
 //
 // Todo texto del backend (reason, note, provenance, errores 422) se pinta como
 // texto React escapado — jamás HTML (T-08-44).
@@ -19,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, History } from "lucide-react";
 import type {
   PhyDesignVar,
+  PhyEvalResponse,
   PhyField,
   PhyProvenance,
   PhyRunSnapshot,
@@ -26,10 +29,21 @@ import type {
   PhySchemaError,
   PhySearchOption,
   PhySlot,
+  PhyTrace,
   PhyValidationError,
 } from "@/lib/phyModels";
-import { fetchPhySchema, getPhyRun, launchPhyRun } from "@/lib/phyModels";
+import {
+  cancelPhyRun,
+  evaluatePhyTheta,
+  fetchPhySchema,
+  getPhyRun,
+  getPhyTrace,
+  launchPhyRun,
+} from "@/lib/phyModels";
 import { Badge, Notice, Panel, PanelHeader, inputStyle, labelStyle, monoStyle } from "./ui";
+import { RunStage } from "./stages/RunStage";
+import { CandidateStage } from "./stages/CandidateStage";
+import { fmtDuration } from "./stages/common";
 import {
   PhyStageRail,
   phyStageElementId,
@@ -41,25 +55,12 @@ import { defaultFamily } from "./slots/ChoiceFamilySlot";
 
 const POLL_INTERVAL_MS = 3000;
 
-/** Segundos → texto humano: "≈ 74 s" · "≈ 12 min" · "≈ 1 h 7 min". */
-export function fmtDuration(s: number | null | undefined): string {
-  if (s == null || !Number.isFinite(s)) return "coste sin medir";
-  if (s < 90) return `≈ ${Math.round(s)} s`;
-  const min = Math.round(s / 60);
-  if (min < 60) return `≈ ${min} min`;
-  const h = Math.floor(min / 60);
-  return `≈ ${h} h ${min % 60} min`;
-}
+export { fmtDuration };
 
-/** Etiqueta y tono del badge por estado de corrida (mapa verbatim, UI-SPEC §S2.4). */
-const RUN_STATUS: Record<string, { label: string; tone: "ok" | "warn" | "err" | "dim" }> = {
-  running: { label: "optimizando…", tone: "warn" },
-  cancelling: { label: "cancelando…", tone: "warn" },
-  done: { label: "terminada", tone: "ok" },
-  failed: { label: "falló", tone: "err" },
-  cancelled: { label: "cancelada", tone: "dim" },
-  interrupted: { label: "interrumpida (reinicio del backend)", tone: "dim" },
-};
+/** Una corrida sigue viva mientras optimiza o cancela. */
+function isLive(status: PhyRunSnapshot["status"] | null | undefined): boolean {
+  return status === "running" || status === "cancelling";
+}
 
 const HAIRLINE = "1px solid rgba(255,255,255,0.10)";
 
@@ -245,6 +246,17 @@ export function PhyGenericView({
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [activeStage, setActiveStage] = useState<PhyStageId>("spec");
+  const [cancelling, setCancelling] = useState(false);
+  const [trace, setTrace] = useState<PhyTrace | null>(null);
+  // Corrida cuya traza ya se pidió al menos una vez: `cargando` se DERIVA
+  // (run distinto ⇒ aún no) en vez de resetearse dentro del efecto.
+  const [traceCheckedFor, setTraceCheckedFor] = useState<string | null>(null);
+  // Evaluación directa de θ: un solo estado para el candidato y el árbol; el
+  // resultado se pinta en la etapa que lo pidió.
+  const [evaluating, setEvaluating] = useState(false);
+  const [evalResult, setEvalResult] = useState<PhyEvalResponse | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
+  const [evalOrigin, setEvalOrigin] = useState<"candidate" | "tree">("candidate");
 
   // ── Carga del schema cuando la vista está activa (una vez por modelo) ───────
   const loadedRef = useRef<string | null>(null);
@@ -284,22 +296,99 @@ export function PhyGenericView({
     };
   }, [active, modelId, initialRunId, reloadTick]);
 
-  // Polling del snapshot mientras corre: el CTA sólo dice "corrida en curso…"
-  // mientras sea verdad. La etapa 2 completa (log, progreso, cancelar) es 08-13.
+  // Polling del snapshot mientras corre (patrón `cancelled` guard de PhyrpView).
+  // Al terminar con resultado, la etapa activa pasa al candidato.
   useEffect(() => {
-    if (!active || !run || (run.status !== "running" && run.status !== "cancelling")) return;
+    if (!active || !run || !isLive(run.status)) return;
     const runId = run.run_id;
     let cancelled = false;
     const poll = setInterval(async () => {
       const snap = await getPhyRun(modelId, runId);
       if (cancelled || !snap) return;
       setRun(snap);
+      if (!isLive(snap.status)) {
+        setCancelling(false);
+        if (snap.result) setActiveStage("candidate");
+      }
     }, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(poll);
     };
   }, [active, modelId, run]);
+
+  // Traza del optimizador: a mitad de frecuencia mientras corre (la fuente
+  // reescribe el checkpoint por ronda) y una vez más al terminar. Sólo si el
+  // modelo declara traza: sin ella no hay nada que pedir (404 honesto).
+  const traceAvailable = schema?.trace?.available !== false;
+  useEffect(() => {
+    if (!active || !run || !traceAvailable) return;
+    const runId = run.run_id;
+    let cancelled = false;
+    const load = async () => {
+      const t = await getPhyTrace(modelId, runId);
+      if (cancelled) return;
+      setTraceCheckedFor(runId);
+      if (t) setTrace(t);
+    };
+    load();
+    if (!isLive(run.status)) return;
+    const poll = setInterval(load, POLL_INTERVAL_MS * 2);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+    };
+  }, [active, modelId, run, traceAvailable]);
+
+  const traceLoading = Boolean(run) && traceAvailable && traceCheckedFor !== run?.run_id && !trace;
+
+  // Cancelación cooperativa: el polling refleja el estado final; el flag sólo
+  // pinta `cancelando…` mientras tanto (refresco inmediato para verlo ya).
+  const onCancel = useCallback(async () => {
+    if (!run) return;
+    setCancelling(true);
+    await cancelPhyRun(modelId, run.run_id);
+    const snap = await getPhyRun(modelId, run.run_id);
+    if (snap) setRun(snap);
+  }, [modelId, run]);
+
+  const runEvaluation = useCallback(
+    async (
+      origin: "candidate" | "tree",
+      family: string | null,
+      theta: Record<string, number> | number[],
+      fidelity: string,
+    ) => {
+      setEvaluating(true);
+      setEvalOrigin(origin);
+      setEvalError(null);
+      const res = await evaluatePhyTheta(modelId, {
+        theta,
+        fidelity,
+        ...(family ? { family } : {}),
+      });
+      setEvaluating(false);
+      if ("error" in res) {
+        setEvalResult(null);
+        setEvalError(res.error);
+        return;
+      }
+      setEvalResult(res.data);
+    },
+    [modelId],
+  );
+  const onEvaluateFromCandidate = useCallback(
+    (family: string | null, theta: Record<string, number>, fidelity: string) =>
+      runEvaluation("candidate", family, theta, fidelity),
+    [runEvaluation],
+  );
+  // El árbol evalúa al suelo de la escalera: reevaluar un punto es barato ahí y
+  // el resultado declara su fidelidad real (mismo criterio que PhyrpView).
+  const onEvaluateFromTree = useCallback(
+    (family: string, theta: number[]) =>
+      runEvaluation("tree", family, theta, schema?.fidelity?.options?.[0]?.value ?? "L0"),
+    [runEvaluation, schema],
+  );
 
   const retry = useCallback(() => {
     setSchema(null);
@@ -390,7 +479,6 @@ export function PhyGenericView({
 
   // ── Estados del riel ───────────────────────────────────────────────────────
   const geometryState = schema?.geometry?.state;
-  const traceAvailable = schema?.trace?.available !== false;
   const stageStates: Record<PhyStageId, PhyStageState> = {
     spec: run ? "complete" : "active",
     run: run
@@ -476,7 +564,11 @@ export function PhyGenericView({
       setLaunchError(res.errors.map((e) => `${e.campo}: ${e.mensaje}`).join(" · "));
       return;
     }
-    setRun({ run_id: res.run_id, model_id: modelId, status: "running" });
+    setTrace(null);
+    setEvalResult(null);
+    setEvalError(null);
+    setCancelling(false);
+    setRun({ run_id: res.run_id, model_id: modelId, status: "running", fidelity });
     setActiveStage("run");
     if (typeof document !== "undefined") {
       document
@@ -638,29 +730,16 @@ export function PhyGenericView({
             {run ? (
               <div id={phyStageElementId("run")} className="scroll-mt-6">
                 <Panel>
-                  <PanelHeader title="2 · Corrida">
-                    <Badge tone={RUN_STATUS[run.status]?.tone ?? "dim"}>
-                      {RUN_STATUS[run.status]?.label ?? String(run.status)}
-                    </Badge>
-                    {run.fidelity ? <Badge tone="dim">fidelidad {run.fidelity}</Badge> : null}
-                    {run.family ? <Badge tone="dim">{run.family}</Badge> : null}
-                    {run.search ? <Badge tone="dim">estrategia {run.search}</Badge> : null}
-                    <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
-                      run{" "}
-                      <span
-                        style={{
-                          color: "var(--electric)",
-                          borderBottom: "1px dotted var(--electric)",
-                        }}
-                      >
-                        {run.run_id}
-                      </span>
-                    </span>
-                  </PanelHeader>
-                  {run.error?.message ? <Notice tone="err">{run.error.message}</Notice> : null}
-                  <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
-                    Progreso, log y cancelación llegan en la siguiente versión de esta etapa.
-                  </span>
+                  <RunStage
+                    run={run}
+                    requiresAck={Boolean(
+                      schema.fidelity?.options?.find(
+                        (o) => o.value === (run.fidelity ?? fidelity),
+                      )?.requires_ack,
+                    )}
+                    cancelling={cancelling}
+                    onCancel={onCancel}
+                  />
                 </Panel>
               </div>
             ) : null}
@@ -669,23 +748,25 @@ export function PhyGenericView({
             {run?.result ? (
               <div id={phyStageElementId("candidate")} className="scroll-mt-6">
                 <Panel>
-                  <PanelHeader title="3 · Candidato preliminar">
-                    <Badge tone={run.result.feasible ? "ok" : "err"}>
-                      {run.result.feasible ? "factible" : "infactible"}
-                    </Badge>
-                    {run.result.honesty ? <Badge tone="warn">{run.result.honesty}</Badge> : null}
-                  </PanelHeader>
-                  {slotCtx
-                    ? slots.map((s, i) =>
-                        s.stage === "result" ? (
-                          <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
-                        ) : null,
-                      )
-                    : null}
-                  <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
-                    QoIs, fidelidad pedida frente a alcanzada y frente de Pareto llegan en la
-                    siguiente versión de esta etapa.
-                  </span>
+                  <CandidateStage
+                    modelId={modelId}
+                    modelName={modelName}
+                    run={run}
+                    schema={schema}
+                    trace={trace}
+                    onEvaluate={onEvaluateFromCandidate}
+                    evaluating={evaluating}
+                    evalResult={evalOrigin === "candidate" ? evalResult : null}
+                    evalError={evalOrigin === "candidate" ? evalError : null}
+                  >
+                    {slotCtx
+                      ? slots.map((s, i) =>
+                          s.stage === "result" ? (
+                            <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
+                          ) : null,
+                        )
+                      : null}
+                  </CandidateStage>
                 </Panel>
               </div>
             ) : null}

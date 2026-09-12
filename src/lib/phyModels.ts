@@ -230,6 +230,8 @@ export interface PhyProgress {
   stage?: string;
   round?: number;
   rounds?: number;
+  /** Evaluaciones acumuladas, si el modelo las emite en vez de rondas (barra indeterminada). */
+  evaluations?: number | null;
   log_tail?: string[];
 }
 

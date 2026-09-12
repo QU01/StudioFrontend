@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# check-phy-ui.sh (08-14) — gates automatizables del contrato visual de la
-# superficie Phy (08-UI-SPEC §V1 y §V6). Se ejecuta desde `frontend/`:
+# check-phy-ui.sh (08-14, gate permanente desde 08-16) — gates automatizables
+# del contrato visual de la superficie Phy (08-UI-SPEC §V1 y §V6). Se ejecuta
+# desde `frontend/`:
 #
-#   bash scripts/check-phy-ui.sh            # gates de esta fase (deben estar verdes)
-#   bash scripts/check-phy-ui.sh --strict   # además exige el retiro de las vistas
-#                                           # legacy (08-16): falla mientras existan
-#                                           # phycc/, phyrp/ o legacyViews.ts
+#   bash scripts/check-phy-ui.sh            # los 7 gates (deben estar verdes)
+#   bash scripts/check-phy-ui.sh --strict   # no-op documentado: desde 08-16 el
+#                                           # gate `legacy-imports` es permanente
+#                                           # (una sola superficie Phy, D-134)
 #
 # Falla en el PRIMER gate roto e imprime `OK <gate>` / `FAIL <gate>`.
-# Gates: hex · model-id-branches · no-innerhtml · legacy-imports (--strict) ·
-#        typography · build · lint
+# Gates: hex · model-id-branches · no-innerhtml · legacy-imports · typography ·
+#        build · lint
 set -euo pipefail
 
-STRICT=0
 for arg in "$@"; do
   case "$arg" in
-    --strict) STRICT=1 ;;
+    --strict) ;;  # no-op desde 08-16: el modo estricto es el comportamiento por defecto
     -h|--help)
       sed -n '2,13p' "$0"
       exit 0
@@ -49,33 +49,28 @@ out=$(grep -rnE '#[0-9a-fA-F]{3,8}' "$PHY_DIR" "$PHY_LIB" || true)
 [ -z "$out" ] && ok hex || fail hex "$out"
 
 # ── 2 · model-id-branches: ninguna rama por id de modelo en components/phy (V1).
-# `legacyViews.ts` es el ÚNICO módulo con ids literales (toggle TEMPORAL de
-# 08-14); con --strict su existencia falla en `legacy-imports` (08-16 lo borra).
-out=$(grep -rnE "$MODEL_IDS" "$PHY_DIR" "$PHY_LIB" --include='*.tsx' --include='*.ts' \
-  | grep -v 'legacyViews.ts' || true)
+# Sin excepciones desde 08-16 (`legacyViews.ts`, el único módulo con ids
+# literales, se retiró con las vistas legacy).
+out=$(grep -rnE "$MODEL_IDS" "$PHY_DIR" "$PHY_LIB" --include='*.tsx' --include='*.ts' || true)
 [ -z "$out" ] && ok model-id-branches || fail model-id-branches "$out"
 
 # ── 3 · no-innerhtml: todo texto del backend es texto React escapado (T-08-44/51).
 out=$(grep -rn 'dangerouslySetInnerHTML' "$PHY_DIR" || true)
 [ -z "$out" ] && ok no-innerhtml || fail no-innerhtml "$out"
 
-# ── 4 · legacy-imports (sólo --strict): las vistas legacy ya no existen ni se importan.
-if [ "$STRICT" -eq 1 ]; then
-  out=$(grep -rnE "from ['\"][^'\"]*(phycc/PhyccView|phyrp/PhyrpView|lib/phycc|lib/phyrp)['\"]|<Phy(cc|rp)View\b" src || true)
-  [ -z "$out" ] || fail legacy-imports "$out"
-  # `legacyViews.ts` (toggle TEMPORAL de 08-14) se retira con las vistas legacy.
-  for p in src/components/phycc src/components/phyrp src/lib/phycc.ts src/lib/phyrp.ts \
-           "$PHY_DIR/legacyViews.ts"; do
-    [ -e "$p" ] && fail legacy-imports "$p todavía existe (--strict: se retira en 08-16)"
-  done
-  ok legacy-imports
-else
-  echo "SKIP legacy-imports (sólo con --strict)"
-fi
+# ── 4 · legacy-imports (permanente desde 08-16): las vistas legacy por modelo,
+# sus clientes y el toggle de comparación no existen ni se importan (D-134, PHYF-5).
+out=$(grep -rnE "from ['\"][^'\"]*(phycc/PhyccView|phyrp/PhyrpView|lib/phycc|lib/phyrp|phy/legacyViews)['\"]|<Phy(cc|rp)View\b|#phy-legacy" src || true)
+[ -z "$out" ] || fail legacy-imports "$out"
+for p in src/components/phycc src/components/phyrp src/lib/phycc.ts src/lib/phyrp.ts \
+         "$PHY_DIR/legacyViews.ts"; do
+  [ -e "$p" ] && fail legacy-imports "$p no debe existir (retirado en 08-16: una sola superficie Phy)"
+done
+ok legacy-imports
 
 # ── 5 · typography: sólo los roles del UI-SPEC (24/18/14/13 + 12 Badge + 11 label).
-# `OptimizerTree.tsx` y `PhyReport.tsx` se movieron VERBATIM (D-134: sin cambios
-# hasta retirar las legacy) y quedan fuera de este gate hasta su normalización.
+# `OptimizerTree.tsx` y `PhyReport.tsx` se movieron VERBATIM (D-134) y quedan
+# fuera de este gate hasta su normalización tipográfica (posterior a 08-16).
 out=$(grep -rnE 'fontSize: "?(15|16|17|20)px' "$PHY_DIR" \
   | grep -vE 'phy/(OptimizerTree|PhyReport)\.tsx' || true)
 [ -z "$out" ] && ok typography || fail typography "$out"
@@ -94,4 +89,4 @@ else
   fail lint "$(tail -n 40 /tmp/check-phy-ui-lint.log)"
 fi
 
-echo "check-phy-ui: todos los gates en verde$( [ "$STRICT" -eq 1 ] && echo ' (--strict)' )"
+echo "check-phy-ui: todos los gates en verde"

@@ -9,13 +9,21 @@
 // Copy vía useT() (D-i18n). El footer expone dos acciones: "Open" (outline que se
 // rellena eléctrico en hover) y "Delete" (ghost) — el camino destructivo deja de
 // esconderse únicamente tras el menú de overflow, que se conserva por paridad.
+//
+// Procedencia Phy (08-28, UI-SPEC §S4.2 / D-135, D-145): si la última versión
+// declara `phy_adapter` (marcador que 08-29 escribe en `metadatos` y que el
+// índice proyecta), la card lo dice — Badge dim "Modelo Phy · {nombre}", el
+// texto "su física vive en el CLI portado — se invoca, no se edita" y el enlace
+// ghost "Abrir en Phy Models" (D-111: dos entradas con roles distintos).
 
 import { useState } from "react";
-import { MoreVertical, Atom, Trash2 } from "lucide-react";
+import { MoreVertical, Atom, Trash2, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { removeDomainModel, type DomainModelGroup } from "@/lib/domainModels";
 import { DomainModelApiError } from "@/lib/domainModelErrors";
 import { useT } from "@/lib/i18n";
+import { openPhyModel } from "@/stores/phyNavigation";
+import { Badge } from "@/components/phy/ui";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,6 +66,9 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
   const versionCount = model.versions?.length ?? 0;
   const latest = latestEntry(model);
   const chip = `${model.name}@${latest?.version ?? "—"}`;
+  // Procedencia Phy: el marcador viene del índice (proyectado desde metadatos).
+  const phyAdapter = latest?.phy_adapter ?? null;
+  const phyName = latest?.phy_model_name ?? phyAdapter;
   // Plural por claves separadas, nunca por concatenación de cadenas.
   const versionWord = t(
     versionCount === 1 ? "domainModels.card.versionOne" : "domainModels.card.versionOther",
@@ -151,6 +162,19 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
           </DropdownMenu>
         </div>
 
+        {/* Procedencia Phy (S4.2): se declara, no se esconde. */}
+        {phyAdapter ? (
+          <div className="flex flex-col items-start gap-1.5">
+            <Badge tone="dim">{t("domainModels.phy.badge", { name: phyName ?? phyAdapter })}</Badge>
+            <span
+              className="text-[length:var(--text-xs)]"
+              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+            >
+              {t("domainModels.phy.invoked")}
+            </span>
+          </div>
+        ) : null}
+
         {/* Métrica destacada: nº de versiones como numeral mono grande + dominio. */}
         <div className="flex items-end justify-between gap-3 mt-auto pt-1">
           <div className="flex flex-col">
@@ -241,6 +265,29 @@ export function DomainModelCard({ model, onOpen, onChanged }: DomainModelCardPro
           <Trash2 size={14} />
           {t("common.delete")}
         </button>
+        {phyAdapter ? (
+          <button
+            type="button"
+            onClick={() => openPhyModel(phyAdapter)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
+            style={{
+              background: "transparent",
+              color: "var(--ink-muted)",
+              border: "1px solid var(--surface-3)",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = "var(--ink-primary)";
+              e.currentTarget.style.background = "var(--surface-3)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = "var(--ink-muted)";
+              e.currentTarget.style.background = "transparent";
+            }}
+          >
+            <ExternalLink size={14} />
+            {t("domainModels.phy.open")}
+          </button>
+        ) : null}
       </div>
 
       {/* Diálogo destructivo — significado EXACTO del UI-SPEC + botón verbo+sustantivo. */}

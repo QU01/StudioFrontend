@@ -15,11 +15,16 @@
 // Desde 08-16 (checkpoint 08-15 aprobado, D-134) no queda ninguna vista por
 // modelo ni toggle de comparación: `PhyGenericView` es la única vista. Kit
 // único `./ui`.
+// Entrada cross-vista (08-28, S4.2): "Abrir en Phy Models" desde un Modelo de
+// Dominio derivado de Phy deja un id pendiente en `stores/phyNavigation`; se
+// consume aquí y SÓLO se selecciona si está en el índice con `api_base`
+// (T-08-97: un id desconocido se descarta sin efecto).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { History } from "lucide-react";
 import type { PhyModelInfo } from "@/lib/phyModels";
 import { fetchPhyModelsIndex } from "@/lib/phyModels";
+import { usePhyNavigation } from "@/stores/phyNavigation";
 import { Badge, Notice, labelStyle, monoStyle } from "./ui";
 import { PhyGenericView } from "./PhyGenericView";
 import { PhyRunsHistory } from "./PhyRunsHistory";
@@ -59,6 +64,28 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
   const [reopen, setReopen] = useState<ReopenTarget | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
+  // Id pendiente de "Abrir en Phy Models" (S4.2, `stores/phyNavigation`). Se
+  // consume sólo con el índice cargado; si el id no está en el índice con
+  // `api_base` y disponible, se descarta (T-08-97). No toca `loadedRef`.
+  const modelsRef = useRef<PhyModelInfo[] | null>(null);
+  const openPending = useCallback((list: PhyModelInfo[] | null) => {
+    const nav = usePhyNavigation.getState();
+    if (!nav.pendingModelId || list === null) return;
+    const id = nav.consumePending();
+    const target = id ? list.find((m) => m.id === id) : undefined;
+    if (!id || !target || !target.available || !target.api_base) return;
+    setSelected(id);
+    setReopen(null);
+    setView("model");
+  }, []);
+  useEffect(() => {
+    return usePhyNavigation.subscribe((state, prev) => {
+      if (state.pendingModelId && state.pendingModelId !== prev.pendingModelId) {
+        openPending(modelsRef.current);
+      }
+    });
+  }, [openPending]);
+
   // Carga del índice al activar la vista (una vez); "Reintentar" fuerza otra.
   const loadedRef = useRef(false);
   useEffect(() => {
@@ -71,16 +98,20 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
       // de doble-invocación al montar que dejaba la vista en blanco (heredado de la
       // vista legacy de Phy-CC, retirada en 08-16).
       loadedRef.current = true;
+      modelsRef.current = list;
       setLoadError(error);
       setModels(list);
+      // Si llegó un id pendiente antes de tener índice, se resuelve ahora.
+      openPending(list);
     })();
     return () => {
       cancelled = true;
     };
-  }, [active, reloadTick]);
+  }, [active, reloadTick, openPending]);
 
   const retry = useCallback(() => {
     setModels(null);
+    modelsRef.current = null;
     setLoadError(null);
     setReloadTick((t) => t + 1);
   }, []);

@@ -86,6 +86,10 @@ export interface DomainModelIndexEntry {
   path?: string;
   dm_schema_version?: string;
   dominio?: string;
+  /** Procedencia Phy (08-29/08-28): id del modelo Phy del que deriva el spec, si aplica. */
+  phy_adapter?: string;
+  /** Nombre legible del modelo Phy (ausente en phyrp@1.0.0 por byte-exactitud). */
+  phy_model_name?: string;
 }
 
 /** Modelo de Dominio agrupado por nombre (varias versiones inmutables). */

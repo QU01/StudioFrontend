@@ -17,6 +17,7 @@ import {
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
 import { PhyModelsView } from "@/components/phy/PhyModelsView";
+import { usePhyNavigation } from "@/stores/phyNavigation";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
@@ -52,6 +53,19 @@ export default function Home() {
       if (view && view !== "agent") navigateTo(view);
     });
   }, [navigateTo]);
+
+  // "Abrir en Phy Models" desde un Modelo de Dominio derivado de Phy (08-28,
+  // S4.2): `openPhyModel(id)` deja el id pendiente en el store; aquí sólo se
+  // cambia la vista activa (suscripción al store externo, no setState en el
+  // cuerpo del efecto). Quién selecciona el modelo (y consume el id) es
+  // PhyModelsView.
+  useEffect(() => {
+    return usePhyNavigation.subscribe((state, prev) => {
+      if (state.pendingModelId && state.pendingModelId !== prev.pendingModelId) {
+        setActiveView("phy-models");
+      }
+    });
+  }, []);
 
   const drawerWidth = 420;
 

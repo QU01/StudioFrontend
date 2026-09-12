@@ -12,6 +12,12 @@
 // (ValidationPanel COMPARTIDO con los errores 422 del backend — un solo lenguaje de
 // errores) / saved (toast success). Guardar = ÚNICO primary eléctrico de la pantalla.
 // El guardado publica una versión inmutable (semver input); 409 → mensaje accionable.
+//
+// Procedencia Phy (08-28, UI-SPEC §S4.2 / D-135, D-145): si el spec declara
+// `metadatos.phy_adapter` (08-29), los campos derivados del CLI portado — θ,
+// QoIs, restricciones y escalera de fidelidad — se presentan en SÓLO LECTURA
+// (fieldset disabled) con la explicación una vez arriba, no por campo. Lo demás
+// (dominio, descripción, defaults ML, hooks) sigue editable.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2, AlertCircle } from "lucide-react";
@@ -30,6 +36,7 @@ import {
 import { DomainModelApiError } from "@/lib/domainModelErrors";
 import { useT } from "@/lib/i18n";
 import { ValidationPanel } from "@/components/designers/ValidationPanel";
+import { Notice } from "@/components/phy/ui";
 import { SectionHelp, FieldHelp } from "./FieldHelp";
 import { QuoProposalPanel } from "./QuoProposalPanel";
 import { ConstraintRow } from "./ConstraintRow";
@@ -53,11 +60,14 @@ function Section({
   title,
   eyebrow,
   defaultOpen = true,
+  readOnly = false,
   children,
 }: {
   title: string;
   eyebrow?: string;
   defaultOpen?: boolean;
+  /** Campos derivados del CLI portado (S4.2): controles deshabilitados en bloque. */
+  readOnly?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -96,7 +106,20 @@ function Section({
           </span>
         ) : null}
       </button>
-      {open ? <div className="px-4 pb-4 flex flex-col gap-3">{children}</div> : null}
+      {open ? (
+        readOnly ? (
+          <fieldset
+            disabled
+            aria-readonly
+            className="px-4 pb-4 flex flex-col gap-3 min-w-0 m-0 border-0"
+            style={{ opacity: 0.7 }}
+          >
+            {children}
+          </fieldset>
+        ) : (
+          <div className="px-4 pb-4 flex flex-col gap-3">{children}</div>
+        )
+      ) : null}
     </div>
   );
 }
@@ -191,6 +214,17 @@ export function DomainModelEditor({
   );
 
   const dirty = state === "dirty";
+
+  // Procedencia Phy: marcador escrito por el adaptador genérico (08-29).
+  const phyAdapter =
+    typeof spec.metadatos?.phy_adapter === "string" && spec.metadatos.phy_adapter
+      ? spec.metadatos.phy_adapter
+      : null;
+  const phyName =
+    typeof spec.metadatos?.phy_model_name === "string" && spec.metadatos.phy_model_name
+      ? spec.metadatos.phy_model_name
+      : phyAdapter;
+  const phyDerived = phyAdapter !== null;
 
   async function handlePublish() {
     setState("validating");
@@ -319,6 +353,11 @@ export function DomainModelEditor({
         }}
       />
 
+      {/* Procedencia Phy (S4.2): una sola explicación arriba, no por campo. */}
+      {phyDerived ? (
+        <Notice tone="info">{t("domainModels.phy.readOnlyHint", { name: phyName ?? "" })}</Notice>
+      ) : null}
+
       {/* Conflicto de inmutabilidad (409): accionable, sugiere subir versión. */}
       {conflict ? (
         <div
@@ -406,6 +445,7 @@ export function DomainModelEditor({
           <Section
             title={t("domainModels.editor.sections.theta.title")}
             eyebrow={t("domainModels.editor.sections.theta.eyebrow")}
+            readOnly={phyDerived}
           >
             <div data-tour="dm-editor-theta" className="flex flex-col gap-2">
             <SectionHelp>{t("domainModels.editor.sections.theta.help")}</SectionHelp>
@@ -488,7 +528,7 @@ export function DomainModelEditor({
           </Section>
 
           {/* QoIs */}
-          <Section title={t("domainModels.editor.sections.qois.title")}>
+          <Section title={t("domainModels.editor.sections.qois.title")} readOnly={phyDerived}>
             <SectionHelp>{t("domainModels.editor.sections.qois.help")}</SectionHelp>
             <div
               className="flex items-center gap-2 text-[length:var(--text-xs)] uppercase"
@@ -557,6 +597,7 @@ export function DomainModelEditor({
           <Section
             title={t("domainModels.editor.sections.constraints.title")}
             eyebrow={t("domainModels.editor.sections.constraints.eyebrow")}
+            readOnly={phyDerived}
           >
             <SectionHelp>{t("domainModels.editor.sections.constraints.help")}</SectionHelp>
             {spec.constraints.map((c, idx) => (
@@ -614,6 +655,7 @@ export function DomainModelEditor({
           <Section
             title={t("domainModels.editor.sections.ladder.title")}
             eyebrow={t("domainModels.editor.sections.ladder.eyebrow")}
+            readOnly={phyDerived}
           >
             <SectionHelp>{t("domainModels.editor.sections.ladder.help")}</SectionHelp>
             <FidelityLadderForm

@@ -43,6 +43,9 @@ import {
 import { Badge, Notice, Panel, PanelHeader, inputStyle, labelStyle, monoStyle } from "./ui";
 import { RunStage } from "./stages/RunStage";
 import { CandidateStage } from "./stages/CandidateStage";
+import { TreeStage } from "./stages/TreeStage";
+import { GeometryStage, type GeometryStageStatus } from "./stages/GeometryStage";
+import { ReportStage } from "./stages/ReportStage";
 import { fmtDuration } from "./stages/common";
 import {
   PhyStageRail,
@@ -257,6 +260,8 @@ export function PhyGenericView({
   const [evalResult, setEvalResult] = useState<PhyEvalResponse | null>(null);
   const [evalError, setEvalError] = useState<string | null>(null);
   const [evalOrigin, setEvalOrigin] = useState<"candidate" | "tree">("candidate");
+  // Estado agregado de la etapa Geometría (lo reporta GeometryStage) para el riel.
+  const [geometryStatus, setGeometryStatus] = useState<GeometryStageStatus>("idle");
 
   // ── Carga del schema cuando la vista está activa (una vez por modelo) ───────
   const loadedRef = useRef<string | null>(null);
@@ -479,26 +484,44 @@ export function PhyGenericView({
 
   // ── Estados del riel ───────────────────────────────────────────────────────
   const geometryState = schema?.geometry?.state;
+  const reportAvailable =
+    !schema?.capabilities?.length || schema.capabilities.includes("report");
+  // Los CLIs Phy no producen un veredicto propio: el gate D-98 en la UI es
+  // "corrida terminada con θ"; el enforcement duro es el 409 server-side.
+  const verdictOk =
+    run?.status === "done" && Object.keys(run.result?.theta ?? {}).length > 0;
   const stageStates: Record<PhyStageId, PhyStageState> = {
     spec: run ? "complete" : "active",
     run: run
-      ? run.status === "running" || run.status === "cancelling"
+      ? isLive(run.status)
         ? "active"
-        : "complete"
+        : run.status === "done"
+          ? "complete"
+          : run.status === "failed" || run.status === "interrupted"
+            ? "degraded"
+            : "pending"
       : "pending",
     candidate: run?.result ? "complete" : "pending",
-    tree: !traceAvailable ? "not_applicable" : "pending",
+    tree: !traceAvailable ? "not_applicable" : trace ? "complete" : "pending",
     geometry:
       geometryState === "not_supported"
         ? "not_applicable"
-        : geometryState === "missing_dll" || geometryState === "missing_sdk"
+        : geometryState === "missing_dll" ||
+            geometryState === "missing_sdk" ||
+            geometryStatus === "unavailable" ||
+            geometryStatus === "error"
           ? "degraded"
-          : "pending",
-    report: "pending",
+          : geometryStatus === "ok"
+            ? "complete"
+            : geometryStatus === "running"
+              ? "active"
+              : "pending",
+    report: !reportAvailable ? "not_applicable" : run?.status === "done" ? "complete" : "pending",
   };
   const stageReasons: Partial<Record<PhyStageId, string>> = {
     tree: schema?.trace?.reason ?? undefined,
     geometry: schema?.geometry?.reason ?? undefined,
+    report: !reportAvailable ? "el modelo no declara la capacidad de reporte" : undefined,
   };
 
   // ── Lanzamiento (S2.3) ──────────────────────────────────────────────────────
@@ -568,6 +591,7 @@ export function PhyGenericView({
     setEvalResult(null);
     setEvalError(null);
     setCancelling(false);
+    setGeometryStatus("idle");
     setRun({ run_id: res.run_id, model_id: modelId, status: "running", fidelity });
     setActiveStage("run");
     if (typeof document !== "undefined") {
@@ -774,49 +798,35 @@ export function PhyGenericView({
             {/* ── 4 · Árbol del optimizador ──────────────────────────────── */}
             <div id={phyStageElementId("tree")} className="scroll-mt-6">
               <Panel>
-                <PanelHeader title="4 · Árbol del optimizador">
-                  {!traceAvailable ? <Badge tone="dim">no aplica</Badge> : null}
-                </PanelHeader>
-                {!traceAvailable ? (
-                  <Notice tone="info">
-                    Este modelo no persiste la historia del optimizador, así que no hay árbol que
-                    mostrar{schema.trace?.reason ? `: ${schema.trace.reason}` : ""}.
-                  </Notice>
-                ) : (
-                  <span style={{ ...monoStyle, fontSize: "13px" }}>sin traza todavía</span>
-                )}
+                <TreeStage
+                  trace={trace}
+                  loading={traceLoading}
+                  schema={schema}
+                  onEvaluateTheta={onEvaluateFromTree}
+                  evaluating={evaluating}
+                  evalResult={evalOrigin === "tree" ? evalResult : null}
+                  evalError={evalOrigin === "tree" ? evalError : null}
+                />
               </Panel>
             </div>
 
-            {/* ── 5 · Geometría (degradación declarada, D-131) ───────────── */}
+            {/* ── 5 · Geometría (cuatro estados, D-131 / D-98) ───────────── */}
             <div id={phyStageElementId("geometry")} className="scroll-mt-6">
               <Panel>
-                <PanelHeader title="5 · Geometría">
-                  <Badge tone="warn">candidato preliminar</Badge>
-                  {geometryState === "not_supported" ? <Badge tone="dim">no aplica</Badge> : null}
-                  {geometryState === "missing_dll" || geometryState === "missing_sdk" ? (
-                    <Badge tone="warn">deshabilitada en esta máquina</Badge>
-                  ) : null}
-                </PanelHeader>
-                {geometryState === "not_supported" ? (
-                  <Notice tone="info">
-                    {schema.geometry?.reason ??
-                      `${modelName} no genera geometría: su fuente no incluye capa de voxels. Las demás etapas funcionan completas.`}
-                  </Notice>
-                ) : geometryState === "missing_dll" || geometryState === "missing_sdk" ? (
-                  <Notice tone="warn">
-                    {schema.geometry?.reason ??
-                      `${modelName} no puede generar geometría en esta máquina.`}
-                    {schema.geometry?.remedy_command ? (
-                      <CommandBlock command={schema.geometry.remedy_command} />
-                    ) : null}
-                    {"\n"}El resto del flujo (spec, optimización, árbol y reporte) funciona sin él.
-                  </Notice>
+                {run ? (
+                  <GeometryStage
+                    key={run.run_id}
+                    modelId={modelId}
+                    modelName={modelName}
+                    runId={run.run_id}
+                    run={run}
+                    schema={schema}
+                    active={active}
+                    verdictOk={verdictOk}
+                    onStatus={setGeometryStatus}
+                  />
                 ) : (
-                  <span style={{ ...monoStyle, fontSize: "13px" }}>
-                    Sin candidato todavía: la geometría se genera sobre el θ verificado de una
-                    corrida terminada.
-                  </span>
+                  <GeometryPlaceholder schema={schema} modelName={modelName} />
                 )}
               </Panel>
             </div>
@@ -824,16 +834,66 @@ export function PhyGenericView({
             {/* ── 6 · Reporte y entregables ──────────────────────────────── */}
             <div id={phyStageElementId("report")} className="scroll-mt-6">
               <Panel>
-                <PanelHeader title="6 · Reporte y entregables" />
-                <span style={{ ...monoStyle, fontSize: "13px" }}>
-                  Sin entregables todavía. Lanza una corrida para producir reporte y dataset.
-                </span>
+                {run ? (
+                  <ReportStage
+                    key={run.run_id}
+                    modelId={modelId}
+                    runId={run.run_id}
+                    run={run}
+                    schema={schema}
+                    active={active}
+                  />
+                ) : (
+                  <>
+                    <PanelHeader title="6 · Reporte y entregables">
+                      {!reportAvailable ? <Badge tone="dim">no aplica</Badge> : null}
+                    </PanelHeader>
+                    <span style={{ ...monoStyle, fontSize: "13px" }}>
+                      Sin entregables todavía. Lanza una corrida para producir reporte y dataset.
+                    </span>
+                  </>
+                )}
               </Panel>
             </div>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+// ── Geometría antes de cualquier corrida: el estado declarado de la etapa ────
+
+function GeometryPlaceholder({ schema, modelName }: { schema: PhySchema; modelName: string }) {
+  const g = schema.geometry ?? null;
+  const state = g?.state ?? "available";
+  const missing = state === "missing_dll" || state === "missing_sdk";
+  return (
+    <>
+      <PanelHeader title="5 · Geometría">
+        <Badge tone="warn">candidato preliminar</Badge>
+        {state === "not_supported" ? <Badge tone="dim">no aplica</Badge> : null}
+        {missing ? <Badge tone="warn">deshabilitada en esta máquina</Badge> : null}
+      </PanelHeader>
+      {state === "not_supported" ? (
+        <Notice tone="info">
+          {g?.reason ??
+            `${modelName} no genera geometría: su fuente no incluye capa de voxels. Las demás etapas funcionan completas.`}
+        </Notice>
+      ) : missing ? (
+        <Notice tone="warn">
+          {g?.reason ?? `${modelName} no puede generar geometría en esta máquina.`}
+          {g?.remedy_command ? <CommandBlock command={g.remedy_command} /> : null}
+          {g?.note ? `\n${g.note}` : ""}
+          {"\n"}El resto del flujo (spec, optimización, árbol y reporte) funciona sin él.
+        </Notice>
+      ) : (
+        <span style={{ ...monoStyle, fontSize: "13px" }}>
+          Sin candidato todavía: la geometría se genera sobre el θ verificado de una corrida
+          terminada.
+        </span>
+      )}
+    </>
   );
 }
 

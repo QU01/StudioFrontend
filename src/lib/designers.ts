@@ -319,6 +319,15 @@ export interface DesignRunResult {
   theta_names?: string[];
   qoi_names?: string[];
   objectives?: DesignObjective[];
+  /**
+   * Traza `phy-trace/1.0` de una corrida `phycore_*` (08-26): el árbol del
+   * optimizador de la campaña. Llega como dict abierto del backend (vivo o
+   * rehidratado del bundle, 08-33) y se lee SIEMPRE con `readPhyTrace`
+   * (`lib/phyTrace.ts`), que exige el contrato — nunca se pinta a ciegas.
+   */
+  phycore_trace?: unknown;
+  /** Bloque `phycore` del resultado (búsqueda/fidelidad de la campaña, 08-26). */
+  phycore?: Record<string, unknown>;
 }
 
 /** Snapshot de progreso de una corrida (GET /design-runs/{run_id}). */
@@ -340,6 +349,14 @@ export interface DesignRunSnapshot {
   progress: DesignRunProgress;
   result?: DesignRunResult;
   error?: string;
+  /** El run tiene bundle de procedencia en disco (08-33). */
+  persisted?: boolean;
+  /**
+   * 08-33: snapshot rehidratado desde el bundle tras un reinicio del backend
+   * (disco = verdad). Llega ya `done`, sin `dataset_rows` ni progreso vivo —
+   * la UI lo declara, no lo finge.
+   */
+  rehydrated_from?: "bundle";
 }
 
 /** Resultado discriminado de lanzar una corrida (202 / 404 / 422 / error). */

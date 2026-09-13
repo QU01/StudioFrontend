@@ -6,6 +6,8 @@
 //   1. Banner de degradación (si existe) — PRIMERO.
 //   2. Pareto scatter 2D (ParetoPanel) con ejes seleccionables.
 //   3. Tabla de candidatos (CandidateTable) — sync con el scatter.
+//   3b. Árbol del optimizador phycore (08-34) — sólo corridas `phycore_*`:
+//       `result.phycore_trace` (phy-trace/1.0) con el `OptimizerTree` compartido.
 //   4. Sensibilidad (Jacobiano) — solo estrategia gradient.
 //   5. Footer: presupuesto consumido, "Descargar dataset (CSV)", badge
 //      "Candidato preliminar", DeterminismBadge, procedencia ML (D-50/T-02-35).
@@ -17,6 +19,8 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, Download } from "lucide-react";
 import type { DesignRunResult, DesignRunConfig } from "@/lib/designers";
+import { readPhyTrace } from "@/lib/phyTrace";
+import { OptimizerTree } from "@/components/phy/OptimizerTree";
 import { DegradationBanner } from "./DegradationBanner";
 import { TrustSpinePanel } from "./TrustSpinePanel";
 import { ParetoPanel } from "./ParetoPanel";
@@ -86,6 +90,12 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const isGradient = result.strategy === "gradient" || result.strategy === "chained";
+  // 08-34 (SC-3/PHYF-9): rama por ESTRATEGIA (phycore_nsga2, phycore_psl…), nunca por
+  // id de modelo. La traza sólo se pinta si cumple el contrato phy-trace/1.0
+  // (`readPhyTrace` → null en caso contrario: T-08-123, nunca un árbol vacío).
+  const isPhycore = typeof result.strategy === "string" && result.strategy.startsWith("phycore");
+  const phyTrace = useMemo(() => readPhyTrace(result.phycore_trace), [result.phycore_trace]);
+  const hasDatasetRows = Boolean(result.dataset_rows?.length);
   const budget = result.budget_consumed;
   const timeMin = budget?.wall_clock_s != null ? (budget.wall_clock_s / 60).toFixed(1) : "—";
 
@@ -152,6 +162,60 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
         onSelect={setSelectedIndex}
         recommendedIndex={result.recommended ?? null}
       />
+
+      {/* 3b. Árbol del optimizador phycore (08-34, SC-3/PHYF-9, D-134): el MISMO
+          OptimizerTree de la superficie Phy (contrato phy-trace/1.0), sin cambios. Va
+          FUERA del toggle experto (UX-5) a propósito: en la superficie Phy el árbol es
+          una etapa de primer nivel (S2.6) y aquí es el entregable de SC-3. Sin
+          `onEvaluateTheta`: una campaña no expone evaluar θ desde el árbol. */}
+      {phyTrace || isPhycore ? (
+        <div
+          className="rounded-lg p-5 flex flex-col gap-3"
+          style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
+        >
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11px",
+              textTransform: "uppercase",
+              letterSpacing: "0.15em",
+              color: "var(--ink-dim)",
+            }}
+          >
+            Árbol del optimizador · phycore
+          </span>
+          {phyTrace ? (
+            <>
+              <p
+                style={{
+                  fontSize: "13px",
+                  lineHeight: 1.5,
+                  color: "var(--ink-muted)",
+                  fontFamily: "var(--quasar-font-sans)",
+                }}
+              >
+                Traza phy-trace/1.0 de la campaña: candidatos evaluados, frente y desenlace de
+                fidelidad por candidato — el mismo árbol que la superficie Phy.{" "}
+                El reporte Phy no aplica a una campaña: no hay reporter del CLI; este detalle es
+                el reporte de la corrida.
+              </p>
+              <OptimizerTree trace={phyTrace} />
+            </>
+          ) : (
+            <p
+              style={{
+                fontSize: "13px",
+                lineHeight: 1.5,
+                color: "var(--warning)",
+                fontFamily: "var(--quasar-font-sans)",
+              }}
+            >
+              Esta corrida phycore no trae traza phy-trace/1.0 (bundle anterior a la persistencia
+              de la traza): reabre una corrida nueva para ver el árbol.
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {/* Divulgación progresiva (UX-5): toggle novato⇄experto. Default = novato. */}
       <button
@@ -253,18 +317,29 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
             </span>
           </div>
 
-          {/* Descargar dataset (CSV) — outline. */}
+          {/* Descargar dataset (CSV) — outline. Deshabilitado sin `dataset_rows` (08-34): una
+              corrida rehidratada desde el bundle no trae el dataset y no se ofrece un CSV vacío. */}
           <div className="flex flex-col gap-1 items-end">
             <button
               onClick={handleDownloadCSV}
+              disabled={!result.dataset_rows?.length}
+              aria-disabled={!hasDatasetRows}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
-              style={{ background: "transparent", color: "var(--ink-primary)", border: "1px solid var(--surface-3)" }}
+              style={{
+                background: "transparent",
+                color: "var(--ink-primary)",
+                border: "1px solid var(--surface-3)",
+                opacity: hasDatasetRows ? 1 : 0.55,
+                cursor: hasDatasetRows ? "pointer" : "not-allowed",
+              }}
             >
               <Download size={14} />
               Descargar dataset (CSV)
             </button>
             <span style={{ fontSize: "12px", color: "var(--ink-dim)", fontFamily: "var(--quasar-font-sans)" }}>
-              θ, QoIs, fidelidad y σ de cada evaluación de esta corrida.
+              {hasDatasetRows
+                ? "θ, QoIs, fidelidad y σ de cada evaluación de esta corrida."
+                : "dataset no disponible en una corrida reabierta desde el bundle de procedencia"}
             </span>
           </div>
         </div>

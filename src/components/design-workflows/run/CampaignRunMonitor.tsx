@@ -184,6 +184,13 @@ export function CampaignRunMonitor({
   if ((status === "done" || status === "stopped") && result) {
     return (
       <div className="flex flex-col gap-6">
+        {/* 08-33/08-34: snapshot rehidratado desde el bundle tras un reinicio — se
+            declara (disco = verdad), no se finge dataset ni progreso vivo. */}
+        {snap?.rehydrated_from === "bundle" ? (
+          <p style={{ fontSize: "13px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
+            {t("designWorkflows.run.rehydratedFromBundle")}
+          </p>
+        ) : null}
         <CampaignResultCards result={result} />
         <DesignRunDetail result={result} config={undefined} onBack={onBack} />
       </div>

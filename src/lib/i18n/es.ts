@@ -599,6 +599,8 @@ export const es: Dictionary = {
       doneNoResult:
         "La corrida terminó pero el backend no devolvió el resultado. Consulta el historial de runs.",
       connecting: "Conectando con la corrida…",
+      rehydratedFromBundle:
+        "Corrida reabierta desde su bundle de procedencia (disco = verdad): resultados, árbol y procedencia persistidos; sin dataset ni progreso en vivo.",
       progress: "{done}/{total} evaluaciones · {pct}%",
       phases: {
         init: "Preparando",

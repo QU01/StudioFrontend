@@ -599,6 +599,8 @@ export const en = {
       doneNoResult:
         "The run finished but the backend returned no result. Check the run history.",
       connecting: "Connecting to the run…",
+      rehydratedFromBundle:
+        "Run reopened from its provenance bundle (disk = truth): results, tree and provenance persisted; no dataset or live progress.",
       progress: "{done}/{total} evaluations · {pct}%",
       phases: {
         init: "Preparing",

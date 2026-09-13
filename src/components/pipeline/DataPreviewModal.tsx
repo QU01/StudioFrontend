@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 import { NODE_META, type NodeKind } from "./nodeTypes";
 import type { NodeResult } from "@/lib/api";
+import { readPhyTrace } from "@/lib/phyTrace";
+import { OptimizerTree } from "@/components/phy/OptimizerTree";
 
 import { exportPipelineModel, API_BASE } from "@/lib/api";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
@@ -349,6 +351,16 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
 
   const hasTable = !isModelNode && !isChartNode && activeRows.length > 0;
 
+  // 08-34 (SC-3/PHYF-9): el nodo phycoreDesign expone `phy_trace` (phy-trace/1.0) en
+  // su resultado vía extras (08-27, pipeline_service `result.update(extras)`) — sin
+  // contrato nuevo de puertos. Rama por TIPO de nodo, no por id de modelo; se lee con
+  // `readPhyTrace` (null si no cumple el contrato → no se pinta un árbol vacío). El
+  // resultado del nodo NO persiste tras reiniciar (modelo de sesión del pipeline).
+  const phyTrace =
+    nodeKind === "phycoreDesign"
+      ? readPhyTrace((result as unknown as Record<string, unknown>).phy_trace)
+      : null;
+
   // Close on Escape
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -432,6 +444,15 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
 
         {/* Content — split: charts on left (model nodes), table always on right */}
         {result.status === "success" && (
+          <>
+          {/* Árbol del optimizador del nodo phycoreDesign (08-34): el MISMO OptimizerTree
+              de la superficie Phy (D-134, sin cambios); la tabla de la población sigue debajo. */}
+          {phyTrace ? (
+            <div className="p-4 overflow-y-auto custom-scrollbar shrink-0" style={{ maxHeight: "55%" }}>
+              <SectionHeader>Árbol del optimizador · phycore</SectionHeader>
+              <OptimizerTree trace={phyTrace} />
+            </div>
+          ) : null}
           <div className={`flex flex-1 min-h-0 ${isModelNode ? "divide-x divide-white/5" : ""}`}>
 
             {/* Left: model metrics + charts OR full chart for visualizeOutput */}
@@ -529,6 +550,7 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
               </div>
             )}
           </div>
+          </>
         )}
       </div>
     </div>

@@ -1,7 +1,11 @@
 "use client";
 
-import type { Widget, RunSummary } from "./types";
-import { designRunOf, isComparisonWidget } from "./types";
+import { useState } from "react";
+import { Code2 } from "lucide-react";
+import type { Widget, RunSummary, CustomJsWidgetConfig } from "./types";
+import { customJsConfigOf, designRunOf, isComparisonWidget, resolveNested } from "./types";
+import { ParamControls } from "./customjs/ParamControls";
+import { CustomJsEditorModal } from "./customjs/CustomJsEditorModal";
 
 const inputClass = "w-full bg-[#1a2030] border border-white/10 rounded-md px-2.5 py-1.5 text-[12px] text-white/80 focus:outline-none focus:border-[#007bff] transition-colors";
 const selectClass = inputClass;
@@ -157,6 +161,64 @@ function ComparisonConfig({
   );
 }
 
+/** Sección de un widget CustomJS (260913-dqw): descripción, parámetros y editor. */
+function CustomJsConfig({
+  widget,
+  data,
+  onUpdate,
+}: {
+  widget: Widget;
+  data: unknown;
+  onUpdate: (w: Widget) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const cfg = customJsConfigOf(widget.config);
+
+  const setValue = (name: string, value: unknown) =>
+    onUpdate({ ...widget, config: { ...widget.config, values: { ...cfg.values, [name]: value } } });
+  const saveConfig = (next: CustomJsWidgetConfig) =>
+    onUpdate({ ...widget, config: { ...widget.config, ...next } });
+
+  return (
+    <div className="border-t border-white/5 pt-3 flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <div className="text-[10px] text-white/30 uppercase tracking-widest font-bold">Custom JS</div>
+        <span className="text-[9px] font-mono uppercase tracking-wider text-white/30">
+          {cfg.source === "quo" ? "QUO" : "manual"}
+        </span>
+      </div>
+      {cfg.description && (
+        <p className="text-[11px] text-white/40 leading-snug">{cfg.description}</p>
+      )}
+      <button
+        onClick={() => setEditing(true)}
+        className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium transition-all hover:brightness-110"
+        style={{
+          color: "var(--ink-primary)",
+          background: "color-mix(in srgb, var(--electric) 18%, transparent)",
+          border: "1px solid color-mix(in srgb, var(--electric) 40%, transparent)",
+        }}
+      >
+        <Code2 size={13} /> Editar código
+      </button>
+
+      <div className="flex flex-col gap-1">
+        <Label>Parámetros</Label>
+        <ParamControls params={cfg.params} values={cfg.values} onChange={setValue} />
+      </div>
+
+      {editing && (
+        <CustomJsEditorModal
+          config={cfg}
+          data={data}
+          onSave={saveConfig}
+          onClose={() => setEditing(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 export function WidgetConfigPanel({
   widget,
   runs,
@@ -184,6 +246,7 @@ export function WidgetConfigPanel({
   const nodeIds = selectedRun ? Object.keys(selectedRun.results) : [];
   const nodeResult = selectedRun?.results?.[widget.binding.node_id] ?? {};
   const fieldPaths = collectPaths(nodeResult as Record<string, unknown>);
+  const boundData = widget.binding.field_path ? resolveNested(nodeResult, widget.binding.field_path) : nodeResult;
 
   const comparison = isComparisonWidget(widget.type);
 
@@ -210,6 +273,7 @@ export function WidgetConfigPanel({
           <option value="qoi_comparison_table">Comparar QoIs</option>
           <option value="pareto_overlay">Overlay de Pareto</option>
           <option value="theta_delta">Δθ candidatos</option>
+          <option value="CustomJS">Custom JS</option>
         </select>
       </div>
 
@@ -286,6 +350,10 @@ export function WidgetConfigPanel({
             placeholder="e.g. %, ms, rows"
           />
         </div>
+      )}
+
+      {widget.type === "CustomJS" && (
+        <CustomJsConfig widget={widget} data={boundData} onUpdate={onUpdate} />
       )}
     </div>
   );

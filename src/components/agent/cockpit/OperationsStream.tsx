@@ -11,6 +11,7 @@ import { TERMINAL_RUN_STATUSES } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
 import { VisualizationArtifact, parseVisualizationSpec } from "../VisualizationArtifact";
 import { PipelineArtifact, parseAgentPipelineGraph } from "../PipelineArtifact";
+import { DashboardArtifact, parseDashboardArtifact } from "../DashboardArtifact";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
@@ -59,6 +60,10 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
     entry.tool === "run_pipeline_graph" && entry.status === "done"
       ? parseAgentPipelineGraph(entry.input)
       : null;
+  // 260913-dqw: `propose_dashboard_widget`/`propose_dashboard` devuelven un widget o un
+  // dashboard INERTE — se pinta con vista previa viva y el botón que lo aplica (el humano
+  // decide, como con el pipeline).
+  const dashboardArtifact = entry.status === "done" ? parseDashboardArtifact(entry.tool, entry.output) : null;
   const dot =
     entry.status === "running" ? (
       <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
@@ -167,6 +172,7 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
           pidió ver, no un detalle de auditoría que haya que desplegar. */}
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
       {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
+      {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
     </div>
   );
 }

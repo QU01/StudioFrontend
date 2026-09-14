@@ -14,6 +14,7 @@ import {
   parseVisualizationSpec,
 } from "@/components/agent/VisualizationArtifact";
 import { PipelineArtifact, parseAgentPipelineGraph } from "@/components/agent/PipelineArtifact";
+import { DashboardArtifact, parseDashboardArtifact } from "@/components/agent/DashboardArtifact";
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
@@ -40,6 +41,8 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
     tc.tool === "run_pipeline_graph" && tc.status === "done"
       ? parseAgentPipelineGraph(tc.input)
       : null;
+  // 260913-dqw: widget/dashboard propuesto (inerte) — se pinta con preview y botón.
+  const dashboardArtifact = tc.status === "done" ? parseDashboardArtifact(tc.tool, tc.output) : null;
 
   const statusIcon =
     tc.status === "running" ? (
@@ -52,6 +55,8 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
 
   const displayOutput = vizSpec
     ? "(chart rendered below)"
+    : dashboardArtifact
+    ? "(artifact rendered below)"
     : tc.output?.length > 250
     ? tc.output.slice(0, 250) + "…"
     : tc.output;
@@ -100,6 +105,7 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
 
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
       {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
+      {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
     </div>
   );
 }

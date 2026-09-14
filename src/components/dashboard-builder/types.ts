@@ -8,7 +8,142 @@ export type WidgetType =
   // Widgets de comparación de design-runs (D-105, RQ-3.3-1) — multi-run.
   | "qoi_comparison_table"
   | "pareto_overlay"
-  | "theta_delta";
+  | "theta_delta"
+  // Artefacto parametrizable en JavaScript/Three.js (260913-dqw, DW-1) — lo escribe el
+  // ingeniero en el editor o lo propone QUO con `propose_dashboard_widget`.
+  | "CustomJS";
+
+// ── Widget CustomJS (260913-dqw) ─────────────────────────────────────────────
+// Espejo del contrato de backend/app/services/dashboard_artifacts.py: mismos tipos de
+// parámetro y misma forma de config. Todo vive en `Widget.config` (JSONField en Django),
+// así que no hay migración.
+
+export type ParamType = "number" | "range" | "boolean" | "string" | "select" | "color";
+
+export const PARAM_TYPES: readonly ParamType[] = ["number", "range", "boolean", "string", "select", "color"] as const;
+
+export interface ParamSpec {
+  /** Identificador JS (es la clave en `api.params`). */
+  name: string;
+  type: ParamType;
+  label?: string;
+  description?: string;
+  default?: unknown;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: Array<string | number>;
+}
+
+export interface CustomJsWidgetConfig {
+  title?: string;
+  description?: string;
+  /** Cuerpo de `function (api) { ... }`; puede devolver `{ update, dispose }`. */
+  code: string;
+  params: ParamSpec[];
+  /** Valores actuales de los parámetros (los controles del panel escriben aquí). */
+  values: Record<string, unknown>;
+  /** Quién lo escribió: propuesta de QUO (inerte hasta que el humano la añade) o a mano. */
+  source?: "quo" | "user";
+  version?: number;
+  [k: string]: unknown;
+}
+
+/** Lee la config tipada de un widget CustomJS con defaults seguros. */
+export function customJsConfigOf(config: Record<string, unknown>): CustomJsWidgetConfig {
+  const params = Array.isArray(config.params) ? (config.params as ParamSpec[]) : [];
+  const values =
+    config.values && typeof config.values === "object" ? (config.values as Record<string, unknown>) : {};
+  return {
+    ...config,
+    code: typeof config.code === "string" ? config.code : "",
+    params,
+    values,
+    source: config.source === "quo" ? "quo" : "user",
+  };
+}
+
+/** Valor por defecto de un parámetro sin `default` explícito (mismo criterio que el backend). */
+export function paramDefault(spec: ParamSpec): unknown {
+  if (spec.default !== undefined) return spec.default;
+  switch (spec.type) {
+    case "number":
+    case "range":
+      return spec.min ?? 0;
+    case "boolean":
+      return false;
+    case "select":
+      return spec.options?.[0] ?? "";
+    case "color":
+      return "#3aa0ff";
+    default:
+      return "";
+  }
+}
+
+/** `api.params` = defaults del esquema + valores guardados (sólo los declarados). */
+export function paramValuesWithDefaults(
+  params: ParamSpec[],
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const spec of params) {
+    out[spec.name] = spec.name in values ? values[spec.name] : paramDefault(spec);
+  }
+  return out;
+}
+
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Valida un esquema de parámetros escrito a mano en el editor. Devuelve los specs
+ * normalizados o la lista de errores (mismo criterio que `validate_params` del backend).
+ */
+export function validateParamSpecs(raw: unknown): { specs: ParamSpec[]; errors: string[] } {
+  if (raw == null || raw === "") return { specs: [], errors: [] };
+  if (!Array.isArray(raw)) return { specs: [], errors: ["El esquema debe ser una lista de objetos {name, type, …}"] };
+  const specs: ParamSpec[] = [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  raw.forEach((item, i) => {
+    if (!item || typeof item !== "object") { errors.push(`params[${i}] no es un objeto`); return; }
+    const it = item as Record<string, unknown>;
+    const name = it.name;
+    if (typeof name !== "string" || !IDENT.test(name)) { errors.push(`params[${i}].name inválido: ${JSON.stringify(name)}`); return; }
+    if (seen.has(name)) { errors.push(`params[${i}].name duplicado: ${name}`); return; }
+    const type = it.type as ParamType;
+    if (!PARAM_TYPES.includes(type)) { errors.push(`params[${i}].type inválido: ${JSON.stringify(it.type)}`); return; }
+    const spec: ParamSpec = { name, type, label: typeof it.label === "string" && it.label ? it.label : name };
+    if (type === "select") {
+      if (!Array.isArray(it.options) || it.options.length === 0) { errors.push(`params[${i}] (${name}): select requiere options`); return; }
+      spec.options = it.options as Array<string | number>;
+    }
+    if (type === "number" || type === "range") {
+      for (const key of ["min", "max", "step"] as const) {
+        const v = it[key];
+        if (v != null) {
+          if (typeof v !== "number") { errors.push(`params[${i}] (${name}).${key} debe ser numérico`); return; }
+          spec[key] = v;
+        }
+      }
+      if (type === "range" && (spec.min == null || spec.max == null)) { errors.push(`params[${i}] (${name}): range requiere min y max`); return; }
+    }
+    if (typeof it.description === "string" && it.description) spec.description = it.description;
+    spec.default = "default" in it ? it.default : paramDefault(spec);
+    seen.add(name);
+    specs.push(spec);
+  });
+  return { specs, errors };
+}
+
+/** Resuelve `a.b.c` dentro de un objeto (mismo criterio que el binding de los widgets). */
+export function resolveNested(obj: unknown, path: string): unknown {
+  if (!path || obj == null) return obj;
+  return path.split(".").reduce<unknown>((acc, key) => {
+    if (acc != null && typeof acc === "object") return (acc as Record<string, unknown>)[key];
+    return undefined;
+  }, obj);
+}
 
 /** Los 3 widgets que comparan ≥ 2 corridas de diseño (D-105). */
 export const COMPARISON_WIDGET_TYPES: readonly WidgetType[] = [

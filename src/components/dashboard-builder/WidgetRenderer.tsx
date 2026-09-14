@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import type { Widget, RunSummary } from "./types";
-import { designRunOf } from "./types";
+import { customJsConfigOf, designRunOf, resolveNested } from "./types";
+import { CustomJsWidget } from "./customjs/CustomJsWidget";
 import type { DesignRunResult, ParetoCandidate } from "@/lib/designers";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
 
@@ -337,14 +338,6 @@ function ThetaDelta({ config }: { config: Record<string, unknown> }) {
   );
 }
 
-function resolveNested(obj: unknown, path: string): unknown {
-  if (!path || obj == null) return obj;
-  return path.split(".").reduce<unknown>((acc, key) => {
-    if (acc != null && typeof acc === "object") return (acc as Record<string, unknown>)[key];
-    return undefined;
-  }, obj);
-}
-
 function PlotlyChartWidget({ data }: { data: unknown }) {
   if (!data || typeof data !== "object") {
     return <div className="flex items-center justify-center h-full text-white/20 text-xs">No chart data</div>;
@@ -432,5 +425,14 @@ export function WidgetRenderer({ widget, value }: { widget: Widget; value: unkno
     case "qoi_comparison_table": return <QoiComparisonTable config={widget.config} />;
     case "pareto_overlay":       return <ParetoOverlay config={widget.config} />;
     case "theta_delta":          return <ThetaDelta config={widget.config} />;
+    case "CustomJS": {
+      // 260913-dqw: artefacto JS/Three.js. `resolved` ya es el nodo entero si no hay
+      // field_path (api.data); el código vacío se explica en vez de montar nada.
+      const cfg = customJsConfigOf(widget.config);
+      if (!cfg.code.trim()) {
+        return <div className="flex items-center justify-center h-full text-white/20 text-xs px-4 text-center">Sin código. Selecciona el widget y pulsa «Editar código».</div>;
+      }
+      return <CustomJsWidget config={cfg} data={resolved} />;
+    }
   }
 }

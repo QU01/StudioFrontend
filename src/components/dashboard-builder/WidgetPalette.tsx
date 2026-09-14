@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart2, CreditCard, Table2, FileText, GitCompare, ScatterChart, Diff } from "lucide-react";
+import { BarChart2, CreditCard, Table2, FileText, GitCompare, ScatterChart, Diff, Code2 } from "lucide-react";
 import type { Widget } from "./types";
 
 type PaletteEntry = {
@@ -20,6 +20,17 @@ const WIDGET_TYPES: PaletteEntry[] = [
   { type: "MetricCard",  label: "Metric",      icon: CreditCard, color: "#28a745", description: "Single metric value card" },
   { type: "DataTable",   label: "Data Table",  icon: Table2,    color: "#17C2D7",  description: "Tabular data preview" },
   { type: "Markdown",    label: "Markdown",    icon: FileText,  color: "#9367B4",  description: "Free text / notes" },
+  // Artefacto parametrizable en JavaScript/Three.js (260913-dqw): lo escribe el ingeniero
+  // en el editor o lo propone QUO. Electric porque es la acción primaria nueva del builder.
+  {
+    type: "CustomJS",
+    label: "Custom JS",
+    icon: Code2,
+    color: "var(--electric)",
+    bg: "color-mix(in srgb, var(--electric) 10%, transparent)",
+    border: "color-mix(in srgb, var(--electric) 30%, transparent)",
+    description: "Componente JavaScript / Three.js con parámetros",
+  },
   // Widgets de comparación de design-runs (D-105, RQ-3.3-1). Cromo neutro con
   // tokens ink (electric queda reservado; cyan es sólo data-viz — UI-SPEC § Color).
   {

@@ -11,7 +11,9 @@ const GridLayout = dynamic(() => import("react-grid-layout"), { ssr: false }) as
 import { Plus, Save, Trash2, Layout } from "lucide-react";
 import { toast } from "sonner";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
-import type { DashboardDef, Widget, LayoutItem, RunSummary } from "./types";
+import type { DashboardDef, Widget, LayoutItem, RunSummary, WidgetType } from "./types";
+import { starterCustomJsConfig } from "./customjs/presets";
+import { onAgentEvent, type AgentDashboardDef, type AgentDashboardWidget } from "@/lib/agent-events";
 import { WidgetRenderer } from "./WidgetRenderer";
 import { WidgetPalette } from "./WidgetPalette";
 import { WidgetConfigPanel } from "./WidgetConfigPanel";
@@ -61,15 +63,17 @@ export function DashboardBuilderView() {
     return () => obs.disconnect();
   }, []);
 
-  const addWidget = useCallback((type: Widget["type"]) => {
+  // `seed` permite sembrar binding/config: el preset de la paleta (CustomJS) o un
+  // artefacto propuesto por QUO (260913-dqw). El id SIEMPRE se regenera aquí.
+  const addWidget = useCallback((type: Widget["type"], seed?: Partial<Pick<Widget, "binding" | "config">>) => {
     const id = generateId();
     const newWidget: Widget = {
       id,
       type,
-      binding: { run_id: runs[0]?.id ?? null, node_id: "", field_path: "" },
-      config: { title: type },
+      binding: seed?.binding ?? { run_id: runs[0]?.id ?? null, node_id: "", field_path: "" },
+      config: seed?.config ?? (type === "CustomJS" ? starterCustomJsConfig() : { title: type }),
     };
-    const newItem: LayoutItem = { i: id, x: 0, y: Infinity, w: 6, h: 4 };
+    const newItem: LayoutItem = { i: id, x: 0, y: Infinity, w: 6, h: type === "CustomJS" ? 5 : 4 };
     setDashboard(d => ({
       ...d,
       layout: [...d.layout, newItem],
@@ -77,6 +81,28 @@ export function DashboardBuilderView() {
     }));
     setSelectedWidgetId(id);
   }, [runs]);
+
+  // Artefactos INERTES de QUO aplicados por el ingeniero desde la tarjeta del chat
+  // (DashboardArtifact): un widget se añade al lienzo actual; un dashboard completo lo
+  // sustituye SIN id (queda "sin guardar" hasta que se pulse Save).
+  useEffect(() => {
+    const offWidget = onAgentEvent<AgentDashboardWidget>("dashboard:addWidget", w => {
+      addWidget(w.type as WidgetType, { binding: w.binding, config: w.config });
+    });
+    const offLoad = onAgentEvent<AgentDashboardDef>("dashboard:load", d => {
+      const widgets = d.widgets.map((w, i) => ({
+        id: w.id ?? `w${i + 1}`,
+        type: w.type as WidgetType,
+        binding: w.binding,
+        config: w.config,
+      }));
+      const known = new Set(widgets.map(w => w.id));
+      const layout = d.layout.filter(l => known.has(l.i));
+      setDashboard({ name: d.name, layout, widgets });
+      setSelectedWidgetId(null);
+    });
+    return () => { offWidget(); offLoad(); };
+  }, [addWidget]);
 
   const removeWidget = useCallback((id: string) => {
     setDashboard(d => ({

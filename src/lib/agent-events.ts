@@ -115,3 +115,29 @@ export function loadPipeline(detail: LoadPipelineEvent): void {
 export function loadArchitecture(detail: LoadArchitectureEvent): void {
   dispatchAgentEvent("architecture:load", detail);
 }
+
+// ── Dashboard Builder (260913-dqw, DW-5) ─────────────────────────────────────
+// Artefactos INERTES de QUO (`propose_dashboard_widget` / `propose_dashboard`): NO se
+// despachan desde el puente de canvas al terminar la tool (D-128); los dispara el botón
+// de la tarjeta cuando el ingeniero decide aplicarlos.
+
+export interface AgentDashboardWidget {
+  id?: string;
+  type: string;
+  binding: { run_id: number | null; node_id: string; field_path: string };
+  config: Record<string, unknown>;
+}
+
+export interface AgentDashboardDef {
+  name: string;
+  layout: Array<{ i: string; x: number; y: number; w: number; h: number }>;
+  widgets: AgentDashboardWidget[];
+}
+
+export function agentDashboardAddWidget(detail: AgentDashboardWidget): void {
+  dispatchAgentEvent("dashboard:addWidget", detail);
+}
+
+export function agentDashboardLoad(detail: AgentDashboardDef): void {
+  dispatchAgentEvent("dashboard:load", detail);
+}

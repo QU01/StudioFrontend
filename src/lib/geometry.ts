@@ -32,6 +32,15 @@ export interface GeometryBackend {
    * el diálogo lo muestra la primera vez que se usa un backend recién registrado.
    */
   command?: string[];
+  /**
+   * Disponibilidad sondeada por el backend (Fase 9, CAD-21/D-100): la entrada `cadquery`
+   * trae `available` + causa y remedio LITERALES (el frontend nunca inventa el comando).
+   */
+  available?: boolean;
+  unavailable_reason?: string | null;
+  remedy?: string | null;
+  cadquery_version?: string | null;
+  ocp_version?: string | null;
 }
 
 // ── Estado de una invocación (status.json, disco=verdad) ──────────────────────

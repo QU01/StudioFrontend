@@ -220,6 +220,10 @@ export function GeometryStage({
   const contract = invocation?.contract ?? geometry?.contract ?? null;
   const material = typeof invocation?.material === "string" ? invocation.material : null;
   const coolant = typeof invocation?.coolant === "string" ? invocation.coolant : null;
+  // Geometría FIJA aprobada (phy-rp/2.0: bell V6, aerospike V2): el backend la
+  // declara en `architecture`; el θ no la redimensiona y no hay veredicto térmico.
+  const architecture =
+    typeof invocation?.architecture === "string" ? invocation.architecture : null;
   const dfmCount =
     typeof invocation?.dfm_count === "number"
       ? invocation.dfm_count
@@ -240,6 +244,7 @@ export function GeometryStage({
       {missing ? <Badge tone="warn">deshabilitada en esta máquina</Badge> : null}
       {backendName ? <Badge tone="dim">{backendName}</Badge> : null}
       {contract ? <Badge tone="dim">{contract}</Badge> : null}
+      {architecture ? <Badge tone="dim">{architecture}</Badge> : null}
       {coolant ? <Badge tone="dim">refrigerante {coolant}</Badge> : null}
       {material ? <Badge tone="dim">{material}</Badge> : null}
     </PanelHeader>
@@ -296,6 +301,13 @@ export function GeometryStage({
         </Notice>
       ) : null}
 
+      {architecture ? (
+        <Notice tone="info">
+          Geometría fija aprobada <code style={monoStyle}>{architecture}</code>: el θ del
+          optimizador no la redimensiona y sus resultados térmicos no la validan. Validación
+          funcional y liberación de fabricación pendientes.
+        </Notice>
+      ) : null}
       {/* Aviso térmico / de factibilidad física: un STL imposible se ve igual de
           bien que uno válido. Se generaliza al campo que cada backend declare. */}
       {invocation?.thermally_feasible === false ? (

@@ -9,6 +9,9 @@
 //   3b. Árbol del optimizador phycore (08-34) — sólo corridas `phycore_*`:
 //       `result.phycore_trace` (phy-trace/1.0) con el `OptimizerTree` compartido.
 //   4. Sensibilidad (Jacobiano) — solo estrategia gradient.
+//   4b. Geometría (GeometrySection, 05-06) — visor STL post-veredicto.
+//   4c. CAD paramétrico (CadFromRunSection, 09-12) — candidato ligado → generador
+//       CadQuery → bindings → CAD bajo el bundle con badge heredado (D-154/D-157a).
 //   5. Footer: presupuesto consumido, "Descargar dataset (CSV)", badge
 //      "Candidato preliminar", DeterminismBadge, procedencia ML (D-50/T-02-35).
 //
@@ -29,6 +32,7 @@ import { JacobianMatrix } from "./JacobianMatrix";
 import { DeterminismBadge } from "./DeterminismBadge";
 import { ReplayButton } from "./ReplayButton";
 import { GeometrySection } from "../geometry/GeometrySection";
+import { CadFromRunSection } from "../geometry/CadFromRunSection";
 
 interface DesignRunDetailProps {
   result: DesignRunResult;
@@ -285,6 +289,18 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
           artefactos. Visible sólo con run_id (bundle de procedencia) y candidatos. */}
       {result.run_id && result.pareto_front.length > 0 && (
         <GeometrySection runId={result.run_id} hasApprovedVerdict={hasApprovedVerdict} />
+      )}
+
+      {/* 4c. CAD paramétrico (09-12, D-154/D-155/D-157a): candidato recomendado o punto del
+          frente seleccionado arriba → generador CadQuery compatible → bindings → CAD bajo el
+          bundle. Card hermana de Geometría (D-161), mismas condiciones de montaje. */}
+      {result.run_id && result.pareto_front.length > 0 && (
+        <CadFromRunSection
+          runId={result.run_id}
+          hasApprovedVerdict={hasApprovedVerdict}
+          selectedIndex={selectedIndex}
+          recommendedIndex={recommendedIdx}
+        />
       )}
 
       {/* 5. Footer. */}

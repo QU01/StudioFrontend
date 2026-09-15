@@ -133,6 +133,9 @@ export interface GeometryInvocation {
    * bindings aplicados, sha256 del bundle y badge heredado. Ausente en invocaciones voxel.
    */
   cad?: CadInvocationBlock | null;
+  /** Marcas de tiempo del status.json (ISO 8601) — historial de invocaciones (09-12). */
+  started_at?: string | null;
+  completed_at?: string | null;
 }
 
 /** Espejo del bloque `cad` que `campaign.run_bound` pliega al bundle (09-09). */

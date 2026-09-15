@@ -84,6 +84,12 @@ export interface FidelityDeviation {
   delta?: number | string;
   /** Causa estructurada — típicamente el nombre de la restricción DfM que forzó la desviación. */
   reason?: string;
+  /**
+   * Desviación de un binding CAD (09-07/09-09): `conversion_unidad` · `redondeo_entero` ·
+   * `fuera_de_rango` · `tolerancia_elevada`; `reason`/`detalle` traen el texto del backend.
+   */
+  causa?: string;
+  detalle?: string;
 }
 
 /**
@@ -122,6 +128,31 @@ export interface GeometryInvocation {
   /** Relación de fidelidad declarada por el backend (D-102/GEO-3). */
   fidelity?: FidelityBlock | null;
   error?: GeometryError | null;
+  /**
+   * Bloque CAD de una invocación LIGADA (09-09, D-154/D-157a): generador, candidato,
+   * bindings aplicados, sha256 del bundle y badge heredado. Ausente en invocaciones voxel.
+   */
+  cad?: CadInvocationBlock | null;
+}
+
+/** Espejo del bloque `cad` que `campaign.run_bound` pliega al bundle (09-09). */
+export interface CadInvocationBlock {
+  generator_ref?: string | null;
+  candidate_id?: string | null;
+  bindings_applied?: Array<{
+    param: string;
+    source: "theta" | "const" | "expr";
+    theta_name?: string | null;
+    value?: number | null;
+    expr?: string | null;
+    unit?: string | null;
+  }>;
+  bundle_sha256?: string | null;
+  theta?: Record<string, number>;
+  candidate_fidelity?: string | null;
+  candidate_feasible?: boolean | null;
+  candidate_confidence?: number | null;
+  candidate_source?: string | null;
 }
 
 // ── Estimación de costo/tiempo ANTES de gastar (D-107/NFR-5) ──────────────────

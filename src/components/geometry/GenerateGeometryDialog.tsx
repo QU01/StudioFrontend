@@ -5,10 +5,28 @@
 // estimado ANTES de gastar (getGeometryEstimate) y, la PRIMERA vez que se usa un backend, el
 // comando externo EXACTO del manifest (transparencia T-05-12 / Pitfall 7). Copys EXACTOS del
 // Copywriting Contract. Cero hex hardcodeados (RQ-G-5).
+//
+// Extensión aditiva 09-12 (09-UI-SPEC §S3 diálogo de coste): `kind="cad"` reusa el MISMO
+// diálogo para el CAD ligado de CadQuery — input `tolerancia STL [mm]` en vez de voxel,
+// cuerpo con generador/backend/salidas/candidato y estimación vía `getCadEstimate`.
+// El flujo voxel (`kind="voxel"`, default) no cambia.
 
 import { useEffect, useState } from "react";
 import type { GeometryBackend, GeometryEstimate } from "@/lib/geometry";
 import { backendLabel, getGeometryEstimate } from "@/lib/geometry";
+import { getCadEstimate } from "@/lib/cadGenerators";
+
+/** Contexto del CAD ligado que el cuerpo del diálogo enuncia (kind="cad"). */
+export interface GenerateCadContext {
+  /** `name@version` del generador publicado. */
+  generatorRef: string;
+  /** Salidas pedidas (step, stl, …) — se listan en mayúsculas. */
+  outputs: string[];
+  /** Etiqueta del candidato: `#{i}` o `recomendado`. */
+  candidateLabel: string;
+  /** `run_id[:12]` citable. */
+  runIdShort: string;
+}
 
 interface GenerateGeometryDialogProps {
   open: boolean;
@@ -16,11 +34,18 @@ interface GenerateGeometryDialogProps {
   backend: GeometryBackend | null;
   /** true si NO hay invocaciones previas con este backend → se muestra el comando del manifest. */
   isFirstUse: boolean;
-  onConfirm: (voxelMm: number) => void;
+  /** `voxel` (default, bridge discretizado) o `cad` (B-rep CadQuery, tolerancia STL). */
+  kind?: "voxel" | "cad";
+  /** Obligatorio con kind="cad". */
+  cadContext?: GenerateCadContext;
+  /** Recibe `voxel_mm` (kind="voxel") o `tolerance_mm` (kind="cad"). */
+  onConfirm: (value: number) => void;
   onCancel: () => void;
 }
 
 const DEFAULT_VOXEL_MM = 0.8;
+const DEFAULT_TOLERANCE_MM = 0.01;
+const MIN_TOLERANCE_MM = 0.005;
 
 /** Formatea un rango de segundos a un string legible con unidad (s o min). */
 function fmtEstimateRange(est: GeometryEstimate): string {
@@ -52,29 +77,40 @@ export function GenerateGeometryDialog({
   runId,
   backend,
   isFirstUse,
+  kind = "voxel",
+  cadContext,
   onConfirm,
   onCancel,
 }: GenerateGeometryDialogProps) {
+  const isCad = kind === "cad";
   const [voxelMm, setVoxelMm] = useState<number>(DEFAULT_VOXEL_MM);
-  const [estimate, setEstimate] = useState<GeometryEstimate | null>(null);
-  const [estimating, setEstimating] = useState<boolean>(false);
+  const [toleranceMm, setToleranceMm] = useState<number>(DEFAULT_TOLERANCE_MM);
+  const outputsKey = (cadContext?.outputs ?? []).join(",");
+  // Clave de la estimación vigente: mientras la respuesta guardada no la iguale, se está
+  // estimando (sin setState síncrono en el efecto — react-hooks/set-state-in-effect).
+  const estimateKey = `${kind}|${backend?.name ?? ""}|${voxelMm}|${outputsKey}`;
+  const [estimated, setEstimated] = useState<{ key: string; est: GeometryEstimate | null } | null>(
+    null,
+  );
 
   // Estimación previa (D-107/NFR-5): se recalcula al abrir o al cambiar backend/voxel.
+  // kind="cad": `getCadEstimate(outputs)` (un único bucket B-rep, voxel_mm 0.0 centinela).
   useEffect(() => {
     if (!open || !backend) return;
     let cancelled = false;
-    setEstimating(true);
-    getGeometryEstimate(runId, backend.name, voxelMm)
-      .then((est) => {
-        if (!cancelled) setEstimate(est);
-      })
-      .finally(() => {
-        if (!cancelled) setEstimating(false);
-      });
+    const request = isCad
+      ? getCadEstimate(outputsKey ? outputsKey.split(",") : ["step", "stl"])
+      : getGeometryEstimate(runId, backend.name, voxelMm);
+    request.then((est) => {
+      if (!cancelled) setEstimated({ key: estimateKey, est });
+    });
     return () => {
       cancelled = true;
     };
-  }, [open, backend, runId, voxelMm]);
+  }, [open, backend, runId, voxelMm, isCad, outputsKey, estimateKey]);
+
+  const estimating = estimated?.key !== estimateKey;
+  const estimate = estimated?.key === estimateKey ? estimated.est : null;
 
   // Cierre con Escape (patrón de diálogo del sistema).
   useEffect(() => {
@@ -125,6 +161,46 @@ export function GenerateGeometryDialog({
         </h3>
 
         {/* Cuerpo con estimación previa (D-107). */}
+        {isCad && cadContext ? (
+          // Variante CAD (09-UI-SPEC §S3): generador · backend cadquery · salidas · candidato.
+          <p
+            style={{
+              fontFamily: "var(--quasar-font-sans)",
+              fontSize: "14px",
+              color: "var(--ink-muted)",
+              lineHeight: 1.5,
+            }}
+          >
+            Costo estimado:{" "}
+            <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
+              {timeStr}
+            </span>{" "}
+            · generador{" "}
+            <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
+              {cadContext.generatorRef}
+            </span>{" "}
+            · backend{" "}
+            <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
+              cadquery
+            </span>{" "}
+            · salidas{" "}
+            <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
+              {cadContext.outputs.map((o) => o.toUpperCase()).join(", ")}
+            </span>
+            . Se generará la geometría del candidato verificado{" "}
+            <span
+              title={runId}
+              style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}
+            >
+              {cadContext.runIdShort}
+            </span>{" "}
+            (
+            <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
+              {cadContext.candidateLabel}
+            </span>
+            ).
+          </p>
+        ) : (
         <div className="flex flex-col gap-2">
           <p
             style={{
@@ -162,8 +238,62 @@ export function GenerateGeometryDialog({
             .
           </p>
         </div>
+        )}
 
-        {/* Selector de voxel_mm (default 0.8) — cantidad de ingeniería en mono con unidad. */}
+        {isCad ? (
+          // Tolerancia de teselado STL (default 0.01 mm, piso 0.005 mm — T-09-08 lo eleva).
+          <div className="flex flex-col gap-1.5">
+            <label
+              style={{
+                fontFamily: "var(--quasar-font-sans)",
+                fontSize: "14px",
+                fontWeight: 600,
+                color: "var(--ink-primary)",
+              }}
+            >
+              tolerancia STL{" "}
+              <span
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  fontSize: "12px",
+                  color: "var(--ink-muted)",
+                  fontWeight: 400,
+                }}
+              >
+                [mm]
+              </span>
+            </label>
+            <input
+              type="number"
+              min={MIN_TOLERANCE_MM}
+              step={0.005}
+              value={toleranceMm}
+              onChange={(e) =>
+                setToleranceMm(
+                  Math.max(MIN_TOLERANCE_MM, Number(e.target.value) || DEFAULT_TOLERANCE_MM),
+                )
+              }
+              className="rounded-lg px-3 py-2 outline-none"
+              style={{
+                background: "var(--surface-3)",
+                border: "1px solid var(--surface-3)",
+                color: "var(--ink-primary)",
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "12px",
+              }}
+            />
+            <span
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "12px",
+                color: "var(--ink-dim)",
+              }}
+            >
+              menor tolerancia · malla más fina · más tiempo · STEP exacto siempre
+            </span>
+          </div>
+        ) : (
+        /* Selector de voxel_mm (default 0.8) — cantidad de ingeniería en mono con unidad. */
         <div className="flex flex-col gap-1.5">
           <label
             style={{
@@ -210,6 +340,7 @@ export function GenerateGeometryDialog({
             menor voxel · más detalle · más tiempo
           </span>
         </div>
+        )}
 
         {/* Transparencia T-05-12: la PRIMERA vez con un backend, mostrar el proceso externo. */}
         {isFirstUse && backend.command && backend.command.length > 0 ? (
@@ -271,7 +402,7 @@ export function GenerateGeometryDialog({
           </button>
           <button
             type="button"
-            onClick={() => onConfirm(voxelMm)}
+            onClick={() => onConfirm(isCad ? toleranceMm : voxelMm)}
             className="rounded-lg px-4 py-2 text-[13px] font-medium transition-colors"
             style={{
               background: "var(--electric)",

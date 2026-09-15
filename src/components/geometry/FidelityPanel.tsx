@@ -11,13 +11,39 @@
 // El badge y el panel son SIEMPRE --warning: la aproximación imprimible nunca se pinta como
 // diseño verificado (regla dura de color). Estado nunca sólo por color: badge + label textual.
 // Copys EXACTOS del Copywriting Contract. Cero hex hardcodeados (RQ-G-5). Texto React escapado.
+//
+// Extensión aditiva 09-12 (D-102/CAD-11, 09-UI-SPEC §S3 fidelidad) para la geometría B-rep
+// de CadQuery (`voxel_mm === 0`):
+//   - tolerancias: `teselado STL {tol} mm · angular {rad} rad` desde process_tolerances.
+//   - `params_respected` como `{param} ← {origen} = {valor} {unidad}` si la invocación trae
+//     `cad.bindings_applied` (prop opcional `bindingsApplied`), con la unidad real del binding.
+//   - desviaciones de bindings (`causa` = conversion_unidad / redondeo_entero / fuera_de_rango /
+//     tolerancia_elevada) con el texto del backend (`reason`/`detalle`) en --warning, sin
+//     reformularlas como restricción DfM.
 
 import { useState } from "react";
-import type { FidelityBlock, FidelityDeviation } from "@/lib/geometry";
+import type { CadInvocationBlock, FidelityBlock, FidelityDeviation } from "@/lib/geometry";
 import { FidelityBadge } from "./FidelityBadge";
+
+type AppliedBinding = NonNullable<CadInvocationBlock["bindings_applied"]>[number];
 
 interface FidelityPanelProps {
   fidelity: FidelityBlock | null | undefined;
+  /** Bindings aplicados de una invocación CAD ligada (`cad.bindings_applied`, 09-09). */
+  bindingsApplied?: AppliedBinding[] | null;
+}
+
+/** Origen legible de un binding aplicado: `theta.{nombre}` · `constante` · `expresión`. */
+function bindingOrigin(b: AppliedBinding): string {
+  if (b.source === "theta") return `theta.${b.theta_name ?? "?"}`;
+  if (b.source === "const") return "constante";
+  return b.expr ? `expresión ${b.expr}` : "expresión";
+}
+
+/** Tolerancia numérica de `process_tolerances` (null si no viene o no es número). */
+function toleranceNumber(tolerances: Record<string, unknown>, key: string): number | null {
+  const v = tolerances[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
 const LABEL_STYLE: React.CSSProperties = {
@@ -58,8 +84,18 @@ function fmtValue(value: number | string | undefined, unit: string): string {
   return unit ? `${shown} ${unit}` : shown;
 }
 
+/** Desviación en formato de bindings CAD (09-07): lleva `causa` y texto del backend. */
+function isBindingDeviation(d: FidelityDeviation): boolean {
+  return typeof d.causa === "string" && d.causa.length > 0;
+}
+
 /** Copy EXACTO del UI-SPEC para una desviación forzada por DfM (D-101). */
 function deviationSentence(d: FidelityDeviation): string {
+  if (isBindingDeviation(d)) {
+    // Texto del backend tal cual (`conversión de unidad cm → mm`, `redondeado a 12 …`).
+    const text = d.reason ?? d.detalle ?? d.causa ?? "";
+    return d.param ? `${d.param}: ${text}` : text;
+  }
   const unit = unitForParam(d.param ?? "");
   const constraint = d.reason ?? "una restricción";
   const param = d.param ?? "un parámetro";
@@ -68,7 +104,7 @@ function deviationSentence(d: FidelityDeviation): string {
   return `La restricción ${constraint} desplazó ${param} de ${from} a ${to}.`;
 }
 
-export function FidelityPanel({ fidelity }: FidelityPanelProps) {
+export function FidelityPanel({ fidelity, bindingsApplied }: FidelityPanelProps) {
   const [expanded, setExpanded] = useState(false);
 
   const respected = fidelity?.params_respected ?? {};
@@ -79,7 +115,15 @@ export function FidelityPanel({ fidelity }: FidelityPanelProps) {
   const voxelMm = fidelity?.voxel_mm;
   const dfmApplied = fidelity?.dfm_applied ?? [];
   const tolerances = fidelity?.process_tolerances ?? {};
-  const toleranceEntries = Object.entries(tolerances);
+  // B-rep (CadQuery, 09-12): voxel_mm === 0 es el centinela; la resolución es el teselado STL.
+  const isBrep = voxelMm === 0;
+  const tessellationMm = isBrep ? toleranceNumber(tolerances, "tessellation_mm") : null;
+  const angularRad = isBrep ? toleranceNumber(tolerances, "angular_rad") : null;
+  const toleranceEntries = Object.entries(tolerances).filter(
+    ([name]) => !(isBrep && (name === "tessellation_mm" || name === "angular_rad")),
+  );
+  const appliedByParam: Record<string, AppliedBinding> = {};
+  for (const b of bindingsApplied ?? []) appliedByParam[b.param] = b;
 
   return (
     <div
@@ -88,7 +132,11 @@ export function FidelityPanel({ fidelity }: FidelityPanelProps) {
     >
       <div className="flex flex-col gap-3">
         <h3 style={HEADING_STYLE}>Fidelidad — diseño verificado vs. imprimible</h3>
-        <FidelityBadge voxelMm={voxelMm} dfmCount={dfmApplied.length} />
+        <FidelityBadge
+          voxelMm={voxelMm}
+          tessellationMm={tessellationMm ?? undefined}
+          dfmCount={dfmApplied.length}
+        />
       </div>
 
       {fidelity == null ? (
@@ -124,32 +172,38 @@ export function FidelityPanel({ fidelity }: FidelityPanelProps) {
                 <div className="flex flex-col gap-2">
                   <span style={LABEL_STYLE}>Parámetros del óptimo respetados</span>
                   <div className="flex flex-col gap-1">
-                    {respectedEntries.map(([name, value]) => (
-                      <div
-                        key={name}
-                        className="flex items-center justify-between gap-3 rounded-md px-3 py-1.5"
-                        style={{ background: "var(--surface-3)" }}
-                      >
-                        <span
-                          style={{
-                            fontFamily: "var(--quasar-font-mono)",
-                            fontSize: "12px",
-                            color: "var(--ink-muted)",
-                          }}
+                    {respectedEntries.map(([name, value]) => {
+                      const applied = appliedByParam[name];
+                      const unit = applied?.unit ?? unitForParam(name);
+                      return (
+                        <div
+                          key={name}
+                          className="flex items-center justify-between gap-3 rounded-md px-3 py-1.5"
+                          style={{ background: "var(--surface-3)" }}
                         >
-                          {name}
-                        </span>
-                        <span
-                          style={{
-                            fontFamily: "var(--quasar-font-mono)",
-                            fontSize: "12px",
-                            color: "var(--ink-primary)",
-                          }}
-                        >
-                          {fmtValue(value as number | string, unitForParam(name))}
-                        </span>
-                      </div>
-                    ))}
+                          <span
+                            style={{
+                              fontFamily: "var(--quasar-font-mono)",
+                              fontSize: "12px",
+                              color: "var(--ink-muted)",
+                            }}
+                          >
+                            {name}
+                            {applied ? ` ← ${bindingOrigin(applied)}` : null}
+                          </span>
+                          <span
+                            style={{
+                              fontFamily: "var(--quasar-font-mono)",
+                              fontSize: "12px",
+                              color: "var(--ink-primary)",
+                            }}
+                          >
+                            {applied ? "= " : null}
+                            {fmtValue(value as number | string, unit)}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               ) : null}
@@ -180,7 +234,18 @@ export function FidelityPanel({ fidelity }: FidelityPanelProps) {
               <div className="flex flex-col gap-2">
                 <span style={LABEL_STYLE}>Discretización y tolerancias del proceso</span>
                 <div className="flex flex-col gap-1">
-                  {typeof voxelMm === "number" && Number.isFinite(voxelMm) ? (
+                  {isBrep ? (
+                    <span
+                      style={{
+                        fontFamily: "var(--quasar-font-mono)",
+                        fontSize: "12px",
+                        color: "var(--ink-primary)",
+                      }}
+                    >
+                      {tessellationMm != null ? `teselado STL ${tessellationMm} mm` : "teselado STL —"}
+                      {angularRad != null ? ` · angular ${angularRad} rad` : ""}
+                    </span>
+                  ) : typeof voxelMm === "number" && Number.isFinite(voxelMm) ? (
                     <span
                       style={{
                         fontFamily: "var(--quasar-font-mono)",

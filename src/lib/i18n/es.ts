@@ -899,6 +899,11 @@ export const es: Dictionary = {
       polar_array: "Patrón polar",
       shell: "Vaciado",
       mirror: "Simetría",
+      // Slice final (09-17, D-158): categoría `advanced`.
+      sweep: "Barrido",
+      loft: "Loft",
+      spline: "Spline",
+      thread: "Rosca",
     },
     categories: {
       workplane: "Plano de trabajo",

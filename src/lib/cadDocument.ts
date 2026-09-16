@@ -641,6 +641,30 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
       return `${s.selector ?? ""} · ${qty(schema, s, "thickness")}`;
     case "mirror":
       return String(s.plane ?? "XY");
+    // Slice final (09-17, D-158): sweep · loft · spline · thread.
+    case "sweep": {
+      const parts = [`${String(s.path_plane ?? "XZ")} · ${Array.isArray(s.path_points) ? s.path_points.length : 0} pts`];
+      if (s.is_frenet === true) parts.push("frenet");
+      return parts.join(" · ");
+    }
+    case "loft": {
+      const parts = [`${s.offset !== undefined && Number(s.offset) > 0 ? "+" : ""}${qty(schema, s, "offset")}`];
+      if (s.profile_kind === "circle") parts.push(`Ø ${fmtNum(Number(s.radius ?? 0) * 2)} ${unitOf(schema, s.op, "radius") || "mm"}`);
+      else if (s.profile_kind === "polygon") parts.push(`n ${fmtNum(s.n_sides)} · Ø ${qty(schema, s, "diameter")}`);
+      else parts.push(`${qty(schema, s, "x_len")} × ${qty(schema, s, "y_len")}`);
+      if (s.ruled === true) parts.push("ruled");
+      return parts.join(" · ");
+    }
+    case "spline": {
+      const parts = [`${Array.isArray(s.points) ? s.points.length : 0} pts`];
+      if (s.periodic === true) parts.push("periodic");
+      return parts.join(" · ");
+    }
+    case "thread": {
+      const parts = [`p ${qty(schema, s, "pitch")} · h ${qty(schema, s, "height")} · r ${qty(schema, s, "radius")}`];
+      if (s.lefthand === true) parts.push("LH");
+      return parts.join(" · ");
+    }
     default: {
       // Op que esta versión no conoce: resumen genérico `campo valor [unidad]` (nunca oculto).
       const parts: string[] = [];

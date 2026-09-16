@@ -907,6 +907,11 @@ export const en = {
       polar_array: "Polar array",
       shell: "Shell",
       mirror: "Mirror",
+      // Final slice (09-17, D-158): category `advanced`.
+      sweep: "Sweep",
+      loft: "Loft",
+      spline: "Spline",
+      thread: "Thread",
     },
     categories: {
       workplane: "Workplane",

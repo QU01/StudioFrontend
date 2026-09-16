@@ -385,11 +385,36 @@ function expectKey(fn: () => unknown, key: string) {
   const ext = updateStep(doc, "ex1", { mode: "cut", distance: -4.5 });
   assert.equal(stepsSummary(ext, SCHEMA).find((r) => r.op === "extrude")?.summary, "−4.5 mm · cut");
   // Op desconocido para esta versión: label_key/category del schema si existe, si no `cad.ops.<op>` y resumen genérico.
-  const weird = addStep(doc, "box", { op: "sweep", path: "p", scale: 2 });
-  const wrow = stepsSummary(weird, SCHEMA).find((r) => r.op === "sweep");
-  assert.equal(wrow?.label_key, "cad.ops.sweep");
+  const weird = addStep(doc, "box", { op: "helix_unknown", path: "p", scale: 2 });
+  const wrow = stepsSummary(weird, SCHEMA).find((r) => r.op === "helix_unknown");
+  assert.equal(wrow?.label_key, "cad.ops.helix_unknown");
   assert.equal(wrow?.category, null);
   assert.equal(wrow?.summary, "path p · scale 2");
+  // Slice final (09-17, D-158): resúmenes de sweep · loft · spline · thread (unidades del schema, mm por defecto).
+  const adv = addStep(
+    addStep(
+      addStep(
+        addStep(doc, "box", { op: "sweep", path_plane: "XZ", path_points: [[0, 0], [20, 20], [40, 10]], is_frenet: true }),
+        "box",
+        { op: "loft", offset: 30, profile_kind: "rect", x_len: 20, y_len: 20, ruled: false },
+      ),
+      "box",
+      { op: "spline", points: [[0, 0], [10, 5], [20, 0], [10, -8]], periodic: true },
+    ),
+    "box",
+    { op: "thread", pitch: 2, height: 20, radius: 10, profile_sides: 3, profile_size: 1.6, lefthand: true },
+  );
+  const advRows = new Map(stepsSummary(adv, SCHEMA).map((r) => [r.op, r.summary]));
+  assert.equal(advRows.get("sweep"), "XZ · 3 pts · frenet");
+  assert.equal(advRows.get("loft"), "+30 mm · 20 mm × 20 mm");
+  assert.equal(advRows.get("spline"), "4 pts · periodic");
+  assert.equal(advRows.get("thread"), "p 2 mm · h 20 mm · r 10 mm · LH");
+  const loftCircle = updateStep(adv, stepsSummary(adv, SCHEMA).find((r) => r.op === "loft")!.step_id, {
+    profile_kind: "circle",
+    radius: 5,
+    ruled: true,
+  });
+  assert.equal(stepsSummary(loftCircle, SCHEMA).find((r) => r.op === "loft")?.summary, "+30 mm · Ø 10 mm · ruled");
 
   const patch = toPatch(doc);
   assert.deepEqual(Object.keys(patch), ["optree"]);

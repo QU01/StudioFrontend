@@ -5,8 +5,8 @@
 // (patrón `PhyModelsView`): nada de red ni de WebGL mientras la vista no está activa.
 //
 // Dos vistas internas: `home` (`CadHome`: borradores, generadores publicados, estado del
-// backend) y `editor` (`CadEditor`, 09-15 — hasta entonces un placeholder con la cabecera
-// del borrador y «← CAD»). Consume `useCadNavigation.pendingOpen` al activarse y mientras
+// backend) y `editor` (`CadEditor`, 09-15: árbol · visor · parámetros, autoguardado con `rev`,
+// regeneración incremental). Consume `useCadNavigation.pendingOpen` al activarse y mientras
 // está activa (patrón `usePhyNavigation`, 08-28):
 //   · home      ⇒ inicio;
 //   · draft     ⇒ abre el borrador existente;
@@ -20,7 +20,6 @@
 // el cuerpo de un efecto). Todo copy por `t` bajo `cad.studio.*` (D-162).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft } from "lucide-react";
 import type { CadDraft, CadParamSpec, CreateCadDraftBody } from "@/lib/cadGenerators";
 import {
   createCadDraft,
@@ -30,9 +29,10 @@ import {
   parseCadGeneratorRef,
 } from "@/lib/cadGenerators";
 import { useCadNavigation, type CadOpenTarget } from "@/stores/cadNavigation";
-import { Badge, Notice, Panel, PanelHeader, labelStyle, monoStyle } from "@/components/phy/ui";
-import { useT, type Translate } from "@/lib/i18n";
+import { Notice, monoStyle } from "@/components/phy/ui";
+import { useT } from "@/lib/i18n";
 import { useCadBackend } from "./BackendStatusBadge";
+import { CadEditor, type CadEditorOpenedFrom } from "./CadEditor";
 import { CadHome, type CadHomeTab } from "./CadHome";
 
 export interface CadStudioViewProps {
@@ -42,11 +42,7 @@ export interface CadStudioViewProps {
 type View = "home" | "editor";
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera del editor. */
-type OpenedFrom =
-  | { kind: "generator"; ref: string }
-  | { kind: "from_run"; runId: string; candidateId: string }
-  | { kind: "from_node"; nodeId: string }
-  | null;
+type OpenedFrom = CadEditorOpenedFrom | null;
 
 interface EditorState {
   draft: CadDraft;
@@ -208,12 +204,13 @@ export function CadStudioView({ active }: CadStudioViewProps) {
 
   if (view === "editor" && editor) {
     return (
-      <EditorPlaceholder
-        draft={editor.draft}
+      <CadEditor
+        key={editor.draft.draft_id}
+        draftId={editor.draft.draft_id}
+        initialDraft={editor.draft}
+        active={active}
+        backend={backend}
         openedFrom={editor.openedFrom}
-        degraded={!backend.loading && !backend.available}
-        reason={backend.reason}
-        t={t}
         onBack={backHome}
       />
     );
@@ -242,107 +239,6 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         onOpenGenerator={(ref) => void openTarget({ kind: "generator", ref })}
         refreshKey={refreshKey}
       />
-    </div>
-  );
-}
-
-// ── Placeholder del editor (09-15 lo sustituye por `CadEditor`) ───────────────
-
-const displayStyle: React.CSSProperties = {
-  fontFamily: "var(--quasar-font-display)",
-  fontSize: "24px",
-  fontWeight: 600,
-  color: "var(--ink-primary)",
-  letterSpacing: "0.04em",
-  lineHeight: 1.15,
-};
-
-function EditorPlaceholder({
-  draft,
-  openedFrom,
-  degraded,
-  reason,
-  t,
-  onBack,
-}: {
-  draft: CadDraft;
-  openedFrom: OpenedFrom;
-  degraded: boolean;
-  reason: string | null;
-  t: Translate;
-  onBack: () => void;
-}) {
-  const nSteps = draft.optree?.bodies.reduce((n, b) => n + b.steps.length, 0) ?? 0;
-  const from = openedFrom
-    ? openedFrom.kind === "generator"
-      ? (() => {
-          const parsed = parseCadGeneratorRef(openedFrom.ref);
-          return t("cad.home.openedCopyNotice", {
-            name: parsed?.name ?? openedFrom.ref,
-            version: parsed?.version ?? "—",
-          });
-        })()
-      : openedFrom.kind === "from_run"
-        ? t("cad.fromRun.openInCadNotice", { id: openedFrom.runId.slice(0, 12), i: openedFrom.candidateId })
-        : t("cad.studio.fromNodeNotice", { node: openedFrom.nodeId })
-    : null;
-  return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
-      <div className="flex items-center gap-3 flex-wrap">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "13px",
-            background: "transparent",
-            color: "var(--ink-muted)",
-            border: "1px solid var(--surface-3)",
-            cursor: "pointer",
-          }}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          {t("cad.nav.label")}
-        </button>
-        <h1 style={displayStyle}>{draft.name}</h1>
-        {draft.mode === "script" ? (
-          <Badge tone="warn">{t("cad.studio.modeScript")}</Badge>
-        ) : (
-          <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>
-        )}
-        <Badge tone="dim">{t("cad.studio.steps", { n: nSteps })}</Badge>
-        <Badge tone="dim">{t("cad.studio.params", { n: draft.params.length })}</Badge>
-      </div>
-      {degraded ? (
-        <Notice tone="err">
-          {t("cad.degraded.heading")}
-          {reason ? ` — ${reason}` : ""}
-        </Notice>
-      ) : null}
-      {from ? <Notice tone="info">{from}</Notice> : null}
-      <Panel>
-        <PanelHeader title={draft.name}>
-          <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>{draft.draft_id}</span>
-        </PanelHeader>
-        <Notice tone="info">{t("cad.studio.editorPending")}</Notice>
-        <span style={labelStyle}>{t("cad.studio.scriptLabel")}</span>
-        <pre
-          className="overflow-auto rounded-md px-3 py-2"
-          style={{
-            ...monoStyle,
-            fontSize: "13px",
-            color: "var(--ink-primary)",
-            background: "var(--surface-0)",
-            border: "1px solid rgba(255,255,255,0.10)",
-            maxHeight: "45vh",
-            whiteSpace: "pre",
-            userSelect: "text",
-          }}
-        >
-          {draft.script}
-        </pre>
-      </Panel>
     </div>
   );
 }

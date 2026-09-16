@@ -1,0 +1,1082 @@
+"use client";
+
+// CadEditor (09-15, 09-UI-SPEC §S2/§S2.1/§S2.4/§T; D-149, D-104, D-159, D-161, CAD-16/18/19/21)
+// — el editor CAD ligero: cabecera (nombre editable, modo, guardado, deshacer/rehacer), tres
+// paneles (árbol 280px · visor flex ≥ 480px · parámetros 320px; por debajo de 1280px pestañas
+// «Árbol»/«Parámetros» en una columna) y el slot del panel de script (09-16).
+//
+// Reglas que este componente encarna:
+//   · El documento en memoria es `lib/cadDocument` (puro); aquí sólo vive el estado React y la
+//     red. Cada edición pasa por `edit()`, que coalesce pulsaciones consecutivas sobre el mismo
+//     campo (una entrada de historia por «ráfaga», no por tecla).
+//   · Autoguardado con debounce 1 s y `expected_rev` (`saveCadDraft`): el borrador en disco es
+//     la verdad (D-149); un 409 ⇒ `Notice warn` + «Recargar», NUNCA sobrescritura silenciosa
+//     (T-09-13). Recargar recupera nombre y pasos y pierde el historial de sesión.
+//   · Regeneración incremental: debounce 300 ms, `AbortController` que cancela la petición en
+//     vuelo (T-09-08), malla anterior visible bajo el overlay, cámara preservada (`CadViewer`).
+//     `failed_step` ⇒ dot `--error` + mensaje ÍNTEGRO bajo la fila, visor con la última malla
+//     válida + `Notice err`, pasos siguientes «no ejecutado» (D-104, CAD-19). Timeout/worker
+//     caído ⇒ el mensaje literal del backend.
+//   · Selector asistido: el conteo y el resaltado se piden al backend (`selectInDraft`) con el
+//     árbol truncado ANTES del paso (el worker registra el estado DESPUÉS de cada `__step__`,
+//     así que se deshabilitan el paso objetivo y los posteriores del cuerpo y se pregunta por
+//     el anterior). Nada se aplica en silencio (D-159 slice base, CAD-17).
+//   · Un `session_id` por montaje; al desmontar se cierra el worker (`closePreviewSession`)
+//     porque el backend no reaping periódico (09-08 diferido).
+//   · Sin CadQuery: sólo lectura, `Notice err` fija arriba, visor `degraded` (§T, CAD-21).
+//   · Sin `setState` síncrono en efectos (React Compiler): los efectos programan temporizadores
+//     o `await`s y el estado se escribe desde sus callbacks. Copy por `t` (`cad.editor.*`).
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { ArrowLeft, Redo2, Undo2 } from "lucide-react";
+import type {
+  CadDraft,
+  CadPreviewResult,
+  CadSchemaResponse,
+  CadSourceSpec,
+  OpTree,
+} from "@/lib/cadGenerators";
+import {
+  closePreviewSession,
+  draftPreviewUrl,
+  getCadDraft,
+  getCadSchema,
+  parseCadGeneratorRef,
+  previewCadDraft,
+  saveCadDraft,
+  selectInDraft,
+} from "@/lib/cadGenerators";
+import {
+  addBody,
+  addStep,
+  createDocument,
+  defaultStepFor,
+  demoteField,
+  findStep,
+  moveStep,
+  opFields,
+  paramValues,
+  promoteField,
+  promotedNames,
+  redo,
+  removeBody,
+  removeStep,
+  renameParam,
+  selectStep,
+  setParamMeta,
+  setParamValue,
+  setResultBody,
+  setStepEnabled,
+  stepsSummary,
+  toPatch,
+  undo,
+  updateStep,
+  type CadDocument,
+  type CadParamMeta,
+} from "@/lib/cadDocument";
+import { Badge, Notice, Panel, labelStyle, monoStyle } from "@/components/phy/ui";
+import { useT } from "@/lib/i18n";
+import type { CadBackendState } from "./BackendStatusBadge";
+import { CadViewer, type CadViewerHighlight } from "./CadViewer";
+import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
+import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
+
+/** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera. */
+export type CadEditorOpenedFrom =
+  | { kind: "generator"; ref: string }
+  | { kind: "from_run"; runId: string; candidateId: string }
+  | { kind: "from_node"; nodeId: string };
+
+/** Contexto que recibe el slot del panel de script (09-16). */
+export interface CadEditorScriptContext {
+  draft: CadDraft;
+  doc: CadDocument;
+  rev: number;
+  readOnly: boolean;
+  freeMode: boolean;
+  /** Relee el borrador desde disco (pierde el historial de sesión). */
+  reload: () => void;
+  /** Sustituye el borrador tras una escritura externa (convertir a script, publicar…). */
+  applyDraft: (draft: CadDraft) => void;
+}
+
+export interface CadEditorProps {
+  draftId: string;
+  /** Borrador ya leído por `CadStudioView` (evita una segunda lectura); si falta se lee. */
+  initialDraft?: CadDraft | null;
+  active: boolean;
+  backend: CadBackendState;
+  openedFrom?: CadEditorOpenedFrom | null;
+  onBack: () => void;
+  /** Diálogos de export/publicación (09-16); sin ellos los botones quedan deshabilitados. */
+  onExport?: () => void;
+  onPublish?: () => void;
+  renderScriptPane?: (ctx: CadEditorScriptContext) => ReactNode;
+}
+
+const SAVE_DEBOUNCE_MS = 1000;
+const REGEN_DEBOUNCE_MS = 300;
+const SELECT_DEBOUNCE_MS = 400;
+/** Ventana de coalescencia de ediciones sobre el mismo campo (una entrada de historia por ráfaga). */
+const COALESCE_MS = 800;
+/** Ancho por debajo del cual árbol y parámetros se apilan con pestañas (UI-SPEC §Spacing). */
+const NARROW_QUERY = "(max-width: 1279px)";
+/** `SourceSpec` exige `script` no vacío; con `kind="optree"` el backend lo RECOMPILA e ignora éste. */
+const SOURCE_SCRIPT_PLACEHOLDER = "# derived from the tree — recompiled by the backend";
+
+let schemaPromise: Promise<CadSchemaResponse | null> | null = null;
+/** `GET /cad-generators/schema` una vez por sesión de la app (el catálogo no cambia en caliente). */
+function loadSchema(): Promise<CadSchemaResponse | null> {
+  if (!schemaPromise) {
+    schemaPromise = getCadSchema().then((s) => {
+      if (!s) schemaPromise = null; // reintenta en la próxima apertura si falló
+      return s;
+    });
+  }
+  return schemaPromise;
+}
+
+function newSessionId(): string {
+  const c = typeof crypto !== "undefined" ? crypto : null;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function treeJson(tree: OpTree): string {
+  return JSON.stringify(tree);
+}
+
+function errorMessage(err: unknown): string {
+  if (!err) return "";
+  if (typeof err === "string") return err;
+  if (typeof err === "object") {
+    const e = err as { message?: unknown; code?: unknown };
+    if (typeof e.message === "string") return e.message;
+    if (typeof e.code === "string") return e.code;
+  }
+  return String(err);
+}
+
+/** `source.optree.bodies.0.steps.2.extrude.distance` → step_id, para atribuir un 422 al paso. */
+function stepIdFromPath(tree: OpTree, campo: string | undefined): string | null {
+  const m = campo?.match(/bodies\.(\d+)\.steps\.(\d+)/);
+  if (!m) return null;
+  return tree.bodies[Number(m[1])]?.steps[Number(m[2])]?.step_id ?? null;
+}
+
+/** Árbol truncado ANTES de `stepId` (el paso y los posteriores de su cuerpo deshabilitados) + paso anterior. */
+function selectionSource(tree: OpTree, stepId: string): { tree: OpTree; prevStepId: string } | null {
+  const loc = findStep(tree, stepId);
+  if (!loc) return null;
+  let prev: string | null = null;
+  for (let i = loc.index - 1; i >= 0; i--) {
+    if (loc.body.steps[i].enabled !== false) {
+      prev = loc.body.steps[i].step_id;
+      break;
+    }
+  }
+  if (!prev) return null;
+  const copy: OpTree = JSON.parse(treeJson(tree));
+  const steps = copy.bodies[loc.bodyIndex].steps;
+  for (let i = loc.index; i < steps.length; i++) steps[i].enabled = false;
+  return { tree: copy, prevStepId: prev };
+}
+
+const displayStyle: CSSProperties = {
+  fontFamily: "var(--quasar-font-display)",
+  fontSize: "24px",
+  fontWeight: 600,
+  color: "var(--ink-primary)",
+  letterSpacing: "0.04em",
+  lineHeight: 1.15,
+};
+
+const ghostButtonClass =
+  "inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
+const ghostButtonStyle: CSSProperties = {
+  fontFamily: "var(--quasar-font-mono)",
+  fontSize: "13px",
+  background: "transparent",
+  color: "var(--ink-muted)",
+  border: "1px solid var(--surface-3)",
+  cursor: "pointer",
+};
+const iconButtonClass =
+  "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
+
+type SaveState = "saved" | "saving" | "conflict" | "error";
+
+/** Slot del panel de script (09-16): un componente para que el render-prop no reciba refs del editor. */
+function ScriptSlot({ render, ctx }: { render: (ctx: CadEditorScriptContext) => ReactNode; ctx: CadEditorScriptContext }) {
+  return <>{render(ctx)}</>;
+}
+
+interface RegenResult {
+  nonce: string | null;
+  url: string | null;
+  meshIndexUrl: string | null;
+  triangles: number | null;
+  toleranceMm: number | null;
+  /** Árbol con el que se regeneró (para detectar pasos obsoletos). */
+  tree: OpTree | null;
+  failedStep: string | null;
+  stepErrors: Record<string, string>;
+  /** Mensaje para el visor (`Notice err`): detenido en el paso n, timeout, worker, 422. */
+  notice: string | null;
+  /** Ids de pasos registrados por el worker en la última ejecución. */
+  ran: Set<string>;
+}
+
+const EMPTY_REGEN: RegenResult = {
+  nonce: null,
+  url: null,
+  meshIndexUrl: null,
+  triangles: null,
+  toleranceMm: null,
+  tree: null,
+  failedStep: null,
+  stepErrors: {},
+  notice: null,
+  ran: new Set(),
+};
+
+export function CadEditor({
+  draftId,
+  initialDraft = null,
+  active,
+  backend,
+  openedFrom = null,
+  onBack,
+  onExport,
+  onPublish,
+  renderScriptPane,
+}: CadEditorProps) {
+  const t = useT();
+
+  // ── Estado principal ────────────────────────────────────────────────────────
+  const [draft, setDraft] = useState<CadDraft | null>(initialDraft);
+  const [draftMissing, setDraftMissing] = useState(false);
+  const [doc, setDoc] = useState<CadDocument>(() =>
+    createDocument(initialDraft?.optree ?? initialDraft?.optree_frozen ?? null),
+  );
+  const [schema, setSchema] = useState<CadSchemaResponse | null | undefined>(undefined);
+  const [sessionId] = useState(newSessionId);
+
+  const revRef = useRef<number>(initialDraft?.rev ?? 0);
+  const docRef = useRef(doc);
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
+
+  // Guardado: `savedJson` = último árbol confirmado en disco; `editSeq`/`savedSeq` = contador
+  // de ediciones para «sin guardar — {n} cambios».
+  const [savedJson, setSavedJson] = useState<string>(() => treeJson(doc.tree));
+  const [editSeq, setEditSeq] = useState(0);
+  const [saved, setSaved] = useState<{ state: SaveState; seq: number; at: number | null; error: string | null }>({
+    state: "saved",
+    seq: 0,
+    at: null,
+    error: null,
+  });
+  const editSeqRef = useRef(0);
+  const [clock, setClock] = useState(() => Date.now());
+
+  // Regeneración.
+  const [regen, setRegen] = useState<RegenResult>(EMPTY_REGEN);
+  const [running, setRunning] = useState<{ startedAt: number } | null>(null);
+  const [elapsedS, setElapsedS] = useState(0);
+  const regenCtrl = useRef<AbortController | null>(null);
+  const regenSeq = useRef(0);
+  const lastRegenJson = useRef<string | null>(null);
+
+  // Selector asistido.
+  const [highlight, setHighlight] = useState<CadViewerHighlight | null>(null);
+  const [selector, setSelector] = useState<Omit<ParamPanelSelectorHelper, "onSelectorChange">>({
+    stepId: null,
+    field: null,
+    count: null,
+    kind: null,
+    error: null,
+    checking: false,
+  });
+  const selectCtrl = useRef<AbortController | null>(null);
+  const selectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectSeq = useRef(0);
+
+  // Cabecera y layout.
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [narrow, setNarrow] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW_QUERY).matches : false,
+  );
+  const [tab, setTab] = useState<"tree" | "params">("tree");
+  const lastEdit = useRef<{ key: string; at: number } | null>(null);
+
+  const freeMode = draft?.mode === "script";
+  const degraded = !backend.loading && !backend.available;
+  const readOnly = degraded || freeMode || draft === null;
+  const catalog = useMemo(() => schema?.catalog ?? [], [schema]);
+  const currentJson = useMemo(() => treeJson(doc.tree), [doc.tree]);
+  const rows = useMemo(() => stepsSummary(doc, schema ?? null), [doc, schema]);
+  const selectorTemplates = useMemo(() => {
+    const extra = schema?.optree_schema?.["x-cad-selectors"];
+    return Array.isArray(extra) && extra.every((s) => typeof s === "string") ? (extra as string[]) : undefined;
+  }, [schema]);
+
+  // ── Carga: schema (cacheado) y borrador (si no vino resuelto) ─────────────────
+  useEffect(() => {
+    let alive = true;
+    void loadSchema().then((s) => {
+      if (alive) setSchema(s);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const applyDraft = useCallback((next: CadDraft) => {
+    revRef.current = next.rev;
+    const nextDoc = createDocument(next.optree ?? next.optree_frozen ?? null);
+    lastEdit.current = null;
+    setSavedJson(treeJson(nextDoc.tree));
+    setDraft(next);
+    setDoc(nextDoc);
+    setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
+  }, []);
+
+  const reload = useCallback(() => {
+    void getCadDraft(draftId).then((d) => {
+      if (d) applyDraft(d);
+      else setDraftMissing(true);
+    });
+  }, [draftId, applyDraft]);
+
+  useEffect(() => {
+    if (initialDraft) return;
+    let alive = true;
+    void getCadDraft(draftId).then((d) => {
+      if (!alive) return;
+      if (d) applyDraft(d);
+      else setDraftMissing(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [draftId, initialDraft, applyDraft]);
+
+  // ── Layout responsive ───────────────────────────────────────────────────────
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(NARROW_QUERY);
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // ── Ediciones (coalescencia + contador) ─────────────────────────────────────
+  const edit = useCallback((key: string | null, fn: (d: CadDocument) => CadDocument): boolean => {
+    const before = docRef.current;
+    let next: CadDocument;
+    try {
+      next = fn(before);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+    if (next === before) return true;
+    const now = Date.now();
+    if (key && lastEdit.current && lastEdit.current.key === key && now - lastEdit.current.at < COALESCE_MS && next.history.length > before.history.length) {
+      // Misma ráfaga sobre el mismo campo: no se apila otra entrada de historia.
+      next = { ...next, history: before.history };
+    }
+    lastEdit.current = key ? { key, at: now } : null;
+    setActionError(null);
+    setDoc(next);
+    if (next.tree !== before.tree) {
+      editSeqRef.current += 1;
+      setEditSeq(editSeqRef.current);
+    }
+    return true;
+  }, []);
+
+  /** Devuelve la clave de error (para que los paneles la traduzcan) o null si aplicó. */
+  const tryEdit = useCallback(
+    (fn: (d: CadDocument) => CadDocument): string | null => {
+      try {
+        const before = docRef.current;
+        const next = fn(before);
+        if (next === before) return null;
+        lastEdit.current = null;
+        setDoc(next);
+        setActionError(null);
+        if (next.tree !== before.tree) {
+          editSeqRef.current += 1;
+          setEditSeq(editSeqRef.current);
+        }
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    },
+    [],
+  );
+
+  // ── Autoguardado (debounce 1 s, expected_rev) ───────────────────────────────
+  useEffect(() => {
+    if (!draft || draftMissing) return;
+    if (currentJson === savedJson) return;
+    if (saved.state === "conflict") return;
+    const seqAtSchedule = editSeqRef.current;
+    const timer = setTimeout(() => {
+      setSaved((s) => ({ ...s, state: "saving" }));
+      void saveCadDraft(draftId, toPatch(docRef.current), revRef.current).then((out) => {
+        if ("ok" in out) {
+          revRef.current = out.value.rev;
+          setSavedJson(currentJson);
+          setDraft(out.value);
+          setSaved({ state: "saved", seq: seqAtSchedule, at: Date.now(), error: null });
+          return;
+        }
+        if ("conflict" in out) {
+          setSaved((s) => ({ ...s, state: "conflict", error: null }));
+          return;
+        }
+        const message = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
+        setSaved((s) => ({ ...s, state: "error", error: message }));
+      });
+    }, SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [currentJson, savedJson, draft, draftId, draftMissing, saved.state]);
+
+  // Reloj de «guardado hace {t}» (10 s) — sólo mientras hay algo guardado que fechar.
+  useEffect(() => {
+    if (saved.state !== "saved" || saved.at === null) return;
+    const id = setInterval(() => setClock(Date.now()), 10_000);
+    return () => clearInterval(id);
+  }, [saved.state, saved.at]);
+
+  // ── Regeneración (debounce 300 ms, AbortController) ─────────────────────────
+  const canRegen = active && !!draft && draft.mode === "optree" && !degraded && !backend.loading;
+
+  const runSelect = useCallback(
+    (stepId: string, field: string, value: string, immediate = false) => {
+      if (selectTimer.current) clearTimeout(selectTimer.current);
+      const go = () => {
+        selectTimer.current = null;
+        const d = docRef.current;
+        const src = selectionSource(d.tree, stepId);
+        const seq = ++selectSeq.current;
+        selectCtrl.current?.abort();
+        if (!src || !value.trim()) {
+          setSelector({ stepId, field, count: null, kind: null, error: null, checking: false });
+          setHighlight(null);
+          return;
+        }
+        const ctrl = new AbortController();
+        selectCtrl.current = ctrl;
+        setSelector({ stepId, field, count: null, kind: null, error: null, checking: true });
+        const source: CadSourceSpec = { kind: "optree", optree: src.tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+        void selectInDraft(
+          { draft_id: draftId, session_id: sessionId, source, params: {}, step_id: src.prevStepId, selector: value.trim(), nonce: regen.nonce },
+          ctrl.signal,
+        ).then((out) => {
+          if (seq !== selectSeq.current) return;
+          if ("aborted" in out) return;
+          if ("ok" in out) {
+            const v = out.value;
+            setSelector({ stepId, field, count: v.count, kind: v.kind, error: v.error ? errorMessage(v.error) : null, checking: false });
+            setHighlight(v.count > 0 ? { faces: v.faces ?? [], edges: v.edges ?? [] } : null);
+            return;
+          }
+          const message =
+            "unavailable" in out
+              ? out.unavailable.reason
+              : "errors" in out
+                ? out.errors.map((e) => e.mensaje).join(" · ")
+                : out.error;
+          setSelector({ stepId, field, count: null, kind: null, error: message, checking: false });
+          setHighlight(null);
+        });
+      };
+      if (immediate) go();
+      else selectTimer.current = setTimeout(go, SELECT_DEBOUNCE_MS);
+    },
+    [draftId, sessionId, regen.nonce],
+  );
+  const runSelectRef = useRef(runSelect);
+  useEffect(() => {
+    runSelectRef.current = runSelect;
+  }, [runSelect]);
+  const selectorRef = useRef(selector);
+  useEffect(() => {
+    selectorRef.current = selector;
+  }, [selector]);
+
+  useEffect(() => {
+    if (!canRegen) return;
+    if (currentJson === lastRegenJson.current) return;
+    const timer = setTimeout(() => {
+      regenCtrl.current?.abort();
+      const ctrl = new AbortController();
+      regenCtrl.current = ctrl;
+      const seq = ++regenSeq.current;
+      const tree: OpTree = JSON.parse(currentJson);
+      const d = docRef.current;
+      lastRegenJson.current = currentJson;
+      setRunning({ startedAt: Date.now() });
+      setElapsedS(0);
+      const source: CadSourceSpec = { kind: "optree", optree: tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+      void previewCadDraft(
+        { draft_id: draftId, session_id: sessionId, source, params: paramValues(d) },
+        ctrl.signal,
+      ).then((out) => {
+        if (seq !== regenSeq.current) return; // llegó otra regeneración después
+        if ("aborted" in out) return;
+        setRunning(null);
+        const labels = new Map(stepsSummary({ ...d, tree }, schema ?? null).map((r) => [r.step_id, r]));
+        if ("ok" in out) {
+          const v: CadPreviewResult = out.value;
+          const ran = new Set(v.steps.map((s) => s.step_id));
+          const preview = v.preview && typeof v.preview === "object" ? (v.preview as { triangles?: unknown }) : null;
+          const triangles = preview && typeof preview.triangles === "number" ? preview.triangles : null;
+          const tol = v.tolerances?.linear_mm ?? null;
+          if (v.status !== "error") {
+            setRegen({
+              nonce: v.nonce,
+              url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
+              meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+              triangles,
+              toleranceMm: tol,
+              tree,
+              failedStep: null,
+              stepErrors: {},
+              notice: null,
+              ran,
+            });
+            // El resaltado del selector se recalcula sobre la malla nueva.
+            const sel = selectorRef.current;
+            if (sel.stepId && sel.field) {
+              const step = findStep(docRef.current.tree, sel.stepId)?.step;
+              const value = step ? String(step[sel.field] ?? "") : "";
+              if (value) runSelectRef.current(sel.stepId, sel.field, value, true);
+            }
+            return;
+          }
+          const failed = v.failed_step ?? null;
+          const message = errorMessage(v.error) || t("cad.editor.unknownError");
+          const code = v.error && typeof v.error === "object" && typeof v.error.code === "string" ? v.error.code : "";
+          if (failed && labels.has(failed)) {
+            const row = labels.get(failed)!;
+            const label = opLabel(t, row.label_key, row.op);
+            setRegen((r) => ({
+              ...r,
+              nonce: v.nonce,
+              tree,
+              failedStep: failed,
+              stepErrors: { [failed]: t("cad.editor.stepFailed", { label, message }) },
+              notice:
+                row.n > 1
+                  ? t("cad.editor.stoppedAt", { n: row.n, label, prev: row.n - 1 })
+                  : t("cad.editor.stoppedAtFirst", { n: row.n, label }),
+              ran,
+            }));
+            return;
+          }
+          const isTimeout = code === "preview_worker_died" && /no respondi/i.test(message);
+          const lastN = ran.size > 0 ? ran.size : 1;
+          setRegen((r) => ({
+            ...r,
+            nonce: v.nonce,
+            tree,
+            failedStep: null,
+            stepErrors: {},
+            notice: isTimeout
+              ? t("cad.editor.timeout", { t: message.match(/\d+\s*s/)?.[0] ?? "60 s", n: lastN })
+              : t("cad.editor.regenError", { code: code || "error", message }),
+            ran,
+          }));
+          return;
+        }
+        if ("unavailable" in out) {
+          setRegen((r) => ({ ...r, tree, notice: out.unavailable.reason, failedStep: null, stepErrors: {} }));
+          return;
+        }
+        if ("errors" in out) {
+          // 422 del árbol: se atribuye al paso cuando la ruta lo permite.
+          const stepErrors: Record<string, string> = {};
+          const rest: string[] = [];
+          for (const e of out.errors) {
+            const sid = stepIdFromPath(tree, e.campo);
+            if (sid) {
+              const row = labels.get(sid);
+              const label = row ? opLabel(t, row.label_key, row.op) : sid;
+              stepErrors[sid] = t("cad.editor.stepFailed", { label, message: e.mensaje });
+            } else rest.push(e.mensaje);
+          }
+          const firstFailed = Object.keys(stepErrors)[0] ?? null;
+          setRegen((r) => ({
+            ...r,
+            tree,
+            failedStep: firstFailed,
+            stepErrors,
+            notice: rest.length ? t("cad.editor.regenFailed", { message: rest.join(" · ") }) : firstFailed ? t("cad.editor.regenFailed", { message: stepErrors[firstFailed] }) : null,
+          }));
+          return;
+        }
+        setRegen((r) => ({ ...r, tree, notice: t("cad.editor.regenFailed", { message: out.error }), failedStep: null, stepErrors: {} }));
+      });
+    }, REGEN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [canRegen, currentJson, draftId, sessionId, schema, t]);
+
+  // Cronómetro de la regeneración (badge «{t} s — pieza compleja», D-107).
+  useEffect(() => {
+    if (!running) return;
+    const startedAt = running.startedAt;
+    const id = setInterval(() => setElapsedS(Math.round((Date.now() - startedAt) / 1000)), 500);
+    return () => clearInterval(id);
+  }, [running]);
+
+  // Cierre de la sesión de preview al desmontar (el backend no reaping periódico, 09-08).
+  useEffect(() => {
+    return () => {
+      regenCtrl.current?.abort();
+      selectCtrl.current?.abort();
+      if (selectTimer.current) clearTimeout(selectTimer.current);
+      void closePreviewSession(sessionId);
+    };
+  }, [sessionId]);
+
+  // ── Deshacer / rehacer (botones + Ctrl+Z / Ctrl+Shift+Z fuera de Monaco e inputs) ───
+  const doUndo = useCallback(() => edit(null, undo), [edit]);
+  const doRedo = useCallback(() => edit(null, redo), [edit]);
+  useEffect(() => {
+    if (!active || readOnly) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el) {
+        if (el.closest(".monaco-editor")) return;
+        const tag = el.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return;
+      }
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) doRedo();
+      else doUndo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, readOnly, doUndo, doRedo]);
+
+  // ── Estados por paso (dot del árbol) ────────────────────────────────────────
+  const staleIds = useMemo(() => {
+    const out = new Set<string>();
+    const prev = new Map<string, string>();
+    if (regen.tree) for (const b of regen.tree.bodies) for (const s of b.steps) prev.set(s.step_id, JSON.stringify(s));
+    for (const b of doc.tree.bodies)
+      for (const s of b.steps) if (prev.get(s.step_id) !== JSON.stringify(s)) out.add(s.step_id);
+    return out;
+  }, [doc.tree, regen.tree]);
+
+  const stepStates = useMemo(() => {
+    const states: Record<string, StepState> = {};
+    const failedN = regen.failedStep ? rows.find((r) => r.step_id === regen.failedStep)?.n ?? null : null;
+    for (const r of rows) {
+      if (!r.enabled) states[r.step_id] = "disabled";
+      else if (regen.failedStep === r.step_id) states[r.step_id] = "failed";
+      else if (failedN !== null && r.n > failedN) states[r.step_id] = "disabled";
+      else if (staleIds.has(r.step_id) || regen.tree === null) states[r.step_id] = running ? "running" : "stale";
+      else states[r.step_id] = "ok";
+    }
+    return states;
+  }, [rows, regen.failedStep, regen.tree, staleIds, running]);
+
+  const hasFailedStep = regen.failedStep !== null;
+  const isStale = regen.tree !== null && staleIds.size > 0 && !running;
+
+  // ── Handlers de los paneles ─────────────────────────────────────────────────
+  const onAdd = useCallback(
+    (op: string, afterStepId: string | null, bodyName: string) => {
+      edit(null, (d) => addStep(d, bodyName, defaultStepFor(schema, op, d.tree, bodyName), afterStepId));
+    },
+    [edit, schema],
+  );
+  const onAddBody = useCallback(() => {
+    edit(null, (d) => {
+      const used = new Set(d.tree.bodies.map((b) => b.name));
+      for (const n of promotedNames(d.tree)) used.add(n);
+      let n = d.tree.bodies.length + 1;
+      let name = t("cad.editor.bodyDefaultName", { n });
+      while (used.has(name)) name = t("cad.editor.bodyDefaultName", { n: ++n });
+      return addBody(d, name);
+    });
+  }, [edit, t]);
+  const onSelect = useCallback(
+    (stepId: string) => {
+      edit(null, (d) => selectStep(d, stepId));
+      // Al seleccionar un paso con selector, el visor resalta lo que captura (UI-SPEC §S2.2).
+      const step = findStep(docRef.current.tree, stepId)?.step;
+      const selField = step ? opFields(schema, step.op).find((f) => f.type === "selector") : null;
+      if (step && selField && typeof step[selField.name] === "string" && (step[selField.name] as string).trim()) {
+        runSelect(stepId, selField.name, step[selField.name] as string, true);
+      } else {
+        if (selectTimer.current) clearTimeout(selectTimer.current);
+        selectCtrl.current?.abort();
+        selectSeq.current += 1;
+        setSelector({ stepId: null, field: null, count: null, kind: null, error: null, checking: false });
+        setHighlight(null);
+      }
+      if (narrow) setTab("params");
+    },
+    [edit, schema, runSelect, narrow],
+  );
+
+  const selectorHelper: ParamPanelSelectorHelper = useMemo(
+    () => ({ ...selector, onSelectorChange: (stepId, field, value) => runSelect(stepId, field, value) }),
+    [selector, runSelect],
+  );
+
+  const commitName = () => {
+    if (!draft || nameDraft === null) return;
+    const name = nameDraft.trim();
+    setNameDraft(null);
+    if (!name || name === draft.name) return;
+    setSaved((s) => ({ ...s, state: "saving" }));
+    void saveCadDraft(draftId, { name }, revRef.current).then((out) => {
+      if ("ok" in out) {
+        revRef.current = out.value.rev;
+        setDraft(out.value);
+        setSaved((s) => ({ ...s, state: "saved", at: Date.now(), error: null }));
+      } else if ("conflict" in out) setSaved((s) => ({ ...s, state: "conflict" }));
+      else setSaved((s) => ({ ...s, state: "error", error: "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error }));
+    });
+  };
+
+  // ── Copy derivado ───────────────────────────────────────────────────────────
+  const dirtyCount = Math.max(0, editSeq - saved.seq);
+  const saveLabel = (() => {
+    if (saved.state === "saving") return t("cad.editor.saving");
+    if (saved.state === "conflict" || saved.state === "error") return t("cad.editor.unsaved", { n: Math.max(dirtyCount, 1) });
+    if (dirtyCount > 0 && currentJson !== savedJson) return t("cad.editor.unsaved", { n: dirtyCount });
+    if (saved.at === null) return t("cad.editor.savedNow");
+    const secs = Math.max(0, Math.round((clock - saved.at) / 1000));
+    if (secs < 5) return t("cad.editor.savedNow");
+    if (secs < 60) return t("cad.editor.savedAgo", { t: `${secs} s` });
+    if (secs < 3600) return t("cad.editor.savedAgo", { t: `${Math.round(secs / 60)} min` });
+    return t("cad.editor.savedAgo", { t: `${Math.round(secs / 3600)} h` });
+  })();
+  const saveWarn = saved.state === "conflict" || saved.state === "error" || (dirtyCount > 0 && currentJson !== savedJson);
+
+  const fromNotice = openedFrom
+    ? openedFrom.kind === "generator"
+      ? (() => {
+          const parsed = parseCadGeneratorRef(openedFrom.ref);
+          return t("cad.home.openedCopyNotice", { name: parsed?.name ?? openedFrom.ref, version: parsed?.version ?? "—" });
+        })()
+      : openedFrom.kind === "from_run"
+        ? t("cad.fromRun.openInCadNotice", { id: openedFrom.runId.slice(0, 12), i: openedFrom.candidateId })
+        : t("cad.studio.fromNodeNotice", { node: openedFrom.nodeId })
+    : null;
+
+  const disabledTitle = degraded
+    ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") })
+    : hasFailedStep
+      ? t("cad.editor.stepInErrorTitle")
+      : null;
+
+  const viewerHeight = "calc(100vh - 62px - 160px)";
+
+  // ── Render ──────────────────────────────────────────────────────────────────
+  if (draftMissing) {
+    return (
+      <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
+        <button type="button" onClick={onBack} className={ghostButtonClass} style={{ ...ghostButtonStyle, width: "fit-content" }}>
+          <ArrowLeft size={14} aria-hidden="true" />
+          {t("cad.nav.label")}
+        </button>
+        <Notice tone="err">{t("cad.editor.draftGone")}</Notice>
+      </div>
+    );
+  }
+  if (!draft) {
+    return (
+      <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
+        <span style={{ ...monoStyle, fontSize: "12px" }} aria-busy="true">
+          {t("cad.editor.loading")}
+        </span>
+      </div>
+    );
+  }
+
+  const treePanel = (
+    <OpTreePanel
+      doc={doc}
+      catalog={catalog}
+      schema={schema ?? null}
+      stepStates={stepStates}
+      stepErrors={regen.stepErrors}
+      readOnly={readOnly}
+      freeMode={freeMode}
+      onAdd={onAdd}
+      onMove={(stepId, idx) => edit(null, (d) => moveStep(d, stepId, idx))}
+      onRemove={(stepId) => edit(null, (d) => removeStep(d, stepId))}
+      onToggle={(stepId) => edit(null, (d) => setStepEnabled(d, stepId, !(findStep(d.tree, stepId)?.step.enabled !== false)))}
+      onSelect={onSelect}
+      onAddBody={onAddBody}
+      onRemoveBody={(name) => edit(null, (d) => removeBody(d, name))}
+      onSetResultBody={(name) => edit(null, (d) => setResultBody(d, name))}
+    />
+  );
+
+  const paramPanel = (
+    <ParamPanel
+      doc={doc}
+      schema={schema ?? null}
+      selectedStepId={doc.selectedStepId}
+      readOnly={readOnly}
+      onUpdateStep={(stepId, patch) => {
+        const key = `${stepId}:${Object.keys(patch).join(",")}`;
+        edit(key, (d) => updateStep(d, stepId, patch));
+      }}
+      onPromote={(stepId, field, meta) => tryEdit((d) => promoteField(d, stepId, field, meta))}
+      onDemote={(stepId, field) => edit(null, (d) => demoteField(d, stepId, field))}
+      onDemoteParam={(nombre) =>
+        edit(null, (d) => {
+          let next = d;
+          for (const b of d.tree.bodies)
+            for (const s of b.steps)
+              for (const [f, p] of Object.entries(s.promotions ?? {})) if (p === nombre) next = demoteField(next, s.step_id, f);
+          // Una sola entrada de historia para el conjunto.
+          return next === d ? d : { ...next, history: [...d.history, d.tree] };
+        })
+      }
+      onParamMetaChange={(nombre, meta: CadParamMeta) => {
+        let err: string | null = null;
+        edit(`meta:${nombre}:${Object.keys(meta).join(",")}`, (d) => {
+          try {
+            return setParamMeta(d, nombre, meta);
+          } catch (e) {
+            err = e instanceof Error ? e.message : String(e);
+            return d;
+          }
+        });
+        return err;
+      }}
+      onParamValueChange={(nombre, value) => edit(`value:${nombre}`, (d) => setParamValue(d, nombre, value))}
+      onParamRename={(oldName, newName) => tryEdit((d) => renameParam(d, oldName, newName))}
+      selectorHelper={selectorHelper}
+      selectorTemplates={selectorTemplates}
+    />
+  );
+
+  const viewer = (
+    <CadViewer
+      url={regen.url}
+      meshIndexUrl={regen.meshIndexUrl}
+      active={active}
+      height={viewerHeight}
+      highlight={highlight}
+      regenerating={running !== null}
+      elapsedS={elapsedS}
+      triangles={regen.triangles}
+      toleranceMm={regen.toleranceMm}
+      degraded={degraded}
+      stale={isStale}
+      error={regen.notice}
+    />
+  );
+
+  return (
+    <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
+      {/* Cabecera (UI-SPEC §S2.1). */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <button type="button" onClick={onBack} title={t("cad.editor.backTitle")} className={ghostButtonClass} style={ghostButtonStyle}>
+          <ArrowLeft size={14} aria-hidden="true" />
+          {t("cad.nav.label")}
+        </button>
+        {nameDraft !== null ? (
+          <input
+            type="text"
+            value={nameDraft}
+            autoFocus
+            aria-label={t("cad.editor.nameLabel")}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitName}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitName();
+              } else if (e.key === "Escape") setNameDraft(null);
+            }}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "18px",
+              color: "var(--ink-primary)",
+              background: "var(--surface-0)",
+              border: "1px solid rgba(255,255,255,0.10)",
+              borderRadius: "8px",
+              padding: "4px 10px",
+              minWidth: "280px",
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => (readOnly ? undefined : setNameDraft(draft.name))}
+            disabled={readOnly && !freeMode}
+            title={t("cad.editor.rename")}
+            aria-label={t("cad.editor.rename")}
+            className="rounded-lg px-1 text-left transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-default"
+            style={{ background: "transparent", border: "none" }}
+          >
+            <h1 style={displayStyle}>{draft.name || t("cad.editor.untitled")}</h1>
+          </button>
+        )}
+        {freeMode ? <Badge tone="warn">{t("cad.studio.modeScript")}</Badge> : <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>}
+        {draft.published_as ? <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge> : null}
+        <span
+          role="status"
+          style={{ ...labelStyle, textTransform: "none", letterSpacing: 0, color: saveWarn ? "var(--warning)" : "var(--ink-dim)" }}
+        >
+          {saveLabel}
+        </span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          onClick={doUndo}
+          disabled={readOnly || doc.history.length === 0}
+          aria-label={t("cad.editor.undo")}
+          title={`${t("cad.editor.undo")} (Ctrl+Z)`}
+          className={iconButtonClass}
+          style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
+        >
+          <Undo2 size={16} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={doRedo}
+          disabled={readOnly || doc.future.length === 0}
+          aria-label={t("cad.editor.redo")}
+          title={`${t("cad.editor.redo")} (Ctrl+Shift+Z)`}
+          className={iconButtonClass}
+          style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
+        >
+          <Redo2 size={16} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={onExport}
+          disabled={!onExport || degraded || hasFailedStep}
+          title={disabledTitle ?? (!onExport ? t("cad.editor.exportPending") : undefined)}
+          className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "13px",
+            background: "var(--electric)",
+            color: "var(--surface-0)",
+            border: "1px solid var(--electric)",
+            fontWeight: 600,
+          }}
+        >
+          {t("cad.editor.export")}
+        </button>
+        <button
+          type="button"
+          onClick={onPublish}
+          disabled={!onPublish || degraded || hasFailedStep}
+          title={disabledTitle ?? (!onPublish ? t("cad.editor.publishPending") : undefined)}
+          className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "13px",
+            background: "var(--surface-3)",
+            color: "var(--ink-primary)",
+            border: "1px solid rgba(255,255,255,0.10)",
+          }}
+        >
+          {t("cad.editor.publish")}
+        </button>
+      </div>
+
+      {/* Bandas: degradación fija (§T), conflicto de rev, error de guardado, origen, catálogo, acción. */}
+      {degraded ? (
+        <Notice tone="err">
+          {t("cad.degraded.heading")}
+          {backend.reason ? ` — ${backend.reason}` : ""}
+          {"\n"}
+          {t("cad.editor.degradedReadOnly")}
+          {backend.remedy ? `\n${backend.remedy}` : ""}
+        </Notice>
+      ) : null}
+      {saved.state === "conflict" ? (
+        <Notice tone="warn">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="flex-1">{t("cad.editor.conflict")}</span>
+            <button type="button" onClick={reload} className={ghostButtonClass} style={{ ...ghostButtonStyle, color: "var(--warning)", borderColor: "var(--warning)" }}>
+              {t("cad.editor.reload")}
+            </button>
+          </div>
+        </Notice>
+      ) : null}
+      {saved.state === "error" && saved.error ? <Notice tone="err">{t("cad.editor.saveFailed", { error: saved.error })}</Notice> : null}
+      {fromNotice ? <Notice tone="info">{fromNotice}</Notice> : null}
+      {schema === null && !freeMode ? <Notice tone="warn">{t("cad.editor.schemaMissing")}</Notice> : null}
+      {actionError ? <Notice tone="err">{t(actionError)}</Notice> : null}
+
+      {/* Tres paneles ≥ 1280px; una columna con pestañas por debajo (UI-SPEC §Spacing). */}
+      {narrow ? (
+        <div className="flex flex-col gap-6">
+          {viewer}
+          <div role="tablist" aria-label={t("cad.editor.tabTree")} className="flex items-center gap-2">
+            {(["tree", "params"] as const).map((k) => {
+              const activeTab = tab === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab}
+                  onClick={() => setTab(k)}
+                  className="rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "13px",
+                    color: activeTab ? "var(--ink-primary)" : "var(--ink-muted)",
+                    background: activeTab ? "rgba(58,160,255,0.08)" : "transparent",
+                    border: `1px solid ${activeTab ? "var(--electric)" : "var(--surface-3)"}`,
+                  }}
+                >
+                  {k === "tree" ? t("cad.editor.tabTree") : t("cad.editor.tabParams")}
+                </button>
+              );
+            })}
+          </div>
+          <Panel className="w-full max-w-[320px]">{tab === "tree" ? treePanel : paramPanel}</Panel>
+        </div>
+      ) : (
+        <div className="grid items-start" style={{ gridTemplateColumns: "280px minmax(480px, 1fr) 320px", gap: "32px" }}>
+          <Panel className="min-w-0">{treePanel}</Panel>
+          <div className="min-w-0">{viewer}</div>
+          <Panel className="min-w-0">{paramPanel}</Panel>
+        </div>
+      )}
+
+      {renderScriptPane ? (
+        <ScriptSlot render={renderScriptPane} ctx={{ draft, doc, rev: draft.rev, readOnly, freeMode, reload, applyDraft }} />
+      ) : null}
+    </div>
+  );
+}
+
+export default CadEditor;

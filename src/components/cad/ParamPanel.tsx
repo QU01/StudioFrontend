@@ -1,0 +1,735 @@
+"use client";
+
+// ParamPanel (09-15, 09-UI-SPEC §S2.3; D-148, D-39, D-159, CAD-16/CAD-17) — columna derecha del
+// editor CAD: dos bloques apilados.
+//
+// «Operación · paso {n} · {label}»: los campos se GENERAN desde `x-cad.fields` del op
+// seleccionado (`optree_schema.$defs[op]`, D-39): `number`/`integer` ⇒ input mono con la
+// unidad en el micro-label y validación de rango (`fuera de rango: {lo}–{hi} {unidad}`),
+// `choice` ⇒ chips (≤ 4) o select, `selector` ⇒ `SelectorInput` (el backend cuenta lo que
+// captura y el visor lo resalta antes de aplicar), `bool` ⇒ checkbox, `vector` ⇒ x y z,
+// `body_ref` ⇒ select de cuerpos del documento, `points` ⇒ lista editable de pares. Cada
+// numérico lleva el icono `Variable` (32px, `aria-label` «Promover a parámetro»); promovido ⇒
+// icono electric + `= {nombre}` y el campo pasa a sólo lectura aquí. Un op que esta versión no
+// conoce se muestra con `Notice info` y sus valores tal cual (nunca se pierde nada).
+//
+// «Parámetros del generador» (la spec, D-148): los promovidos con `nombre` (identificador
+// válido y único — las claves de error las lanza `cadDocument` y aquí se traducen), `valor`
+// (editar ⇒ regenera), `mín`/`máx` (vacíos ⇒ `Badge warn` «sin rango»), `requerido` y
+// `despromover`. Sin panel de expresiones (D-148). Copy por `t` bajo `cad.params.*` (D-162).
+
+import { useMemo, useState, type CSSProperties } from "react";
+import { Plus, Trash2, Variable } from "lucide-react";
+import type { CadParamSpec, CadSchemaResponse, CadStep } from "@/lib/cadGenerators";
+import {
+  IDENT_RE,
+  RESERVED_NAMES,
+  derivedParams,
+  findStep,
+  opFields,
+  promotedNames,
+  stepsSummary,
+  type CadDocument,
+  type CadFieldSpec,
+  type CadParamMeta,
+} from "@/lib/cadDocument";
+import { Badge, Notice, PanelHeader, inputStyle, labelStyle } from "@/components/phy/ui";
+import { useT, type Translate } from "@/lib/i18n";
+import { SelectorInput } from "./SelectorInput";
+import { opLabel } from "./OpTreePanel";
+
+/** Estado del selector asistido que el editor mantiene (conteo/error del backend). */
+export interface ParamPanelSelectorHelper {
+  /** Paso y campo a los que corresponde el resultado actual. */
+  stepId: string | null;
+  field: string | null;
+  count: number | null;
+  kind: string | null;
+  error: string | null;
+  checking: boolean;
+  onSelectorChange: (stepId: string, field: string, value: string) => void;
+}
+
+export interface ParamPanelProps {
+  doc: CadDocument;
+  schema: CadSchemaResponse | null;
+  selectedStepId: string | null;
+  readOnly: boolean;
+  onUpdateStep: (stepId: string, patch: Record<string, unknown>) => void;
+  /** Devuelve la clave de error (`cad.params.*`) o null si promovió. */
+  onPromote: (stepId: string, field: string, meta: CadParamMeta & { nombre: string }) => string | null;
+  onDemote: (stepId: string, field: string) => void;
+  /** Despromueve TODOS los campos que promueven `nombre` (bloque de la spec). */
+  onDemoteParam: (nombre: string) => void;
+  onParamMetaChange: (nombre: string, meta: CadParamMeta) => string | null;
+  onParamValueChange: (nombre: string, value: number) => void;
+  onParamRename: (oldName: string, newName: string) => string | null;
+  selectorHelper: ParamPanelSelectorHelper;
+  /** Plantillas extra del schema (`x-cad-selectors`), si el backend las expone. */
+  selectorTemplates?: readonly string[];
+}
+
+const microLabel: CSSProperties = { ...labelStyle };
+const monoInput: CSSProperties = { ...inputStyle, padding: "6px 10px" };
+const errorText: CSSProperties = {
+  fontFamily: "var(--quasar-font-mono)",
+  fontSize: "12px",
+  color: "var(--error)",
+  whiteSpace: "pre-wrap",
+};
+
+const iconButtonClass =
+  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
+
+/** Nombre de parámetro propuesto al promover: el del campo, único frente a promovidos/cuerpos. */
+export function uniqueParamName(doc: CadDocument, base: string): string {
+  const used = promotedNames(doc.tree);
+  for (const b of doc.tree.bodies) used.add(b.name);
+  let candidate = base.replace(/[^A-Za-z0-9_]/g, "_");
+  if (!IDENT_RE.test(candidate)) candidate = `p_${candidate}`;
+  if (!used.has(candidate) && !RESERVED_NAMES.has(candidate)) return candidate;
+  for (let i = 2; ; i++) {
+    const c = `${candidate}_${i}`;
+    if (!used.has(c) && !RESERVED_NAMES.has(c)) return c;
+  }
+}
+
+function toNumber(raw: string): number | null {
+  if (raw.trim() === "") return null;
+  const v = Number(raw);
+  return Number.isFinite(v) ? v : null;
+}
+
+function rangeText(t: Translate, f: { min?: number | null; max?: number | null; unit?: string | null }): string {
+  return t("cad.common.outOfRange", {
+    lo: f.min ?? "−∞",
+    hi: f.max ?? "∞",
+    unit: f.unit ?? "",
+  }).trim();
+}
+
+function outOfRange(v: unknown, min?: number | null, max?: number | null): boolean {
+  if (typeof v !== "number") return false;
+  if (typeof min === "number" && v < min) return true;
+  if (typeof max === "number" && v > max) return true;
+  return false;
+}
+
+// ── Campos por tipo (x-cad.fields) ────────────────────────────────────────────
+
+interface FieldProps {
+  t: Translate;
+  doc: CadDocument;
+  step: CadStep;
+  field: CadFieldSpec;
+  readOnly: boolean;
+  onUpdateStep: ParamPanelProps["onUpdateStep"];
+}
+
+function NumberField({
+  t,
+  doc,
+  step,
+  field,
+  readOnly,
+  onUpdateStep,
+  onPromote,
+  onDemote,
+}: FieldProps & { onPromote: ParamPanelProps["onPromote"]; onDemote: ParamPanelProps["onDemote"] }) {
+  const value = step[field.name];
+  const promoted = step.promotions?.[field.name] ?? null;
+  const bad = outOfRange(value, field.min, field.max);
+  const [promoteError, setPromoteError] = useState<string | null>(null);
+  const id = `${step.step_id}-${field.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} style={microLabel}>
+        {field.name}
+        {field.unit && field.unit !== "-" ? ` [${field.unit}]` : ""}
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          id={id}
+          type="number"
+          step={field.type === "integer" ? 1 : "any"}
+          value={typeof value === "number" ? value : ""}
+          readOnly={readOnly || promoted !== null}
+          disabled={readOnly}
+          aria-invalid={bad || undefined}
+          onChange={(e) => {
+            const v = toNumber(e.target.value);
+            if (v === null) return;
+            onUpdateStep(step.step_id, { [field.name]: field.type === "integer" ? Math.round(v) : v });
+          }}
+          className="flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            ...monoInput,
+            width: undefined,
+            color: promoted ? "var(--ink-muted)" : "var(--ink-primary)",
+            border: `1px solid ${bad ? "var(--error)" : "rgba(255,255,255,0.10)"}`,
+          }}
+        />
+        {promoted ? (
+          <span
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)", whiteSpace: "nowrap" }}
+          >
+            {t("cad.params.promotedAs", { name: promoted })}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          disabled={readOnly || typeof value !== "number"}
+          aria-label={promoted ? t("cad.params.demote") : t("cad.params.promote")}
+          title={promoted ? t("cad.params.demote") : t("cad.params.promote")}
+          aria-pressed={promoted !== null}
+          onClick={() => {
+            if (promoted) {
+              onDemote(step.step_id, field.name);
+              setPromoteError(null);
+              return;
+            }
+            const err = onPromote(step.step_id, field.name, {
+              nombre: uniqueParamName(doc, field.name),
+              unidad: field.unit ?? undefined,
+            });
+            setPromoteError(err);
+          }}
+          className={iconButtonClass}
+          style={{
+            color: promoted ? "var(--electric)" : "var(--ink-dim)",
+            background: promoted ? "rgba(58,160,255,0.08)" : "transparent",
+            border: `1px solid ${promoted ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+          }}
+        >
+          <Variable size={16} aria-hidden="true" />
+        </button>
+      </div>
+      {bad ? <span style={errorText}>{rangeText(t, field)}</span> : null}
+      {promoteError ? <span style={errorText}>{t(promoteError)}</span> : null}
+    </div>
+  );
+}
+
+function ChoiceField({ step, field, readOnly, onUpdateStep }: FieldProps) {
+  const value = String(step[field.name] ?? "");
+  const choices = field.choices ?? [];
+  const id = `${step.step_id}-${field.name}`;
+  if (choices.length <= 4) {
+    return (
+      <div className="flex flex-col gap-1">
+        <span style={microLabel}>{field.name}</span>
+        <div role="radiogroup" aria-label={field.name} className="flex items-center gap-2 flex-wrap">
+          {choices.map((c) => {
+            const active = c === value;
+            return (
+              <button
+                key={c}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={readOnly}
+                onClick={() => onUpdateStep(step.step_id, { [field.name]: c })}
+                className="rounded-full px-3 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                style={{
+                  fontFamily: "var(--quasar-font-mono)",
+                  fontSize: "12px",
+                  color: active ? "var(--ink-primary)" : "var(--ink-muted)",
+                  background: active ? "rgba(58,160,255,0.08)" : "var(--surface-2)",
+                  border: `1px solid ${active ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                }}
+              >
+                {c}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} style={microLabel}>
+        {field.name}
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={readOnly}
+        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.value })}
+        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        style={monoInput}
+      >
+        {choices.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function BoolField({ step, field, readOnly, onUpdateStep }: FieldProps) {
+  const id = `${step.step_id}-${field.name}`;
+  return (
+    <label htmlFor={id} className="flex items-center gap-2" style={{ ...microLabel, cursor: readOnly ? "default" : "pointer" }}>
+      <input
+        id={id}
+        type="checkbox"
+        checked={step[field.name] === true}
+        disabled={readOnly}
+        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.checked })}
+        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+      />
+      {field.name}
+    </label>
+  );
+}
+
+const AXES = ["x", "y", "z"] as const;
+
+function VectorField({ step, field, readOnly, onUpdateStep }: FieldProps) {
+  const raw = step[field.name];
+  const vec = Array.isArray(raw) && raw.length === 3 ? (raw as unknown[]) : [null, null, null];
+  const set = (i: number, v: number | null) => {
+    const next = [...vec];
+    next[i] = v;
+    if (next.every((x) => x === null)) onUpdateStep(step.step_id, { [field.name]: null });
+    else onUpdateStep(step.step_id, { [field.name]: next.map((x) => (typeof x === "number" ? x : 0)) });
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <span style={microLabel}>
+        {field.name}
+        {field.unit && field.unit !== "-" ? ` [${field.unit}]` : ""}
+      </span>
+      <div className="flex items-center gap-2">
+        {AXES.map((axis, i) => (
+          <input
+            key={axis}
+            type="number"
+            step="any"
+            aria-label={`${field.name} ${axis}`}
+            placeholder={axis}
+            value={typeof vec[i] === "number" ? (vec[i] as number) : ""}
+            disabled={readOnly}
+            onChange={(e) => set(i, toNumber(e.target.value))}
+            className="min-w-0 flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ ...monoInput, width: undefined }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function BodyRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProps) {
+  const own = findStep(doc.tree, step.step_id)?.body.name;
+  const options = doc.tree.bodies.map((b) => b.name).filter((n) => n !== own);
+  const value = String(step[field.name] ?? "");
+  const id = `${step.step_id}-${field.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} style={microLabel}>
+        {field.name}
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={readOnly}
+        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.value })}
+        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        style={monoInput}
+      >
+        {options.length === 0 ? <option value="">{t("cad.params.noOtherBody")}</option> : null}
+        {value && !options.includes(value) ? <option value={value}>{value}</option> : null}
+        {options.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function PointsField({ t, step, field, readOnly, onUpdateStep }: FieldProps) {
+  const raw = step[field.name];
+  const points: number[][] = Array.isArray(raw) ? (raw as number[][]) : [];
+  const write = (next: number[][]) => onUpdateStep(step.step_id, { [field.name]: next });
+  return (
+    <div className="flex flex-col gap-1">
+      <span style={microLabel}>
+        {field.name}
+        {field.unit && field.unit !== "-" ? ` [${field.unit}]` : ""}
+        {" · "}
+        {t("cad.params.pointsCount", { n: points.length })}
+      </span>
+      <div className="flex flex-col gap-1">
+        {points.map((p, i) => (
+          <div key={i} className="flex items-center gap-2">
+            {[0, 1].map((k) => (
+              <input
+                key={k}
+                type="number"
+                step="any"
+                aria-label={`${field.name} ${i + 1} ${k === 0 ? "x" : "y"}`}
+                value={typeof p[k] === "number" ? p[k] : ""}
+                disabled={readOnly}
+                onChange={(e) => {
+                  const v = toNumber(e.target.value);
+                  if (v === null) return;
+                  const next = points.map((q) => [...q]);
+                  next[i][k] = v;
+                  write(next);
+                }}
+                className="min-w-0 flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ ...monoInput, width: undefined }}
+              />
+            ))}
+            <button
+              type="button"
+              disabled={readOnly || points.length <= 2}
+              aria-label={t("cad.params.removePoint", { i: i + 1 })}
+              title={t("cad.params.removePoint", { i: i + 1 })}
+              onClick={() => write(points.filter((_, j) => j !== i))}
+              className={iconButtonClass}
+              style={{ color: "var(--ink-dim)", background: "transparent", border: "1px solid rgba(255,255,255,0.10)" }}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={readOnly}
+          onClick={() => {
+            const last = points[points.length - 1] ?? [0, 0];
+            write([...points, [last[0] + 10, last[1]]]);
+          }}
+          className="flex h-8 w-fit items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "12px",
+            background: "transparent",
+            color: "var(--ink-muted)",
+            border: "1px solid var(--surface-3)",
+          }}
+        >
+          <Plus size={14} aria-hidden="true" />
+          {t("cad.params.addPoint")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StringField({ step, field, readOnly, onUpdateStep }: FieldProps) {
+  const id = `${step.step_id}-${field.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} style={microLabel}>
+        {field.name}
+      </label>
+      <input
+        id={id}
+        type="text"
+        value={String(step[field.name] ?? "")}
+        disabled={readOnly}
+        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.value })}
+        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        style={monoInput}
+      />
+    </div>
+  );
+}
+
+// ── Bloque «Parámetros del generador» ────────────────────────────────────────
+
+function ParamRow({
+  t,
+  spec,
+  readOnly,
+  onDemoteParam,
+  onParamMetaChange,
+  onParamValueChange,
+  onParamRename,
+}: {
+  t: Translate;
+  spec: CadParamSpec;
+  readOnly: boolean;
+  onDemoteParam: ParamPanelProps["onDemoteParam"];
+  onParamMetaChange: ParamPanelProps["onParamMetaChange"];
+  onParamValueChange: ParamPanelProps["onParamValueChange"];
+  onParamRename: ParamPanelProps["onParamRename"];
+}) {
+  // Borrador local del nombre: se confirma con Enter/blur (un renombrado = una entrada de historia).
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const commitName = () => {
+    if (nameDraft === null) return;
+    const next = nameDraft.trim();
+    if (next === spec.nombre) {
+      setNameDraft(null);
+      setError(null);
+      return;
+    }
+    const err = onParamRename(spec.nombre, next);
+    setError(err);
+    if (!err) setNameDraft(null);
+  };
+  const noRange = spec.min == null && spec.max == null;
+  const bad = outOfRange(spec.default, spec.min, spec.max);
+  const idBase = `param-${spec.nombre}`;
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-lg p-3"
+      style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.06)" }}
+    >
+      <div className="flex items-end gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <label htmlFor={`${idBase}-name`} style={microLabel}>
+            {t("cad.params.name")}
+          </label>
+          <input
+            id={`${idBase}-name`}
+            type="text"
+            value={nameDraft ?? spec.nombre}
+            disabled={readOnly}
+            spellCheck={false}
+            autoComplete="off"
+            aria-invalid={error ? true : undefined}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onBlur={commitName}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitName();
+              } else if (e.key === "Escape") {
+                setNameDraft(null);
+                setError(null);
+              }
+            }}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ ...monoInput, border: `1px solid ${error ? "var(--error)" : "rgba(255,255,255,0.10)"}` }}
+          />
+        </div>
+        <button
+          type="button"
+          disabled={readOnly}
+          aria-label={t("cad.params.demote")}
+          title={t("cad.params.demote")}
+          onClick={() => onDemoteParam(spec.nombre)}
+          className={iconButtonClass}
+          style={{ color: "var(--electric)", background: "rgba(58,160,255,0.08)", border: "1px solid var(--electric)" }}
+        >
+          <Variable size={16} aria-hidden="true" />
+        </button>
+      </div>
+      {error ? <span style={errorText}>{t(error)}</span> : null}
+      <div className="grid gap-2" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={`${idBase}-value`} style={microLabel}>
+            {t("cad.params.value")}
+            {spec.unidad && spec.unidad !== "-" ? ` [${spec.unidad}]` : ""}
+          </label>
+          <input
+            id={`${idBase}-value`}
+            type="number"
+            step="any"
+            value={spec.default}
+            disabled={readOnly}
+            aria-invalid={bad || undefined}
+            onChange={(e) => {
+              const v = toNumber(e.target.value);
+              if (v !== null) onParamValueChange(spec.nombre, v);
+            }}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ ...monoInput, border: `1px solid ${bad ? "var(--error)" : "rgba(255,255,255,0.10)"}` }}
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={`${idBase}-min`} style={microLabel}>
+            {t("cad.params.min")}
+          </label>
+          <input
+            id={`${idBase}-min`}
+            type="number"
+            step="any"
+            value={spec.min ?? ""}
+            disabled={readOnly}
+            onChange={(e) => setError(onParamMetaChange(spec.nombre, { min: toNumber(e.target.value) }))}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={monoInput}
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={`${idBase}-max`} style={microLabel}>
+            {t("cad.params.max")}
+          </label>
+          <input
+            id={`${idBase}-max`}
+            type="number"
+            step="any"
+            value={spec.max ?? ""}
+            disabled={readOnly}
+            onChange={(e) => setError(onParamMetaChange(spec.nombre, { max: toNumber(e.target.value) }))}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={monoInput}
+          />
+        </div>
+      </div>
+      {bad ? <span style={errorText}>{rangeText(t, { min: spec.min, max: spec.max, unit: spec.unidad })}</span> : null}
+      <div className="flex items-center gap-3 flex-wrap">
+        <label htmlFor={`${idBase}-req`} className="flex items-center gap-2" style={{ ...microLabel, cursor: readOnly ? "default" : "pointer" }}>
+          <input
+            id={`${idBase}-req`}
+            type="checkbox"
+            checked={spec.requerido !== false}
+            disabled={readOnly}
+            onChange={(e) => setError(onParamMetaChange(spec.nombre, { requerido: e.target.checked }))}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          />
+          {t("cad.params.required")}
+        </label>
+        {noRange ? <Badge tone="warn">{t("cad.params.noRange")}</Badge> : null}
+        <span className="flex-1" />
+        <span style={{ ...microLabel, textTransform: "none", letterSpacing: 0 }}>{spec.unidad}</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Panel ─────────────────────────────────────────────────────────────────────
+
+export function ParamPanel({
+  doc,
+  schema,
+  selectedStepId,
+  readOnly,
+  onUpdateStep,
+  onPromote,
+  onDemote,
+  onDemoteParam,
+  onParamMetaChange,
+  onParamValueChange,
+  onParamRename,
+  selectorHelper,
+  selectorTemplates,
+}: ParamPanelProps) {
+  const t = useT();
+  const loc = selectedStepId ? findStep(doc.tree, selectedStepId) : null;
+  const step = loc?.step ?? null;
+  const rows = useMemo(() => stepsSummary(doc, schema), [doc, schema]);
+  const row = step ? rows.find((r) => r.step_id === step.step_id) ?? null : null;
+  const fields = step ? opFields(schema, step.op) : [];
+  const known = step ? fields.length > 0 || row?.category !== null : false;
+  const params = useMemo(() => derivedParams(doc, schema), [doc, schema]);
+
+  const fieldProps = (field: CadFieldSpec): FieldProps => ({ t, doc, step: step!, field, readOnly, onUpdateStep });
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-4">
+        <PanelHeader
+          title={
+            step && row
+              ? t("cad.params.opTitle", { n: row.n, label: opLabel(t, row.label_key, row.op) })
+              : t("cad.params.opTitle", { n: "—", label: "—" })
+          }
+        />
+        {!step ? (
+          <Notice tone="info">{t("cad.params.noStep")}</Notice>
+        ) : !known ? (
+          <>
+            <Notice tone="info">{t("cad.params.unknownOp", { kind: step.op })}</Notice>
+            <dl className="flex flex-col gap-1">
+              {Object.entries(step)
+                .filter(([k]) => !["op", "step_id", "enabled", "promotions", "note"].includes(k))
+                .map(([k, v]) => (
+                  <div key={k} className="flex items-baseline gap-2">
+                    <dt style={microLabel}>{k}</dt>
+                    <dd style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "13px", color: "var(--ink-muted)" }}>
+                      {typeof v === "string" ? v : JSON.stringify(v)}
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+          </>
+        ) : fields.length === 0 ? (
+          <Notice tone="info">{t("cad.params.noFields")}</Notice>
+        ) : (
+          <div className="flex flex-col gap-4" style={readOnly ? { opacity: 0.55 } : undefined}>
+            {fields.map((field) => {
+              switch (field.type) {
+                case "number":
+                case "integer":
+                  return (
+                    <NumberField key={field.name} {...fieldProps(field)} onPromote={onPromote} onDemote={onDemote} />
+                  );
+                case "choice":
+                  return <ChoiceField key={field.name} {...fieldProps(field)} />;
+                case "selector": {
+                  const mine = selectorHelper.stepId === step.step_id && selectorHelper.field === field.name;
+                  return (
+                    <SelectorInput
+                      key={field.name}
+                      id={`${step.step_id}-${field.name}`}
+                      value={String(step[field.name] ?? "")}
+                      onChange={(v) => {
+                        onUpdateStep(step.step_id, { [field.name]: v });
+                        selectorHelper.onSelectorChange(step.step_id, field.name, v);
+                      }}
+                      templates={selectorTemplates}
+                      count={mine ? selectorHelper.count : null}
+                      kind={mine ? selectorHelper.kind : null}
+                      error={mine ? selectorHelper.error : null}
+                      checking={mine && selectorHelper.checking}
+                      disabled={readOnly}
+                    />
+                  );
+                }
+                case "bool":
+                  return <BoolField key={field.name} {...fieldProps(field)} />;
+                case "vector":
+                  return <VectorField key={field.name} {...fieldProps(field)} />;
+                case "body_ref":
+                  return <BodyRefField key={field.name} {...fieldProps(field)} />;
+                case "points":
+                  return <PointsField key={field.name} {...fieldProps(field)} />;
+                default:
+                  return <StringField key={field.name} {...fieldProps(field)} />;
+              }
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-4">
+        <PanelHeader title={t("cad.params.generatorTitle")}>
+          {params.length > 0 ? <Badge tone="dim">{t("cad.tree.paramChip", { k: params.length })}</Badge> : null}
+        </PanelHeader>
+        {params.length === 0 ? (
+          <Notice tone="info">{t("cad.params.empty")}</Notice>
+        ) : (
+          <div className="flex flex-col gap-3" style={readOnly ? { opacity: 0.55 } : undefined}>
+            {params.map((spec) => (
+              <ParamRow
+                key={spec.nombre}
+                t={t}
+                spec={spec}
+                readOnly={readOnly}
+                onDemoteParam={onDemoteParam}
+                onParamMetaChange={onParamMetaChange}
+                onParamValueChange={onParamValueChange}
+                onParamRename={onParamRename}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default ParamPanel;

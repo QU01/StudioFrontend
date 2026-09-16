@@ -27,6 +27,10 @@
 // `readToken`/`webglAvailable`, el `ResizeObserver` y el bloque de disposal se copian
 // verbatim de `StlViewer` (que queda intacto para `GeometrySection`). Cero hex (RQ-G-5);
 // todo copy por el traductor `t` bajo `cad.viewer.*` (D-162).
+// Hotfix 09: el endpoint del preview exige Bearer (`verify_token`), así que `loadMesh` NO pasa
+// la URL a `STLLoader.load` — la resuelve con `fetchCadBlobUrl` (GET autenticado → `blob:`) y
+// carga desde el blob, revocándolo al terminar; el mesh_index va por `fetchCadJsonWithAuth`.
+// El estado React sigue comparando contra la URL FUENTE (`onDone(ok, url)`), no contra el blob.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -34,6 +38,7 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Maximize2 } from "lucide-react";
 import { Badge, Notice } from "@/components/phy/ui";
+import { fetchCadBlobUrl, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
 import { useT } from "@/lib/i18n";
 
 /** Caras y aristas que captura un selector (espejo de `describe_selection` del worker). */
@@ -251,10 +256,40 @@ export function loadMesh(st: SceneState, url: string, onDone: LoadDone): void {
   const { scene, material } = st;
   if (!scene || !material) return;
   const token = ++st.loadToken;
+  // GET autenticado (Bearer) → blob URL; una carga que quedó obsoleta durante el fetch se
+  // descarta (y su blob se revoca) sin reportar. Sin token / !ok ⇒ mismo estado «no se pudo
+  // cargar» que un STL corrupto — nunca una excepción.
+  void fetchCadBlobUrl(url).then((blobUrl) => {
+    if (token !== st.loadToken) {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      return;
+    }
+    if (!blobUrl) {
+      onDone(false, url);
+      return;
+    }
+    loadMeshFromBlob(st, token, url, blobUrl, onDone);
+  });
+}
+
+/** Segunda mitad de `loadMesh`: parsea el `blob:` y monta la malla (token de cancelación). */
+function loadMeshFromBlob(
+  st: SceneState,
+  token: number,
+  url: string,
+  blobUrl: string,
+  onDone: LoadDone,
+): void {
+  const { scene, material } = st;
+  if (!scene || !material) {
+    URL.revokeObjectURL(blobUrl);
+    return;
+  }
   const loader = new STLLoader();
   loader.load(
-    url,
+    blobUrl,
     (geom) => {
+      URL.revokeObjectURL(blobUrl);
       if (token !== st.loadToken) {
         geom.dispose();
         return;
@@ -282,6 +317,7 @@ export function loadMesh(st: SceneState, url: string, onDone: LoadDone): void {
     },
     undefined,
     () => {
+      URL.revokeObjectURL(blobUrl);
       if (token === st.loadToken) onDone(false, url);
     },
   );
@@ -497,16 +533,9 @@ export function CadViewer({
     if (!meshIndexUrl) return;
     let cancelled = false;
     (async () => {
-      let list: CadMeshIndexEntry[] | null = null;
-      try {
-        const res = await fetch(meshIndexUrl);
-        if (res.ok) {
-          const data = (await res.json()) as unknown;
-          list = Array.isArray(data) ? (data as CadMeshIndexEntry[]) : null;
-        }
-      } catch {
-        list = null;
-      }
+      // GET autenticado (Bearer): el endpoint del preview rechaza con 422 la URL suelta.
+      const data = await fetchCadJsonWithAuth<unknown>(meshIndexUrl);
+      const list = Array.isArray(data) ? (data as CadMeshIndexEntry[]) : null;
       if (cancelled) return;
       st.meshIndex = list;
       setMeshIndex(list);

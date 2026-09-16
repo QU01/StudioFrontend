@@ -1135,6 +1135,59 @@ export function exploreArtifactUrl(runId: string, nodeId: string, filename: stri
   return `${runBase(runId)}/cad-artifact?${params.toString()}`;
 }
 
+// ── Artefactos autenticados (hotfix 09: Bearer en STL, mesh_index y descargas) ──
+//
+// Todas las rutas `/api/cad-generators/*` y `/api/designers/*` exigen `Authorization: Bearer`
+// a nivel de `include_router` (`verify_token`): una URL suelta en `STLLoader.load(url)`,
+// `fetch(url)` o `<a href>` viaja SIN cabecera y el backend responde 422
+// (`{"loc":["header","authorization"]}`) en vez del fichero. Los constructores de URL de
+// arriba siguen siendo la FUENTE; estos helpers son el único camino para consumirlas desde
+// el navegador (molde: `fetchPhyArtifactBlobUrl` en `phyModels.ts` y `ArtifactLink` en
+// `phy/stages/common.tsx`).
+
+/**
+ * Descarga autenticada de un artefacto y lo expone como `blob:` URL (visores). null sin
+ * token o si el backend no responde 2xx. El llamador DEBE `URL.revokeObjectURL` al terminar.
+ */
+export async function fetchCadBlobUrl(url: string): Promise<string | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(url);
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  } catch {
+    return null;
+  }
+}
+
+/** GET autenticado de un JSON de artefacto (p. ej. `mesh_index.json`). null si falla. */
+export async function fetchCadJsonWithAuth<T = unknown>(url: string): Promise<T | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(url);
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Descarga autenticada al disco: blob → `<a download>` → click → revoke (30 s, margen para
+ * que el navegador consuma el blob). false sin token / !ok / red: el llamador muestra el
+ * estado fallido y NUNCA navega a la URL cruda.
+ */
+export async function downloadCadArtifact(url: string, filename: string): Promise<boolean> {
+  const blobUrl = await fetchCadBlobUrl(url);
+  if (!blobUrl) return false;
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+  return true;
+}
+
 // ── Helpers de presentación ───────────────────────────────────────────────────
 
 /** Nombre base de la ruta de un artefacto (para la URL con guard y la descarga). */

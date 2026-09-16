@@ -739,6 +739,20 @@ export const en = {
       viewerBadge: "the viewer does not refresh",
       viewerNotice: "Showing the last geometry saved for this draft. Without CadQuery it is not regenerated.",
     },
+    // S2.4 · viewer (09-14, H-7/Pitfall 6/D-159, CAD-19): persistent scene, highlight, regeneration.
+    viewer: {
+      unit: "mm",
+      stats: "{n} triangles · preview tolerance {tol} mm",
+      fit: "Fit view",
+      regenerating: "regenerating…",
+      slow: "{t} s — complex part",
+      stale: "outdated — pending regeneration",
+      loading: "Loading geometry…",
+      empty: "No geometry yet. Add a sketch and an extrusion to see the part.",
+      noWebgl: "WebGL is not available in this browser; the 3D viewer cannot be shown. Export the STL to inspect it in your CAD tool.",
+      loadError: "The preview STL could not be loaded. Regenerate the part or review the marked step.",
+      canvasLabel: "3D viewer of the design. Drag to orbit.",
+    },
     fromRun: {
       title: "Parametric CAD",
       preliminary: "Preliminary candidate",

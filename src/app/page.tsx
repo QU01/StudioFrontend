@@ -18,6 +18,8 @@ import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
 import { PhyModelsView } from "@/components/phy/PhyModelsView";
 import { usePhyNavigation } from "@/stores/phyNavigation";
+import { CadStudioView } from "@/components/cad/CadStudioView";
+import { useCadNavigation } from "@/stores/cadNavigation";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
@@ -63,6 +65,17 @@ export default function Home() {
     return usePhyNavigation.subscribe((state, prev) => {
       if (state.pendingModelId && state.pendingModelId !== prev.pendingModelId) {
         setActiveView("phy-models");
+      }
+    });
+  }, []);
+
+  // "Abrir en CAD" desde una corrida, un nodo del árbol o un generador publicado
+  // (09-14, D-161): `openInCad(target)` deja el destino pendiente en el store; aquí
+  // sólo se activa la vista. Quién lo consume (y abre el borrador) es la propia vista CAD.
+  useEffect(() => {
+    return useCadNavigation.subscribe((state, prev) => {
+      if (state.pendingOpen && state.pendingOpen !== prev.pendingOpen) {
+        setActiveView("cad");
       }
     });
   }, []);
@@ -132,6 +145,10 @@ export default function Home() {
         </div>
         <div style={{ display: activeView === "phy-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <PhyModelsView active={activeView === "phy-models"} />
+        </div>
+        {/* Vista CAD (09-14, D-161/H-7): montada oculta con `active` — el visor no crea WebGL a ciegas. */}
+        <div style={{ display: activeView === "cad" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
+          <CadStudioView active={activeView === "cad"} />
         </div>
       </main>
 

@@ -5,7 +5,7 @@ import { useState } from "react";
 import {
   LayoutDashboard, Database, GitBranch, Brain,
   Settings, User, Mail, LogOut,
-  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow,
+  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow, Cuboid,
   type LucideIcon,
 } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -54,6 +54,8 @@ const navSections: { header: string; items: NavItem[] }[] = [
       { icon: Workflow,       label: "Design",            id: "design-workflows", hasSubmenu: false, labelKey: "designWorkflows.nav.label" },
       { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    hasSubmenu: false, labelKey: "domainModels.nav.label" },
       { icon: Fan,            label: "Phy Models",        id: "phy-models",       hasSubmenu: false },
+      // Vista propia "CAD" (09-14, D-161): inicio + editor CadQuery; montada oculta en page.tsx.
+      { icon: Cuboid,         label: "CAD",               id: "cad",              hasSubmenu: false, labelKey: "cad.nav.label" },
     ],
   },
   {

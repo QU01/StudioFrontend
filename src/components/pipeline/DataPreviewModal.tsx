@@ -4,12 +4,16 @@ import { useEffect, useCallback, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   X, AlertCircle, Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
-  Atom, Sigma, Waves, Compass,
+  Atom, Sigma, Waves, Compass, Cuboid, File,
 } from "lucide-react";
 import { NODE_META, type NodeKind } from "./nodeTypes";
 import type { NodeResult } from "@/lib/api";
 import { readPhyTrace } from "@/lib/phyTrace";
 import { OptimizerTree } from "@/components/phy/OptimizerTree";
+import type { CadArtifact } from "@/lib/cadGenerators";
+import { cadArtifactFilename } from "@/lib/cadGenerators";
+import { Badge } from "@/components/phy/ui";
+import { useT } from "@/lib/i18n";
 
 import { exportPipelineModel, API_BASE } from "@/lib/api";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
@@ -18,8 +22,9 @@ const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
 const ICON_MAP: Record<string, React.ElementType> = {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
-  // Física (D-55) + phycore (08-32): sin estos 4 el preview caía al fallback Database.
-  Atom, Sigma, Waves, Compass,
+  // Física (D-55) + phycore (08-32) + cadGeometry (09-13): sin estos 5 el preview caía al
+  // fallback Database.
+  Atom, Sigma, Waves, Compass, Cuboid,
 };
 
 interface DataPreviewModalProps {
@@ -311,6 +316,93 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
   );
 }
 
+// ── Artefactos del nodo cadGeometry (09-13, D-156) ────────────────────────────
+// `extras.artifacts` (09-10) llega como `result.artifacts = {invocation_id, artifacts, fidelity,
+// origin, generator_ref, outputs, output_dir, …}`. Misma fila que S3 (icono por kind, nombre mono,
+// sha256[:12]) + `Badge dim` «geometría de pipeline — sin badge de campaña»; sin visor 3D.
+// Sin `Descargar`: no existe endpoint de descarga por invocation_id de pipeline (deferido en
+// 09-10) y un enlace roto violaría la regla dura del UI-SPEC; se muestra `output_dir` citable.
+interface CadNodeArtifacts {
+  invocation_id?: string;
+  artifacts?: CadArtifact[];
+  generator_ref?: string | null;
+  output_dir?: string;
+  outputs?: string[];
+  duration_s?: number | null;
+}
+
+function readCadNodeArtifacts(result: NodeResult): CadNodeArtifacts | null {
+  const raw = (result as unknown as Record<string, unknown>).artifacts;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = raw as CadNodeArtifacts;
+  return Array.isArray(out.artifacts) ? out : null;
+}
+
+function CadNodeArtifactsList({ data }: { data: CadNodeArtifacts }) {
+  const t = useT();
+  const artifacts = data.artifacts ?? [];
+  return (
+    <div className="p-4 shrink-0 flex flex-col gap-3">
+      <div className="flex items-center gap-3 flex-wrap">
+        <SectionHeader>{t("cad.node.artifacts")}</SectionHeader>
+        <Badge tone="dim">{t("cad.node.pipelineBadge")}</Badge>
+        {data.generator_ref ? <Badge tone="dim">{data.generator_ref}</Badge> : null}
+        {data.invocation_id ? (
+          <span className="text-[12px] text-white/40" style={{ fontFamily: "var(--quasar-font-mono)" }} title={data.invocation_id}>
+            {data.invocation_id.slice(0, 8)}
+          </span>
+        ) : null}
+      </div>
+      {artifacts.length === 0 ? (
+        <span className="text-[13px] text-white/50">{t("cad.node.artifactsEmpty")}</span>
+      ) : null}
+      {artifacts.map((a) => {
+        const fname = cadArtifactFilename(a.path);
+        const kind = (a.kind ?? a.path.split(".").pop() ?? "").toLowerCase();
+        const Icon = kind === "stl" || kind === "step" || kind === "stp" ? Cuboid : File;
+        return (
+          <div
+            key={a.path}
+            className="flex items-center justify-between gap-3 rounded-lg"
+            style={{ padding: "12px", background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
+          >
+            <div className="flex items-center gap-3 overflow-hidden">
+              <Icon size={16} style={{ color: "var(--ink-muted)", flexShrink: 0 }} aria-hidden />
+              <div className="flex flex-col gap-0.5 overflow-hidden">
+                <span
+                  className="text-[13px] text-white/85 whitespace-nowrap overflow-hidden text-ellipsis"
+                  style={{ fontFamily: "var(--quasar-font-mono)" }}
+                >
+                  {fname}
+                </span>
+                <span className="text-[12px] text-white/40" style={{ fontFamily: "var(--quasar-font-mono)" }}>
+                  {kind}
+                  {a.sha256 ? (
+                    <>
+                      {" · "}
+                      <span title={a.sha256}>{a.sha256.slice(0, 12)}</span>
+                    </>
+                  ) : null}
+                  {typeof a.size_bytes === "number" ? ` · ${(a.size_bytes / 1024).toFixed(1)} KB` : ""}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      {data.output_dir ? (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] text-white/40 uppercase tracking-widest font-bold">{t("cad.node.outputDir")}</span>
+          <code className="text-[12px] text-white/60 break-all" style={{ fontFamily: "var(--quasar-font-mono)" }}>
+            {data.output_dir}
+          </code>
+          <span className="text-[11px] text-white/35">{t("cad.node.downloadPending")}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SectionHeader({ children }: { children: React.ReactNode }) {
   return (
     <div className="text-[11px] text-white/40 uppercase tracking-widest font-bold mb-3">
@@ -360,6 +452,10 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
     nodeKind === "phycoreDesign"
       ? readPhyTrace((result as unknown as Record<string, unknown>).phy_trace)
       : null;
+
+  // 09-13 (D-156/CAD-14): el nodo cadGeometry expone `artifacts` (extras de 09-10); se lista
+  // como filas de artefactos (no visor 3D) y la tabla kind·path·sha256 sigue debajo.
+  const cadArtifacts = nodeKind === "cadGeometry" ? readCadNodeArtifacts(result) : null;
 
   // Close on Escape
   const handleKeyDown = useCallback(
@@ -453,6 +549,7 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
               <OptimizerTree trace={phyTrace} />
             </div>
           ) : null}
+          {cadArtifacts ? <CadNodeArtifactsList data={cadArtifacts} /> : null}
           <div className={`flex flex-1 min-h-0 ${isModelNode ? "divide-x divide-white/5" : ""}`}>
 
             {/* Left: model metrics + charts OR full chart for visualizeOutput */}

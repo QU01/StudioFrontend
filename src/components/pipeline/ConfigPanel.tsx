@@ -12,6 +12,7 @@ import { InverseDesignConfigModal } from "./InverseDesignConfigModal";
 import { DomainModelNodeConfig } from "./DomainModelNodeConfig";
 import { PhysicsNodeConfig } from "./PhysicsNodeConfig";
 import { PhycoreDesignNodeConfig } from "./PhycoreDesignNodeConfig";
+import { CadGeometryNodeConfig } from "./CadGeometryNodeConfig";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -757,6 +758,10 @@ function NodeConfig({
     // ── phycore (D-138 #3, plan 08-32): ref del registro + search + fidelidad + presupuesto ──
     case "phycoreDesign":
       return <PhycoreDesignNodeConfig params={params} onChange={onChange} />;
+
+    // ── cadGeometry (D-156, plan 09-13): generador publicado + bindings + formatos + aviso ──
+    case "cadGeometry":
+      return <CadGeometryNodeConfig params={params} onChange={onChange} />;
 
     case "replayBuffer":
       return (

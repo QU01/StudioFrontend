@@ -3,15 +3,16 @@
 import {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart, Group, Binary, Hash, Network,
   Trash2, Play, Save, Code2, RefreshCw, Square, Copy, FileText, Zap, Package,
-  Atom, Sigma, Waves, Compass,
+  Atom, Sigma, Waves, Compass, Cuboid,
 } from "lucide-react";
 import { NODE_KIND_ORDER, NODE_META, type NodeKind } from "./nodeTypes";
 
 const ICON_MAP: Record<string, React.ElementType> = {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart, Group, Binary, Hash, Network,
   Code2, RefreshCw, Play, Save, FileText,
-  // Física (D-55) + phycore (08-32): sin estos 4 la paleta caía al fallback Database.
-  Atom, Sigma, Waves, Compass,
+  // Física (D-55) + phycore (08-32) + cadGeometry (09-13): sin estos 5 la paleta caía al
+  // fallback Database.
+  Atom, Sigma, Waves, Compass, Cuboid,
 };
 
 interface ToolbarProps {

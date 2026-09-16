@@ -30,7 +30,9 @@ export type NodeKind =
   | "pinnResidual"
   | "neuralOperatorSurrogate"
   // ── phycore (D-138 #3, PHYF-9, plan 08-32) — espejo de io_contracts.py (08-27) ──
-  | "phycoreDesign";
+  | "phycoreDesign"
+  // ── CAD paramétrico (D-156, ADR 0004 §3, plan 09-13) — espejo de pipeline_service (09-10) ──
+  | "cadGeometry";
 
 export type IOPortType =
   | "DataFrame"
@@ -140,6 +142,20 @@ export const IO_CONTRACTS: Record<NodeKind, IOContract> = {
   //   panel del nodo». Salidas en el ORDEN del backend: theta (θ recomendado),
   //   qois (QoIs de ese θ), design (DesignResult + phy-trace/1.0), dataset (población).
   phycoreDesign:      { inputs: [], outputs: [{ name: "theta", type: "Theta" }, { name: "qois", type: "QoIs" }, { name: "design", type: "Dict" }, { name: "dataset", type: "DataFrame" }] },
+  // cadGeometry (D-156, ADR 0004 §3, plan 09-13) — espejo de
+  //   pipeline_service._execute_cad_geometry_node (09-10): ejecuta un generador CadQuery
+  //   publicado (params.ref = name@version) con bindings theta/constante/expresión y deja
+  //   geometría PARAMÉTRICA DE PIPELINE bajo geometry_runs/pipeline/<node_id>/<invocation_id>/
+  //   (origin.kind = pipeline): sin badge de campaña, sin veredicto y fuera de todo bundle.
+  //   Entradas: `theta` (Theta) — el backend la trata como OPCIONAL: lee theta_best del
+  //   resultado del nodo previo por el edge sin handle o con targetHandle == "theta"; sin
+  //   puerto conectado sólo valen constantes/expresiones (un binding theta ⇒ error explícito
+  //   «el puerto theta no está conectado»). `dict` (Dict) — constantes/bindings del nodo previo,
+  //   también opcional. `IOPort` no modela `optional`: se documenta aquí y en `description`.
+  //   Salidas: `artifacts` (Dict = extras.artifacts: invocation_id, artifacts, fidelity, origin,
+  //   generator_ref, outputs, output_dir, duration_s, params) y `dataset` (DataFrame:
+  //   kind · path · sha256 · size_bytes · units, una fila por artefacto).
+  cadGeometry:        { inputs: [{ name: "theta", type: "Theta", description: "θ del nodo previo (opcional)" }, { name: "dict", type: "Dict", description: "constantes / bindings (opcional)" }], outputs: [{ name: "artifacts", type: "Dict" }, { name: "dataset", type: "DataFrame" }] },
 };
 
 // Contrato efectivo de un nodo: el dinámico de customPython (params.io_contract)
@@ -226,6 +242,10 @@ export const NODE_META: Record<NodeKind, NodeMeta> = {
   // Física (dato de NODE_META, no estilo — única excepción de hex del UI-SPEC);
   // icono Compass (A5 del UI-SPEC: Atom ya lo usa domainModel).
   phycoreDesign:           { label: "Diseño phycore",           color: "#E23EC0", iconName: "Compass",   category: "Física" },
+  // cadGeometry (D-156, plan 09-13): misma identidad magenta de la categoría Física (dato de
+  // NODE_META, única excepción de hex del 09-UI-SPEC); icono Cuboid (verificado en lucide 1.7);
+  // label en inglés como el resto de la paleta (D-162: el label de NODE_META es dato).
+  cadGeometry:             { label: "CAD Geometry",              color: "#E23EC0", iconName: "Cuboid",    category: "Física" },
 };
 
 export const NODE_KIND_ORDER: NodeKind[] = [
@@ -260,6 +280,7 @@ export const NODE_KIND_ORDER: NodeKind[] = [
   "pinnResidual",
   "neuralOperatorSurrogate",
   "phycoreDesign",
+  "cadGeometry",
 ];
 
 export function defaultParams(kind: NodeKind): Record<string, unknown> {
@@ -375,6 +396,13 @@ export function defaultParams(kind: NodeKind): Record<string, unknown> {
       pop: 32,                 // vaciar el campo en el panel → null → derivado por search_plan
       generations: 12,         // ídem
       seed: 71,
+    };
+    // ── cadGeometry (D-156, plan 09-13) — claves IDÉNTICAS a las que lee
+    //    _execute_cad_geometry_node (09-10): ref, outputs (STEP+STL fijos, ≤ 4), bindings. ──
+    case "cadGeometry":        return {
+      ref: "",                 // "nombre@versión" del registry CAD; vacío → «Elige un generador publicado»
+      outputs: ["step", "stl"] as string[],
+      bindings: [] as unknown[],
     };
   }
 }

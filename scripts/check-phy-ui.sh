@@ -4,7 +4,7 @@
 # (08-UI-SPEC §V1 y §V6) y de la superficie CAD (09-UI-SPEC §V6, D-162). Se
 # ejecuta desde `frontend/` (`scripts/check-cad-ui.sh` es su alias):
 #
-#   bash scripts/check-phy-ui.sh            # los 9 gates (deben estar verdes)
+#   bash scripts/check-phy-ui.sh            # los 10 gates (deben estar verdes)
 #   bash scripts/check-phy-ui.sh --strict   # no-op documentado: desde 08-16 el
 #                                           # gate `legacy-imports` es permanente
 #                                           # (una sola superficie Phy, D-134)
@@ -13,7 +13,7 @@
 #
 # Falla en el PRIMER gate roto e imprime `OK <gate>` / `FAIL <gate>`.
 # Gates: hex · model-id-branches · no-innerhtml · legacy-imports · typography ·
-#        cad-i18n · cad-copy · build · lint
+#        cad-i18n · cad-copy · cad-document · build · lint
 set -euo pipefail
 
 RUN_BUILD=1
@@ -43,6 +43,7 @@ PHY_LIB="src/lib/phyModels.ts"
 CAD_DIR="src/components/cad"
 CAD_FILES=(
   src/lib/cadGenerators.ts
+  src/lib/cadDocument.ts
   src/stores/cadNavigation.ts
   src/components/geometry/CadFromRunSection.tsx
   src/components/geometry/BindingsTable.tsx
@@ -129,6 +130,15 @@ if [ "${#CAD_PATHS[@]}" -gt 0 ]; then
     | grep -v 'cad-copy-allow' || true)
 fi
 [ -z "$out" ] && ok cad-copy || fail cad-copy "$out"
+
+# ── 5d · cad-document (09-15, D-146/D-148/D-149): la lógica pura del documento del editor
+# (añadir/mover/borrar/editar pasos, promover/despromover, undo/redo) pasa su harness
+# ejecutable (`scripts/check-cad-document.sh`: tsc a temporal + node, sin dependencias nuevas).
+if bash scripts/check-cad-document.sh >/tmp/check-cad-document.log 2>&1; then
+  ok cad-document
+else
+  fail cad-document "$(tail -n 40 /tmp/check-cad-document.log)"
+fi
 
 # ── 6 · build
 if [ "$RUN_BUILD" -eq 1 ]; then

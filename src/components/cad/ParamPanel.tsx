@@ -48,6 +48,20 @@ export interface ParamPanelSelectorHelper {
   error: string | null;
   checking: boolean;
   onSelectorChange: (stepId: string, field: string, value: string) => void;
+  /** Picking 3D (09-18, D-159 slice final): ausente ⇒ el botón no se renderiza. */
+  picking?: {
+    /** Paso/campo con el modo activo (null ⇒ ninguno). */
+    stepId: string | null;
+    field: string | null;
+    /** Preparando el preview de la geometría previa al paso. */
+    loading: boolean;
+    /** El valor actual del campo vino de una traducción verificada. */
+    translated: boolean;
+    notice: string | null;
+    /** ¿El paso tiene geometría previa sobre la que clicar? (primer paso del cuerpo ⇒ no). */
+    canPick: (stepId: string) => boolean;
+    onToggle: (stepId: string, field: string) => void;
+  };
 }
 
 export interface ParamPanelProps {
@@ -671,6 +685,8 @@ export function ParamPanel({
                   return <ChoiceField key={field.name} {...fieldProps(field)} />;
                 case "selector": {
                   const mine = selectorHelper.stepId === step.step_id && selectorHelper.field === field.name;
+                  const pk = selectorHelper.picking;
+                  const pkMine = !!pk && pk.stepId === step.step_id && pk.field === field.name;
                   return (
                     <SelectorInput
                       key={field.name}
@@ -686,6 +702,17 @@ export function ParamPanel({
                       error={mine ? selectorHelper.error : null}
                       checking={mine && selectorHelper.checking}
                       disabled={readOnly}
+                      picking={
+                        pk && !readOnly && pk.canPick(step.step_id)
+                          ? {
+                              active: pkMine,
+                              loading: pkMine && pk.loading,
+                              translated: pkMine && pk.translated,
+                              notice: pkMine ? pk.notice : null,
+                              onToggle: () => pk.onToggle(step.step_id, field.name),
+                            }
+                          : null
+                      }
                     />
                   );
                 }

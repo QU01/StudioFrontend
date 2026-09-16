@@ -9,12 +9,17 @@
 // mensaje de error del backend (texto React escapado, T-09-15) con borde `--error`. Las
 // plantillas son la lista fija del UI-SPEC/RESEARCH (`%CIRCLE` antes que `|Z` desnudo, Pitfall
 // 2); quien monta el input puede ampliarlas con `x-cad-selectors` del schema si el backend lo
-// expone. El botón «Seleccionar en el visor» (picking 3D) es del slice final (09-18) y NO se
-// renderiza aquí. Copy por `t` bajo `cad.selector.*` (D-162).
+// expone. El botón «Seleccionar en el visor» (picking 3D, 09-18, D-159 slice final, CAD-24) es
+// un toggle ghost `MousePointerClick` con `aria-pressed` que sólo se renderiza si quien monta el
+// input pasa `picking`: el click en el visor lo traduce el BACKEND a un selector textual
+// verificado (llega por `onChange` como cualquier otro texto) y se marca con `Badge ok`
+// «traducido»; sin traducción, `Notice warn` con el copy del UI-SPEC y el input sigue editable
+// (caída al textual). Nunca se muestran índices de cara. Copy por `t` bajo `cad.selector.*` /
+// `cad.picking.*` (D-162).
 
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { Badge, inputStyle, labelStyle } from "@/components/phy/ui";
+import { ChevronDown, MousePointerClick } from "lucide-react";
+import { Badge, Notice, inputStyle, labelStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 
 /** Plantillas base (UI-SPEC §S2.5 / RESEARCH): por eje, por tipo y encadenadas. */
@@ -28,6 +33,19 @@ export const SELECTOR_TEMPLATES: readonly string[] = [
   'edges(">Z")',
   'faces(">Z").edges("%CIRCLE")',
 ];
+
+/** Estado del picking 3D que el editor mantiene para ESTE campo (09-18). */
+export interface SelectorPickingState {
+  /** Modo «Seleccionar en el visor» activo para este campo (`aria-pressed`). */
+  active: boolean;
+  onToggle: () => void;
+  /** El valor actual vino de una traducción verificada del backend (`Badge ok`). */
+  translated: boolean;
+  /** Aviso (sin traducción / error del backend); null si no hay nada que avisar. */
+  notice: string | null;
+  /** Preparando la geometría previa al paso (preview truncado) antes de poder clicar. */
+  loading?: boolean;
+}
 
 export interface SelectorInputProps {
   value: string;
@@ -44,6 +62,8 @@ export interface SelectorInputProps {
   checking?: boolean;
   disabled?: boolean;
   id?: string;
+  /** Picking 3D (09-18): si falta, el botón no se renderiza (slice base intacto). */
+  picking?: SelectorPickingState | null;
 }
 
 export function SelectorInput({
@@ -56,6 +76,7 @@ export function SelectorInput({
   checking = false,
   disabled = false,
   id,
+  picking = null,
 }: SelectorInputProps) {
   const t = useT();
   const autoId = useId();
@@ -168,6 +189,28 @@ export function SelectorInput({
         </ul>
       ) : null}
       <div className="flex items-center gap-2 flex-wrap">
+        {picking ? (
+          <button
+            type="button"
+            onClick={picking.onToggle}
+            disabled={disabled}
+            aria-pressed={picking.active}
+            title={picking.active ? t("cad.picking.hint") : t("cad.picking.button")}
+            className="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              background: picking.active ? "var(--surface-3)" : "transparent",
+              color: picking.active ? "var(--electric)" : "var(--ink-muted)",
+              border: `1px solid ${picking.active ? "var(--electric)" : "var(--surface-3)"}`,
+              cursor: "pointer",
+            }}
+          >
+            <MousePointerClick size={14} aria-hidden="true" />
+            {t("cad.picking.button")}
+          </button>
+        ) : null}
+        {picking?.translated ? <Badge tone="ok">{t("cad.picking.translated")}</Badge> : null}
         {checking ? (
           <span style={{ ...labelStyle, textTransform: "none", letterSpacing: 0 }} aria-busy="true">
             {t("cad.selector.checking")}
@@ -176,6 +219,12 @@ export function SelectorInput({
           <Badge tone={count === 0 ? "warn" : "dim"}>{countLabel}</Badge>
         ) : null}
       </div>
+      {picking?.active ? (
+        <span style={{ ...labelStyle, textTransform: "none", letterSpacing: 0 }} aria-live="polite">
+          {picking.loading ? t("cad.picking.loading") : t("cad.picking.hint")}
+        </span>
+      ) : null}
+      {picking?.notice ? <Notice tone="warn">{picking.notice}</Notice> : null}
       {error ? (
         <span
           role="alert"

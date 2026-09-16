@@ -21,6 +21,14 @@
 //     árbol truncado ANTES del paso (el worker registra el estado DESPUÉS de cada `__step__`,
 //     así que se deshabilitan el paso objetivo y los posteriores del cuerpo y se pregunta por
 //     el anterior). Nada se aplica en silencio (D-159 slice base, CAD-17).
+//   · Picking 3D (09-18, D-159 slice final, CAD-24): «Seleccionar en el visor» sobre un campo
+//     `selector` pide el preview del árbol TRUNCADO antes del paso (la geometría sobre la que
+//     el selector se aplica en el script; nonce propio, Pitfall 10) y lo muestra en el visor con
+//     `pickMode`; el click ⇒ `translateSelection(face_index, step_id = paso previo)` ⇒ el
+//     backend devuelve un selector textual verificado (entra al árbol por `updateStep` como
+//     cualquier texto, `Badge ok` «traducido») o `null` con motivo ⇒ `Notice warn` y caída al
+//     selector textual. El índice de cara nunca se guarda ni se muestra. Al salir del modo el
+//     visor vuelve a la malla completa; Esc cancela.
 //   · Un `session_id` por montaje; al desmontar se cierra el worker (`closePreviewSession`)
 //     porque el backend no reaping periódico (09-08 diferido).
 //   · Sin CadQuery: sólo lectura, `Notice err` fija arriba, visor `degraded` (§T, CAD-21).
@@ -63,6 +71,7 @@ import {
   previewCadDraft,
   saveCadDraft,
   selectInDraft,
+  translateSelection,
 } from "@/lib/cadGenerators";
 import {
   addBody,
@@ -186,6 +195,36 @@ function selectionSource(tree: OpTree, stepId: string): { tree: OpTree; prevStep
   for (let i = loc.index; i < steps.length; i++) steps[i].enabled = false;
   return { tree: copy, prevStepId: prev };
 }
+
+/** ¿Hay un paso habilitado ANTES de `stepId` en su cuerpo? (sin él no hay geometría que clicar). */
+function hasPreviousStep(tree: OpTree, stepId: string): boolean {
+  const loc = findStep(tree, stepId);
+  if (!loc) return false;
+  for (let i = loc.index - 1; i >= 0; i--) if (loc.body.steps[i].enabled !== false) return true;
+  return false;
+}
+
+/** Estado del picking 3D (09-18): el preview truncado sobre el que se clica. */
+interface PickState {
+  stepId: string;
+  field: string;
+  prevStepId: string;
+  /** Árbol truncado ANTES del paso (la misma fuente que se manda a `translateSelection`). */
+  tree: OpTree;
+  nonce: string | null;
+  url: string | null;
+  meshIndexUrl: string | null;
+  loading: boolean;
+}
+
+interface PickResult {
+  stepId: string | null;
+  field: string | null;
+  translated: boolean;
+  notice: string | null;
+}
+
+const EMPTY_PICK_RESULT: PickResult = { stepId: null, field: null, translated: false, notice: null };
 
 const displayStyle: CSSProperties = {
   fontFamily: "var(--quasar-font-display)",
@@ -375,6 +414,16 @@ export function CadEditor({
   const selectCtrl = useRef<AbortController | null>(null);
   const selectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectSeq = useRef(0);
+
+  // Picking 3D (09-18).
+  const [pick, setPick] = useState<PickState | null>(null);
+  const [pickResult, setPickResult] = useState<PickResult>(EMPTY_PICK_RESULT);
+  const pickRef = useRef<PickState | null>(null);
+  useEffect(() => {
+    pickRef.current = pick;
+  }, [pick]);
+  const pickCtrl = useRef<AbortController | null>(null);
+  const pickSeq = useRef(0);
 
   // Cabecera y layout.
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -769,6 +818,7 @@ export function CadEditor({
       regenCtrl.current?.abort();
       selectCtrl.current?.abort();
       scriptCtrl.current?.abort();
+      pickCtrl.current?.abort();
       if (selectTimer.current) clearTimeout(selectTimer.current);
       void closePreviewSession(sessionId);
     };
@@ -912,9 +962,134 @@ export function CadEditor({
       return addBody(d, name);
     });
   }, [edit, t]);
+  // ── Picking 3D (09-18, D-159 slice final) ───────────────────────────────────
+  const cancelPick = useCallback(() => {
+    pickSeq.current += 1;
+    pickCtrl.current?.abort();
+    setPick(null);
+  }, []);
+
+  const startPick = useCallback(
+    (stepId: string, field: string) => {
+      const current = pickRef.current;
+      if (current && current.stepId === stepId && current.field === field) {
+        cancelPick();
+        return;
+      }
+      const d = docRef.current;
+      const src = selectionSource(d.tree, stepId);
+      if (!src) return;
+      pickCtrl.current?.abort();
+      const ctrl = new AbortController();
+      pickCtrl.current = ctrl;
+      const seq = ++pickSeq.current;
+      setPick({ stepId, field, prevStepId: src.prevStepId, tree: src.tree, nonce: null, url: null, meshIndexUrl: null, loading: true });
+      setPickResult({ stepId, field, translated: false, notice: null });
+      // Preview del árbol truncado ANTES del paso: es la geometría sobre la que el selector se
+      // aplica en el script, así que los índices de cara del click y los del worker coinciden.
+      const source: CadSourceSpec = { kind: "optree", optree: src.tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+      void previewCadDraft(
+        { draft_id: draftId, session_id: sessionId, source, params: paramValues(d) },
+        ctrl.signal,
+      ).then((out) => {
+        if (seq !== pickSeq.current) return;
+        if ("aborted" in out) return;
+        if ("ok" in out && out.value.status !== "error" && out.value.stl_name) {
+          const v = out.value;
+          setPick((p) =>
+            p && p.stepId === stepId && p.field === field
+              ? {
+                  ...p,
+                  nonce: v.nonce,
+                  url: draftPreviewUrl(draftId, v.nonce, v.stl_name as string),
+                  meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+                  loading: false,
+                }
+              : p,
+          );
+          return;
+        }
+        const message =
+          "ok" in out
+            ? errorMessage(out.value.error) || t("cad.editor.unknownError")
+            : "unavailable" in out
+              ? out.unavailable.reason
+              : "errors" in out
+                ? out.errors.map((e) => e.mensaje).join(" · ")
+                : out.error;
+        setPickResult({ stepId, field, translated: false, notice: message });
+        setPick(null);
+      });
+    },
+    [cancelPick, draftId, sessionId, t],
+  );
+
+  const onPick = useCallback(
+    (faceIndex: number) => {
+      const p = pickRef.current;
+      if (!p || !p.url || p.loading) return;
+      const { stepId, field } = p;
+      pickCtrl.current?.abort();
+      const ctrl = new AbortController();
+      pickCtrl.current = ctrl;
+      const seq = ++pickSeq.current;
+      setPick({ ...p, loading: true });
+      const source: CadSourceSpec = { kind: "optree", optree: p.tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+      void translateSelection(
+        {
+          draft_id: draftId,
+          session_id: sessionId,
+          source,
+          params: paramValues(docRef.current),
+          step_id: p.prevStepId,
+          face_index: faceIndex,
+          nonce: p.nonce,
+        },
+        ctrl.signal,
+      ).then((out) => {
+        if (seq !== pickSeq.current) return;
+        if ("aborted" in out) return;
+        if ("ok" in out && out.value.selector) {
+          const selector = out.value.selector;
+          // El selector traducido entra al árbol como cualquier texto (nunca el índice).
+          edit(`${stepId}:${field}`, (d) => updateStep(d, stepId, { [field]: selector }));
+          runSelectRef.current(stepId, field, selector, true);
+          setPickResult({ stepId, field, translated: true, notice: null });
+        } else {
+          const message =
+            "ok" in out
+              ? t("cad.picking.noTranslation")
+              : "unavailable" in out
+                ? out.unavailable.reason
+                : "errors" in out
+                  ? out.errors.map((e) => e.mensaje).join(" · ")
+                  : out.error;
+          setPickResult({ stepId, field, translated: false, notice: message });
+        }
+        // Un click confirma: se sale del modo y el visor vuelve a la malla completa.
+        setPick(null);
+      });
+    },
+    [draftId, sessionId, edit, t],
+  );
+
+  // Esc cancela el modo de picking.
+  useEffect(() => {
+    if (!pick) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") cancelPick();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pick, cancelPick]);
+
+  const canPick = useCallback((stepId: string) => hasPreviousStep(doc.tree, stepId), [doc.tree]);
+
   const onSelect = useCallback(
     (stepId: string) => {
       edit(null, (d) => selectStep(d, stepId));
+      cancelPick();
+      setPickResult(EMPTY_PICK_RESULT);
       // Al seleccionar un paso con selector, el visor resalta lo que captura (UI-SPEC §S2.2).
       const step = findStep(docRef.current.tree, stepId)?.step;
       const selField = step ? opFields(schema, step.op).find((f) => f.type === "selector") : null;
@@ -929,12 +1104,28 @@ export function CadEditor({
       }
       if (narrow) setTab("params");
     },
-    [edit, schema, runSelect, narrow],
+    [edit, schema, runSelect, narrow, cancelPick],
   );
 
   const selectorHelper: ParamPanelSelectorHelper = useMemo(
-    () => ({ ...selector, onSelectorChange: (stepId, field, value) => runSelect(stepId, field, value) }),
-    [selector, runSelect],
+    () => ({
+      ...selector,
+      onSelectorChange: (stepId, field, value) => {
+        // Editar a mano invalida el badge «traducido» y el aviso del picking.
+        setPickResult((r) => (r.translated || r.notice ? { stepId, field, translated: false, notice: null } : r));
+        runSelect(stepId, field, value);
+      },
+      picking: {
+        stepId: pick?.stepId ?? null,
+        field: pick?.field ?? null,
+        loading: pick?.loading ?? false,
+        translated: pickResult.translated,
+        notice: pickResult.notice,
+        canPick,
+        onToggle: startPick,
+      },
+    }),
+    [selector, runSelect, pick, pickResult, canPick, startPick],
   );
 
   const commitName = () => {
@@ -1098,14 +1289,18 @@ export function CadEditor({
     />
   );
 
+  // En modo picking el visor muestra la geometría PREVIA al paso (preview truncado, 09-18).
+  const pickReady = pick !== null && pick.url !== null;
   const viewer = (
     <CadViewer
-      url={regen.url}
-      meshIndexUrl={regen.meshIndexUrl}
+      url={pickReady ? pick.url : regen.url}
+      meshIndexUrl={pickReady ? pick.meshIndexUrl : regen.meshIndexUrl}
       active={active}
       height={viewerHeight}
       highlight={highlight}
-      regenerating={running !== null}
+      pickMode={pickReady && !pick.loading}
+      onPick={onPick}
+      regenerating={running !== null || (pick !== null && pick.loading)}
       elapsedS={elapsedS}
       triangles={regen.triangles}
       toleranceMm={regen.toleranceMm}

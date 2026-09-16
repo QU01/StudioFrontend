@@ -959,6 +959,14 @@ export const es: Dictionary = {
       checking: "comprobando…",
       placeholder: "faces(\">Z\")",
     },
+    picking: {
+      button: "Seleccionar en el visor",
+      hint: "Haz click en una cara del visor; Esc cancela",
+      loading: "preparando la geometría previa al paso…",
+      translated: "traducido",
+      noTranslation:
+        "No hay un selector textual que capture exactamente esa cara. Elige una plantilla o escribe el selector a mano; el script nunca guarda índices de cara.",
+    },
     viewer: {
       unit: "mm",
       stats: "{n} triángulos · tolerancia preview {tol} mm",

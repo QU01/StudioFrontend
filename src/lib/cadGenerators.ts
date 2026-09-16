@@ -9,8 +9,8 @@
 //   - el gate D-98 vive server-side (409 estructurado); el cliente sólo lo REFLEJA como
 //     `gateErrors` sin reintento (D-155/D-103). El 503 de CadQuery ausente llega como
 //     `unavailable` con la causa y el remedio LITERALES del backend (D-100/CAD-21).
-//   - `previewCadDraft`/`selectInDraft` aceptan `AbortSignal` (molde: `executePipeline` en
-//     `api.ts`) para cancelar la regeneración anterior cuando el árbol cambia otra vez.
+//   - `previewCadDraft`/`selectInDraft`/`translateSelection` aceptan `AbortSignal` (molde:
+//     `executePipeline` en `api.ts`) para cancelar la petición anterior cuando el árbol cambia.
 //   - Las expresiones de binding NUNCA se evalúan en el navegador: `resolveCadBindings`
 //     delega al AST-walker del backend y devuelve sus errores tipados por fila (T-09-14).
 
@@ -228,6 +228,24 @@ export interface PreviewCadDraftBody {
 export interface SelectInDraftBody extends PreviewCadDraftBody {
   step_id: string;
   selector: string;
+}
+
+/** Picking 3D (09-18, D-159 slice final): la cara clicada, como índice del `mesh_index.json`. */
+export interface TranslateSelectionBody extends PreviewCadDraftBody {
+  step_id: string;
+  /** Índice de cara (`face` del mesh_index) del preview del MISMO estado (`source` + `step_id`). */
+  face_index: number;
+}
+
+/** Espejo de `translate_in_draft`: el selector textual verificado o `null` con el motivo. */
+export interface CadTranslationResult {
+  /** Selector textual que captura EXACTAMENTE la cara (`faces(">Z")`…); null si no hay traducción. */
+  selector: string | null;
+  /** `cara_inexistente` · `sin_traduccion_unica` · `sin_traduccion_textual` · `selector_invalido` · código del worker. */
+  reason: string | null;
+  nonce: string;
+  step_id?: string;
+  status?: string;
 }
 
 // ── Ejecución suelta (09-08) ──────────────────────────────────────────────────
@@ -832,6 +850,48 @@ export async function selectInDraft(
   if (res.status === 422) return { errors: structuredErrors(data) };
   if (!res.ok) return { error: detailMessage(data, "No se pudo evaluar el selector.") };
   return { ok: true, value: data as unknown as CadSelectionResult };
+}
+
+export type CadTranslateOutcome =
+  | { ok: true; value: CadTranslationResult }
+  | { unavailable: { reason: string; remedy: string | null } }
+  | { errors: ValidationError[] }
+  | { aborted: true }
+  | { error: string };
+
+/**
+ * Picking 3D → selector textual (09-18, CAD-24, D-159 slice final). El índice de cara viaja
+ * al backend y NUNCA vuelve: la respuesta es un selector verificado por igualdad exacta de
+ * cara o `selector: null` + `reason` (el editor cae al selector textual). 422 `indice_cara`.
+ */
+export async function translateSelection(
+  body: TranslateSelectionBody,
+  signal?: AbortSignal,
+): Promise<CadTranslateOutcome> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(`${CAD_BASE}/select/translate`, jsonInit("POST", body, signal));
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+      return { aborted: true };
+    }
+    return { error: NETWORK_ERROR };
+  }
+  const data = await readJson(res);
+  if (res.status === 503) return { unavailable: unavailableFrom(data) };
+  if (res.status === 422) return { errors: structuredErrors(data) };
+  if (!res.ok) return { error: detailMessage(data, "No se pudo traducir la selección.") };
+  const value = data as unknown as CadTranslationResult;
+  // Defensa en profundidad (T-09-15): sólo un selector textual entra en el árbol.
+  const selector = typeof value?.selector === "string" && value.selector.trim() ? value.selector : null;
+  return {
+    ok: true,
+    value: {
+      ...value,
+      selector,
+      reason: selector ? null : (typeof value?.reason === "string" ? value.reason : "sin_traduccion_unica"),
+    },
+  };
 }
 
 /** URL del STL / mesh_index del preview `<nonce>` (guard server-side, D-104). */

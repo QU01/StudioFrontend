@@ -19,8 +19,13 @@
 //   · efecto 3 `[meshIndexUrl]`: `mesh_index.json` `[{face, tri_start, tri_end, …}]`.
 //   · efecto 4: pinta el atributo `color` por vértice (caras resaltadas = mezcla 35 % con
 //     `--electric`) y reconstruye las aristas como `LineSegments` (D-159, regla 4 de accent).
-//   · `onPick` (slice final): raycast → `faceIndex` (STL no indexado ⇒ índice de triángulo)
-//     → búsqueda binaria en el mesh_index → índice de cara. Sin `onPick` no hay listener.
+//   · `pickMode` + `onPick` (09-18, slice final D-159): con el modo activo, `pointermove`
+//     hace un raycast (throttled por rAF, T-09-08) → `faceIndex` (STL no indexado ⇒ índice de
+//     triángulo) → búsqueda binaria en el mesh_index → cara bajo el cursor, teñida con
+//     `--electric-bright` (capa de hover separada del resaltado confirmado en `--electric`);
+//     un click sin arrastre ⇒ `onPick(faceIndex)`. Sin `pickMode` no hay listeners ni coste.
+//     El índice de cara sólo viaja al backend para traducirse a un selector textual: aquí
+//     nunca se muestra ni se persiste (D-159).
 // La escena vive en UN ref (`SceneState`) que manipulan helpers de módulo: así los efectos
 // dependen sólo de sus entradas reales y el estado React (`loaded`/`failed`) se escribe
 // únicamente desde los callbacks asíncronos del loader — nunca en el cuerpo de un efecto.
@@ -84,6 +89,8 @@ export interface CadViewerProps {
   onFit?: () => void;
   /** Picking 3D (slice final, D-159): índice de cara del mesh_index bajo el puntero. */
   onPick?: (faceIndex: number) => void;
+  /** Modo «Seleccionar en el visor» activo: hover `--electric-bright` y click ⇒ `onPick`. */
+  pickMode?: boolean;
 }
 
 // Lee un token de color de marca computado (RQ-G-5: cero hex hardcodeados — el color real
@@ -115,6 +122,8 @@ const HIGHLIGHT_MIX = 0.35;
 const SLOW_S = 5;
 /** Desplazamiento máximo del puntero (px) para que un pointerup cuente como click de picking. */
 const PICK_SLOP_PX = 4;
+/** Opacidad del tinte de la cara bajo el cursor en modo picking (`--electric-bright`, UI-SPEC regla 4). */
+const HOVER_MIX = 0.55;
 
 /** Búsqueda binaria del índice de cara que contiene el triángulo `tri` (rangos ordenados). */
 export function faceOfTriangle(index: CadMeshIndexEntry[], tri: number): number | null {
@@ -171,6 +180,10 @@ export interface SceneState {
   loadToken: number;
   /** URL vigente, para cargarla si la escena nace después de recibirla (vista oculta). */
   url: string | null;
+  /** Último resaltado confirmado (para repintar al cambiar la cara bajo el cursor). */
+  highlight: CadViewerHighlight | null;
+  /** Cara bajo el cursor en modo picking (capa de hover, `--electric-bright`). */
+  hoverFace: number | null;
 }
 
 /** @internal */
@@ -189,6 +202,8 @@ export function emptyScene(): SceneState {
     fitted: false,
     loadToken: 0,
     url: null,
+    highlight: null,
+    hoverFace: null,
   };
 }
 
@@ -326,6 +341,7 @@ function loadMeshFromBlob(
 /** Repinta el atributo `color` y reconstruye las aristas resaltadas (regla 4 de accent). @internal */
 export function paintHighlight(st: SceneState, highlight: CadViewerHighlight | null): void {
   disposeHighlight(st);
+  st.highlight = highlight;
   const { mesh, scene, meshIndex } = st;
   if (!mesh) return;
   const colorAttr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
@@ -340,19 +356,30 @@ export function paintHighlight(st: SceneState, highlight: CadViewerHighlight | n
       arr[i * 3 + 1] = base.g;
       arr[i * 3 + 2] = base.b;
     }
-    if (highlight && highlight.faces.length > 0 && meshIndex) {
+    const paintFace = (e: CadMeshIndexEntry, c: THREE.Color) => {
+      for (let tri = e.tri_start; tri < e.tri_end; tri++) {
+        for (let k = 0; k < 3; k++) {
+          const v = tri * 3 + k;
+          if (v >= colorAttr.count) break;
+          arr[v * 3] = c.r;
+          arr[v * 3 + 1] = c.g;
+          arr[v * 3 + 2] = c.b;
+        }
+      }
+    };
+    if (meshIndex && ((highlight && highlight.faces.length > 0) || st.hoverFace !== null)) {
       const byFace = new Map(meshIndex.map((e) => [e.face, e]));
-      for (const face of highlight.faces) {
-        const e = byFace.get(face);
-        if (!e) continue;
-        for (let tri = e.tri_start; tri < e.tri_end; tri++) {
-          for (let k = 0; k < 3; k++) {
-            const v = tri * 3 + k;
-            if (v >= colorAttr.count) break;
-            arr[v * 3] = tint.r;
-            arr[v * 3 + 1] = tint.g;
-            arr[v * 3 + 2] = tint.b;
-          }
+      if (highlight) {
+        for (const face of highlight.faces) {
+          const e = byFace.get(face);
+          if (e) paintFace(e, tint);
+        }
+      }
+      // Capa de hover (picking): se pinta ENCIMA del resaltado confirmado.
+      if (st.hoverFace !== null) {
+        const e = byFace.get(st.hoverFace);
+        if (e) {
+          paintFace(e, base.clone().lerp(new THREE.Color(readToken("--electric-bright", "deepskyblue")), HOVER_MIX));
         }
       }
     }
@@ -377,6 +404,39 @@ export function paintHighlight(st: SceneState, highlight: CadViewerHighlight | n
   }
 }
 
+/**
+ * Cara del mesh_index bajo el punto `(clientX, clientY)` del canvas (raycast contra la malla):
+ * `intersection.faceIndex` de una BufferGeometry NO indexada es el índice del triángulo en el
+ * orden del fichero (A-6) ⇒ búsqueda binaria en el mesh_index. null si no hay malla/índice o
+ * el rayo no toca. Puro respecto a la escena (sin WebGL): exportado para pruebas. @internal
+ */
+export function pickFaceAt(
+  st: SceneState,
+  raycaster: THREE.Raycaster,
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+): number | null {
+  const { camera, mesh, meshIndex } = st;
+  if (!camera || !mesh || !meshIndex || rect.width <= 0 || rect.height <= 0) return null;
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObject(mesh, false)[0];
+  if (!hit || hit.faceIndex == null) return null;
+  return faceOfTriangle(meshIndex, hit.faceIndex);
+}
+
+/** Cambia la cara bajo el cursor y repinta (no-op si no cambió). @internal */
+export function setHoverFace(st: SceneState, face: number | null): boolean {
+  if (st.hoverFace === face) return false;
+  st.hoverFace = face;
+  paintHighlight(st, st.highlight);
+  return true;
+}
+
 export function CadViewer({
   url,
   meshIndexUrl = null,
@@ -392,6 +452,7 @@ export function CadViewer({
   error = null,
   onFit,
   onPick,
+  pickMode = false,
 }: CadViewerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -551,15 +612,35 @@ export function CadViewer({
     paintHighlight(stRef.current, highlight);
   }, [highlight, meshIndex, meshVersion]);
 
-  // ── Efecto 5: picking 3D (sólo con `onPick`; slice final D-159) ───────────────
+  // ── Efecto 5: picking 3D (sólo con `pickMode` + `onPick`; slice final D-159) ───
   useEffect(() => {
-    if (!onPick) return;
+    if (!pickMode || !onPick) return;
     const st = stRef.current;
     const renderer = st.renderer;
     if (!renderer) return;
     const canvas = renderer.domElement;
     const raycaster = new THREE.Raycaster();
+    const prevCursor = canvas.style.cursor;
+    canvas.style.cursor = "crosshair";
     let down: { x: number; y: number } | null = null;
+    let pending: { x: number; y: number } | null = null;
+    let raf = 0;
+    // Hover throttled por rAF (T-09-08): un raycast por frame como máximo.
+    const flushHover = () => {
+      raf = 0;
+      const p = pending;
+      pending = null;
+      if (!p) return;
+      setHoverFace(st, pickFaceAt(st, raycaster, p.x, p.y, canvas.getBoundingClientRect()));
+    };
+    const onMove = (ev: PointerEvent) => {
+      pending = { x: ev.clientX, y: ev.clientY };
+      if (!raf) raf = requestAnimationFrame(flushHover);
+    };
+    const onLeave = () => {
+      pending = null;
+      setHoverFace(st, null);
+    };
     const onDown = (ev: PointerEvent) => {
       down = { x: ev.clientX, y: ev.clientY };
     };
@@ -568,27 +649,23 @@ export function CadViewer({
       const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
       down = null;
       if (moved > PICK_SLOP_PX) return; // fue una órbita, no un click
-      const { camera, mesh, meshIndex: index } = st;
-      if (!camera || !mesh || !index) return;
-      const rect = canvas.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((ev.clientX - rect.left) / rect.width) * 2 - 1,
-        -((ev.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObject(mesh, false)[0];
-      if (!hit || hit.faceIndex == null) return;
-      // STL no indexado ⇒ `faceIndex` es el índice del triángulo en el orden del fichero.
-      const face = faceOfTriangle(index, hit.faceIndex);
+      const face = pickFaceAt(st, raycaster, ev.clientX, ev.clientY, canvas.getBoundingClientRect());
       if (face !== null) onPick(face);
     };
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerleave", onLeave);
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointerup", onUp);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
+      canvas.style.cursor = prevCursor;
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
+      setHoverFace(st, null);
     };
-  }, [onPick, active]);
+  }, [pickMode, onPick, active, meshVersion]);
 
   const handleFit = useCallback(() => {
     fitCamera(stRef.current);

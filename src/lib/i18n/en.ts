@@ -969,6 +969,15 @@ export const en = {
       checking: "checking…",
       placeholder: "faces(\">Z\")",
     },
+    // S2.5 · picking 3D (09-18, D-159 slice final, CAD-24): click in the viewer → textual selector.
+    picking: {
+      button: "Select in viewer",
+      hint: "Click a face in the viewer; Esc cancels",
+      loading: "preparing the geometry before this step…",
+      translated: "translated",
+      noTranslation:
+        "No textual selector captures exactly that face. Pick a template or write the selector by hand; the script never stores face indices.",
+    },
     // S2.4 · viewer (09-14, H-7/Pitfall 6/D-159, CAD-19): persistent scene, highlight, regeneration.
     viewer: {
       unit: "mm",

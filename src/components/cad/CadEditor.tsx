@@ -24,6 +24,11 @@
 //   · Un `session_id` por montaje; al desmontar se cierra el worker (`closePreviewSession`)
 //     porque el backend no reaping periódico (09-08 diferido).
 //   · Sin CadQuery: sólo lectura, `Notice err` fija arriba, visor `degraded` (§T, CAD-21).
+//   · Panel de script (09-16, §S2.6, D-146/D-147, CAD-20): `ScriptPane` con el script derivado
+//     íntegro y el badge de hash cruzado; `Editar como script libre` ⇒ POST convert-to-script
+//     (IRREVERSIBLE: no hay vuelta al árbol en ningún sitio); en modo libre el script se
+//     autoguarda a 1 s con `expected_rev` y `Ejecutar script` lo manda al MISMO sandbox del
+//     worker por `previewCadDraft(source.kind = "script")` con los parámetros de la cabecera.
 //   · Sin `setState` síncrono en efectos (React Compiler): los efectos programan temporizadores
 //     o `await`s y el estado se escribe desde sus callbacks. Copy por `t` (`cad.editor.*`).
 
@@ -34,11 +39,11 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type ReactNode,
 } from "react";
 import { ArrowLeft, Redo2, Undo2 } from "lucide-react";
 import type {
   CadDraft,
+  CadParamSpec,
   CadPreviewResult,
   CadSchemaResponse,
   CadSourceSpec,
@@ -46,6 +51,7 @@ import type {
 } from "@/lib/cadGenerators";
 import {
   closePreviewSession,
+  convertDraftToScript,
   draftPreviewUrl,
   getCadDraft,
   getCadSchema,
@@ -82,31 +88,19 @@ import {
   type CadDocument,
   type CadParamMeta,
 } from "@/lib/cadDocument";
-import { Badge, Notice, Panel, labelStyle, monoStyle } from "@/components/phy/ui";
+import { Badge, Notice, Panel, PanelHeader, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
+import { ScriptPane, type ScriptRunState } from "./ScriptPane";
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera. */
 export type CadEditorOpenedFrom =
   | { kind: "generator"; ref: string }
   | { kind: "from_run"; runId: string; candidateId: string }
   | { kind: "from_node"; nodeId: string };
-
-/** Contexto que recibe el slot del panel de script (09-16). */
-export interface CadEditorScriptContext {
-  draft: CadDraft;
-  doc: CadDocument;
-  rev: number;
-  readOnly: boolean;
-  freeMode: boolean;
-  /** Relee el borrador desde disco (pierde el historial de sesión). */
-  reload: () => void;
-  /** Sustituye el borrador tras una escritura externa (convertir a script, publicar…). */
-  applyDraft: (draft: CadDraft) => void;
-}
 
 export interface CadEditorProps {
   draftId: string;
@@ -119,7 +113,6 @@ export interface CadEditorProps {
   /** Diálogos de export/publicación (09-16); sin ellos los botones quedan deshabilitados. */
   onExport?: () => void;
   onPublish?: () => void;
-  renderScriptPane?: (ctx: CadEditorScriptContext) => ReactNode;
 }
 
 const SAVE_DEBOUNCE_MS = 1000;
@@ -214,9 +207,80 @@ const iconButtonClass =
 
 type SaveState = "saved" | "saving" | "conflict" | "error";
 
-/** Slot del panel de script (09-16): un componente para que el render-prop no reciba refs del editor. */
-function ScriptSlot({ render, ctx }: { render: (ctx: CadEditorScriptContext) => ReactNode; ctx: CadEditorScriptContext }) {
-  return <>{render(ctx)}</>;
+const EMPTY_RUN: ScriptRunState = { running: false, elapsedS: 0, error: null, stderr: null };
+
+/** Valores por defecto de la cabecera declarativa del script (`draft.params`). */
+function headerDefaults(params: CadParamSpec[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of params) out[p.nombre] = p.default;
+  return out;
+}
+
+/**
+ * Modo libre (§S2.6): el panel derecho muestra SÓLO el bloque «Parámetros del generador» leído
+ * de la cabecera declarativa del script (`draft.params`, que el backend recompila al guardar),
+ * con valores editables para ejecutar. Nombres/rangos no se editan aquí: manda la cabecera.
+ */
+function HeaderParamsBlock({
+  params,
+  values,
+  readOnly,
+  onChange,
+}: {
+  params: CadParamSpec[];
+  values: Record<string, number>;
+  readOnly: boolean;
+  onChange: (nombre: string, value: number) => void;
+}) {
+  const t = useT();
+  return (
+    <div className="flex flex-col gap-4">
+      <PanelHeader title={t("cad.params.generatorTitle")}>
+        {params.length > 0 ? <Badge tone="dim">{t("cad.tree.paramChip", { k: params.length })}</Badge> : null}
+      </PanelHeader>
+      <Notice tone="warn">{t("cad.tree.freeModeNotice")}</Notice>
+      {params.length === 0 ? (
+        <Notice tone="info">{t("cad.params.empty")}</Notice>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {params.map((p) => {
+            const id = `header-param-${p.nombre}`;
+            const v = values[p.nombre] ?? p.default;
+            const bad = (typeof p.min === "number" && v < p.min) || (typeof p.max === "number" && v > p.max);
+            return (
+              <div key={p.nombre} className="flex flex-col gap-1">
+                <label htmlFor={id} style={labelStyle}>
+                  {p.nombre} [{p.unidad}]
+                  {p.requerido === false ? "" : ` · ${t("cad.params.required")}`}
+                </label>
+                <input
+                  id={id}
+                  type="number"
+                  value={v}
+                  readOnly={readOnly}
+                  min={p.min ?? undefined}
+                  max={p.max ?? undefined}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (Number.isFinite(n)) onChange(p.nombre, n);
+                  }}
+                  className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                  style={{ ...inputStyle, padding: "6px 10px", borderColor: bad ? "var(--error)" : undefined }}
+                />
+                {bad ? (
+                  <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--error)" }}>
+                    {t("cad.common.outOfRange", { lo: p.min ?? "−∞", hi: p.max ?? "∞", unit: p.unidad })}
+                  </span>
+                ) : p.min == null && p.max == null ? (
+                  <Badge tone="warn">{t("cad.params.noRange")}</Badge>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface RegenResult {
@@ -257,7 +321,6 @@ export function CadEditor({
   onBack,
   onExport,
   onPublish,
-  renderScriptPane,
 }: CadEditorProps) {
   const t = useT();
 
@@ -320,6 +383,17 @@ export function CadEditor({
   const [tab, setTab] = useState<"tree" | "params">("tree");
   const lastEdit = useRef<{ key: string; at: number } | null>(null);
 
+  // Panel de script (09-16): hash del último árbol compilado en disco, texto libre en edición,
+  // último texto libre confirmado, parámetros de la cabecera y estado de la ejecución.
+  const [scriptCollapsed, setScriptCollapsed] = useState(false);
+  const [savedHash, setSavedHash] = useState<string | null>(initialDraft?.script_sha256 ?? null);
+  const [freeScript, setFreeScript] = useState<string | null>(null);
+  const [scriptSaved, setScriptSaved] = useState<string | null>(null);
+  const [headerParams, setHeaderParams] = useState<Record<string, number>>(() => headerDefaults(initialDraft?.params ?? []));
+  const [scriptRun, setScriptRun] = useState<ScriptRunState>(EMPTY_RUN);
+  const scriptCtrl = useRef<AbortController | null>(null);
+  const scriptSeq = useRef(0);
+
   const freeMode = draft?.mode === "script";
   const degraded = !backend.loading && !backend.available;
   const readOnly = degraded || freeMode || draft === null;
@@ -347,6 +421,10 @@ export function CadEditor({
     const nextDoc = createDocument(next.optree ?? next.optree_frozen ?? null);
     lastEdit.current = null;
     setSavedJson(treeJson(nextDoc.tree));
+    setSavedHash(next.script_sha256 ?? null);
+    setFreeScript(null);
+    setScriptSaved(null);
+    setHeaderParams(headerDefaults(next.params ?? []));
     setDraft(next);
     setDoc(nextDoc);
     setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
@@ -441,6 +519,7 @@ export function CadEditor({
         if ("ok" in out) {
           revRef.current = out.value.rev;
           setSavedJson(currentJson);
+          setSavedHash(out.value.script_sha256 ?? null);
           setDraft(out.value);
           setSaved({ state: "saved", seq: seqAtSchedule, at: Date.now(), error: null });
           return;
@@ -455,6 +534,39 @@ export function CadEditor({
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [currentJson, savedJson, draft, draftId, draftMissing, saved.state]);
+
+  // ── Script libre: autoguardado 1 s con expected_rev (D-147: sólo `{script}` en modo script) ──
+  const scriptDirty = freeMode && freeScript !== null && freeScript !== (scriptSaved ?? draft?.script ?? "");
+  useEffect(() => {
+    if (!draft || draftMissing || !freeMode || freeScript === null) return;
+    if (freeScript === (scriptSaved ?? draft.script)) return;
+    if (saved.state === "conflict") return;
+    const text = freeScript;
+    const timer = setTimeout(() => {
+      setSaved((s) => ({ ...s, state: "saving" }));
+      void saveCadDraft(draftId, { script: text }, revRef.current).then((out) => {
+        if ("ok" in out) {
+          revRef.current = out.value.rev;
+          setScriptSaved(text);
+          setDraft(out.value);
+          setHeaderParams((prev) => {
+            const next = headerDefaults(out.value.params ?? []);
+            for (const k of Object.keys(next)) if (k in prev) next[k] = prev[k];
+            return next;
+          });
+          setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
+          return;
+        }
+        if ("conflict" in out) {
+          setSaved((s) => ({ ...s, state: "conflict", error: null }));
+          return;
+        }
+        const message = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
+        setSaved((s) => ({ ...s, state: "error", error: message }));
+      });
+    }, SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [freeScript, scriptSaved, draft, draftId, draftMissing, freeMode, saved.state]);
 
   // Reloj de «guardado hace {t}» (10 s) — sólo mientras hay algo guardado que fechar.
   useEffect(() => {
@@ -650,10 +762,83 @@ export function CadEditor({
     return () => {
       regenCtrl.current?.abort();
       selectCtrl.current?.abort();
+      scriptCtrl.current?.abort();
       if (selectTimer.current) clearTimeout(selectTimer.current);
       void closePreviewSession(sessionId);
     };
   }, [sessionId]);
+
+  // ── Script libre (09-16, D-147/CAD-20) ──────────────────────────────────────
+  /** Árbol → script libre. IRREVERSIBLE: no existe el camino inverso (ni aquí ni en el backend). */
+  const convertToFree = useCallback(async () => {
+    const out = await convertDraftToScript(draftId, revRef.current);
+    if ("ok" in out) {
+      regenCtrl.current?.abort();
+      applyDraft(out.value);
+      setScriptRun(EMPTY_RUN);
+      return;
+    }
+    if ("conflict" in out) {
+      setSaved((s) => ({ ...s, state: "conflict", error: null }));
+      return;
+    }
+    const message = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
+    setScriptRun({ running: false, elapsedS: 0, error: t("cad.script.convertFailed", { error: message }), stderr: null });
+  }, [draftId, applyDraft, t]);
+
+  const onScriptChange = useCallback((text: string) => {
+    setFreeScript(text);
+  }, []);
+
+  /** Ejecuta el script libre en el sandbox del worker (nunca en el navegador, T-09-03). */
+  const runScript = useCallback(() => {
+    if (!draft || draft.mode !== "script" || degraded) return;
+    const text = freeScript ?? draft.script;
+    if (!text.trim()) return;
+    scriptCtrl.current?.abort();
+    const ctrl = new AbortController();
+    scriptCtrl.current = ctrl;
+    const seq = ++scriptSeq.current;
+    setRunning({ startedAt: Date.now() });
+    setElapsedS(0);
+    setScriptRun({ running: true, elapsedS: 0, error: null, stderr: null });
+    const source: CadSourceSpec = { kind: "script", script: text };
+    void previewCadDraft({ draft_id: draftId, session_id: sessionId, source, params: headerParams }, ctrl.signal).then((out) => {
+      if (seq !== scriptSeq.current) return;
+      if ("aborted" in out) return;
+      setRunning(null);
+      if ("ok" in out) {
+        const v = out.value;
+        if (v.status !== "error") {
+          const preview = v.preview && typeof v.preview === "object" ? (v.preview as { triangles?: unknown }) : null;
+          setRegen({
+            nonce: v.nonce,
+            url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
+            meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+            triangles: preview && typeof preview.triangles === "number" ? preview.triangles : null,
+            toleranceMm: v.tolerances?.linear_mm ?? null,
+            tree: null,
+            failedStep: null,
+            stepErrors: {},
+            notice: null,
+            ran: new Set(v.steps.map((s) => s.step_id)),
+          });
+          setScriptRun(EMPTY_RUN);
+          return;
+        }
+        // Error del sandbox / de OCCT / del worker: código + mensaje + stderr ÍNTEGROS (§S2.6).
+        const err = v.error && typeof v.error === "object" ? v.error : null;
+        const code = err && typeof err.code === "string" ? err.code : "error";
+        const message = errorMessage(v.error) || t("cad.editor.unknownError");
+        const stderr = err && typeof err.stderr_tail === "string" && err.stderr_tail ? err.stderr_tail : null;
+        setScriptRun({ running: false, elapsedS: 0, error: t("cad.script.runFailed", { code, message }), stderr });
+        return;
+      }
+      const message =
+        "unavailable" in out ? out.unavailable.reason : "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
+      setScriptRun({ running: false, elapsedS: 0, error: message, stderr: null });
+    });
+  }, [draft, degraded, freeScript, draftId, sessionId, headerParams, t]);
 
   // ── Deshacer / rehacer (botones + Ctrl+Z / Ctrl+Shift+Z fuera de Monaco e inputs) ───
   const doUndo = useCallback(() => edit(null, undo), [edit]);
@@ -764,10 +949,12 @@ export function CadEditor({
 
   // ── Copy derivado ───────────────────────────────────────────────────────────
   const dirtyCount = Math.max(0, editSeq - saved.seq);
+  const treeDirty = currentJson !== savedJson;
   const saveLabel = (() => {
     if (saved.state === "saving") return t("cad.editor.saving");
     if (saved.state === "conflict" || saved.state === "error") return t("cad.editor.unsaved", { n: Math.max(dirtyCount, 1) });
-    if (dirtyCount > 0 && currentJson !== savedJson) return t("cad.editor.unsaved", { n: dirtyCount });
+    if (scriptDirty) return t("cad.editor.unsaved", { n: Math.max(dirtyCount, 1) });
+    if (dirtyCount > 0 && treeDirty) return t("cad.editor.unsaved", { n: dirtyCount });
     if (saved.at === null) return t("cad.editor.savedNow");
     const secs = Math.max(0, Math.round((clock - saved.at) / 1000));
     if (secs < 5) return t("cad.editor.savedNow");
@@ -775,7 +962,7 @@ export function CadEditor({
     if (secs < 3600) return t("cad.editor.savedAgo", { t: `${Math.round(secs / 60)} min` });
     return t("cad.editor.savedAgo", { t: `${Math.round(secs / 3600)} h` });
   })();
-  const saveWarn = saved.state === "conflict" || saved.state === "error" || (dirtyCount > 0 && currentJson !== savedJson);
+  const saveWarn = saved.state === "conflict" || saved.state === "error" || scriptDirty || (dirtyCount > 0 && treeDirty);
 
   const fromNotice = openedFrom
     ? openedFrom.kind === "generator"
@@ -838,7 +1025,14 @@ export function CadEditor({
     />
   );
 
-  const paramPanel = (
+  const paramPanel = freeMode ? (
+    <HeaderParamsBlock
+      params={draft.params ?? []}
+      values={headerParams}
+      readOnly={degraded}
+      onChange={(nombre, value) => setHeaderParams((prev) => ({ ...prev, [nombre]: value }))}
+    />
+  ) : (
     <ParamPanel
       doc={doc}
       schema={schema ?? null}
@@ -1072,9 +1266,20 @@ export function CadEditor({
         </div>
       )}
 
-      {renderScriptPane ? (
-        <ScriptSlot render={renderScriptPane} ctx={{ draft, doc, rev: draft.rev, readOnly, freeMode, reload, applyDraft }} />
-      ) : null}
+      {/* Panel de script (UI-SPEC §S2.6): derivado íntegro en modo árbol; editable + sandbox en modo libre. */}
+      <ScriptPane
+        draft={draft}
+        treeHash={savedHash}
+        treeDirty={treeDirty || saved.state === "saving"}
+        readOnly={degraded}
+        collapsed={scriptCollapsed}
+        onToggleCollapse={() => setScriptCollapsed((c) => !c)}
+        onConvertToFree={convertToFree}
+        script={freeScript}
+        onScriptChange={onScriptChange}
+        onRunScript={runScript}
+        runState={scriptRun.running ? { ...scriptRun, elapsedS } : scriptRun}
+      />
     </div>
   );
 }

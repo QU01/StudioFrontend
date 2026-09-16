@@ -172,7 +172,7 @@ function expectKey(fn: () => unknown, key: string) {
   assert.equal(wp.plane, "XY");
   assert.equal(wp.offset, 0);
   assert.ok(!("origin" in wp), "los opcionales sin valor no se emiten");
-  const cut = defaultStepFor(SCHEMA, "cut", addBody(d3, "tool").tree);
+  const cut = defaultStepFor(SCHEMA, "cut", addBody(d3, "tool").tree, "box");
   assert.equal(cut.other_body, "tool", "body_ref toma otro cuerpo del documento");
   const pa = defaultStepFor(SCHEMA, "polar_array", d3.tree);
   assert.equal(pa.count, 1, "integer requerido ⇒ mínimo declarado");

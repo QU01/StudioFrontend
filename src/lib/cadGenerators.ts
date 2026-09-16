@@ -207,8 +207,11 @@ export interface CadSelectionResult {
   count: number;
   kind: "faces" | "edges" | string | null;
   selector?: string;
+  /** Índices de cara en el orden de `faces().vals()` (= `face` del mesh_index). */
   faces: number[];
-  edges: number[];
+  /** Polilíneas `[[x,y,z], …]` de las aristas capturadas (espejo de `describe_selection`). */
+  edges: number[][][];
+  vertices?: number[][];
   error?: CadRunError | string | null;
   nonce: string;
   status?: string;
@@ -508,17 +511,37 @@ export async function getCadSchema(): Promise<CadSchemaResponse | null> {
   }
 }
 
+/** Lectura de lista que DISTINGUE error de vacío (S1: «Notice err + Reintentar», 09-14). */
+export interface CadListResult<T> {
+  items: T[];
+  /** null si la lectura fue bien (aunque la lista esté vacía). */
+  error: string | null;
+}
+
+const NO_SESSION = "No hay sesión activa. Inicia sesión para leer el workspace.";
+
+async function fetchList<T>(url: string, key: string, fallback: string): Promise<CadListResult<T>> {
+  if (!getAccessToken()) return { items: [], error: NO_SESSION };
+  let res: Response;
+  try {
+    res = await fetchWithAuth(url);
+  } catch {
+    return { items: [], error: NETWORK_ERROR };
+  }
+  const data = await readJson<Record<string, unknown>>(res);
+  if (!res.ok) return { items: [], error: detailMessage(data, `${fallback} (HTTP ${res.status})`) };
+  const list = data?.[key];
+  return { items: Array.isArray(list) ? (list as T[]) : [], error: null };
+}
+
+/** Índice del registry inmutable con error explícito (S1). */
+export function fetchCadGenerators(): Promise<CadListResult<CadGeneratorSummary>> {
+  return fetchList<CadGeneratorSummary>(`${CAD_BASE}/`, "generators", "No se pudo leer el registry de generadores.");
+}
+
 /** Índice del registry inmutable. Tolerante → []. */
 export async function listCadGenerators(): Promise<CadGeneratorSummary[]> {
-  if (!getAccessToken()) return [];
-  try {
-    const res = await fetchWithAuth(`${CAD_BASE}/`);
-    if (!res.ok) return [];
-    const body = (await res.json()) as { generators?: CadGeneratorSummary[] };
-    return Array.isArray(body?.generators) ? body.generators : [];
-  } catch {
-    return [];
-  }
+  return (await fetchCadGenerators()).items;
 }
 
 /** Spec + sha256 de un generador publicado. null si no existe / integridad rota. */
@@ -612,17 +635,14 @@ export async function validateOptree(
 
 // ── Borradores ────────────────────────────────────────────────────────────────
 
+/** Resúmenes de borradores (más recientes primero) con error explícito (S1). */
+export function fetchCadDrafts(): Promise<CadListResult<CadDraftSummary>> {
+  return fetchList<CadDraftSummary>(`${CAD_BASE}/drafts`, "drafts", "No se pudieron leer los borradores.");
+}
+
 /** Resúmenes de borradores (más recientes primero). Tolerante → []. */
 export async function listCadDrafts(): Promise<CadDraftSummary[]> {
-  if (!getAccessToken()) return [];
-  try {
-    const res = await fetchWithAuth(`${CAD_BASE}/drafts`);
-    if (!res.ok) return [];
-    const body = (await res.json()) as { drafts?: CadDraftSummary[] };
-    return Array.isArray(body?.drafts) ? body.drafts : [];
-  } catch {
-    return [];
-  }
+  return (await fetchCadDrafts()).items;
 }
 
 /** Crea un borrador (201): del árbol por defecto, de un árbol dado o de un script libre. */

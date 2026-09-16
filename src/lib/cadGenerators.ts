@@ -78,6 +78,43 @@ export interface OpTree {
   param_meta?: Record<string, Partial<CadParamSpec>>;
 }
 
+/** Diff de árboles calculado en el BACKEND (`optree_diff.diff_optrees`, 09-19): el frontend
+ *  sólo lo pinta (`OpTreeDiff`). `modified` lleva una entrada por campo; `counts.modified`
+ *  cuenta pasos distintos (movidos incluidos). `step_id`/`body` nulos = cambio de documento
+ *  (`result_body`, `param_meta.<nombre>.<campo>`). */
+export interface CadOpTreeDiff {
+  added: Array<{ step_id: string; body: string; op: string; index: number }>;
+  removed: Array<{ step_id: string; body: string; op: string }>;
+  modified: Array<{
+    step_id: string | null;
+    body: string | null;
+    field: string;
+    before: unknown;
+    after: unknown;
+    unit?: string;
+  }>;
+  moved: Array<{ step_id: string; body: string; from: number; to: number }>;
+  counts: { added: number; removed: number; modified: number };
+  n_changes: number;
+}
+
+/** Propuesta de QUO sobre el borrador abierto (`cad_drafts/<id>.proposal.json`, D-153). */
+export interface CadProposal {
+  proposal_id: string;
+  draft_id: string;
+  /** `rev` del borrador sobre la que se calculó el diff: aceptar exige esa misma `rev`. */
+  base_rev: number;
+  optree: OpTree;
+  diff: CadOpTreeDiff;
+  note: string;
+  source: string;
+  status: "pending" | "accepted" | "rejected" | "superseded";
+  created_at: string;
+  resolved_at?: string | null;
+  /** `rev` resultante cuando `status === "accepted"` (el editor converge con ella). */
+  applied_rev?: number | null;
+}
+
 /** Entrada del índice del registry (GET /cad-generators/). */
 export interface CadGeneratorSummary {
   name: string;
@@ -789,6 +826,99 @@ export async function openGeneratorAsDraft(
   if (res.status === 422) return { errors: structuredErrors(data) };
   if (!res.ok) return { error: detailMessage(data, "No se pudo abrir el generador.") };
   return { ok: true, value: data as unknown as CadDraft };
+}
+
+// ── Propuestas de QUO sobre el borrador abierto (09-19, D-153, CAD-25) ────────
+
+/** Última propuesta del borrador (cualquier estado) o `null` (204 / sin token / error). */
+export async function getDraftProposal(draftId: string): Promise<CadProposal | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(`${CAD_BASE}/drafts/${encodeURIComponent(draftId)}/proposal`);
+    if (res.status === 204 || !res.ok) return null;
+    return (await res.json()) as CadProposal;
+  } catch {
+    return null;
+  }
+}
+
+export type CadProposalOutcome<T> =
+  | { ok: true; value: T }
+  /** 409 `propuesta_obsoleta` (el borrador cambió desde que se calculó el diff). */
+  | { stale: true; errors: ValidationError[] }
+  /** 409 `propuesta_resuelta` (ya aceptada/rechazada, quizá desde el cockpit). */
+  | { resolved: true; errors: ValidationError[] }
+  | { errors: ValidationError[] }
+  | { error: string };
+
+function proposalOutcome<T>(res: Response, data: DetailBody | null, fallback: string): CadProposalOutcome<T> {
+  if (res.status === 409) {
+    const errs = structuredErrors(data);
+    if (errs.some((e) => e.regla === "propuesta_obsoleta" || e.regla === "conflicto_revision")) return { stale: true, errors: errs };
+    if (errs.some((e) => e.regla === "propuesta_resuelta")) return { resolved: true, errors: errs };
+    return { errors: errs };
+  }
+  if (res.status === 422) return { errors: structuredErrors(data) };
+  if (!res.ok) return { error: detailMessage(data, fallback) };
+  return { ok: true, value: data as unknown as T };
+}
+
+/** Aplica la propuesta al borrador EN DISCO (`rev + 1`). Única vía por la que un cambio de QUO cruza. */
+export async function acceptProposal(
+  draftId: string,
+  proposalId: string,
+  expectedRev: number,
+): Promise<CadProposalOutcome<CadDraft>> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${CAD_BASE}/drafts/${encodeURIComponent(draftId)}/proposal/${encodeURIComponent(proposalId)}/accept`,
+      jsonInit("POST", { expected_rev: expectedRev }),
+    );
+  } catch {
+    return { error: NETWORK_ERROR };
+  }
+  return proposalOutcome<CadDraft>(res, await readJson(res), "No se pudo aplicar la propuesta.");
+}
+
+/** Marca la propuesta `rejected`; el borrador queda intacto. */
+export async function rejectProposal(draftId: string, proposalId: string): Promise<CadProposalOutcome<CadProposal>> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${CAD_BASE}/drafts/${encodeURIComponent(draftId)}/proposal/${encodeURIComponent(proposalId)}/reject`,
+      jsonInit("POST", {}),
+    );
+  } catch {
+    return { error: NETWORK_ERROR };
+  }
+  return proposalOutcome<CadProposal>(res, await readJson(res), "No se pudo rechazar la propuesta.");
+}
+
+/** Preview del árbol PROPUESTO sin persistir (nonce `proposal-…`); 503 ⇒ unavailable. */
+export async function previewProposal(
+  draftId: string,
+  proposalId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<CadPreviewOutcome> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${CAD_BASE}/drafts/${encodeURIComponent(draftId)}/proposal/${encodeURIComponent(proposalId)}/preview`,
+      jsonInit("POST", { session_id: sessionId }, signal),
+    );
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+      return { aborted: true };
+    }
+    return { error: NETWORK_ERROR };
+  }
+  const data = await readJson(res);
+  if (res.status === 503) return { unavailable: unavailableFrom(data) };
+  if (res.status === 422 || res.status === 409) return { errors: structuredErrors(data) };
+  if (!res.ok) return { error: detailMessage(data, "No se pudo regenerar el preview de la propuesta.") };
+  return { ok: true, value: data as unknown as CadPreviewResult };
 }
 
 // ── Preview / selección con cancelación (CAD-17/CAD-19) ───────────────────────

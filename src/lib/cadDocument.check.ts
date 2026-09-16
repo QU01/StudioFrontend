@@ -27,6 +27,7 @@ import {
   removeBody,
   removeStep,
   renameParam,
+  replaceTree,
   selectStep,
   setParamMeta,
   setParamValue,
@@ -287,6 +288,28 @@ function expectKey(fn: () => unknown, key: string) {
   for (let i = 0; i < 250; i++) d = updateStep(d, "ex1", { distance: 100 + i });
   assert.equal(d.history.length, MAX_HISTORY, "MAX_HISTORY acota la historia");
   assert.equal(findStep(d.tree, "ex1")?.step.distance, 349);
+}
+
+// ── Test 3b: replaceTree = UNA entrada de historia (09-19, aceptar una propuesta) ──
+
+{
+  const doc = updateStep(createDocument(TOY), "ex1", { distance: 11 });
+  const proposed: OpTree = JSON.parse(JSON.stringify(TOY));
+  proposed.bodies[0].steps.splice(1, 1); // sin sk1
+  proposed.bodies[0].steps[2] = { ...proposed.bodies[0].steps[2], radius: 3 }; // fillet r 3
+  proposed.bodies[0].steps.push({ op: "chamfer", step_id: "ch1", selector: 'edges(">Z")', length: 1 });
+  const sel = selectStep(doc, "sk1");
+  const r = replaceTree(sel, proposed);
+  assert.equal(r.history.length, doc.history.length + 1, "replaceTree añade UNA entrada de historia");
+  assert.deepEqual(r.future, []);
+  assert.deepEqual(snapshot(r.tree), snapshot(proposed));
+  assert.notEqual(r.tree, proposed, "replaceTree clona el árbol");
+  assert.equal(r.selectedStepId, null, "la selección cae si el paso ya no existe");
+  assert.equal(replaceTree(selectStep(doc, "fi1"), proposed).selectedStepId, "fi1");
+  const u = undo(r);
+  assert.deepEqual(snapshot(u.tree), snapshot(sel.tree), "un solo undo devuelve el árbol anterior");
+  assert.equal(findStep(u.tree, "ex1")?.step.distance, 11);
+  assert.deepEqual(snapshot(redo(u).tree), snapshot(proposed));
 }
 
 // ── Test 4: promoteField / demoteField / derivedParams / meta ────────────────

@@ -291,6 +291,17 @@ export function redo(doc: CadDocument): CadDocument {
   return { tree, history: [...doc.history, doc.tree], future, selectedStepId };
 }
 
+/**
+ * Sustituye el árbol ENTERO como UNA entrada de historia (09-19, D-153): aceptar una
+ * propuesta de QUO (el árbol que devuelve el backend ya aplicado) se deshace con un solo
+ * Ctrl+Z. La selección se conserva si el paso sigue existiendo.
+ */
+export function replaceTree(doc: CadDocument, tree: OpTree): CadDocument {
+  const next = clone(tree);
+  const selectedStepId = doc.selectedStepId && findStep(next, doc.selectedStepId) ? doc.selectedStepId : null;
+  return commit(doc, next, selectedStepId);
+}
+
 export function selectStep(doc: CadDocument, stepId: string | null): CadDocument {
   if (doc.selectedStepId === stepId) return doc;
   if (stepId !== null && !findStep(doc.tree, stepId)) return doc;

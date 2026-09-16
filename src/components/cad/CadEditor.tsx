@@ -41,6 +41,14 @@
 //     (§S2.7); Publicar como generador (secundario) ⇒ `PublishGeneratorDialog` con la versión
 //     MAJOR sugerida y el registry inmutable (§S2.8, D-149). Ambos leen el borrador EN DISCO, así
 //     que quedan deshabilitados mientras hay cambios sin guardar o un paso en error.
+//   · Propuestas de QUO (09-19, §S6.1, D-153, CAD-25): el editor sondea `GET /drafts/{id}/proposal`
+//     cada 3 s (sólo `active`) y tras cada guardado. Con una propuesta `pending` el árbol pasa a
+//     sólo lectura con `<OpTreeDiff/>` superpuesto (diff calculado en el backend); «Aceptar
+//     cambios» ⇒ `acceptProposal(rev)` ⇒ el árbol que devuelve el backend entra al documento
+//     como UN solo paso de undo (`replaceTree`) + toast; 409 obsoleta ⇒ aviso, nada se aplica;
+//     «Rechazar» no toca nada; el preview de la propuesta (opcional) se muestra en el visor con
+//     el badge «preview de la propuesta» y NO persiste. Si la card del cockpit aceptó/rechazó
+//     antes, el editor converge con el estado de la propuesta (recarga el árbol como un paso).
 //   · Sin `setState` síncrono en efectos (React Compiler): los efectos programan temporizadores
 //     o `await`s y el estado se escribe desde sus callbacks. Copy por `t` (`cad.editor.*`).
 
@@ -53,22 +61,28 @@ import {
   type CSSProperties,
 } from "react";
 import { ArrowLeft, Redo2, Undo2 } from "lucide-react";
+import { toast } from "sonner";
 import type {
   CadDraft,
   CadParamSpec,
   CadPreviewResult,
+  CadProposal,
   CadSchemaResponse,
   CadSourceSpec,
   OpTree,
 } from "@/lib/cadGenerators";
 import {
+  acceptProposal,
   closePreviewSession,
   convertDraftToScript,
   draftPreviewUrl,
   getCadDraft,
   getCadSchema,
+  getDraftProposal,
   parseCadGeneratorRef,
   previewCadDraft,
+  previewProposal,
+  rejectProposal,
   saveCadDraft,
   selectInDraft,
   translateSelection,
@@ -90,6 +104,7 @@ import {
   removeBody,
   removeStep,
   renameParam,
+  replaceTree,
   selectStep,
   setParamMeta,
   setParamValue,
@@ -107,6 +122,7 @@ import { useT } from "@/lib/i18n";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
+import { OpTreeDiff } from "./OpTreeDiff";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
 import { ExportCadDialog } from "./ExportCadDialog";
@@ -131,6 +147,8 @@ export interface CadEditorProps {
 const SAVE_DEBOUNCE_MS = 1000;
 const REGEN_DEBOUNCE_MS = 300;
 const SELECT_DEBOUNCE_MS = 400;
+/** Sondeo de propuestas de QUO sobre el borrador abierto (09-19). */
+const PROPOSAL_POLL_MS = 3000;
 /** Ventana de coalescencia de ediciones sobre el mismo campo (una entrada de historia por ráfaga). */
 const COALESCE_MS = 800;
 /** Ancho por debajo del cual árbol y parámetros se apilan con pestañas (UI-SPEC §Spacing). */
@@ -449,9 +467,22 @@ export function CadEditor({
   const [exportOpen, setExportOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
 
+  // Propuesta de QUO sobre el borrador abierto (09-19, D-153): última conocida (cualquier
+  // estado), petición en vuelo, error, preview opcional del árbol propuesto (no persiste).
+  const [proposal, setProposal] = useState<CadProposal | null>(null);
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [proposalError, setProposalError] = useState<string | null>(null);
+  const [proposalPreview, setProposalPreview] = useState<{ proposalId: string; url: string | null; meshIndexUrl: string | null; loading: boolean } | null>(null);
+  const proposalCtrl = useRef<AbortController | null>(null);
+  const proposalSeq = useRef(0);
+  /** Propuestas ya convergidas en este montaje (aceptadas/rechazadas aquí o desde el cockpit). */
+  const handledProposals = useRef<Set<string>>(new Set());
+  const [proposalTick, setProposalTick] = useState(0);
+
   const freeMode = draft?.mode === "script";
   const degraded = !backend.loading && !backend.available;
-  const readOnly = degraded || freeMode || draft === null;
+  const pendingProposal = proposal !== null && proposal.status === "pending" && !freeMode ? proposal : null;
+  const readOnly = degraded || freeMode || draft === null || pendingProposal !== null;
   const catalog = useMemo(() => schema?.catalog ?? [], [schema]);
   const currentJson = useMemo(() => treeJson(doc.tree), [doc.tree]);
   const rows = useMemo(() => stepsSummary(doc, schema ?? null), [doc, schema]);
@@ -577,6 +608,7 @@ export function CadEditor({
           setSavedHash(out.value.script_sha256 ?? null);
           setDraft(out.value);
           setSaved({ state: "saved", seq: seqAtSchedule, at: Date.now(), error: null });
+          setProposalTick((n) => n + 1); // una propuesta calculada sobre la rev anterior es obsoleta
           return;
         }
         if ("conflict" in out) {
@@ -819,6 +851,7 @@ export function CadEditor({
       selectCtrl.current?.abort();
       scriptCtrl.current?.abort();
       pickCtrl.current?.abort();
+      proposalCtrl.current?.abort();
       if (selectTimer.current) clearTimeout(selectTimer.current);
       void closePreviewSession(sessionId);
     };
@@ -895,6 +928,150 @@ export function CadEditor({
       setScriptRun({ running: false, elapsedS: 0, error: message, stderr: null });
     });
   }, [draft, degraded, freeScript, draftId, sessionId, headerParams, t]);
+
+  // ── Propuestas de QUO (09-19, D-153, CAD-25) ────────────────────────────────
+  const canPollProposals = active && !!draft && draft.mode === "optree" && !draftMissing;
+  useEffect(() => {
+    if (!canPollProposals) return;
+    let alive = true;
+    const tick = () => {
+      void getDraftProposal(draftId).then((p) => {
+        if (alive) setProposal(p);
+      });
+    };
+    tick();
+    const id = setInterval(tick, PROPOSAL_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [canPollProposals, draftId, proposalTick]);
+
+  const refreshProposal = useCallback(() => setProposalTick((n) => n + 1), []);
+
+  /** El árbol aceptado (ya aplicado en disco por el backend) entra como UN solo paso de undo. */
+  const applyAcceptedDraft = useCallback(
+    (next: CadDraft) => {
+      if (!next.optree) return;
+      revRef.current = next.rev;
+      const nextDoc = replaceTree(docRef.current, next.optree);
+      lastEdit.current = null;
+      setDoc(nextDoc);
+      setSavedJson(treeJson(nextDoc.tree));
+      setSavedHash(next.script_sha256 ?? null);
+      setDraft(next);
+      setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
+      proposalCtrl.current?.abort();
+      proposalSeq.current += 1;
+      setProposalPreview(null);
+      toast.success(t("cad.diff.appliedToast"));
+    },
+    [t],
+  );
+
+  // Convergencia: si la card del cockpit (u otra pestaña) aceptó la propuesta, el borrador en
+  // disco ya cambió — se recarga como un paso de undo; rechazada/reemplazada ⇒ nada que hacer.
+  useEffect(() => {
+    if (!proposal || proposal.status === "pending") return;
+    if (handledProposals.current.has(proposal.proposal_id)) return;
+    handledProposals.current.add(proposal.proposal_id);
+    if (proposal.status === "accepted" && proposal.applied_rev != null && proposal.applied_rev > revRef.current) {
+      void getCadDraft(draftId).then((d) => {
+        if (d && d.optree) applyAcceptedDraft(d);
+      });
+    }
+  }, [proposal, draftId, applyAcceptedDraft]);
+
+  const onAcceptProposal = useCallback(() => {
+    const p = pendingProposal;
+    if (!p || proposalBusy) return;
+    setProposalBusy(true);
+    setProposalError(null);
+    void acceptProposal(draftId, p.proposal_id, revRef.current).then((out) => {
+      setProposalBusy(false);
+      if ("ok" in out) {
+        handledProposals.current.add(p.proposal_id);
+        applyAcceptedDraft(out.value);
+        setProposal((cur) => (cur && cur.proposal_id === p.proposal_id ? { ...cur, status: "accepted", applied_rev: out.value.rev } : cur));
+        return;
+      }
+      if ("stale" in out) {
+        if (out.errors.some((e) => e.regla === "conflicto_revision")) setSaved((s) => ({ ...s, state: "conflict", error: null }));
+        else setProposalError(t("cad.diff.staleError"));
+        refreshProposal();
+        return;
+      }
+      if ("resolved" in out) {
+        // El cockpit (u otra pestaña) decidió antes: se converge con el estado en disco.
+        refreshProposal();
+        return;
+      }
+      setProposalError("errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error);
+    });
+  }, [pendingProposal, proposalBusy, draftId, applyAcceptedDraft, refreshProposal, t]);
+
+  const onRejectProposal = useCallback(() => {
+    const p = pendingProposal;
+    if (!p || proposalBusy) return;
+    setProposalBusy(true);
+    setProposalError(null);
+    void rejectProposal(draftId, p.proposal_id).then((out) => {
+      setProposalBusy(false);
+      if ("ok" in out || "resolved" in out) {
+        handledProposals.current.add(p.proposal_id);
+        proposalCtrl.current?.abort();
+        proposalSeq.current += 1;
+        setProposalPreview(null);
+        if ("ok" in out) setProposal(out.value);
+        refreshProposal();
+        return;
+      }
+      setProposalError("errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error);
+    });
+  }, [pendingProposal, proposalBusy, draftId, refreshProposal]);
+
+  /** Preview del árbol PROPUESTO en el visor (no persiste; el mismo botón lo quita). */
+  const onPreviewProposal = useCallback(() => {
+    const p = pendingProposal;
+    if (!p || degraded) return;
+    if (proposalPreview && proposalPreview.proposalId === p.proposal_id) {
+      proposalCtrl.current?.abort();
+      proposalSeq.current += 1;
+      setProposalPreview(null);
+      return;
+    }
+    proposalCtrl.current?.abort();
+    const ctrl = new AbortController();
+    proposalCtrl.current = ctrl;
+    const seq = ++proposalSeq.current;
+    setProposalError(null);
+    setProposalPreview({ proposalId: p.proposal_id, url: null, meshIndexUrl: null, loading: true });
+    void previewProposal(draftId, p.proposal_id, sessionId, ctrl.signal).then((out) => {
+      if (seq !== proposalSeq.current) return;
+      if ("aborted" in out) return;
+      if ("ok" in out && out.value.status !== "error" && out.value.stl_name) {
+        const v = out.value;
+        const stlName = v.stl_name as string;
+        setProposalPreview({
+          proposalId: p.proposal_id,
+          url: draftPreviewUrl(draftId, v.nonce, stlName),
+          meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+          loading: false,
+        });
+        return;
+      }
+      const message =
+        "ok" in out
+          ? errorMessage(out.value.error) || t("cad.editor.unknownError")
+          : "unavailable" in out
+            ? out.unavailable.reason
+            : "errors" in out
+              ? out.errors.map((e) => e.mensaje).join(" · ")
+              : out.error;
+      setProposalError(t("cad.diff.previewFailed", { message }));
+      setProposalPreview(null);
+    });
+  }, [pendingProposal, degraded, proposalPreview, draftId, sessionId, t]);
 
   // ── Deshacer / rehacer (botones + Ctrl+Z / Ctrl+Shift+Z fuera de Monaco e inputs) ───
   const doUndo = useCallback(() => edit(null, undo), [edit]);
@@ -1238,6 +1415,23 @@ export function CadEditor({
       onAddBody={onAddBody}
       onRemoveBody={(name) => edit(null, (d) => removeBody(d, name))}
       onSetResultBody={(name) => edit(null, (d) => setResultBody(d, name))}
+      diffOverlay={
+        pendingProposal ? (
+          <OpTreeDiff
+            proposal={pendingProposal}
+            doc={doc}
+            schema={schema ?? null}
+            currentRev={draft.rev}
+            busy={proposalBusy}
+            previewing={proposalPreview !== null && proposalPreview.proposalId === pendingProposal.proposal_id}
+            previewDisabledTitle={degraded ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") }) : null}
+            error={proposalError}
+            onAccept={onAcceptProposal}
+            onReject={onRejectProposal}
+            onPreview={onPreviewProposal}
+          />
+        ) : undefined
+      }
     />
   );
 
@@ -1291,16 +1485,25 @@ export function CadEditor({
 
   // En modo picking el visor muestra la geometría PREVIA al paso (preview truncado, 09-18).
   const pickReady = pick !== null && pick.url !== null;
+  // Preview de la propuesta de QUO (09-19): sólo mientras sigue pendiente; nunca persiste.
+  const proposalPreviewReady =
+    proposalPreview !== null && proposalPreview.url !== null && pendingProposal !== null && proposalPreview.proposalId === pendingProposal.proposal_id;
   const viewer = (
+    <div className="relative">
+      {proposalPreviewReady ? (
+        <div className="absolute z-10" style={{ top: "12px", left: "12px" }}>
+          <Badge tone="warn">{t("cad.diff.previewBadge")}</Badge>
+        </div>
+      ) : null}
     <CadViewer
-      url={pickReady ? pick.url : regen.url}
-      meshIndexUrl={pickReady ? pick.meshIndexUrl : regen.meshIndexUrl}
+      url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
+      meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
       active={active}
       height={viewerHeight}
       highlight={highlight}
       pickMode={pickReady && !pick.loading}
       onPick={onPick}
-      regenerating={running !== null || (pick !== null && pick.loading)}
+      regenerating={running !== null || (pick !== null && pick.loading) || (proposalPreview !== null && proposalPreview.loading)}
       elapsedS={elapsedS}
       triangles={regen.triangles}
       toleranceMm={regen.toleranceMm}
@@ -1308,6 +1511,7 @@ export function CadEditor({
       stale={isStale}
       error={regen.notice}
     />
+    </div>
   );
 
   return (

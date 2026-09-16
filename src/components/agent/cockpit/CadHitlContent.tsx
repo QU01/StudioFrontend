@@ -14,6 +14,12 @@
 //     (diff calculado en el backend) y la nota del sandbox.
 //   · `cad_run` / `cad_from_run` (costosas): «Generar geometría con {ref} para {run · candidato
 //     / parámetros dados}. Costo estimado: ≈ {t}.» ANTES de gastar (D-107).
+//   · `optree_edit` (cad_optree_edit, 09-19, D-153): card CORTA — «QUO propone {n} cambios al
+//     borrador abierto "{nombre}". Revísalos en el editor CAD.» + `Ver en el editor` (ghost,
+//     `openInCad({kind: "draft"})`). La decisión se toma en el editor (§S6.1), pero la card
+//     también lleva el diff ÍNTEGRO calculado en el backend (`+ añadida` / `~ modificada`
+//     `antes → después` / `− eliminada`): su botón «Aceptar cambios» converge con el backend
+//     y nadie aprueba sin ver qué cambia (D-115, ADR 0004 §2).
 //   · `kind` desconocido o payload ilegible ⇒ aviso: la dirección segura del fallo es la que
 //     produce MÁS lectura, nunca un hueco que parezca «no hay nada que revisar».
 //
@@ -25,16 +31,18 @@
 
 import type { ReactNode } from "react";
 import { useT, type Translate } from "@/lib/i18n";
+import { openInCad } from "@/stores/cadNavigation";
 import { CommandDiff } from "./CommandDiff";
 
-/** Tools `cad_*` con diálogo propio (09-11 `_SELF_CONFIRMING_TOOLS`). */
-export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run"]);
+/** Tools `cad_*` con diálogo propio (09-11 `_SELF_CONFIRMING_TOOLS`; 09-19 añade `cad_optree_edit`). */
+export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit"]);
 
 const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run"]);
 
 /** Etiqueta del botón de aprobación por tool (UI-SPEC §S6 / Copywriting «CTA — diálogos HITL»). */
 export function cadHitlApproveLabel(tool: string, t: Translate): string {
   if (tool === "cad_script_propose") return t("cad.hitl.saveScript");
+  if (tool === "cad_optree_edit") return t("cad.diff.accept");
   if (COSTLY_TOOLS.has(tool)) return t("cad.hitl.confirmGenerate");
   return t("cad.hitl.approve");
 }
@@ -248,6 +256,101 @@ function CostContent({ kind, p, t }: { kind: string; p: Record<string, unknown>;
   );
 }
 
+// ── `optree_edit` (09-19): card corta + diff ÍNTEGRO ────────────────────────
+
+interface DiffLine {
+  kind: "added" | "removed" | "modified" | "moved" | "document";
+  text: string;
+}
+
+function fmtDiffValue(v: unknown, unit: string): string {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "number") {
+    const n = Number.isInteger(v) ? String(v) : String(Number(v.toFixed(6)));
+    return unit ? `${n} ${unit}` : n;
+  }
+  if (typeof v === "string" || typeof v === "boolean") return String(v);
+  return JSON.stringify(v);
+}
+
+/** Todas las líneas del diff del backend, en texto mono (nada se omite). */
+function readDiffLines(diff: Record<string, unknown> | null, t: Translate): DiffLine[] {
+  if (!diff) return [];
+  const out: DiffLine[] = [];
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(asRecord).filter((r): r is Record<string, unknown> => r !== null) : []);
+  for (const a of list(diff.added)) {
+    out.push({ kind: "added", text: `${t("cad.diff.added")} · ${asString(a.body, "—")} · ${asString(a.op, "—")} (${asString(a.step_id, "—")}) @ ${(asNumber(a.index) ?? 0) + 1}` });
+  }
+  for (const r of list(diff.removed)) {
+    out.push({ kind: "removed", text: `${t("cad.diff.removed")} · ${asString(r.body, "—")} · ${asString(r.op, "—")} (${asString(r.step_id, "—")})` });
+  }
+  for (const m of list(diff.modified)) {
+    const unit = asString(m.unit);
+    const before = fmtDiffValue(m.before, unit);
+    const after = fmtDiffValue(m.after, unit);
+    if (typeof m.step_id === "string") {
+      out.push({ kind: "modified", text: `${t("cad.diff.modified")} · ${asString(m.body, "—")} · ${m.step_id} · ${asString(m.field, "—")}: ${before} → ${after}` });
+    } else {
+      out.push({ kind: "document", text: `${asString(m.field, "—")}: ${before} → ${after}` });
+    }
+  }
+  for (const mv of list(diff.moved)) {
+    out.push({ kind: "moved", text: `${t("cad.diff.moved", { from: (asNumber(mv.from) ?? 0) + 1, to: (asNumber(mv.to) ?? 0) + 1 })} · ${asString(mv.body, "—")} · ${asString(mv.step_id, "—")}` });
+  }
+  return out;
+}
+
+const DIFF_COLORS: Record<DiffLine["kind"], string> = {
+  added: "var(--success)",
+  removed: "var(--error)",
+  modified: "var(--warning)",
+  moved: "var(--warning)",
+  document: "var(--warning)",
+};
+
+function OpTreeEditContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const name = asString(p.name, "—");
+  const draftId = asString(p.draft_id);
+  const n = asNumber(p.n_changes) ?? 0;
+  const note = asString(p.note);
+  const lines = readDiffLines(asRecord(p.diff), t);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <Body>{t("cad.hitl.optreeEdit", { n, name })}</Body>
+      {note ? (
+        <div style={{ fontFamily: SANS, fontSize: "12px", lineHeight: 1.5, color: "var(--ink-muted)", whiteSpace: "pre-wrap" }}>{note}</div>
+      ) : null}
+      {lines.length === 0 ? (
+        <WarningNotice text={t("cad.hitl.diffMissing")} />
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <MonoLabel text={t("cad.hitl.diffLabel")} />
+          <div style={{ padding: "10px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 2 }}>
+            {lines.map((l, i) => (
+              <span key={i} style={{ fontFamily: MONO, fontSize: "12px", lineHeight: 1.5, color: DIFF_COLORS[l.kind], whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                {l.text}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      <div>
+        <button
+          type="button"
+          disabled={!draftId}
+          onClick={() => {
+            if (draftId) openInCad({ kind: "draft", draftId });
+          }}
+          className="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ fontFamily: MONO, fontSize: "13px", background: "transparent", color: "var(--ink-muted)", border: "1px solid var(--surface-3)" }}
+        >
+          {t("cad.hitl.viewInEditor")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export interface CadHitlContentProps {
   tool: string;
   payload: unknown;
@@ -262,6 +365,7 @@ export function CadHitlContent({ tool, payload }: CadHitlContentProps): ReactNod
   if (kind === "optree") return <TreeContent tool={tool} p={p} t={t} />;
   if (kind === "script") return <ScriptContent p={p} t={t} />;
   if (kind === "cad_run" || kind === "cad_from_run") return <CostContent kind={kind} p={p} t={t} />;
+  if (kind === "optree_edit") return <OpTreeEditContent p={p} t={t} />;
   return <WarningNotice text={t("cad.hitl.unknownPayload", { kind })} />;
 }
 

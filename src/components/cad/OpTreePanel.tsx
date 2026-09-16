@@ -14,9 +14,11 @@
 // falló en OCCT muestra su mensaje ÍNTEGRO bajo la fila (texto React escapado, T-09-12); los
 // posteriores quedan `deshabilitada` con tooltip «no ejecutado: el paso {n} falló». Modo libre ⇒
 // `opacity .55`, sin controles y `Notice warn`; `readOnly` (degradado) ⇒ sin añadir/arrastrar/
-// borrar. Copy por `t` bajo `cad.tree.*` / `cad.ops.*` / `cad.categories.*` (D-162).
+// borrar; `diffOverlay` (09-19: propuesta de QUO pendiente) ⇒ la lista editable se sustituye
+// por `<OpTreeDiff/>` y el árbol queda en sólo lectura hasta aceptar o rechazar. Copy por `t`
+// bajo `cad.tree.*` / `cad.ops.*` / `cad.categories.*` (D-162).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   Box,
   Combine,
@@ -57,6 +59,12 @@ export interface OpTreePanelProps {
   onAddBody: () => void;
   onRemoveBody?: (name: string) => void;
   onSetResultBody?: (name: string) => void;
+  /**
+   * 09-19 (D-153): con una propuesta de QUO pendiente el editor pasa aquí `<OpTreeDiff/>`;
+   * reemplaza la lista editable por el diff superpuesto y fuerza sólo lectura (sin añadir,
+   * arrastrar ni borrar) hasta que se acepte o rechace.
+   */
+  diffOverlay?: ReactNode;
 }
 
 /** Icono por categoría del schema; lo desconocido cae a `Box` (nunca oculto). */
@@ -141,9 +149,10 @@ export function OpTreePanel({
   onAddBody,
   onRemoveBody,
   onSetResultBody,
+  diffOverlay,
 }: OpTreePanelProps) {
   const t = useT();
-  const editable = !readOnly && !freeMode;
+  const editable = !readOnly && !freeMode && !diffOverlay;
   const rows = useMemo(() => stepsSummary(doc, schema), [doc, schema]);
   const byBody = useMemo(() => {
     const map = new Map<string, StepSummary[]>();
@@ -263,6 +272,18 @@ export function OpTreePanel({
   };
 
   const canRemoveBody = doc.tree.bodies.length > 1 && editable && !!onRemoveBody;
+
+  if (diffOverlay) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PanelHeader title={t("cad.tree.title")}>
+          <Badge tone="dim">{t("cad.tree.steps", { n: rows.length })}</Badge>
+          <Badge tone="warn">{t("cad.diff.badge")}</Badge>
+        </PanelHeader>
+        {diffOverlay}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4" onKeyDown={onKeyDown}>

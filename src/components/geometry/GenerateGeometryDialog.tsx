@@ -26,6 +26,12 @@ export interface GenerateCadContext {
   candidateLabel: string;
   /** `run_id[:12]` citable. */
   runIdShort: string;
+  /**
+   * S4 (09-13, D-157b): frase que sustituye a «Se generará la geometría del candidato
+   * verificado …» cuando la geometría es EXPLORATORIA (nodo del árbol, sin veredicto).
+   * Ausente ⇒ cuerpo del CAD ligado (S3).
+   */
+  exploratoryBody?: string;
 }
 
 interface GenerateGeometryDialogProps {
@@ -187,18 +193,27 @@ export function GenerateGeometryDialog({
             <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
               {cadContext.outputs.map((o) => o.toUpperCase()).join(", ")}
             </span>
-            . Se generará la geometría del candidato verificado{" "}
-            <span
-              title={runId}
-              style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}
-            >
-              {cadContext.runIdShort}
-            </span>{" "}
-            (
-            <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
-              {cadContext.candidateLabel}
-            </span>
-            ).
+            {cadContext.exploratoryBody ? (
+              <>
+                {". "}
+                {cadContext.exploratoryBody}
+              </>
+            ) : (
+              <>
+                . Se generará la geometría del candidato verificado{" "}
+                <span
+                  title={runId}
+                  style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}
+                >
+                  {cadContext.runIdShort}
+                </span>{" "}
+                (
+                <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>
+                  {cadContext.candidateLabel}
+                </span>
+                ).
+              </>
+            )}
           </p>
         ) : (
         <div className="flex flex-col gap-2">

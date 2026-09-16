@@ -20,6 +20,7 @@
 // SVG plano y tokens de marca: sin librerías nuevas, sin hex hardcodeados.
 
 import { useMemo, useState } from "react";
+import { Cuboid } from "lucide-react";
 import type { PhyTrace, PhyTraceCandidate, PhyTraceRound } from "@/lib/phyTrace";
 import { Badge, Notice, labelStyle, monoStyle } from "./ui";
 
@@ -62,9 +63,16 @@ interface OptimizerTreeProps {
   /** Reevaluar un θ (sólo Phy-RP lo soporta). Ausente ⇒ sin botón. */
   onEvaluateTheta?: (family: string, theta: number[]) => void;
   evaluating?: boolean;
+  /**
+   * Abrir un nodo del árbol en CAD (09-13, D-157b, CAD-13): recibe la familia, el θ
+   * del candidato y su índice GLOBAL dentro de `trace.candidates` (el servidor resuelve
+   * θ desde la traza persistida con `(family, index)`; el θ local sólo se muestra).
+   * Ausente ⇒ sin botón. Un candidato sin θ no ofrece la acción y dice por qué (H-5).
+   */
+  onOpenInCad?: (family: string, theta: number[], index: number) => void;
 }
 
-export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerTreeProps) {
+export function OptimizerTree({ trace, onEvaluateTheta, evaluating, onOpenInCad }: OptimizerTreeProps) {
   const candidates = trace.candidates ?? [];
   const rounds = trace.rounds ?? [];
   const warnings = trace.warnings ?? [];
@@ -174,6 +182,8 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating }: OptimizerT
           onClose={() => setSelected(null)}
           onEvaluate={onEvaluateTheta}
           evaluating={evaluating}
+          index={candidates.indexOf(selected)}
+          onOpenInCad={onOpenInCad}
         />
       )}
     </div>
@@ -459,6 +469,8 @@ function CandidatePanel({
   onClose,
   onEvaluate,
   evaluating,
+  index,
+  onOpenInCad,
 }: {
   candidate: PhyTraceCandidate;
   axes: { key: string; label: string }[];
@@ -466,6 +478,9 @@ function CandidatePanel({
   onClose: () => void;
   onEvaluate?: (family: string, theta: number[]) => void;
   evaluating?: boolean;
+  /** Índice global del candidato en `trace.candidates` (-1 si no se encontró). */
+  index?: number;
+  onOpenInCad?: (family: string, theta: number[], index: number) => void;
 }) {
   const theta = candidate.theta ?? [];
   const feasible = candidate.violation !== null && candidate.violation <= 1e-9;
@@ -528,23 +543,54 @@ function CandidatePanel({
         source: {candidate.source}
       </span>
 
-      {onEvaluate && theta.length > 0 && (
-        <button
-          type="button"
-          disabled={evaluating}
-          onClick={() => onEvaluate(candidate.family, theta)}
-          className="self-start rounded-lg px-4 py-2 transition-colors"
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "13px",
-            color: "var(--surface-0)",
-            background: evaluating ? "var(--ink-dim)" : "var(--electric)",
-            border: "none",
-            cursor: evaluating ? "wait" : "pointer",
-          }}
-        >
-          {evaluating ? "evaluando…" : "evaluar este θ"}
-        </button>
+      <div className="flex items-center gap-2 flex-wrap">
+        {onEvaluate && theta.length > 0 && (
+          <button
+            type="button"
+            disabled={evaluating}
+            onClick={() => onEvaluate(candidate.family, theta)}
+            className="rounded-lg px-4 py-2 transition-colors"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              color: "var(--surface-0)",
+              background: evaluating ? "var(--ink-dim)" : "var(--electric)",
+              border: "none",
+              cursor: evaluating ? "wait" : "pointer",
+            }}
+          >
+            {evaluating ? "evaluando…" : "evaluar este θ"}
+          </button>
+        )}
+
+        {/* Abrir en CAD (09-13, D-157b): ghost, hermano de «evaluar este θ» con la MISMA
+            condición (θ presente). El índice global es el que el servidor usa para
+            resolver θ desde la traza persistida; -1 ⇒ el candidato no está en la lista. */}
+        {onOpenInCad && theta.length > 0 && index != null && index >= 0 && (
+          <button
+            type="button"
+            onClick={() => onOpenInCad(candidate.family, theta, index)}
+            className="inline-flex items-center gap-2 rounded-lg px-4 py-2 transition-colors"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              color: "var(--ink-primary)",
+              background: "transparent",
+              border: "1px solid var(--surface-3)",
+              cursor: "pointer",
+            }}
+          >
+            <Cuboid size={14} aria-hidden />
+            Abrir en CAD
+          </button>
+        )}
+      </div>
+
+      {/* H-5: un candidato sin θ registrado no ofrece la acción y muestra el motivo. */}
+      {onOpenInCad && candidate.theta === null && (
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+          sin θ registrado — no se puede abrir en CAD
+        </span>
       )}
     </div>
   );

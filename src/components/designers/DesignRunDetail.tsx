@@ -12,6 +12,9 @@
 //   4b. Geometría (GeometrySection, 05-06) — visor STL post-veredicto.
 //   4c. CAD paramétrico (CadFromRunSection, 09-12) — candidato ligado → generador
 //       CadQuery → bindings → CAD bajo el bundle con badge heredado (D-154/D-157a).
+//   4d. Geometría exploratoria (ExploratoryGeometryPanel, 09-13) — artefactos SUELTOS
+//       de nodos del árbol (3b → `Abrir en CAD` → ExploreCadDialog), borde discontinuo,
+//       sin badge de fidelidad ni bundle (D-157b). Sólo si existe alguno.
 //   5. Footer: presupuesto consumido, "Descargar dataset (CSV)", badge
 //      "Candidato preliminar", DeterminismBadge, procedencia ML (D-50/T-02-35).
 //
@@ -33,6 +36,8 @@ import { DeterminismBadge } from "./DeterminismBadge";
 import { ReplayButton } from "./ReplayButton";
 import { GeometrySection } from "../geometry/GeometrySection";
 import { CadFromRunSection } from "../geometry/CadFromRunSection";
+import { ExploreCadDialog } from "../geometry/ExploreCadDialog";
+import { ExploratoryGeometryPanel } from "../geometry/ExploratoryGeometryPanel";
 
 interface DesignRunDetailProps {
   result: DesignRunResult;
@@ -126,6 +131,27 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
     recommendedIdx != null ? result.pareto_front[recommendedIdx] : null;
   const hasApprovedVerdict = recommendedCandidate?.verification?.passed === true;
 
+  // Geometría exploratoria (09-13, D-157b/CAD-13): el nodo elegido en el árbol (3b) y el
+  // contador que hace re-listar al panel 4d tras un 202 de `POST …/cad/explore`.
+  const [exploreTarget, setExploreTarget] = useState<{
+    family: string;
+    theta: number[];
+    index: number;
+  } | null>(null);
+  const [exploreRefresh, setExploreRefresh] = useState(0);
+  const exploreCandidate =
+    exploreTarget && phyTrace ? (phyTrace.candidates[exploreTarget.index] ?? null) : null;
+  // `round` por candidato no es parte de PhyTraceCandidate (phy_trace.build_trace puede no
+  // emitirlo): se lee defensivamente y el diálogo pinta «ronda —» si falta.
+  const exploreRound = (() => {
+    const r = (exploreCandidate as { round?: unknown } | null)?.round;
+    return typeof r === "number" && Number.isFinite(r) ? r : null;
+  })();
+  const exploreFeasible =
+    exploreCandidate == null || exploreCandidate.violation == null
+      ? null
+      : exploreCandidate.violation <= 1e-9;
+
   return (
     <div className="flex flex-col gap-6">
       {/* Volver al historial */}
@@ -203,7 +229,16 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
                 El reporte Phy no aplica a una campaña: no hay reporter del CLI; este detalle es
                 el reporte de la corrida.
               </p>
-              <OptimizerTree trace={phyTrace} />
+              {/* `onOpenInCad` (09-13, D-157b): cualquier nodo con θ se abre en CAD o se genera
+                  suelto — sólo con run_id (los artefactos exploratorios viven bajo el run). */}
+              <OptimizerTree
+                trace={phyTrace}
+                onOpenInCad={
+                  result.run_id
+                    ? (family, theta, index) => setExploreTarget({ family, theta, index })
+                    : undefined
+                }
+              />
             </>
           ) : (
             <p
@@ -302,6 +337,28 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
           recommendedIndex={recommendedIdx}
         />
       )}
+
+      {/* 4d. Geometría exploratoria (09-13, D-157b/CAD-13): sólo si hay artefactos sueltos.
+          Estructuralmente distinta de 4c: borde discontinuo, sin badge de fidelidad ni bundle. */}
+      {result.run_id ? (
+        <ExploratoryGeometryPanel runId={result.run_id} refreshKey={exploreRefresh} />
+      ) : null}
+
+      {/* Diálogo «Geometría exploratoria» del nodo elegido en 3b. */}
+      {exploreTarget && result.run_id && phyTrace ? (
+        <ExploreCadDialog
+          open
+          runId={result.run_id}
+          family={exploreTarget.family}
+          theta={exploreTarget.theta}
+          index={exploreTarget.index}
+          varNames={phyTrace.var_names?.[exploreTarget.family] ?? []}
+          round={exploreRound}
+          feasible={exploreFeasible}
+          onClose={() => setExploreTarget(null)}
+          onGenerated={() => setExploreRefresh((n) => n + 1)}
+        />
+      ) : null}
 
       {/* 5. Footer. */}
       <div

@@ -29,6 +29,10 @@
 //     (IRREVERSIBLE: no hay vuelta al árbol en ningún sitio); en modo libre el script se
 //     autoguarda a 1 s con `expected_rev` y `Ejecutar script` lo manda al MISMO sandbox del
 //     worker por `previewCadDraft(source.kind = "script")` con los parámetros de la cabecera.
+//   · Exportar CAD (único CTA electric) ⇒ `ExportCadDialog` con los formatos que declara el worker
+//     (§S2.7); Publicar como generador (secundario) ⇒ `PublishGeneratorDialog` con la versión
+//     MAJOR sugerida y el registry inmutable (§S2.8, D-149). Ambos leen el borrador EN DISCO, así
+//     que quedan deshabilitados mientras hay cambios sin guardar o un paso en error.
 //   · Sin `setState` síncrono en efectos (React Compiler): los efectos programan temporizadores
 //     o `await`s y el estado se escribe desde sus callbacks. Copy por `t` (`cad.editor.*`).
 
@@ -66,6 +70,7 @@ import {
   createDocument,
   defaultStepFor,
   demoteField,
+  derivedParams,
   findStep,
   moveStep,
   opFields,
@@ -95,6 +100,8 @@ import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
+import { ExportCadDialog } from "./ExportCadDialog";
+import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera. */
 export type CadEditorOpenedFrom =
@@ -110,9 +117,6 @@ export interface CadEditorProps {
   backend: CadBackendState;
   openedFrom?: CadEditorOpenedFrom | null;
   onBack: () => void;
-  /** Diálogos de export/publicación (09-16); sin ellos los botones quedan deshabilitados. */
-  onExport?: () => void;
-  onPublish?: () => void;
 }
 
 const SAVE_DEBOUNCE_MS = 1000;
@@ -319,8 +323,6 @@ export function CadEditor({
   backend,
   openedFrom = null,
   onBack,
-  onExport,
-  onPublish,
 }: CadEditorProps) {
   const t = useT();
 
@@ -393,6 +395,10 @@ export function CadEditor({
   const [scriptRun, setScriptRun] = useState<ScriptRunState>(EMPTY_RUN);
   const scriptCtrl = useRef<AbortController | null>(null);
   const scriptSeq = useRef(0);
+
+  // Diálogos de export / publicación (09-16, §S2.7/§S2.8).
+  const [exportOpen, setExportOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
 
   const freeMode = draft?.mode === "script";
   const degraded = !backend.loading && !backend.available;
@@ -975,11 +981,30 @@ export function CadEditor({
         : t("cad.studio.fromNodeNotice", { node: openedFrom.nodeId })
     : null;
 
+  const unsaved = treeDirty || scriptDirty || saved.state === "saving" || saved.state === "conflict" || saved.state === "error";
   const disabledTitle = degraded
     ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") })
     : hasFailedStep
       ? t("cad.editor.stepInErrorTitle")
-      : null;
+      : unsaved
+        ? t("cad.editor.unsavedTitle")
+        : null;
+  const actionsDisabled = degraded || hasFailedStep || unsaved || backend.loading;
+  const declaredOutputs = ["step", "stl", ...["dxf", "svg"].filter((f) => backend.capabilities.map((c) => c.toLowerCase()).includes(f))];
+  const publishParams = useMemo(
+    () => (draft?.mode === "script" ? (draft.params ?? []) : derivedParams(doc, schema ?? null)),
+    [draft, doc, schema],
+  );
+
+  /** Tras publicar el backend sube `rev` y marca `published_as`: se relee el borrador sin tocar el documento. */
+  const onPublished = useCallback(() => {
+    setPublishOpen(false);
+    void getCadDraft(draftId).then((d) => {
+      if (!d) return;
+      revRef.current = d.rev;
+      setDraft(d);
+    });
+  }, [draftId]);
 
   const viewerHeight = "calc(100vh - 62px - 160px)";
 
@@ -1170,9 +1195,9 @@ export function CadEditor({
         </button>
         <button
           type="button"
-          onClick={onExport}
-          disabled={!onExport || degraded || hasFailedStep}
-          title={disabledTitle ?? (!onExport ? t("cad.editor.exportPending") : undefined)}
+          onClick={() => setExportOpen(true)}
+          disabled={actionsDisabled}
+          title={disabledTitle ?? undefined}
           className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             fontFamily: "var(--quasar-font-mono)",
@@ -1187,9 +1212,9 @@ export function CadEditor({
         </button>
         <button
           type="button"
-          onClick={onPublish}
-          disabled={!onPublish || degraded || hasFailedStep}
-          title={disabledTitle ?? (!onPublish ? t("cad.editor.publishPending") : undefined)}
+          onClick={() => setPublishOpen(true)}
+          disabled={actionsDisabled}
+          title={disabledTitle ?? undefined}
           className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             fontFamily: "var(--quasar-font-mono)",
@@ -1280,6 +1305,20 @@ export function CadEditor({
         onRunScript={runScript}
         runState={scriptRun.running ? { ...scriptRun, elapsedS } : scriptRun}
       />
+
+      {/* Diálogos (§S2.7 / §S2.8): montados sólo al abrir para que arranquen con el borrador actual. */}
+      {exportOpen ? <ExportCadDialog open draftId={draftId} capabilities={backend.capabilities} onClose={() => setExportOpen(false)} /> : null}
+      {publishOpen ? (
+        <PublishGeneratorDialog
+          open
+          draft={draft}
+          derivedParams={publishParams}
+          outputs={declaredOutputs}
+          suggestedBindings={draft.bindings ?? []}
+          onPublished={onPublished}
+          onClose={() => setPublishOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

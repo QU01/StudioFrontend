@@ -17,6 +17,10 @@
 //   run_workspace_command → EL ÚNICO CONTROL del camino de comandos (D-115/D-117,
 //                         ADR 0002): comando resuelto, cwd, ARCHIVO ÍNTEGRO con
 //                         scroll y diff desde la última aprobación. Botón NEUTRO.
+//   cad_* (09-16, D-150/D-152) → el cuerpo lo pinta `CadHitlContent` por `payload.kind`
+//                         (árbol como pasos, script ÍNTEGRO + diff, coste); aquí sólo
+//                         se despacha por `tool` y se elige etiqueta/tono del botón:
+//                         NEUTRO para árbol y script, electric para las costosas.
 //
 // Seguridad: todo se renderiza como texto React escapado (T-04-09-02/03).
 //
@@ -43,7 +47,9 @@
 
 import { CheckCircle, XCircle, ShieldAlert } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
+import { useT } from "@/lib/i18n";
 import { CommandDiff } from "./CommandDiff";
+import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
 
 type HitlVariant =
   | "destructive"
@@ -402,8 +408,12 @@ function CommandDetails({ data }: { data: CommandPayload }) {
 }
 
 export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, compact = false }: HitlCardProps) {
+  const t = useT();
   const variant = classify(tool, hint);
   const isCommand = variant === "command";
+  // Tools CAD de QUO (09-11): el material (árbol / script íntegro / coste) lo pinta CadHitlContent.
+  const isCad = CAD_HITL_TOOLS.has(tool);
+  const cadNeutral = isCad && cadHitlApproveTone(tool) === "neutral";
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const resolved = status !== "pending";
 
@@ -461,8 +471,16 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
   const recommendBlocked = variant === "recommend" && !approvedVerdict;
 
   const budget = variant === "budget" ? extractBudget(hint) : null;
-  const approveLabel = isCommand ? "Ejecutar comando" : variant === "recommend" ? "Recomendar candidato" : "Aprobar";
-  const approveIsError = variant === "destructive";
+  const approveLabel = isCad
+    ? cadHitlApproveLabel(tool, t)
+    : isCommand
+      ? "Ejecutar comando"
+      : variant === "recommend"
+        ? "Recomendar candidato"
+        : "Aprobar";
+  const approveIsError = variant === "destructive" && !isCad;
+  // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
+  const neutral = isCommand || cadNeutral;
   const approveDisabled = recommendBlocked;
 
   return (
@@ -504,6 +522,9 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
                   y el punto 3 del UI-SPEC ya la pinta entera, resuelta y en mono. */}
               {isCommand ? (
                 COMMAND_SUBTITLE
+              ) : isCad ? (
+                // Las tools CAD no repiten el hint: CadHitlContent pinta la propuesta entera.
+                <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
               ) : (
                 <>
                   <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
@@ -513,6 +534,9 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
                 </>
               )}
             </div>
+
+            {/* Tools CAD (09-16): árbol como pasos, script ÍNTEGRO + diff, o coste (D-150/D-115). */}
+            {isCad ? <CadHitlContent tool={tool} payload={payload} /> : null}
 
             {/* Presupuesto HF visible en mono con unidad (D-93). */}
             {budget ? (
@@ -618,15 +642,15 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
             // brillante en el sitio donde no hay segunda línea de defensa entrena la
             // aprobación automática. Es la excepción deliberada y vinculante al patrón
             // "Aprobar" del HitlCard estándar: no es un descuido de estilo, no lo "arregles".
-            border: isCommand ? "1px solid rgba(255,255,255,0.10)" : "none",
+            border: neutral ? "1px solid rgba(255,255,255,0.10)" : "none",
             cursor: approveDisabled ? "not-allowed" : "pointer",
             opacity: approveDisabled ? 0.4 : 1,
             fontFamily: "var(--quasar-font-sans)",
             fontSize: "14px",
             fontWeight: 600,
-            color: isCommand ? "var(--ink-primary)" : approveIsError ? "#fff" : "var(--surface-0)",
-            background: isCommand ? "var(--surface-3)" : approveIsError ? "var(--error)" : "var(--electric)",
-            boxShadow: isCommand || approveIsError ? "none" : "var(--glow-electric)",
+            color: neutral ? "var(--ink-primary)" : approveIsError ? "#fff" : "var(--surface-0)",
+            background: neutral ? "var(--surface-3)" : approveIsError ? "var(--error)" : "var(--electric)",
+            boxShadow: neutral || approveIsError ? "none" : "var(--glow-electric)",
           }}
         >
           <CheckCircle size={15} /> {approveLabel}

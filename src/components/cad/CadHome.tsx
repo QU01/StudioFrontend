@@ -49,6 +49,7 @@ import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/p
 import { GenerateGeometryDialog } from "@/components/geometry/GenerateGeometryDialog";
 import { useT, type Translate } from "@/lib/i18n";
 import { BackendStatusBadge, type CadBackendState } from "./BackendStatusBadge";
+import { CadDownloadButton } from "./CadArtifactDownload";
 
 export type CadHomeTab = "drafts" | "generators";
 
@@ -942,14 +943,22 @@ function RunGeneratorDialog({
                   return (
                     <li key={a.path} className="flex items-center gap-3 flex-wrap" style={{ ...monoStyle, fontSize: "13px" }}>
                       <Badge tone="dim">{(a.kind ?? "—").toUpperCase()}</Badge>
-                      <a
-                        href={cadRunArtifactUrl(run.invocation_id, file)}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ color: "var(--electric)", borderBottom: "1px dotted var(--electric)" }}
+                      {/* Descarga autenticada (Bearer): un <a href> directo abre un 422. */}
+                      <CadDownloadButton
+                        url={cadRunArtifactUrl(run.invocation_id, file)}
+                        filename={file}
+                        style={{
+                          ...monoStyle,
+                          fontSize: "13px",
+                          background: "transparent",
+                          border: "none",
+                          padding: 0,
+                          color: "var(--electric)",
+                          borderBottom: "1px dotted var(--electric)",
+                        }}
                       >
                         {file}
-                      </a>
+                      </CadDownloadButton>
                       {a.size_bytes != null ? (
                         <span style={{ color: "var(--ink-dim)" }}>{(a.size_bytes / 1024).toFixed(1)} kB</span>
                       ) : null}

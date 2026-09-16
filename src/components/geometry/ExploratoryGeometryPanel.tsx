@@ -13,6 +13,8 @@
 // (`running` se sondea cada 2 s con `getExploratoryStatus` hasta ok|retained|error) · `Ver`
 // (carga `StlViewer` bajo la lista por `exploreArtifactUrl`, guard server-side T-05-02) ·
 // `Descargar` por artefacto. Texto del backend (error) como texto React escapado (T-09-12).
+// Hotfix 09: el endpoint exige Bearer — el visor recibe una `blob:` URL (`useCadBlobUrl`) y la
+// descarga es un botón autenticado (`CadDownloadButton`), nunca un `<a href>` a la URL cruda.
 // Traductor único `t` bajo `cad.*` (D-162). Cero hex (RQ-G-5). Kit `components/phy/ui`.
 
 import { useEffect, useMemo, useState } from "react";
@@ -26,6 +28,7 @@ import {
   listExploratory,
 } from "@/lib/cadGenerators";
 import { Badge, Notice, PanelHeader, labelStyle, monoStyle } from "@/components/phy/ui";
+import { CadDownloadButton, useCadBlobUrl } from "@/components/cad/CadArtifactDownload";
 import { useT } from "@/lib/i18n";
 
 // Visor STL client-only con import dinámico ssr:false (Pitfall 5) — declarado en client component.
@@ -131,10 +134,12 @@ export function ExploratoryGeometryPanel({ runId, refreshKey }: ExploratoryGeome
     };
   }, [runId, runningKey]);
 
+  // Blob autenticado del STL en visualización (hook ANTES del early return).
+  const viewingUrl = viewing ? exploreArtifactUrl(runId, viewing.nodeId, viewing.filename) : null;
+  const viewingBlob = useCadBlobUrl(viewingUrl);
+
   // Sin artefactos exploratorios el panel NO existe (UI-SPEC §Estados S4).
   if (!nodes || nodes.length === 0) return null;
-
-  const viewingUrl = viewing ? exploreArtifactUrl(runId, viewing.nodeId, viewing.filename) : null;
 
   return (
     <section
@@ -244,14 +249,14 @@ export function ExploratoryGeometryPanel({ runId, refreshKey }: ExploratoryGeome
                             {t("cad.fromRun.retained")}
                           </span>
                         ) : (
-                          <a
-                            href={exploreArtifactUrl(runId, node.node_id, fname)}
-                            download={fname}
+                          <CadDownloadButton
+                            url={exploreArtifactUrl(runId, node.node_id, fname)}
+                            filename={fname}
                             className="shrink-0 rounded-lg px-3 py-1.5 transition-colors"
                             style={GHOST_BUTTON}
                           >
                             {t("cad.explore.download")}
-                          </a>
+                          </CadDownloadButton>
                         )}
                       </div>
                     );
@@ -267,7 +272,15 @@ export function ExploratoryGeometryPanel({ runId, refreshKey }: ExploratoryGeome
       {viewing && viewingUrl ? (
         <div className="flex flex-col gap-2">
           <span style={labelStyle}>{t("cad.explore.viewing", { node: viewing.nodeId })}</span>
-          <StlViewer url={viewingUrl} filename={viewing.filename} height="min(70vh, 720px)" />
+          {viewingBlob.blobUrl ? (
+            <StlViewer url={viewingBlob.blobUrl} filename={viewing.filename} height="min(70vh, 720px)" />
+          ) : viewingBlob.failed ? (
+            <Notice tone="err">{t("cad.viewer.loadError")}</Notice>
+          ) : (
+            <span style={{ ...monoStyle, fontSize: "12px" }} aria-busy="true">
+              {t("cad.viewer.loading")}
+            </span>
+          )}
         </div>
       ) : null}
       {viewing && !viewingUrl ? <Notice tone="info">{t("cad.explore.noStl")}</Notice> : null}

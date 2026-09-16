@@ -20,6 +20,7 @@ import type { CadEstimate, CadRunStatus } from "@/lib/cadGenerators";
 import { cadArtifactFilename, cadRunArtifactUrl, exportCadDraft, getCadEstimate, getCadRun } from "@/lib/cadGenerators";
 import { Badge, Notice, ProgressBar, SectionTitle, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
+import { CadDownloadButton } from "./CadArtifactDownload";
 
 export interface ExportCadDialogProps {
   open: boolean;
@@ -332,16 +333,16 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
                         <Badge tone="warn">{t("cad.export.noSha")}</Badge>
                       )}
                       <span className="flex-1" />
-                      <a
-                        href={cadRunArtifactUrl(run.invocation_id, file)}
-                        target="_blank"
-                        rel="noreferrer"
+                      {/* Descarga autenticada (Bearer): un <a href> directo abre un 422. */}
+                      <CadDownloadButton
+                        url={cadRunArtifactUrl(run.invocation_id, file)}
+                        filename={file}
                         className={ghostButtonClass}
-                        style={{ ...ghostButtonStyle, textDecoration: "none" }}
+                        style={ghostButtonStyle}
                       >
                         <Download size={14} aria-hidden="true" />
                         {t("cad.common.download")}
-                      </a>
+                      </CadDownloadButton>
                     </li>
                   );
                 })}

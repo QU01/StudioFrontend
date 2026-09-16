@@ -47,6 +47,7 @@ import {
 import type { ValidationError } from "@/lib/designers";
 import { openCadHome, openInCad } from "@/stores/cadNavigation";
 import { Badge, Notice } from "@/components/phy/ui";
+import { CadDownloadButton, useCadBlobUrl } from "@/components/cad/CadArtifactDownload";
 import { useT, type Translate } from "@/lib/i18n";
 import { BindingsTable } from "./BindingsTable";
 import { FidelityBadge } from "./FidelityBadge";
@@ -846,6 +847,8 @@ function GeneratedState({
   const stl = findStlArtifact(invocation);
   const stlFilename = stl ? artifactFilename(stl.path) : undefined;
   const stlUrl = stl ? geometryArtifactUrl(runId, invocation.invocation_id, artifactFilename(stl.path)) : null;
+  // Hotfix 09: el endpoint exige Bearer — `StlViewer` (Fase 5, intacto) recibe una `blob:` URL.
+  const stlBlob = useCadBlobUrl(stlUrl);
   const artifacts = invocation.artifacts ?? [];
   const isRetained = invocation.status === "retained";
   const fidelity = invocation.fidelity ?? null;
@@ -945,14 +948,14 @@ function GeneratedState({
                 </div>
               </div>
               {isRetained ? null : (
-                <a
-                  href={href}
-                  download={fname}
+                <CadDownloadButton
+                  url={href}
+                  filename={fname}
                   className="shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors"
                   style={GHOST_BUTTON}
                 >
                   {t("cad.common.download")}
-                </a>
+                </CadDownloadButton>
               )}
             </div>
           );
@@ -974,8 +977,23 @@ function GeneratedState({
       </div>
 
       {/* Visor STL a ancho completo. */}
-      {stlUrl ? (
-        <StlViewer url={stlUrl} filename={stlFilename} height="min(70vh, 720px)" />
+      {stlUrl && stlBlob.blobUrl ? (
+        <StlViewer url={stlBlob.blobUrl} filename={stlFilename} height="min(70vh, 720px)" />
+      ) : stlUrl && stlBlob.failed ? (
+        <Notice tone="err">{t("cad.viewer.loadError")}</Notice>
+      ) : stlUrl ? (
+        <div
+          className="flex items-center justify-center rounded-lg px-6 text-center"
+          aria-busy="true"
+          style={{
+            minHeight: "240px",
+            background: "var(--surface-0)",
+            border: "1px solid rgba(255,255,255,0.06)",
+            ...BODY,
+          }}
+        >
+          {t("cad.viewer.loading")}
+        </div>
       ) : (
         <div
           className="flex items-center justify-center rounded-lg px-6 text-center"

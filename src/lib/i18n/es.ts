@@ -988,6 +988,11 @@ export const es: Dictionary = {
       translated: "traducido",
       noTranslation:
         "No hay un selector textual que capture exactamente esa cara. Elige una plantilla o escribe el selector a mano; el script nunca guarda índices de cara.",
+      toolbarLabel: "Selección de caras",
+      hintNoStep: "Selecciona un paso con selector de caras (fillet, chamfer, shell) para elegir sus caras en el visor, o añade uno.",
+      hintNoSelector: "«{label}» no tiene selector de caras. Añade un fillet, chamfer o shell después y selecciona ese paso.",
+      hintNoPrevious: "«{label}» necesita un paso que produzca geometría antes: añade primero un boceto y una extrusión.",
+      addFillet: "Añadir fillet",
     },
     viewer: {
       unit: "mm",

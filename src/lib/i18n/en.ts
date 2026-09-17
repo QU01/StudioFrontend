@@ -999,6 +999,12 @@ export const en = {
       translated: "translated",
       noTranslation:
         "No textual selector captures exactly that face. Pick a template or write the selector by hand; the script never stores face indices.",
+      // 09-26 (G3): persistent toolbar above the viewer — visible hint per state + «Add fillet» CTA.
+      toolbarLabel: "Face picking",
+      hintNoStep: "Select a step with a face selector (fillet, chamfer, shell) to pick its faces in the viewer, or add one.",
+      hintNoSelector: "«{label}» has no face selector. Add a fillet, chamfer or shell after it and select that step.",
+      hintNoPrevious: "«{label}» needs a step that produces geometry before it: add a sketch and an extrude first.",
+      addFillet: "Add fillet",
     },
     // S2.4 · viewer (09-14, H-7/Pitfall 6/D-159, CAD-19): persistent scene, highlight, regeneration.
     viewer: {

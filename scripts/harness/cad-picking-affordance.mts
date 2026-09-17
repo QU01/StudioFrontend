@@ -89,7 +89,7 @@ const pickButtonDisabled = (html: string) => /<button[^>]*aria-pressed="[a-z]+"[
   check("1 role=group con aria-label", html.includes('role="group"') && html.includes(`aria-label="${COPY.toolbarLabel}"`), excerpt(html));
   check("1 aria-pressed=false", html.includes('aria-pressed="false"'), excerpt(html));
   check("1 copy del botón", html.includes(COPY.button), excerpt(html));
-  check("1 sin disabled", !html.includes("disabled"), excerpt(html));
+  check("1 sin atributo disabled", !html.includes('disabled=""'), excerpt(html));
   check("1 sin CTA «Add fillet» (ya hay un objetivo)", !html.includes(COPY.addFillet), excerpt(html));
   check("1 sin pill del modo (inactiva)", !html.includes(COPY.hint), excerpt(html));
 }
@@ -99,7 +99,7 @@ const pickButtonDisabled = (html: string) => /<button[^>]*aria-pressed="[a-z]+"[
   const html = toolbar({ active: true });
   check("2 aria-pressed=true", html.includes('aria-pressed="true"'), excerpt(html));
   check("2 pill cad.picking.hint", html.includes(COPY.hint), excerpt(html));
-  check("2 sin disabled", !html.includes("disabled"), excerpt(html));
+  check("2 sin atributo disabled", !html.includes('disabled=""'), excerpt(html));
   const loading = toolbar({ active: true, loading: true });
   check("2 loading ⇒ cad.picking.loading", loading.includes(COPY.loading), excerpt(loading));
   check("2 loading ⇒ aria-pressed=true", loading.includes('aria-pressed="true"'), excerpt(loading));

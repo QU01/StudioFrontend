@@ -28,7 +28,10 @@
 //     backend devuelve un selector textual verificado (entra al árbol por `updateStep` como
 //     cualquier texto, `Badge ok` «traducido») o `null` con motivo ⇒ `Notice warn` y caída al
 //     selector textual. El índice de cara nunca se guarda ni se muestra. Al salir del modo el
-//     visor vuelve a la malla completa; Esc cancela.
+//     visor vuelve a la malla completa; Esc cancela. Desde 09-26 (G3) la affordance es
+//     PERSISTENTE: `PickingToolbar` encima del visor, derivada de `cadDocument.pickTarget`
+//     (puro), con el hint de por qué no está disponible y el CTA «Añadir fillet»; el toggle
+//     del panel sigue existiendo y ambos comparten `startPick`.
 //   · Un `session_id` por montaje; al desmontar se cierra el worker (`closePreviewSession`)
 //     porque el backend no reaping periódico (09-08 diferido).
 //   · Sin CadQuery: sólo lectura, `Notice err` fija arriba, visor `degraded` (§T, CAD-21).
@@ -101,6 +104,7 @@ import {
   moveStep,
   opFields,
   paramValues,
+  pickTarget,
   promoteField,
   promotedNames,
   redo,
@@ -125,6 +129,7 @@ import { useT } from "@/lib/i18n";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
+import { PickingToolbar } from "./PickingToolbar";
 import { ViewerStatus, deriveViewerStatus } from "./ViewerStatus";
 import { OpTreeDiff } from "./OpTreeDiff";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
@@ -1210,6 +1215,17 @@ export function CadEditor({
       return addBody(d, name);
     });
   }, [edit, t]);
+  // 09-26 (G3, CAD-24): objetivo del picking derivado del documento — una sola verdad para la
+  // barra persistente sobre el visor y el toggle del panel (`canPick`).
+  const target = useMemo(() => pickTarget(doc, schema ?? null), [doc, schema]);
+  const onAddFillet = useCallback(() => {
+    const d = docRef.current;
+    const loc = d.selectedStepId ? findStep(d.tree, d.selectedStepId) : null;
+    const body = loc?.body.name ?? d.tree.bodies[0]?.name;
+    if (!body) return;
+    // `addStep` deja seleccionado el paso nuevo ⇒ la barra pasa a `ready` sin más.
+    onAdd("fillet", loc?.step.step_id ?? null, body);
+  }, [onAdd]);
   // ── Picking 3D (09-18, D-159 slice final) ───────────────────────────────────
   const cancelPick = useCallback(() => {
     pickSeq.current += 1;
@@ -1565,7 +1581,19 @@ export function CadEditor({
   // Etiqueta del paso que explica el visor (`cad.ops.*`; el id si el árbol ya no lo tiene).
   const viewerStatusRow = viewerStatus ? rows.find((r) => r.step_id === viewerStatus.stepId) : undefined;
   const viewerStatusLabel = viewerStatusRow ? opLabel(t, viewerStatusRow.label_key, viewerStatusRow.op) : (viewerStatus?.stepId ?? "");
+  const selectedRow = doc.selectedStepId ? rows.find((r) => r.step_id === doc.selectedStepId) : undefined;
+  const pickStepLabel = selectedRow ? opLabel(t, selectedRow.label_key, selectedRow.op) : null;
   const viewer = (
+    <div className="flex min-w-0 flex-col">
+    <PickingToolbar
+      target={target}
+      active={pick !== null}
+      loading={pick?.loading ?? false}
+      readOnly={readOnly}
+      stepLabel={pickStepLabel}
+      onToggle={startPick}
+      onAddFillet={schema ? onAddFillet : undefined}
+    />
     <div className="relative">
       {proposalPreviewReady ? (
         <div className="absolute z-10" style={{ top: "12px", left: "12px" }}>
@@ -1592,6 +1620,7 @@ export function CadEditor({
     {viewerStatus && pick === null && !proposalPreviewReady ? (
       <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
     ) : null}
+    </div>
     </div>
   );
 

@@ -23,10 +23,12 @@ import {
   demoteField,
   derivedParams,
   findStep,
+  hasPreviousStep,
   moveStep,
   nextStepId,
   opFields,
   paramValues,
+  pickTarget,
   promoteField,
   redo,
   removeBody,
@@ -496,6 +498,94 @@ function expectKey(fn: () => unknown, key: string) {
   assert.deepEqual(Object.keys(patch), ["optree"]);
   assert.deepEqual(snapshot(patch.optree), snapshot(TOY));
   assert.notEqual(patch.optree, doc.tree, "toPatch entrega una copia");
+}
+
+// ── Test 7 (09-26, G3, CAD-24/D-159): pickTarget / hasPreviousStep ──────────────────────
+// La affordance «Seleccionar cara» del visor deriva SIEMPRE de `pickTarget(doc, schema)`:
+// una sola verdad, pura, sin DOM. Los cuatro estados y la regla «paso habilitado ANTES en su
+// cuerpo» (movida aquí desde CadEditor) quedan fijados con el árbol de juguete.
+
+{
+  const doc = createDocument(TOY);
+  assert.deepEqual(pickTarget(doc, SCHEMA), { kind: "no_step" }, "sin selección ⇒ no_step");
+  assert.deepEqual(
+    pickTarget({ ...doc, selectedStepId: "nope" }, SCHEMA),
+    { kind: "no_step" },
+    "paso seleccionado inexistente ⇒ no_step",
+  );
+  assert.deepEqual(
+    pickTarget(selectStep(doc, "ex1"), SCHEMA),
+    { kind: "no_selector", stepId: "ex1", op: "extrude" },
+    "extrude no tiene campo selector",
+  );
+  assert.deepEqual(
+    pickTarget(selectStep(doc, "wp"), SCHEMA),
+    { kind: "no_selector", stepId: "wp", op: "workplane" },
+    "workplane tampoco: no_selector gana a no_previous",
+  );
+  assert.deepEqual(
+    pickTarget(selectStep(doc, "fi1"), SCHEMA),
+    { kind: "ready", stepId: "fi1", field: "selector" },
+    "fillet con extrude antes ⇒ ready",
+  );
+  assert.deepEqual(
+    pickTarget(selectStep(doc, "fi1"), null),
+    { kind: "no_selector", stepId: "fi1", op: "fillet" },
+    "sin schema no se conocen los campos ⇒ no_selector",
+  );
+  assert.deepEqual(pickTarget(selectStep(doc, "fi1"), undefined), { kind: "no_selector", stepId: "fi1", op: "fillet" });
+
+  // Un cuerpo cuyo ÚNICO paso es el fillet: no hay geometría previa que clicar.
+  const lonely = selectStep(
+    createDocument({
+      optree_schema_version: "1.0",
+      bodies: [{ name: "b", steps: [{ op: "fillet", step_id: "fi1", selector: 'edges("|Z")', radius: 1 }] }],
+      result_body: "b",
+      param_meta: {},
+    }),
+    "fi1",
+  );
+  assert.deepEqual(pickTarget(lonely, SCHEMA), { kind: "no_previous", stepId: "fi1", field: "selector" });
+
+  // El paso previo deshabilitado no cuenta (y sin otro anterior ⇒ no_previous).
+  const prevOff = selectStep(
+    createDocument({
+      optree_schema_version: "1.0",
+      bodies: [
+        {
+          name: "b",
+          steps: [
+            { op: "extrude", step_id: "ex1", distance: 10, enabled: false },
+            { op: "fillet", step_id: "fi1", selector: 'edges("|Z")', radius: 1 },
+          ],
+        },
+      ],
+      result_body: "b",
+      param_meta: {},
+    }),
+    "fi1",
+  );
+  assert.deepEqual(pickTarget(prevOff, SCHEMA), { kind: "no_previous", stepId: "fi1", field: "selector" });
+  assert.equal(hasPreviousStep(prevOff.tree, "fi1"), false, "un paso previo deshabilitado no es paso previo");
+  // Deshabilitar el extrude del árbol de juguete deja `rect` como previo habilitado ⇒ sigue ready.
+  const exOff = setStepEnabled(selectStep(doc, "fi1"), "ex1", false);
+  assert.deepEqual(pickTarget(exOff, SCHEMA), { kind: "ready", stepId: "fi1", field: "selector" });
+
+  assert.equal(hasPreviousStep(doc.tree, "fi1"), true);
+  assert.equal(hasPreviousStep(doc.tree, "sk1"), true);
+  assert.equal(hasPreviousStep(doc.tree, "wp"), false, "el primer paso no tiene previo");
+  assert.equal(hasPreviousStep(doc.tree, "nope"), false, "paso inexistente ⇒ false");
+  // El paso previo se busca en SU cuerpo, no en el documento entero.
+  const twoBodies = createDocument({
+    ...snapshot(TOY),
+    bodies: [
+      ...snapshot(TOY).bodies,
+      { name: "other", steps: [{ op: "fillet", step_id: "fi2", selector: 'edges("|Z")', radius: 1 }] },
+    ],
+  });
+  assert.equal(hasPreviousStep(twoBodies.tree, "fi2"), false, "el previo se busca dentro del mismo cuerpo");
+  assert.deepEqual(pickTarget(selectStep(twoBodies, "fi2"), SCHEMA), { kind: "no_previous", stepId: "fi2", field: "selector" });
+  assert.deepEqual(snapshot(doc), snapshot(createDocument(TOY)), "pickTarget/hasPreviousStep son puras");
 }
 
 console.log("cad-document: OK");

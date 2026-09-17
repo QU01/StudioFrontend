@@ -64,7 +64,6 @@ export function PickingToolbar({ target, active, loading, readOnly, stepLabel, o
           ? t("cad.picking.hintNoPrevious", { label })
           : null;
   const title = readOnly ? t("cad.tree.readOnlyTitle") : (stateHint ?? (active ? t("cad.picking.hint") : t("cad.picking.button")));
-  const pressed = active && ready;
   const showCta = !readOnly && onAddFillet !== undefined && (target.kind === "no_step" || target.kind === "no_selector");
 
   return (
@@ -73,22 +72,22 @@ export function PickingToolbar({ target, active, loading, readOnly, stepLabel, o
         type="button"
         onClick={() => (ready ? onToggle(target.stepId, target.field) : undefined)}
         disabled={readOnly || !ready}
-        aria-pressed={pressed}
+        aria-pressed={active}
         title={title}
         className={toggleClass}
         style={{
           fontFamily: "var(--quasar-font-mono)",
           fontSize: "12px",
-          background: pressed ? "var(--surface-3)" : "transparent",
-          color: pressed ? "var(--electric)" : "var(--ink-muted)",
-          border: `1px solid ${pressed ? "var(--electric)" : "var(--surface-3)"}`,
+          background: active ? "var(--surface-3)" : "transparent",
+          color: active ? "var(--electric)" : "var(--ink-muted)",
+          border: `1px solid ${active ? "var(--electric)" : "var(--surface-3)"}`,
           cursor: "pointer",
         }}
       >
         <MousePointerClick size={14} aria-hidden="true" />
         {t("cad.picking.button")}
       </button>
-      {pressed ? (
+      {active ? (
         <span style={hintStyle} aria-live="polite">
           {loading ? t("cad.picking.loading") : t("cad.picking.hint")}
         </span>

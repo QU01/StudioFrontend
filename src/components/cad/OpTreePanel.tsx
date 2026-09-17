@@ -17,6 +17,16 @@
 // borrar; `diffOverlay` (09-19: propuesta de QUO pendiente) ⇒ la lista editable se sustituye
 // por `<OpTreeDiff/>` y el árbol queda en sólo lectura hasta aceptar o rechazar. Copy por `t`
 // bajo `cad.tree.*` / `cad.ops.*` / `cad.categories.*` (D-162).
+//
+// Estado GEOMÉTRICO ≠ estado de regeneración (09-25, G4, CAD-19): el dot sigue diciendo si el
+// paso se regeneró (`StepState` ok/stale/failed/running/disabled, §S2.2) y NO se recolorea;
+// lo que el worker sabe del sólido tras el paso (`steps[].status`: `sketch` sin volumen aún,
+// `empty` volumen 0, `noop` sin efecto, `invalid` OCCT `isValid` falso) va en un `Badge`
+// adicional tras el resumen (`sketch` dim · `empty`/`noop` warn · `invalid` err; `ok` no
+// pinta nada) y las `deviations` del worker (`solido_invalido`/`solido_vacio`/
+// `operacion_sin_efecto`) bajo la fila del paso al que pertenecen, traducidas por
+// `cad.tree.deviation.*` con el `detalle` literal del worker como respaldo para una causa que
+// esta versión no conozca (texto React escapado, T-09-15). Ambas props son opcionales.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -34,13 +44,28 @@ import {
   Wand2,
   type LucideIcon,
 } from "lucide-react";
-import type { CadCatalogEntry, CadSchemaResponse } from "@/lib/cadGenerators";
+import type { CadCatalogEntry, CadDeviation, CadSchemaResponse } from "@/lib/cadGenerators";
 import { stepsSummary, type CadDocument, type StepSummary } from "@/lib/cadDocument";
 import { Badge, Notice, PanelHeader, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
 
 /** Estado de regeneración de un paso (dot del árbol, UI-SPEC §S2.2). */
 export type StepState = "ok" | "stale" | "failed" | "running" | "disabled";
+
+/** Estados geométricos del worker que merecen `Badge` (`ok` no pinta nada). */
+type GeomStatus = "sketch" | "empty" | "noop" | "invalid";
+const GEOM_TONES: Record<GeomStatus, "dim" | "warn" | "err"> = {
+  sketch: "dim",
+  empty: "warn",
+  noop: "warn",
+  invalid: "err",
+};
+function geomStatus(status: string | undefined): GeomStatus | null {
+  return status !== undefined && status in GEOM_TONES ? (status as GeomStatus) : null;
+}
+
+/** Causas con copy propio (`cad.tree.deviation.*`); el resto cae al `detalle` del worker. */
+const KNOWN_CAUSES: ReadonlySet<string> = new Set(["solido_invalido", "solido_vacio", "operacion_sin_efecto"]);
 
 export interface OpTreePanelProps {
   doc: CadDocument;
@@ -49,6 +74,10 @@ export interface OpTreePanelProps {
   stepStates: Record<string, StepState>;
   /** Mensaje ÍNTEGRO del worker por paso fallido (ya formateado por el editor). */
   stepErrors: Record<string, string>;
+  /** 09-25 (G4): `step_id → status` geométrico del worker (`CadStepStatus`); ausente ⇒ sin badges. */
+  stepStatus?: Record<string, string>;
+  /** 09-25 (G4): deviations del worker agrupadas por `step_id`; ausente ⇒ sin líneas. */
+  stepDeviations?: Record<string, CadDeviation[]>;
   readOnly: boolean;
   freeMode: boolean;
   onAdd: (op: string, afterStepId: string | null, bodyName: string) => void;
@@ -139,6 +168,8 @@ export function OpTreePanel({
   schema,
   stepStates,
   stepErrors,
+  stepStatus,
+  stepDeviations,
   readOnly,
   freeMode,
   onAdd,
@@ -428,6 +459,8 @@ export function OpTreePanel({
                   const error = stepErrors[row.step_id];
                   const title = stateTitle(row, state);
                   const unknownTitle = known ? undefined : t("cad.tree.unknownKind", { kind: row.op });
+                  const geom = geomStatus(stepStatus?.[row.step_id]);
+                  const deviations = stepDeviations?.[row.step_id] ?? [];
                   return (
                     <div key={row.step_id} className="flex flex-col gap-1">
                       <div
@@ -476,6 +509,11 @@ export function OpTreePanel({
                             </span>
                           ) : null}
                         </button>
+                        {geom ? (
+                          <span className="shrink-0" title={t(`cad.tree.statusHint.${geom}`)}>
+                            <Badge tone={GEOM_TONES[geom]}>{t(`cad.tree.status.${geom}`)}</Badge>
+                          </span>
+                        ) : null}
                         {row.promoted > 0 ? <Badge tone="dim">{t("cad.tree.paramChip", { k: row.promoted })}</Badge> : null}
                         {editable ? (
                           <>
@@ -522,6 +560,29 @@ export function OpTreePanel({
                           {error}
                         </div>
                       ) : null}
+                      {deviations.map((dev, i) => {
+                        const causa = typeof dev.causa === "string" ? dev.causa : "";
+                        const text = KNOWN_CAUSES.has(causa)
+                          ? t(`cad.tree.deviation.${causa}`)
+                          : typeof dev.detalle === "string" && dev.detalle
+                            ? dev.detalle
+                            : causa;
+                        if (!text) return null;
+                        return (
+                          <div
+                            key={`${row.step_id}-dev-${i}`}
+                            style={{
+                              fontFamily: "var(--quasar-font-mono)",
+                              fontSize: "11px",
+                              color: causa === "solido_invalido" ? "var(--error)" : "var(--warning)",
+                              whiteSpace: "pre-wrap",
+                              paddingLeft: "28px",
+                            }}
+                          >
+                            {text}
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 })}

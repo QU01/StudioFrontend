@@ -63,6 +63,7 @@ import {
 import { ArrowLeft, Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  CadDeviation,
   CadDraft,
   CadWorkplane,
   CadParamSpec,
@@ -123,6 +124,7 @@ import { useT } from "@/lib/i18n";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
+import { ViewerStatus, deriveViewerStatus } from "./ViewerStatus";
 import { OpTreeDiff } from "./OpTreeDiff";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
@@ -361,6 +363,15 @@ interface RegenResult {
   notice: string | null;
   /** Ids de pasos registrados por el worker en la última ejecución. */
   ran: Set<string>;
+  /** 09-25 (G4): `step_id → status` geométrico del worker (`CadStepStatus`: sketch/empty/noop/invalid/ok). */
+  stepStatus: Record<string, string>;
+  /** 09-25 (G4): deviations estructuradas del worker (`solido_invalido`/`solido_vacio`/`operacion_sin_efecto`). */
+  deviations: CadDeviation[];
+}
+
+/** `steps[].status` del worker como mapa por paso (`ok` si el worker no lo informó). */
+function stepStatusOf(steps: CadPreviewResult["steps"]): Record<string, string> {
+  return Object.fromEntries(steps.map((s) => [s.step_id, String(s.status ?? "ok")]));
 }
 
 const EMPTY_REGEN: RegenResult = {
@@ -375,6 +386,8 @@ const EMPTY_REGEN: RegenResult = {
   stepErrors: {},
   notice: null,
   ran: new Set(),
+  stepStatus: {},
+  deviations: [],
 };
 
 export function CadEditor({
@@ -781,6 +794,8 @@ export function CadEditor({
               stepErrors: {},
               notice: null,
               ran,
+              stepStatus: stepStatusOf(v.steps),
+              deviations: v.deviations ?? [],
             });
             // El resaltado del selector se recalcula sobre la malla nueva.
             const sel = selectorRef.current;
@@ -809,6 +824,9 @@ export function CadEditor({
                   ? t("cad.editor.stoppedAt", { n: row.n, label, prev: row.n - 1 })
                   : t("cad.editor.stoppedAtFirst", { n: row.n, label }),
               ran,
+              // Los pasos anteriores al fallo tienen estado válido: se conservan.
+              stepStatus: stepStatusOf(v.steps),
+              deviations: v.deviations ?? [],
             }));
             return;
           }
@@ -825,11 +843,13 @@ export function CadEditor({
               ? t("cad.editor.timeout", { t: message.match(/\d+\s*s/)?.[0] ?? "60 s", n: lastN })
               : t("cad.editor.regenError", { code: code || "error", message }),
             ran,
+            stepStatus: stepStatusOf(v.steps),
+            deviations: v.deviations ?? [],
           }));
           return;
         }
         if ("unavailable" in out) {
-          setRegen((r) => ({ ...r, tree, notice: out.unavailable.reason, failedStep: null, stepErrors: {} }));
+          setRegen((r) => ({ ...r, tree, notice: out.unavailable.reason, failedStep: null, stepErrors: {}, stepStatus: {}, deviations: [] }));
           return;
         }
         if ("errors" in out) {
@@ -851,10 +871,12 @@ export function CadEditor({
             failedStep: firstFailed,
             stepErrors,
             notice: rest.length ? t("cad.editor.regenFailed", { message: rest.join(" · ") }) : firstFailed ? t("cad.editor.regenFailed", { message: stepErrors[firstFailed] }) : null,
+            stepStatus: {},
+            deviations: [],
           }));
           return;
         }
-        setRegen((r) => ({ ...r, tree, notice: t("cad.editor.regenFailed", { message: out.error }), failedStep: null, stepErrors: {} }));
+        setRegen((r) => ({ ...r, tree, notice: t("cad.editor.regenFailed", { message: out.error }), failedStep: null, stepErrors: {}, stepStatus: {}, deviations: [] }));
       });
     }, REGEN_DEBOUNCE_MS);
     return () => clearTimeout(timer);
@@ -936,6 +958,8 @@ export function CadEditor({
             stepErrors: {},
             notice: null,
             ran: new Set(v.steps.map((s) => s.step_id)),
+            stepStatus: stepStatusOf(v.steps),
+            deviations: v.deviations ?? [],
           });
           setScriptRun(EMPTY_RUN);
           return;
@@ -1148,6 +1172,33 @@ export function CadEditor({
 
   const hasFailedStep = regen.failedStep !== null;
   const isStale = regen.tree !== null && staleIds.size > 0 && !running;
+
+  // 09-25 (G4): deviations del worker agrupadas por paso (línea bajo la fila del árbol).
+  const stepDeviations = useMemo(() => {
+    const out: Record<string, CadDeviation[]> = {};
+    for (const dev of regen.deviations) {
+      const sid = typeof dev.step_id === "string" ? dev.step_id : "";
+      if (!sid) continue;
+      (out[sid] ??= []).push(dev);
+    }
+    return out;
+  }, [regen.deviations]);
+
+  // 09-25 (G4): estado explicativo del visor (boceto sin volumen, sólido vacío/sin efecto/
+  // inválido) derivado del ÚLTIMO paso ejecutado; nunca compite con `regen.notice`.
+  const viewerStatus = useMemo(
+    () =>
+      deriveViewerStatus({
+        url: regen.url,
+        triangles: regen.triangles,
+        notice: regen.notice,
+        regenerating: running !== null,
+        failedStep: regen.failedStep,
+        stepStatus: regen.stepStatus,
+        order: rows.map((r) => r.step_id),
+      }),
+    [regen.url, regen.triangles, regen.notice, regen.failedStep, regen.stepStatus, running, rows],
+  );
 
   // ── Handlers de los paneles ─────────────────────────────────────────────────
   const onAdd = useCallback(
@@ -1433,6 +1484,8 @@ export function CadEditor({
       schema={schema ?? null}
       stepStates={stepStates}
       stepErrors={regen.stepErrors}
+      stepStatus={regen.stepStatus}
+      stepDeviations={stepDeviations}
       readOnly={readOnly}
       freeMode={freeMode}
       onAdd={onAdd}
@@ -1516,6 +1569,9 @@ export function CadEditor({
   // Preview de la propuesta de QUO (09-19): sólo mientras sigue pendiente; nunca persiste.
   const proposalPreviewReady =
     proposalPreview !== null && proposalPreview.url !== null && pendingProposal !== null && proposalPreview.proposalId === pendingProposal.proposal_id;
+  // Etiqueta del paso que explica el visor (`cad.ops.*`; el id si el árbol ya no lo tiene).
+  const viewerStatusRow = viewerStatus ? rows.find((r) => r.step_id === viewerStatus.stepId) : undefined;
+  const viewerStatusLabel = viewerStatusRow ? opLabel(t, viewerStatusRow.label_key, viewerStatusRow.op) : (viewerStatus?.stepId ?? "");
   const viewer = (
     <div className="relative">
       {proposalPreviewReady ? (
@@ -1540,6 +1596,9 @@ export function CadEditor({
       stale={isStale}
       error={regen.notice}
     />
+    {viewerStatus && pick === null && !proposalPreviewReady ? (
+      <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
+    ) : null}
     </div>
   );
 

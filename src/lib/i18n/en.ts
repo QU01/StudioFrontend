@@ -890,6 +890,27 @@ export const en = {
       duplicateBodyName: "That name is already used by another body or parameter.",
       reservedName: "That name is reserved by the script (cq, params, result, __step__, globals, int, float or a Python keyword).",
       lastBody: "The document needs at least one body.",
+      // 09-25 (G4, CAD-19): geometric state per step (`steps[].status` of the worker) — a Badge next
+      // to the summary, separate from the regeneration dot.
+      status: {
+        sketch: "sketch",
+        empty: "empty solid",
+        noop: "no effect",
+        invalid: "invalid",
+      },
+      statusHint: {
+        sketch: "Sketch only: no volume yet",
+        empty: "The solid is empty after this step",
+        noop: "This step did not change the solid",
+        invalid: "OCCT reports an invalid solid after this step",
+      },
+      // Worker deviations (`checks.diff_deviations`) under the step they belong to; an unknown
+      // `causa` falls back to the worker's literal `detalle`.
+      deviation: {
+        solido_invalido: "Invalid solid (OCCT isValid = false)",
+        solido_vacio: "Empty solid (volume 0): a boolean or cut removed everything",
+        operacion_sin_efecto: "No effect: same volume and faces as the previous step",
+      },
     },
     // Operation labels (D-39/D-162): keys declared by the backend schema (`x-cad.label_key`).
     ops: {
@@ -1000,6 +1021,14 @@ export const en = {
       loadError: "The preview STL could not be loaded. Regenerate the part or review the marked step.",
       loadErrorReason: "Reason: {reason} (no_token = session expired, http_401/403 = not authorised, http_404 = preview not found, network = backend unreachable, parse = corrupt STL)",
       canvasLabel: "3D viewer of the design. Drag to orbit.",
+      // 09-25 (G4, CAD-16/19): explanatory state over the canvas when there is no solid to show
+      // (`ViewerStatus`); `{label}` is the last executed step.
+      status: {
+        sketch: "Sketch without volume yet — add an extrude or revolve after «{label}» to see a solid.",
+        empty: "The result is an empty solid after «{label}»: a boolean removed everything. Review that step.",
+        noop: "«{label}» had no effect on the solid (same volume and faces).",
+        invalid: "OCCT reports an invalid solid after «{label}». Review radii or selectors.",
+      },
     },
     // S2.6 · script pane (09-16, D-146/D-147, CAD-20): derived script, irreversible free mode, sandbox run.
     script: {

@@ -883,6 +883,27 @@ export const es: Dictionary = {
       duplicateBodyName: "Ese nombre ya lo usa otro cuerpo o parámetro.",
       reservedName: "Ese nombre está reservado por el script (cq, params, result, __step__, globals, int, float o una palabra clave de Python).",
       lastBody: "El documento necesita al menos un cuerpo.",
+      // 09-25 (G4, CAD-19): estado geométrico por paso (`steps[].status` del worker) — Badge junto
+      // al resumen, separado del dot de regeneración.
+      status: {
+        sketch: "boceto",
+        empty: "sólido vacío",
+        noop: "sin efecto",
+        invalid: "inválido",
+      },
+      statusHint: {
+        sketch: "Sólo boceto: aún no hay volumen",
+        empty: "El sólido queda vacío tras este paso",
+        noop: "Este paso no cambió el sólido",
+        invalid: "OCCT reporta un sólido inválido tras este paso",
+      },
+      // Deviations del worker (`checks.diff_deviations`) bajo el paso al que pertenecen; una
+      // `causa` desconocida cae al `detalle` literal del worker.
+      deviation: {
+        solido_invalido: "Sólido inválido (OCCT isValid = false)",
+        solido_vacio: "Sólido vacío (volumen 0): una booleana o un corte lo eliminó todo",
+        operacion_sin_efecto: "Sin efecto: mismo volumen y caras que el paso anterior",
+      },
     },
     ops: {
       workplane: "Plano de trabajo",
@@ -988,6 +1009,14 @@ export const es: Dictionary = {
       loadError: "No se pudo cargar el STL del preview. Regenera la pieza o revisa el paso marcado.",
       loadErrorReason: "Motivo: {reason} (no_token = sesión caducada, http_401/403 = sin autorización, http_404 = preview no encontrado, network = backend inaccesible, parse = STL corrupto)",
       canvasLabel: "Visor 3D del diseño. Arrastra para orbitar.",
+      // 09-25 (G4, CAD-16/19): estado explicativo sobre el canvas cuando no hay sólido que
+      // enseñar (`ViewerStatus`); `{label}` es el último paso ejecutado.
+      status: {
+        sketch: "Boceto sin volumen todavía — añade una extrusión o revolución tras «{label}» para ver un sólido.",
+        empty: "El resultado es un sólido vacío tras «{label}»: una booleana lo eliminó todo. Revisa ese paso.",
+        noop: "«{label}» no tuvo efecto sobre el sólido (mismo volumen y caras).",
+        invalid: "OCCT reporta un sólido inválido tras «{label}». Revisa radios o selectores.",
+      },
     },
     // S2.6 · panel de script (09-16, D-146/D-147, CAD-20): copy del UI-SPEC "S2 — script".
     script: {

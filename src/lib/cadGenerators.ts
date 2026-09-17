@@ -222,10 +222,30 @@ export interface CadWorkplane {
   normal: [number, number, number];
 }
 
+/**
+ * Estado GEOMÉTRICO de un paso según el worker (`_StepRecorder`, 09-08/09-25): `sketch` = aún
+ * no hay sólido (workplane/boceto), `invalid` = OCCT `isValid` falso, `empty` = volumen 0 tras
+ * el paso, `noop` = mismo volumen y caras que el paso anterior, `ok` = sólido sano. Es
+ * independiente del estado de REGENERACIÓN del árbol (`StepState` del `OpTreePanel`).
+ */
+export type CadStepStatus = "ok" | "sketch" | "empty" | "noop" | "invalid";
+
 export interface CadPreviewStep {
   step_id: string;
-  status?: string;
+  status?: CadStepStatus | string;
   error?: CadRunError | null;
+  [extra: string]: unknown;
+}
+
+/**
+ * Desviación estructurada del worker (`checks.diff_deviations`): `causa` ∈ `solido_invalido` |
+ * `solido_vacio` | `operacion_sin_efecto` (+ tolerancias); `detalle` es el texto español del
+ * worker (respaldo cuando el editor no conoce la causa, D-162).
+ */
+export interface CadDeviation {
+  step_id?: string;
+  causa?: string;
+  detalle?: string;
   [extra: string]: unknown;
 }
 
@@ -238,7 +258,7 @@ export interface CadPreviewResult {
   steps: CadPreviewStep[];
   workplanes?: CadWorkplane[];
   failed_step?: string | null;
-  deviations: Array<Record<string, unknown>>;
+  deviations: CadDeviation[];
   error?: CadRunError | null;
   duration_s: number;
   latency_hint_s: number;

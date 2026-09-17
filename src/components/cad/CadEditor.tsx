@@ -97,6 +97,7 @@ import {
   demoteField,
   derivedParams,
   findStep,
+  hasPreviousStep,
   moveStep,
   opFields,
   paramValues,
@@ -215,14 +216,6 @@ function selectionSource(tree: OpTree, stepId: string): { tree: OpTree; prevStep
   const steps = copy.bodies[loc.bodyIndex].steps;
   for (let i = loc.index; i < steps.length; i++) steps[i].enabled = false;
   return { tree: copy, prevStepId: prev };
-}
-
-/** ¿Hay un paso habilitado ANTES de `stepId` en su cuerpo? (sin él no hay geometría que clicar). */
-function hasPreviousStep(tree: OpTree, stepId: string): boolean {
-  const loc = findStep(tree, stepId);
-  if (!loc) return false;
-  for (let i = loc.index - 1; i >= 0; i--) if (loc.body.steps[i].enabled !== false) return true;
-  return false;
 }
 
 /** Estado del picking 3D (09-18): el preview truncado sobre el que se clica. */

@@ -262,6 +262,46 @@ export function allSteps(tree: OpTree): Array<{ step: CadStep; body: string; bod
   return out;
 }
 
+// ── Picking 3D (09-26, G3; 09-18, D-159 slice final, CAD-24) ──────────────────
+
+/** ¿Hay un paso habilitado ANTES de `stepId` en su cuerpo? (sin él no hay geometría que clicar). */
+export function hasPreviousStep(tree: OpTree, stepId: string): boolean {
+  const loc = findStep(tree, stepId);
+  if (!loc) return false;
+  for (let i = loc.index - 1; i >= 0; i--) if (loc.body.steps[i].enabled !== false) return true;
+  return false;
+}
+
+/**
+ * Objetivo del picking 3D para el paso seleccionado:
+ *   · `ready`       — el paso tiene un campo `selector` y geometría previa: se puede clicar.
+ *   · `no_step`     — no hay paso seleccionado (o el id ya no existe en el árbol).
+ *   · `no_selector` — el paso seleccionado no declara campo `selector` en el schema (o no hay
+ *                     schema: sin él no se conocen los campos, D-39).
+ *   · `no_previous` — hay campo `selector` pero ningún paso habilitado antes en su cuerpo.
+ */
+export type PickTarget =
+  | { kind: "ready"; stepId: string; field: string }
+  | { kind: "no_step" }
+  | { kind: "no_selector"; stepId: string; op: string }
+  | { kind: "no_previous"; stepId: string; field: string };
+
+/**
+ * G3 / CAD-24: la affordance «Seleccionar cara» del visor (`PickingToolbar`) deriva SIEMPRE de
+ * esta función — una sola verdad, pura y probada sin DOM — y comparte la regla con el toggle
+ * del panel de parámetros (`canPick` = `hasPreviousStep`). Qué ops tienen campo `selector` lo
+ * dice el schema del backend, no el frontend.
+ */
+export function pickTarget(doc: CadDocument, schema: CadSchemaResponse | null | undefined): PickTarget {
+  const stepId = doc.selectedStepId;
+  const loc = stepId ? findStep(doc.tree, stepId) : null;
+  if (!stepId || !loc) return { kind: "no_step" };
+  const field = opFields(schema, loc.step.op).find((f) => f.type === "selector");
+  if (!field) return { kind: "no_selector", stepId, op: loc.step.op };
+  if (!hasPreviousStep(doc.tree, stepId)) return { kind: "no_previous", stepId, field: field.name };
+  return { kind: "ready", stepId, field: field.name };
+}
+
 /** `<op><n>` con `n` incremental, único en el documento y válido para `STEP_ID_RE`. */
 export function nextStepId(tree: OpTree, op: string): string {
   const base = op.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z]+/, "") || "step";

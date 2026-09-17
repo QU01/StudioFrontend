@@ -630,6 +630,14 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
     case "workplane": {
       const parts = [String(s.plane ?? "XY")];
       if (typeof s.offset === "number" && s.offset !== 0) parts.push(`${s.offset > 0 ? "+" : ""}${qty(schema, s, "offset")}`);
+      // 09-25 (G5, D-158): plano girado (`rotate` en grados, 09-22) ⇒ `∠ (rx, ry, rz)°`; con cero
+      // o sin `rotate` el resumen no cambia. El offset se mide sobre el plano SIN girar
+      // (semántica de `Workplane.transformed`), así que `+offset` y `∠` son independientes.
+      if (Array.isArray(s.rotate) && s.rotate.some((v) => typeof v === "number" && v !== 0)) {
+        const unit = unitOf(schema, s.op, "rotate");
+        const suffix = unit === "deg" || !unit ? "°" : ` ${unit}`;
+        parts.push(`∠ (${s.rotate.map((v) => fmtNum(typeof v === "number" ? v : 0)).join(", ")})${suffix}`);
+      }
       return parts.join(" · ");
     }
     case "rect":

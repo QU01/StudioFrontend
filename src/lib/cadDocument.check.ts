@@ -6,8 +6,13 @@
 // (`optree_schema.$defs[op]["x-cad"].fields` + `catalog`). Lo compila `scripts/check-cad-document.sh`
 // con `tsc` a un directorio temporal y lo corre con `node`; NO se importa desde la app.
 // Imprime `cad-document: OK` al final; cualquier aserción rota sale con código ≠ 0.
+// Desde 09-25 el Test 5 lee además la fixture REAL de `GET /schema`
+// (`scripts/harness/fixtures/optree-schema.json`, relativa a `process.cwd()` = `frontend/`)
+// para fijar el contrato `workplane.rotate: vector deg` de 09-22 (G5).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { CadSchemaResponse, OpTree } from "./cadGenerators";
 import {
   MAX_HISTORY,
@@ -33,6 +38,7 @@ import {
   setParamValue,
   setResultBody,
   setStepEnabled,
+  stepSummary,
   stepsSummary,
   toPatch,
   undo,
@@ -93,6 +99,7 @@ const SCHEMA: CadSchemaResponse = {
         { name: "plane", type: "choice", choices: ["XY", "XZ", "YZ"], default: "XY" },
         { name: "offset", type: "number", unit: "mm", default: 0 },
         { name: "origin", type: "vector", default: null },
+        { name: "rotate", type: "vector", unit: "deg", default: [0, 0, 0] },
       ]),
       ...xcad("rect", "sketch", [
         { name: "x_len", type: "number", unit: "mm", min: 0, required: true },
@@ -460,6 +467,30 @@ function expectKey(fn: () => unknown, key: string) {
     ruled: true,
   });
   assert.equal(stepsSummary(loftCircle, SCHEMA).find((r) => r.op === "loft")?.summary, "+30 mm · Ø 10 mm · ruled");
+
+  // 09-25 (G5, D-158): plano girado ⇒ `∠ (rx, ry, rz)°`; con cero o sin `rotate` el resumen es el de siempre.
+  const wpBase = { op: "workplane", step_id: "wp", plane: "XY", offset: 5 };
+  assert.equal(stepSummary(SCHEMA, wpBase), "XY · +5 mm");
+  assert.equal(stepSummary(SCHEMA, { ...wpBase, rotate: [0, 0, 0] }), "XY · +5 mm", "rotate cero no cambia el resumen");
+  assert.equal(stepSummary(SCHEMA, { ...wpBase, rotate: null }), "XY · +5 mm", "rotate null (VectorField vaciado) no cambia el resumen");
+  const rotated = stepSummary(SCHEMA, { ...wpBase, rotate: [0, 90, 0] });
+  assert.equal(rotated, "XY · +5 mm · ∠ (0, 90, 0)°");
+  assert.ok(rotated.includes("∠") && rotated.includes("90"));
+  assert.equal(stepSummary(SCHEMA, { op: "workplane", step_id: "wp", plane: "XZ", rotate: [-30, 0, 12.5] }), "XZ · ∠ (−30, 0, 12.5)°");
+  assert.equal(stepSummary(null, { ...wpBase, rotate: [0, 90, 0] }), "XY · +5 mm · ∠ (0, 90, 0)°", "sin schema la unidad cae a °");
+
+  // Fixture REAL de GET /schema (scripts/harness/fixtures/optree-schema.json, regenerada con
+  // gen-optree-schema.py): el contrato backend → frontend de 09-22 queda bajo prueba aquí también.
+  const real: CadSchemaResponse = JSON.parse(readFileSync(join(process.cwd(), "scripts/harness/fixtures/optree-schema.json"), "utf8"));
+  const realRotate = opFields(real, "workplane").find((f) => f.name === "rotate");
+  assert.ok(realRotate, "el schema real declara workplane.rotate");
+  assert.equal(realRotate.type, "vector");
+  assert.equal(realRotate.unit, "deg");
+  assert.deepEqual(realRotate.default, [0, 0, 0]);
+  const realWp = defaultStepFor(real, "workplane", doc.tree);
+  assert.deepEqual(realWp.rotate, [0, 0, 0], "defaultStepFor con el schema real incluye rotate cero");
+  assert.equal(stepSummary(real, { ...realWp, plane: "XY", offset: 5, rotate: [0, 90, 0] }), "XY · +5 mm · ∠ (0, 90, 0)°");
+  assert.equal(stepSummary(real, realWp), "XY", "el default real (rotate cero) resume como antes");
 
   const patch = toPatch(doc);
   assert.deepEqual(Object.keys(patch), ["optree"]);

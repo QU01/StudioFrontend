@@ -43,7 +43,7 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Maximize2 } from "lucide-react";
 import { Badge, Notice } from "@/components/phy/ui";
-import { fetchCadBlobUrl, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
+import { type CadWorkplane, fetchCadBlobUrl, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
 import { useT } from "@/lib/i18n";
 
 /** Caras y aristas que captura un selector (espejo de `describe_selection` del worker). */
@@ -71,6 +71,7 @@ export interface CadViewerProps {
   meshIndexUrl?: string | null;
   /** false mientras la vista CAD está oculta: no se inicializa WebGL ni se renderiza. */
   active: boolean;
+  workplanes?: CadWorkplane[];
   height?: string;
   highlight?: CadViewerHighlight | null;
   /** Regeneración en curso: se conserva la malla anterior bajo el overlay. */
@@ -125,6 +126,129 @@ const PICK_SLOP_PX = 4;
 /** Opacidad del tinte de la cara bajo el cursor en modo picking (`--electric-bright`, UI-SPEC regla 4). */
 const HOVER_MIX = 0.55;
 
+const WORK_PLANES = [
+  { name: "XY", token: "--electric", fallback: "dodgerblue" },
+  { name: "XZ", token: "--success", fallback: "seagreen" },
+  { name: "YZ", token: "--warning", fallback: "orange" },
+] as const;
+type WorkPlaneName = (typeof WORK_PLANES)[number]["name"];
+const NO_WORKPLANES: CadWorkplane[] = [];
+
+/** Origin planes in model coordinates; helpers never participate in face picking. */
+function createPlane(name: string, token: string, fallback: string): THREE.Group {
+  const plane = new THREE.Group();
+  plane.name = name;
+  const color = new THREE.Color(readToken(token, fallback));
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  plane.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false,
+  })));
+  plane.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({
+    color, transparent: true, opacity: 0.65, depthWrite: false,
+  })));
+  const lines: number[] = [];
+  for (let i = 1; i < 10; i++) {
+    const p = i / 10 - 0.5;
+    lines.push(p, -0.5, 0, p, 0.5, 0, -0.5, p, 0, 0.5, p, 0);
+  }
+  const grid = new THREE.BufferGeometry();
+  grid.setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
+  plane.add(new THREE.LineSegments(grid, new THREE.LineBasicMaterial({
+    color, transparent: true, opacity: 0.18, depthWrite: false,
+  })));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = readToken(token, fallback);
+    ctx.font = "600 36px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name.slice(0, 18), 64, 32, 120);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthWrite: false }));
+    label.position.set(0.42, 0.54, 0);
+    label.scale.set(0.16, 0.08, 1);
+    plane.add(label);
+  }
+  return plane;
+}
+
+function createWorkPlanes(): THREE.Group {
+  const planes = new THREE.Group();
+  for (const { name, token, fallback } of WORK_PLANES) {
+    const plane = createPlane(name, token, fallback);
+    if (name === "XZ") plane.rotation.x = -Math.PI / 2;
+    if (name === "YZ") plane.rotation.y = Math.PI / 2;
+    planes.add(plane);
+  }
+  planes.scale.setScalar(100);
+  return planes;
+}
+
+function setOriginPlaneVisibility(st: SceneState, visible: Record<WorkPlaneName, boolean>): void {
+  for (const plane of st.workPlanes?.children ?? []) {
+    plane.visible = visible[plane.name as WorkPlaneName];
+  }
+}
+
+function setDesignPlaneVisibility(st: SceneState, visible: boolean): void {
+  if (st.designPlanes) st.designPlanes.visible = visible;
+}
+
+function updateDesignPlanes(st: SceneState, workplanes: CadWorkplane[]): void {
+  disposePlaneGroup(st.designPlanes);
+  st.designPlanes = null;
+  if (!st.scene) return;
+  const group = new THREE.Group();
+  for (const frame of workplanes) {
+    const vectors = [frame.origin, frame.x_dir, frame.normal];
+    if (!vectors.every((v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) continue;
+    const x = new THREE.Vector3(...frame.x_dir).normalize();
+    const z = new THREE.Vector3(...frame.normal).normalize();
+    const y = new THREE.Vector3().crossVectors(z, x).normalize();
+    if (x.lengthSq() === 0 || y.lengthSq() === 0 || z.lengthSq() === 0) continue;
+    const plane = createPlane(frame.step_id, "--electric-bright", "deepskyblue");
+    plane.position.set(...frame.origin);
+    plane.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    group.add(plane);
+  }
+  st.designPlanes = group;
+  st.scene.add(group);
+  resizeWorkPlanes(st);
+  // With no solid yet, fit the workplanes so translated sketches are visible.
+  if (!st.mesh && group.children.length > 0) fitCamera(st);
+}
+
+/** Keep the origin fixed, including when the model is translated away from it. */
+function resizeWorkPlanes(st: SceneState): void {
+  const box = st.mesh?.geometry.boundingBox;
+  const extent = box && !box.isEmpty()
+    ? Math.max(...box.min.toArray().map(Math.abs), ...box.max.toArray().map(Math.abs), 0.5) * 2.4
+    : 100;
+  st.workPlanes?.scale.setScalar(extent);
+  const size = box && !box.isEmpty() ? Math.max(box.getSize(new THREE.Vector3()).length(), 1) * 0.8 : 100;
+  for (const plane of st.designPlanes?.children ?? []) plane.scale.setScalar(size);
+}
+
+function disposePlaneGroup(group: THREE.Group | null): void {
+  group?.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments || obj instanceof THREE.Sprite) {
+      // Sprites share their geometry internally; only their material/texture is owned here.
+      if (!(obj instanceof THREE.Sprite)) obj.geometry.dispose();
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const material of materials) {
+        if (material instanceof THREE.SpriteMaterial) material.map?.dispose();
+        material.dispose();
+      }
+    }
+  });
+  group?.removeFromParent();
+}
+
 /** Búsqueda binaria del índice de cara que contiene el triángulo `tri` (rangos ordenados). */
 export function faceOfTriangle(index: CadMeshIndexEntry[], tri: number): number | null {
   let lo = 0;
@@ -171,6 +295,8 @@ export interface SceneState {
   mesh: THREE.Mesh | null;
   material: THREE.MeshStandardMaterial | null;
   highlightGroup: THREE.Group | null;
+  workPlanes: THREE.Group | null;
+  designPlanes: THREE.Group | null;
   meshIndex: CadMeshIndexEntry[] | null;
   observer: ResizeObserver | null;
   raf: number;
@@ -196,6 +322,8 @@ export function emptyScene(): SceneState {
     mesh: null,
     material: null,
     highlightGroup: null,
+    workPlanes: null,
+    designPlanes: null,
     meshIndex: null,
     observer: null,
     raf: 0,
@@ -210,15 +338,19 @@ export function emptyScene(): SceneState {
 /** Encuadre moviendo la CÁMARA al centro del bbox (Pitfall 6: la geometría no se traslada). @internal */
 export function fitCamera(st: SceneState): void {
   const { mesh, camera, controls } = st;
-  if (!mesh || !camera || !controls) return;
-  const geometry = mesh.geometry;
-  if (!geometry.boundingBox) geometry.computeBoundingBox();
-  const box = geometry.boundingBox;
+  if (!camera || !controls) return;
+  const geometry = mesh?.geometry;
+  if (geometry && !geometry.boundingBox) geometry.computeBoundingBox();
+  const box = geometry?.boundingBox ?? (
+    st.designPlanes && st.designPlanes.children.length > 0
+      ? new THREE.Box3().setFromObject(st.designPlanes)
+      : new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50))
+  );
   if (!box) return;
   const center = box.getCenter(new THREE.Vector3());
   const diag = box.getSize(new THREE.Vector3()).length();
   // Cámara a ~2.5× la diagonal para que la malla quede encuadrada e inspeccionable.
-  const d = Math.max(diag, 1) * 2.5;
+  const d = Math.max(diag, 1) * (mesh ? 2.5 : 1.2);
   camera.position.set(center.x + d, center.y + d * 0.7, center.z + d);
   camera.near = d / 100;
   camera.far = d * 100;
@@ -309,6 +441,17 @@ function loadMeshFromBlob(
         geom.dispose();
         return;
       }
+      // A workplane-only preview is a valid STL with zero triangles.
+      // Keep the camera fitted to its planes instead of a zero-size mesh.
+      if (geom.getAttribute("position").count === 0) {
+        geom.dispose();
+        removeMesh(st);
+        resizeWorkPlanes(st);
+        fitCamera(st);
+        st.fitted = false;
+        onDone(true, url);
+        return;
+      }
       geom.computeVertexNormals();
       geom.computeBoundingBox();
       // Atributo `color` por vértice (base = --ink-muted); el resaltado lo repinta.
@@ -324,6 +467,7 @@ function loadMeshFromBlob(
       removeMesh(st);
       st.mesh = new THREE.Mesh(geom, material);
       scene.add(st.mesh);
+      resizeWorkPlanes(st);
       if (!st.fitted) {
         fitCamera(st);
         st.fitted = true;
@@ -442,6 +586,7 @@ export function CadViewer({
   meshIndexUrl = null,
   active,
   height: viewerHeight = "360px",
+  workplanes = NO_WORKPLANES,
   highlight = null,
   regenerating = false,
   elapsedS = 0,
@@ -464,6 +609,8 @@ export function CadViewer({
   const [loaded, setLoaded] = useState<{ url: string; version: number } | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [meshIndex, setMeshIndex] = useState<CadMeshIndexEntry[] | null>(null);
+  const [showWorkplanes, setShowWorkplanes] = useState(true);
+  const [visiblePlanes, setVisiblePlanes] = useState<Record<WorkPlaneName, boolean>>({ XY: true, XZ: true, YZ: true });
 
   // ── Efecto 1 (webgl + active): escena UNA vez, sólo con la vista activa ──────
   useEffect(() => {
@@ -505,6 +652,9 @@ export function CadViewer({
       st.camera = camera;
       st.renderer = renderer;
       st.controls = controls;
+      st.workPlanes = createWorkPlanes();
+      scene.add(st.workPlanes);
+      fitCamera(st);
 
       const handleResize = () => {
         const w = el.clientWidth || width;
@@ -555,8 +705,12 @@ export function CadViewer({
         const mat = mesh.material;
         if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
         else mat.dispose();
+      } else {
+        st.material?.dispose();
       }
       disposeHighlight(st);
+      disposePlaneGroup(st.workPlanes);
+      disposePlaneGroup(st.designPlanes);
       const renderer = st.renderer;
       if (renderer) {
         renderer.dispose();
@@ -575,6 +729,7 @@ export function CadViewer({
     if (!url) {
       // Sin documento: se retira la malla y el próximo documento vuelve a encuadrarse.
       removeMesh(st);
+      resizeWorkPlanes(st);
       st.fitted = false;
       st.loadToken += 1;
       return;
@@ -586,6 +741,18 @@ export function CadViewer({
       st.loadToken += 1;
     };
   }, [url]);
+
+  useEffect(() => {
+    setOriginPlaneVisibility(stRef.current, visiblePlanes);
+  }, [visiblePlanes, active]);
+
+  useEffect(() => {
+    updateDesignPlanes(stRef.current, workplanes);
+  }, [workplanes, active]);
+
+  useEffect(() => {
+    setDesignPlaneVisibility(stRef.current, showWorkplanes);
+  }, [showWorkplanes, workplanes, active]);
 
   // ── Efecto 3 `[meshIndexUrl]`: mesh_index.json (rangos de triángulos por cara) ─
   useEffect(() => {
@@ -705,7 +872,7 @@ export function CadViewer({
   return (
     <div className="flex flex-col gap-2">
       {/* Cabecera del visor (fila 32px): unidad · triángulos/tolerancia · estados · Ajustar vista. */}
-      <div className="flex h-8 items-center gap-2 flex-wrap">
+      <div className="flex min-h-8 items-center gap-2 flex-wrap">
         <Badge tone="dim">{t("cad.viewer.unit")}</Badge>
         <span
           style={{
@@ -723,10 +890,50 @@ export function CadViewer({
         {stale && !regenerating ? <Badge tone="warn">{t("cad.viewer.stale")}</Badge> : null}
         {degraded ? <Badge tone="err">{t("cad.degraded.viewerBadge")}</Badge> : null}
         <span className="flex-1" />
+        <div role="group" aria-label={t("cad.viewer.workPlanes")} className="flex items-center gap-1">
+          <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-muted)", marginRight: "4px" }}>
+            {t("cad.viewer.workPlanes")}
+          </span>
+          {WORK_PLANES.map(({ name, token }) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={visiblePlanes[name]}
+              aria-label={t(visiblePlanes[name] ? "cad.viewer.hidePlane" : "cad.viewer.showPlane", { plane: name })}
+              title={t(visiblePlanes[name] ? "cad.viewer.hidePlane" : "cad.viewer.showPlane", { plane: name })}
+              onClick={() => setVisiblePlanes((prev) => ({ ...prev, [name]: !prev[name] }))}
+              className="h-8 rounded-lg px-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              style={{
+                fontFamily: "var(--quasar-font-mono)", fontSize: "12px",
+                color: visiblePlanes[name] ? `var(${token})` : "var(--ink-dim)",
+                background: visiblePlanes[name] ? "var(--surface-2)" : "transparent",
+                border: `1px solid ${visiblePlanes[name] ? `var(${token})` : "var(--surface-3)"}`,
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          aria-pressed={showWorkplanes}
+          aria-label={t(showWorkplanes ? "cad.viewer.hideWorkplanes" : "cad.viewer.showWorkplanes")}
+          title={t("cad.viewer.workplanesHint")}
+          onClick={() => setShowWorkplanes((v) => !v)}
+          className="h-8 rounded-lg px-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          style={{
+            fontFamily: "var(--quasar-font-mono)", fontSize: "12px",
+            color: showWorkplanes ? "var(--electric-bright)" : "var(--ink-dim)",
+            background: showWorkplanes ? "var(--surface-2)" : "transparent",
+            border: "1px solid var(--surface-3)",
+          }}
+        >
+          {t("cad.viewer.designWorkplanes", { n: workplanes.length })}
+        </button>
         <button
           type="button"
           onClick={handleFit}
-          disabled={!hasMesh}
+          disabled={!hasMesh && !Object.values(visiblePlanes).some(Boolean) && !(showWorkplanes && workplanes.length > 0)}
           aria-label={t("cad.viewer.fit")}
           title={t("cad.viewer.fit")}
           className="flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -809,7 +1016,7 @@ export function CadViewer({
         ) : null}
 
         {showEmpty ? (
-          <div className="absolute inset-0 flex items-center justify-center p-6">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-6">
             <div className="max-w-md">
               <Notice tone="info">{t("cad.viewer.empty")}</Notice>
             </div>

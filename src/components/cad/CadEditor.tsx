@@ -64,6 +64,7 @@ import { ArrowLeft, Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CadDraft,
+  CadWorkplane,
   CadParamSpec,
   CadPreviewResult,
   CadProposal,
@@ -232,6 +233,7 @@ interface PickState {
   nonce: string | null;
   url: string | null;
   meshIndexUrl: string | null;
+  workplanes: CadWorkplane[];
   loading: boolean;
 }
 
@@ -348,6 +350,7 @@ interface RegenResult {
   nonce: string | null;
   url: string | null;
   meshIndexUrl: string | null;
+  workplanes: CadWorkplane[];
   triangles: number | null;
   toleranceMm: number | null;
   /** Árbol con el que se regeneró (para detectar pasos obsoletos). */
@@ -364,6 +367,7 @@ const EMPTY_REGEN: RegenResult = {
   nonce: null,
   url: null,
   meshIndexUrl: null,
+  workplanes: [],
   triangles: null,
   toleranceMm: null,
   tree: null,
@@ -472,7 +476,7 @@ export function CadEditor({
   const [proposal, setProposal] = useState<CadProposal | null>(null);
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState<string | null>(null);
-  const [proposalPreview, setProposalPreview] = useState<{ proposalId: string; url: string | null; meshIndexUrl: string | null; loading: boolean } | null>(null);
+  const [proposalPreview, setProposalPreview] = useState<{ proposalId: string; url: string | null; meshIndexUrl: string | null; workplanes: CadWorkplane[]; loading: boolean } | null>(null);
   const proposalCtrl = useRef<AbortController | null>(null);
   const proposalSeq = useRef(0);
   /** Propuestas ya convergidas en este montaje (aceptadas/rechazadas aquí o desde el cockpit). */
@@ -752,6 +756,7 @@ export function CadEditor({
               nonce: v.nonce,
               url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
               meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+              workplanes: v.workplanes ?? [],
               triangles,
               toleranceMm: tol,
               tree,
@@ -778,6 +783,7 @@ export function CadEditor({
             setRegen((r) => ({
               ...r,
               nonce: v.nonce,
+              workplanes: v.workplanes ?? [],
               tree,
               failedStep: failed,
               stepErrors: { [failed]: t("cad.editor.stepFailed", { label, message }) },
@@ -794,6 +800,7 @@ export function CadEditor({
           setRegen((r) => ({
             ...r,
             nonce: v.nonce,
+            workplanes: v.workplanes ?? [],
             tree,
             failedStep: null,
             stepErrors: {},
@@ -904,6 +911,7 @@ export function CadEditor({
             nonce: v.nonce,
             url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
             meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+            workplanes: v.workplanes ?? [],
             triangles: preview && typeof preview.triangles === "number" ? preview.triangles : null,
             toleranceMm: v.tolerances?.linear_mm ?? null,
             tree: null,
@@ -915,6 +923,7 @@ export function CadEditor({
           setScriptRun(EMPTY_RUN);
           return;
         }
+        setRegen((r) => ({ ...r, workplanes: v.workplanes ?? [] }));
         // Error del sandbox / de OCCT / del worker: código + mensaje + stderr ÍNTEGROS (§S2.6).
         const err = v.error && typeof v.error === "object" ? v.error : null;
         const code = err && typeof err.code === "string" ? err.code : "error";
@@ -1045,7 +1054,7 @@ export function CadEditor({
     proposalCtrl.current = ctrl;
     const seq = ++proposalSeq.current;
     setProposalError(null);
-    setProposalPreview({ proposalId: p.proposal_id, url: null, meshIndexUrl: null, loading: true });
+    setProposalPreview({ proposalId: p.proposal_id, url: null, meshIndexUrl: null, workplanes: [], loading: true });
     void previewProposal(draftId, p.proposal_id, sessionId, ctrl.signal).then((out) => {
       if (seq !== proposalSeq.current) return;
       if ("aborted" in out) return;
@@ -1056,6 +1065,7 @@ export function CadEditor({
           proposalId: p.proposal_id,
           url: draftPreviewUrl(draftId, v.nonce, stlName),
           meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+          workplanes: v.workplanes ?? [],
           loading: false,
         });
         return;
@@ -1160,7 +1170,7 @@ export function CadEditor({
       const ctrl = new AbortController();
       pickCtrl.current = ctrl;
       const seq = ++pickSeq.current;
-      setPick({ stepId, field, prevStepId: src.prevStepId, tree: src.tree, nonce: null, url: null, meshIndexUrl: null, loading: true });
+      setPick({ stepId, field, prevStepId: src.prevStepId, tree: src.tree, nonce: null, url: null, meshIndexUrl: null, workplanes: [], loading: true });
       setPickResult({ stepId, field, translated: false, notice: null });
       // Preview del árbol truncado ANTES del paso: es la geometría sobre la que el selector se
       // aplica en el script, así que los índices de cara del click y los del worker coinciden.
@@ -1180,6 +1190,7 @@ export function CadEditor({
                   nonce: v.nonce,
                   url: draftPreviewUrl(draftId, v.nonce, v.stl_name as string),
                   meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
+                  workplanes: v.workplanes ?? [],
                   loading: false,
                 }
               : p,
@@ -1498,6 +1509,7 @@ export function CadEditor({
     <CadViewer
       url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
       meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
+      workplanes={pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
       active={active}
       height={viewerHeight}
       highlight={highlight}

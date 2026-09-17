@@ -215,6 +215,13 @@ export interface CreateCadDraftBody {
 
 // ── Preview / selección (09-08, CAD-17/CAD-19) ────────────────────────────────
 
+export interface CadWorkplane {
+  step_id: string;
+  origin: [number, number, number];
+  x_dir: [number, number, number];
+  normal: [number, number, number];
+}
+
 export interface CadPreviewStep {
   step_id: string;
   status?: string;
@@ -229,6 +236,7 @@ export interface CadPreviewResult {
   stl_name: string | null;
   mesh_index_name: string | null;
   steps: CadPreviewStep[];
+  workplanes?: CadWorkplane[];
   failed_step?: string | null;
   deviations: Array<Record<string, unknown>>;
   error?: CadRunError | null;

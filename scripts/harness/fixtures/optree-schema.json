@@ -1,0 +1,2786 @@
+{
+  "optree_schema": {
+    "$defs": {
+      "Body": {
+        "description": "Un cuerpo: nombre (variable del script) y lista ordenada de pasos.",
+        "properties": {
+          "name": {
+            "description": "Identificador Python; variable del script derivado",
+            "title": "Name",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "chamfer": "#/$defs/chamfer",
+                  "circle": "#/$defs/circle",
+                  "cut": "#/$defs/cut",
+                  "extrude": "#/$defs/extrude",
+                  "fillet": "#/$defs/fillet",
+                  "intersect": "#/$defs/intersect",
+                  "loft": "#/$defs/loft",
+                  "mirror": "#/$defs/mirror",
+                  "polar_array": "#/$defs/polar_array",
+                  "polygon": "#/$defs/polygon",
+                  "polyline": "#/$defs/polyline",
+                  "rarray": "#/$defs/rarray",
+                  "rect": "#/$defs/rect",
+                  "revolve": "#/$defs/revolve",
+                  "shell": "#/$defs/shell",
+                  "slot": "#/$defs/slot",
+                  "spline": "#/$defs/spline",
+                  "sweep": "#/$defs/sweep",
+                  "thread": "#/$defs/thread",
+                  "union": "#/$defs/union",
+                  "workplane": "#/$defs/workplane"
+                },
+                "propertyName": "op"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/workplane"
+                },
+                {
+                  "$ref": "#/$defs/rect"
+                },
+                {
+                  "$ref": "#/$defs/circle"
+                },
+                {
+                  "$ref": "#/$defs/polygon"
+                },
+                {
+                  "$ref": "#/$defs/polyline"
+                },
+                {
+                  "$ref": "#/$defs/slot"
+                },
+                {
+                  "$ref": "#/$defs/extrude"
+                },
+                {
+                  "$ref": "#/$defs/revolve"
+                },
+                {
+                  "$ref": "#/$defs/cut"
+                },
+                {
+                  "$ref": "#/$defs/union"
+                },
+                {
+                  "$ref": "#/$defs/intersect"
+                },
+                {
+                  "$ref": "#/$defs/fillet"
+                },
+                {
+                  "$ref": "#/$defs/chamfer"
+                },
+                {
+                  "$ref": "#/$defs/rarray"
+                },
+                {
+                  "$ref": "#/$defs/polar_array"
+                },
+                {
+                  "$ref": "#/$defs/shell"
+                },
+                {
+                  "$ref": "#/$defs/mirror"
+                },
+                {
+                  "$ref": "#/$defs/sweep"
+                },
+                {
+                  "$ref": "#/$defs/loft"
+                },
+                {
+                  "$ref": "#/$defs/spline"
+                },
+                {
+                  "$ref": "#/$defs/thread"
+                }
+              ]
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "steps"
+        ],
+        "title": "Body",
+        "type": "object"
+      },
+      "chamfer": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "selector": {
+            "description": "Selector CadQuery, p.ej. edges(\"|Z\") o faces(\">Z\")",
+            "title": "Selector",
+            "type": "string"
+          },
+          "op": {
+            "const": "chamfer",
+            "default": "chamfer",
+            "title": "Op",
+            "type": "string"
+          },
+          "length": {
+            "description": "Longitud del chaflán",
+            "exclusiveMinimum": 0,
+            "title": "Length",
+            "type": "number",
+            "unit": "mm"
+          },
+          "length2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Segunda longitud (chaflán asimétrico)",
+            "title": "Length2",
+            "unit": "mm"
+          }
+        },
+        "required": [
+          "step_id",
+          "selector",
+          "length"
+        ],
+        "title": "ChamferStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "fields": [
+            {
+              "name": "selector",
+              "required": true,
+              "type": "selector"
+            },
+            {
+              "min": 0,
+              "name": "length",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "min": 0,
+              "name": "length2",
+              "type": "number",
+              "unit": "mm"
+            }
+          ],
+          "label_key": "cad.ops.chamfer"
+        }
+      },
+      "circle": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "circle",
+            "default": "circle",
+            "title": "Op",
+            "type": "string"
+          },
+          "radius": {
+            "description": "Radio",
+            "exclusiveMinimum": 0,
+            "title": "Radius",
+            "type": "number",
+            "unit": "mm"
+          }
+        },
+        "required": [
+          "step_id",
+          "radius"
+        ],
+        "title": "CircleStep",
+        "type": "object",
+        "x-cad": {
+          "category": "sketch",
+          "category_key": "cad.categories.sketch",
+          "fields": [
+            {
+              "min": 0,
+              "name": "radius",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            }
+          ],
+          "label_key": "cad.ops.circle"
+        }
+      },
+      "cut": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "cut",
+            "default": "cut",
+            "title": "Op",
+            "type": "string"
+          },
+          "other_body": {
+            "description": "Cuerpo del documento que se resta",
+            "title": "Other Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "other_body"
+        ],
+        "title": "CutStep",
+        "type": "object",
+        "x-cad": {
+          "category": "boolean",
+          "category_key": "cad.categories.boolean",
+          "fields": [
+            {
+              "name": "other_body",
+              "required": true,
+              "type": "body_ref"
+            }
+          ],
+          "label_key": "cad.ops.cut"
+        }
+      },
+      "extrude": {
+        "description": "``extrude``: ``distance`` con signo (negativa = contra la normal); ``mode=\"cut\"`` resta.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "extrude",
+            "default": "extrude",
+            "title": "Op",
+            "type": "string"
+          },
+          "distance": {
+            "description": "Distancia de extrusión (con signo)",
+            "title": "Distance",
+            "type": "number",
+            "unit": "mm"
+          },
+          "taper": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Ángulo de desmoldeo",
+            "title": "Taper",
+            "unit": "deg"
+          },
+          "both": {
+            "default": false,
+            "title": "Both",
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add = combina; cut = resta al cuerpo",
+            "enum": [
+              "add",
+              "cut"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "distance"
+        ],
+        "title": "ExtrudeStep",
+        "type": "object",
+        "x-cad": {
+          "category": "solid",
+          "category_key": "cad.categories.solid",
+          "fields": [
+            {
+              "name": "distance",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "name": "taper",
+              "type": "number",
+              "unit": "deg"
+            },
+            {
+              "default": false,
+              "name": "both",
+              "type": "bool"
+            },
+            {
+              "choices": [
+                "add",
+                "cut"
+              ],
+              "default": "add",
+              "name": "mode",
+              "type": "choice"
+            }
+          ],
+          "label_key": "cad.ops.extrude"
+        }
+      },
+      "fillet": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "selector": {
+            "description": "Selector CadQuery, p.ej. edges(\"|Z\") o faces(\">Z\")",
+            "title": "Selector",
+            "type": "string"
+          },
+          "op": {
+            "const": "fillet",
+            "default": "fillet",
+            "title": "Op",
+            "type": "string"
+          },
+          "radius": {
+            "description": "Radio del redondeo",
+            "exclusiveMinimum": 0,
+            "title": "Radius",
+            "type": "number",
+            "unit": "mm"
+          }
+        },
+        "required": [
+          "step_id",
+          "selector",
+          "radius"
+        ],
+        "title": "FilletStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "fields": [
+            {
+              "name": "selector",
+              "required": true,
+              "type": "selector"
+            },
+            {
+              "min": 0,
+              "name": "radius",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            }
+          ],
+          "label_key": "cad.ops.fillet"
+        }
+      },
+      "intersect": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "intersect",
+            "default": "intersect",
+            "title": "Op",
+            "type": "string"
+          },
+          "other_body": {
+            "description": "Cuerpo del documento con el que se interseca",
+            "title": "Other Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "other_body"
+        ],
+        "title": "IntersectStep",
+        "type": "object",
+        "x-cad": {
+          "category": "boolean",
+          "category_key": "cad.categories.boolean",
+          "fields": [
+            {
+              "name": "other_body",
+              "required": true,
+              "type": "body_ref"
+            }
+          ],
+          "label_key": "cad.ops.intersect"
+        }
+      },
+      "loft": {
+        "description": "``loft``: une el boceto actual con un segundo perfil en un plano paralelo a ``offset``.\n\nReceta verificada: ``circle(20).workplane(offset=30).rect(20, 20).loft()``. El segundo\nperfil se describe aplanado: ``profile_kind`` elige rect|circle|polygon y sólo se emiten\nlas magnitudes de ese perfil (las demás conservan su default y no llegan al script).",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "loft",
+            "default": "loft",
+            "title": "Op",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Distancia al segundo perfil a lo largo de la normal (≠ 0)",
+            "title": "Offset",
+            "type": "number",
+            "unit": "mm"
+          },
+          "profile_kind": {
+            "default": "rect",
+            "description": "Forma del segundo perfil",
+            "enum": [
+              "rect",
+              "circle",
+              "polygon"
+            ],
+            "title": "Profile Kind",
+            "type": "string"
+          },
+          "x_len": {
+            "default": 10.0,
+            "description": "Lado X del rect",
+            "exclusiveMinimum": 0,
+            "title": "X Len",
+            "type": "number",
+            "unit": "mm"
+          },
+          "y_len": {
+            "default": 10.0,
+            "description": "Lado Y del rect",
+            "exclusiveMinimum": 0,
+            "title": "Y Len",
+            "type": "number",
+            "unit": "mm"
+          },
+          "radius": {
+            "default": 5.0,
+            "description": "Radio del circle",
+            "exclusiveMinimum": 0,
+            "title": "Radius",
+            "type": "number",
+            "unit": "mm"
+          },
+          "n_sides": {
+            "default": 6,
+            "description": "Lados del polygon",
+            "maximum": 360,
+            "minimum": 3,
+            "title": "N Sides",
+            "type": "integer",
+            "unit": "-"
+          },
+          "diameter": {
+            "default": 10.0,
+            "description": "Diámetro circunscrito del polygon",
+            "exclusiveMinimum": 0,
+            "title": "Diameter",
+            "type": "number",
+            "unit": "mm"
+          },
+          "ruled": {
+            "default": false,
+            "title": "Ruled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "offset"
+        ],
+        "title": "LoftStep",
+        "type": "object",
+        "x-cad": {
+          "category": "advanced",
+          "category_key": "cad.categories.advanced",
+          "fields": [
+            {
+              "name": "offset",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "choices": [
+                "rect",
+                "circle",
+                "polygon"
+              ],
+              "default": "rect",
+              "name": "profile_kind",
+              "type": "choice"
+            },
+            {
+              "default": 10.0,
+              "min": 0,
+              "name": "x_len",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 10.0,
+              "min": 0,
+              "name": "y_len",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 5.0,
+              "min": 0,
+              "name": "radius",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 6,
+              "max": 360,
+              "min": 3,
+              "name": "n_sides",
+              "type": "integer",
+              "unit": "-"
+            },
+            {
+              "default": 10.0,
+              "min": 0,
+              "name": "diameter",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": false,
+              "name": "ruled",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.loft"
+        }
+      },
+      "mirror": {
+        "description": "``mirror``: ``union=True`` (defecto) produce la pieza simétrica; ``False`` la sustituye.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "mirror",
+            "default": "mirror",
+            "title": "Op",
+            "type": "string"
+          },
+          "plane": {
+            "default": "XY",
+            "description": "Plano de simetría",
+            "enum": [
+              "XY",
+              "XZ",
+              "YZ"
+            ],
+            "title": "Plane",
+            "type": "string"
+          },
+          "union": {
+            "default": true,
+            "title": "Union",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "MirrorStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "fields": [
+            {
+              "choices": [
+                "XY",
+                "XZ",
+                "YZ"
+              ],
+              "default": "XY",
+              "name": "plane",
+              "type": "choice"
+            },
+            {
+              "default": true,
+              "name": "union",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.mirror"
+        }
+      },
+      "ParamMeta": {
+        "description": "Metadatos de un parámetro promovido (D-148): rango, unidad, requerido, descripción.\n\nTodo opcional: la unidad por defecto la aporta el tipo de campo promovido (``mm``,\n``deg``, ``-``) y ``default`` es siempre el valor actual del campo. Si se fija,\n``unidad`` debe ser un token de UNA línea (``spec.UNIT_RE``, 09-REVIEW CR-02): el\ncompilador la emite en un comentario de fin de línea del script derivado y un ``\\n``\nla convertiría en código con hash cruzado válido (T-09-03).",
+        "properties": {
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max"
+          },
+          "unidad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Unidad como token de una línea (sin espacios); None = la del campo",
+            "title": "Unidad"
+          },
+          "requerido": {
+            "default": true,
+            "title": "Requerido",
+            "type": "boolean"
+          },
+          "descripcion": {
+            "default": "",
+            "title": "Descripcion",
+            "type": "string"
+          }
+        },
+        "title": "ParamMeta",
+        "type": "object"
+      },
+      "polar_array": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "polar_array",
+            "default": "polar_array",
+            "title": "Op",
+            "type": "string"
+          },
+          "radius": {
+            "description": "Radio del patrón",
+            "exclusiveMinimum": 0,
+            "title": "Radius",
+            "type": "number",
+            "unit": "mm"
+          },
+          "start_angle": {
+            "default": 0.0,
+            "description": "Ángulo inicial",
+            "title": "Start Angle",
+            "type": "number",
+            "unit": "deg"
+          },
+          "angle": {
+            "default": 360.0,
+            "description": "Arco TOTAL cubierto por las copias",
+            "exclusiveMinimum": 0,
+            "maximum": 360,
+            "title": "Angle",
+            "type": "number",
+            "unit": "deg"
+          },
+          "count": {
+            "description": "Número de copias",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Count",
+            "type": "integer",
+            "unit": "-"
+          },
+          "fill": {
+            "default": true,
+            "title": "Fill",
+            "type": "boolean"
+          },
+          "rotate": {
+            "default": true,
+            "title": "Rotate",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "radius",
+          "count"
+        ],
+        "title": "PolarArrayStep",
+        "type": "object",
+        "x-cad": {
+          "category": "pattern",
+          "category_key": "cad.categories.pattern",
+          "fields": [
+            {
+              "min": 0,
+              "name": "radius",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 0.0,
+              "name": "start_angle",
+              "type": "number",
+              "unit": "deg"
+            },
+            {
+              "default": 360.0,
+              "max": 360,
+              "min": 0,
+              "name": "angle",
+              "type": "number",
+              "unit": "deg"
+            },
+            {
+              "max": 1000,
+              "min": 1,
+              "name": "count",
+              "required": true,
+              "type": "integer",
+              "unit": "-"
+            },
+            {
+              "default": true,
+              "name": "fill",
+              "type": "bool"
+            },
+            {
+              "default": true,
+              "name": "rotate",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.polar_array"
+        }
+      },
+      "polygon": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "polygon",
+            "default": "polygon",
+            "title": "Op",
+            "type": "string"
+          },
+          "n_sides": {
+            "description": "Número de lados",
+            "maximum": 360,
+            "minimum": 3,
+            "title": "N Sides",
+            "type": "integer",
+            "unit": "-"
+          },
+          "diameter": {
+            "description": "Diámetro de la circunferencia circunscrita",
+            "exclusiveMinimum": 0,
+            "title": "Diameter",
+            "type": "number",
+            "unit": "mm"
+          }
+        },
+        "required": [
+          "step_id",
+          "n_sides",
+          "diameter"
+        ],
+        "title": "PolygonStep",
+        "type": "object",
+        "x-cad": {
+          "category": "sketch",
+          "category_key": "cad.categories.sketch",
+          "fields": [
+            {
+              "max": 360,
+              "min": 3,
+              "name": "n_sides",
+              "required": true,
+              "type": "integer",
+              "unit": "-"
+            },
+            {
+              "min": 0,
+              "name": "diameter",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            }
+          ],
+          "label_key": "cad.ops.polygon"
+        }
+      },
+      "polyline": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "polyline",
+            "default": "polyline",
+            "title": "Op",
+            "type": "string"
+          },
+          "points": {
+            "description": "Vértices (x, y) en mm",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 500,
+            "minItems": 2,
+            "title": "Points",
+            "type": "array"
+          },
+          "close": {
+            "default": true,
+            "title": "Close",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "points"
+        ],
+        "title": "PolylineStep",
+        "type": "object",
+        "x-cad": {
+          "category": "sketch",
+          "category_key": "cad.categories.sketch",
+          "fields": [
+            {
+              "name": "points",
+              "required": true,
+              "type": "points"
+            },
+            {
+              "default": true,
+              "name": "close",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.polyline"
+        }
+      },
+      "rarray": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "rarray",
+            "default": "rarray",
+            "title": "Op",
+            "type": "string"
+          },
+          "x_spacing": {
+            "description": "Paso en X",
+            "exclusiveMinimum": 0,
+            "title": "X Spacing",
+            "type": "number",
+            "unit": "mm"
+          },
+          "y_spacing": {
+            "description": "Paso en Y",
+            "exclusiveMinimum": 0,
+            "title": "Y Spacing",
+            "type": "number",
+            "unit": "mm"
+          },
+          "x_count": {
+            "description": "Copias en X",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "X Count",
+            "type": "integer",
+            "unit": "-"
+          },
+          "y_count": {
+            "description": "Copias en Y",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Y Count",
+            "type": "integer",
+            "unit": "-"
+          },
+          "center": {
+            "default": true,
+            "title": "Center",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "x_spacing",
+          "y_spacing",
+          "x_count",
+          "y_count"
+        ],
+        "title": "RArrayStep",
+        "type": "object",
+        "x-cad": {
+          "category": "pattern",
+          "category_key": "cad.categories.pattern",
+          "fields": [
+            {
+              "min": 0,
+              "name": "x_spacing",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "min": 0,
+              "name": "y_spacing",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "max": 1000,
+              "min": 1,
+              "name": "x_count",
+              "required": true,
+              "type": "integer",
+              "unit": "-"
+            },
+            {
+              "max": 1000,
+              "min": 1,
+              "name": "y_count",
+              "required": true,
+              "type": "integer",
+              "unit": "-"
+            },
+            {
+              "default": true,
+              "name": "center",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.rarray"
+        }
+      },
+      "rect": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "rect",
+            "default": "rect",
+            "title": "Op",
+            "type": "string"
+          },
+          "x_len": {
+            "description": "Lado X",
+            "exclusiveMinimum": 0,
+            "title": "X Len",
+            "type": "number",
+            "unit": "mm"
+          },
+          "y_len": {
+            "description": "Lado Y",
+            "exclusiveMinimum": 0,
+            "title": "Y Len",
+            "type": "number",
+            "unit": "mm"
+          },
+          "centered": {
+            "default": true,
+            "title": "Centered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "x_len",
+          "y_len"
+        ],
+        "title": "RectStep",
+        "type": "object",
+        "x-cad": {
+          "category": "sketch",
+          "category_key": "cad.categories.sketch",
+          "fields": [
+            {
+              "min": 0,
+              "name": "x_len",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "min": 0,
+              "name": "y_len",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": true,
+              "name": "centered",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.rect"
+        }
+      },
+      "revolve": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "revolve",
+            "default": "revolve",
+            "title": "Op",
+            "type": "string"
+          },
+          "angle_deg": {
+            "default": 360.0,
+            "description": "Ángulo de revolución",
+            "exclusiveMinimum": 0,
+            "maximum": 360,
+            "title": "Angle Deg",
+            "type": "number",
+            "unit": "deg"
+          },
+          "axis_start": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Inicio del eje (local)",
+            "title": "Axis Start"
+          },
+          "axis_end": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fin del eje (local)",
+            "title": "Axis End"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "RevolveStep",
+        "type": "object",
+        "x-cad": {
+          "category": "solid",
+          "category_key": "cad.categories.solid",
+          "fields": [
+            {
+              "default": 360.0,
+              "max": 360,
+              "min": 0,
+              "name": "angle_deg",
+              "type": "number",
+              "unit": "deg"
+            },
+            {
+              "default": null,
+              "name": "axis_start",
+              "type": "vector"
+            },
+            {
+              "default": null,
+              "name": "axis_end",
+              "type": "vector"
+            }
+          ],
+          "label_key": "cad.ops.revolve"
+        }
+      },
+      "shell": {
+        "description": "``shell``: espesor negativo = vaciar hacia dentro; las caras seleccionadas se abren.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "selector": {
+            "description": "Selector CadQuery, p.ej. edges(\"|Z\") o faces(\">Z\")",
+            "title": "Selector",
+            "type": "string"
+          },
+          "op": {
+            "const": "shell",
+            "default": "shell",
+            "title": "Op",
+            "type": "string"
+          },
+          "thickness": {
+            "description": "Espesor de pared (negativo = hacia dentro)",
+            "title": "Thickness",
+            "type": "number",
+            "unit": "mm"
+          },
+          "kind": {
+            "default": "arc",
+            "enum": [
+              "arc",
+              "intersection"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "selector",
+          "thickness"
+        ],
+        "title": "ShellStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "fields": [
+            {
+              "name": "selector",
+              "required": true,
+              "type": "selector"
+            },
+            {
+              "name": "thickness",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "choices": [
+                "arc",
+                "intersection"
+              ],
+              "default": "arc",
+              "name": "kind",
+              "type": "choice"
+            }
+          ],
+          "label_key": "cad.ops.shell"
+        }
+      },
+      "slot": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "slot",
+            "default": "slot",
+            "title": "Op",
+            "type": "string"
+          },
+          "length": {
+            "description": "Longitud total",
+            "exclusiveMinimum": 0,
+            "title": "Length",
+            "type": "number",
+            "unit": "mm"
+          },
+          "diameter": {
+            "description": "Diámetro (ancho)",
+            "exclusiveMinimum": 0,
+            "title": "Diameter",
+            "type": "number",
+            "unit": "mm"
+          },
+          "angle": {
+            "default": 0.0,
+            "description": "Giro del slot",
+            "title": "Angle",
+            "type": "number",
+            "unit": "deg"
+          }
+        },
+        "required": [
+          "step_id",
+          "length",
+          "diameter"
+        ],
+        "title": "SlotStep",
+        "type": "object",
+        "x-cad": {
+          "category": "sketch",
+          "category_key": "cad.categories.sketch",
+          "fields": [
+            {
+              "min": 0,
+              "name": "length",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "min": 0,
+              "name": "diameter",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 0.0,
+              "name": "angle",
+              "type": "number",
+              "unit": "deg"
+            }
+          ],
+          "label_key": "cad.ops.slot"
+        }
+      },
+      "spline": {
+        "description": "``spline``: boceto por puntos de control (≥ 3); ``periodic`` cierra la curva suavemente.\n\nEs un op de BOCETO (como ``polyline``): debe ir antes de un ``extrude``/``revolve``.\nReceta verificada: ``spline([...], periodic=True).close().extrude(5)``.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "spline",
+            "default": "spline",
+            "title": "Op",
+            "type": "string"
+          },
+          "points": {
+            "description": "Puntos (x, y) de la spline en mm",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 500,
+            "minItems": 3,
+            "title": "Points",
+            "type": "array"
+          },
+          "periodic": {
+            "default": false,
+            "title": "Periodic",
+            "type": "boolean"
+          },
+          "close": {
+            "default": true,
+            "title": "Close",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "points"
+        ],
+        "title": "SplineStep",
+        "type": "object",
+        "x-cad": {
+          "category": "advanced",
+          "category_key": "cad.categories.advanced",
+          "fields": [
+            {
+              "name": "points",
+              "required": true,
+              "type": "points"
+            },
+            {
+              "default": false,
+              "name": "periodic",
+              "type": "bool"
+            },
+            {
+              "default": true,
+              "name": "close",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.spline"
+        }
+      },
+      "sweep": {
+        "description": "``sweep``: barre el boceto actual a lo largo de una spline trazada en ``path_plane``.\n\nReceta verificada (RESEARCH): ``circle(3).sweep(cq.Workplane(\"XZ\").spline([...]))``.\n``is_frenet`` fija el triedro de Frenet (perfiles que giran con el camino);\n``transition`` sólo se emite si no es el default ``right``.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "sweep",
+            "default": "sweep",
+            "title": "Op",
+            "type": "string"
+          },
+          "path_plane": {
+            "default": "XZ",
+            "description": "Plano en el que se traza el camino",
+            "enum": [
+              "XY",
+              "XZ",
+              "YZ"
+            ],
+            "title": "Path Plane",
+            "type": "string"
+          },
+          "path_points": {
+            "description": "Puntos (u, v) del camino spline en mm",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 500,
+            "minItems": 2,
+            "title": "Path Points",
+            "type": "array"
+          },
+          "is_frenet": {
+            "default": false,
+            "title": "Is Frenet",
+            "type": "boolean"
+          },
+          "transition": {
+            "default": "right",
+            "enum": [
+              "right",
+              "round",
+              "transformed"
+            ],
+            "title": "Transition",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "path_points"
+        ],
+        "title": "SweepStep",
+        "type": "object",
+        "x-cad": {
+          "category": "advanced",
+          "category_key": "cad.categories.advanced",
+          "fields": [
+            {
+              "choices": [
+                "XY",
+                "XZ",
+                "YZ"
+              ],
+              "default": "XZ",
+              "name": "path_plane",
+              "type": "choice"
+            },
+            {
+              "name": "path_points",
+              "required": true,
+              "type": "points"
+            },
+            {
+              "default": false,
+              "name": "is_frenet",
+              "type": "bool"
+            },
+            {
+              "choices": [
+                "right",
+                "round",
+                "transformed"
+              ],
+              "default": "right",
+              "name": "transition",
+              "type": "choice"
+            }
+          ],
+          "label_key": "cad.ops.sweep"
+        }
+      },
+      "thread": {
+        "description": "``thread``: rosca helicoidal — hélice ``makeHelix`` + barrido de un polígono regular.\n\nReceta verificada: ``Wire.makeHelix(pitch, height, radius)`` y\n``cq.Workplane(\"XZ\").center(radius, 0).polygon(sides, size).sweep(cq.Workplane(obj=helix), isFrenet=True)``.\nUn ``thread`` inicia un cuerpo; a mitad de cuerpo el compilador lo une (``union``). El\ncompilador emite la hélice en la variable ``helix_<step_id>``, reservada en el documento.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "thread",
+            "default": "thread",
+            "title": "Op",
+            "type": "string"
+          },
+          "pitch": {
+            "description": "Paso de la hélice",
+            "exclusiveMinimum": 0,
+            "maximum": 10000.0,
+            "title": "Pitch",
+            "type": "number",
+            "unit": "mm"
+          },
+          "height": {
+            "description": "Altura total de la rosca",
+            "exclusiveMinimum": 0,
+            "maximum": 10000.0,
+            "title": "Height",
+            "type": "number",
+            "unit": "mm"
+          },
+          "radius": {
+            "description": "Radio de la hélice",
+            "exclusiveMinimum": 0,
+            "maximum": 10000.0,
+            "title": "Radius",
+            "type": "number",
+            "unit": "mm"
+          },
+          "profile_sides": {
+            "default": 3,
+            "description": "Lados del perfil (3 = triangular)",
+            "maximum": 360,
+            "minimum": 3,
+            "title": "Profile Sides",
+            "type": "integer",
+            "unit": "-"
+          },
+          "profile_size": {
+            "description": "Diámetro circunscrito del perfil",
+            "exclusiveMinimum": 0,
+            "maximum": 10000.0,
+            "title": "Profile Size",
+            "type": "number",
+            "unit": "mm"
+          },
+          "lefthand": {
+            "default": false,
+            "title": "Lefthand",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id",
+          "pitch",
+          "height",
+          "radius",
+          "profile_size"
+        ],
+        "title": "ThreadStep",
+        "type": "object",
+        "x-cad": {
+          "category": "advanced",
+          "category_key": "cad.categories.advanced",
+          "fields": [
+            {
+              "max": 10000.0,
+              "min": 0,
+              "name": "pitch",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "max": 10000.0,
+              "min": 0,
+              "name": "height",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "max": 10000.0,
+              "min": 0,
+              "name": "radius",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 3,
+              "max": 360,
+              "min": 3,
+              "name": "profile_sides",
+              "type": "integer",
+              "unit": "-"
+            },
+            {
+              "max": 10000.0,
+              "min": 0,
+              "name": "profile_size",
+              "required": true,
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": false,
+              "name": "lefthand",
+              "type": "bool"
+            }
+          ],
+          "label_key": "cad.ops.thread"
+        }
+      },
+      "union": {
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "union",
+            "default": "union",
+            "title": "Op",
+            "type": "string"
+          },
+          "other_body": {
+            "description": "Cuerpo del documento que se une",
+            "title": "Other Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "other_body"
+        ],
+        "title": "UnionStep",
+        "type": "object",
+        "x-cad": {
+          "category": "boolean",
+          "category_key": "cad.categories.boolean",
+          "fields": [
+            {
+              "name": "other_body",
+              "required": true,
+              "type": "body_ref"
+            }
+          ],
+          "label_key": "cad.ops.union"
+        }
+      },
+      "workplane": {
+        "description": "``workplane``: plano estándar + ``origin`` + ``offset`` + ``rotate`` (G5, 09-22).\n\n``rotate`` (grados, ``x-cad`` vector ``deg``) gira los ejes del plano alrededor de su\norigen. Semántica fijada por ``Workplane.transformed`` de CadQuery (cq.py:\n``p = self.plane.rotated(rotate); p.origin = self.plane.toWorldCoords(offset)``): el\n``offset`` se mide sobre el plano SIN girar — su eje Z local original, igual que\n``.workplane(offset=o)`` — de modo que ``offset`` significa lo mismo con y sin\n``rotate``. Un plano XY con ``rotate=[0, 90, 0]`` y ``offset=5`` tiene origen\n``[0, 0, 5]``, normal ``[1, 0, 0]`` y ``x_dir`` ``[0, 0, -1]``.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "op": {
+            "const": "workplane",
+            "default": "workplane",
+            "title": "Op",
+            "type": "string"
+          },
+          "plane": {
+            "default": "XY",
+            "description": "Plano estándar",
+            "enum": [
+              "XY",
+              "XZ",
+              "YZ"
+            ],
+            "title": "Plane",
+            "type": "string"
+          },
+          "offset": {
+            "default": 0.0,
+            "description": "Desplazamiento a lo largo de la normal",
+            "title": "Offset",
+            "type": "number",
+            "unit": "mm"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Origen (x, y, z) en mm",
+            "title": "Origin"
+          },
+          "rotate": {
+            "default": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "description": "Rotación (rx, ry, rz) en grados de los ejes del plano alrededor de su origen; el desplazamiento `offset` se mide sobre el plano SIN girar (convención `Workplane.transformed` de CadQuery); (0, 0, 0) = sin girar",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Rotate",
+            "type": "array",
+            "unit": "deg"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "WorkplaneStep",
+        "type": "object",
+        "x-cad": {
+          "category": "workplane",
+          "category_key": "cad.categories.workplane",
+          "fields": [
+            {
+              "choices": [
+                "XY",
+                "XZ",
+                "YZ"
+              ],
+              "default": "XY",
+              "name": "plane",
+              "type": "choice"
+            },
+            {
+              "default": 0.0,
+              "name": "offset",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "name": "origin",
+              "type": "vector"
+            },
+            {
+              "default": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "name": "rotate",
+              "type": "vector",
+              "unit": "deg"
+            }
+          ],
+          "label_key": "cad.ops.workplane"
+        }
+      }
+    },
+    "description": "Documento ``optree/1.0``: cuerpos, cuerpo resultado y metadatos de promovidos.",
+    "properties": {
+      "optree_schema_version": {
+        "default": "1.0",
+        "title": "Optree Schema Version",
+        "type": "string"
+      },
+      "bodies": {
+        "items": {
+          "$ref": "#/$defs/Body"
+        },
+        "maxItems": 32,
+        "minItems": 1,
+        "title": "Bodies",
+        "type": "array"
+      },
+      "result_body": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Cuerpo que se asigna a `result`; por defecto el último",
+        "title": "Result Body"
+      },
+      "param_meta": {
+        "additionalProperties": {
+          "$ref": "#/$defs/ParamMeta"
+        },
+        "title": "Param Meta",
+        "type": "object"
+      }
+    },
+    "required": [
+      "bodies"
+    ],
+    "title": "OpTreeV1",
+    "type": "object",
+    "x-cad-catalog": [
+      {
+        "op": "workplane",
+        "category": "workplane",
+        "label_key": "cad.ops.workplane",
+        "category_key": "cad.categories.workplane"
+      },
+      {
+        "op": "rect",
+        "category": "sketch",
+        "label_key": "cad.ops.rect",
+        "category_key": "cad.categories.sketch"
+      },
+      {
+        "op": "circle",
+        "category": "sketch",
+        "label_key": "cad.ops.circle",
+        "category_key": "cad.categories.sketch"
+      },
+      {
+        "op": "polygon",
+        "category": "sketch",
+        "label_key": "cad.ops.polygon",
+        "category_key": "cad.categories.sketch"
+      },
+      {
+        "op": "polyline",
+        "category": "sketch",
+        "label_key": "cad.ops.polyline",
+        "category_key": "cad.categories.sketch"
+      },
+      {
+        "op": "slot",
+        "category": "sketch",
+        "label_key": "cad.ops.slot",
+        "category_key": "cad.categories.sketch"
+      },
+      {
+        "op": "extrude",
+        "category": "solid",
+        "label_key": "cad.ops.extrude",
+        "category_key": "cad.categories.solid"
+      },
+      {
+        "op": "revolve",
+        "category": "solid",
+        "label_key": "cad.ops.revolve",
+        "category_key": "cad.categories.solid"
+      },
+      {
+        "op": "cut",
+        "category": "boolean",
+        "label_key": "cad.ops.cut",
+        "category_key": "cad.categories.boolean"
+      },
+      {
+        "op": "union",
+        "category": "boolean",
+        "label_key": "cad.ops.union",
+        "category_key": "cad.categories.boolean"
+      },
+      {
+        "op": "intersect",
+        "category": "boolean",
+        "label_key": "cad.ops.intersect",
+        "category_key": "cad.categories.boolean"
+      },
+      {
+        "op": "fillet",
+        "category": "modify",
+        "label_key": "cad.ops.fillet",
+        "category_key": "cad.categories.modify"
+      },
+      {
+        "op": "chamfer",
+        "category": "modify",
+        "label_key": "cad.ops.chamfer",
+        "category_key": "cad.categories.modify"
+      },
+      {
+        "op": "rarray",
+        "category": "pattern",
+        "label_key": "cad.ops.rarray",
+        "category_key": "cad.categories.pattern"
+      },
+      {
+        "op": "polar_array",
+        "category": "pattern",
+        "label_key": "cad.ops.polar_array",
+        "category_key": "cad.categories.pattern"
+      },
+      {
+        "op": "shell",
+        "category": "modify",
+        "label_key": "cad.ops.shell",
+        "category_key": "cad.categories.modify"
+      },
+      {
+        "op": "mirror",
+        "category": "modify",
+        "label_key": "cad.ops.mirror",
+        "category_key": "cad.categories.modify"
+      },
+      {
+        "op": "sweep",
+        "category": "advanced",
+        "label_key": "cad.ops.sweep",
+        "category_key": "cad.categories.advanced"
+      },
+      {
+        "op": "loft",
+        "category": "advanced",
+        "label_key": "cad.ops.loft",
+        "category_key": "cad.categories.advanced"
+      },
+      {
+        "op": "spline",
+        "category": "advanced",
+        "label_key": "cad.ops.spline",
+        "category_key": "cad.categories.advanced"
+      },
+      {
+        "op": "thread",
+        "category": "advanced",
+        "label_key": "cad.ops.thread",
+        "category_key": "cad.categories.advanced"
+      }
+    ]
+  },
+  "optree_schema_version": "1.0",
+  "cqgen_schema": {
+    "$defs": {
+      "ParamBinding": {
+        "description": "Alimentación de un parámetro desde una corrida (D-154): θ, constante o expresión.",
+        "properties": {
+          "param": {
+            "minLength": 1,
+            "title": "Param",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "theta",
+              "const",
+              "expr"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "theta_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Theta Name"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value"
+          },
+          "expr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expr"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "param",
+          "source"
+        ],
+        "title": "ParamBinding",
+        "type": "object"
+      },
+      "ParamSpec": {
+        "description": "Un parámetro promovido del generador (D-148): nombre, unidad, rango y default.\n\nSigue los identificadores de ``VarSpec`` (``nombre``/``unidad``/``min``/``max``)\npara que ``bindings.suggest_bindings`` (09-07) empareje por nombre y unidad con\n``theta_vars[].nombre``. ``min``/``max`` opcionales: ``None`` ⇒ \"sin rango\".",
+        "properties": {
+          "nombre": {
+            "description": "Identificador Python; se emite tal cual en el script",
+            "title": "Nombre",
+            "type": "string"
+          },
+          "unidad": {
+            "description": "Unidad como token de una línea (sin espacios): mm, deg, - (adimensional), kg/m^3",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Unidad",
+            "type": "string"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Cota inferior (None = sin rango)",
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Cota superior (None = sin rango)",
+            "title": "Max"
+          },
+          "default": {
+            "type": "number",
+            "description": "Valor por defecto = valor actual del campo promovido",
+            "title": "Default"
+          },
+          "requerido": {
+            "default": true,
+            "title": "Requerido",
+            "type": "boolean"
+          },
+          "descripcion": {
+            "default": "",
+            "title": "Descripcion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nombre",
+          "unidad",
+          "default"
+        ],
+        "title": "ParamSpec",
+        "type": "object"
+      },
+      "SourceSpec": {
+        "description": "Fuente del generador: árbol + script derivado (``optree``) o script libre (``script``).\n\nD-146: el script derivado SIEMPRE se guarda junto al árbol (``kind=\"optree\"`` exige\n``optree`` Y ``script``). D-147: un script libre no lleva árbol (``optree`` prohibido).\n``script_sha256`` es el hash cruzado (``script_sha256()`` de este módulo).",
+        "properties": {
+          "kind": {
+            "enum": [
+              "optree",
+              "script"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "optree": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Optree"
+          },
+          "script": {
+            "default": "",
+            "title": "Script",
+            "type": "string"
+          },
+          "script_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Script Sha256"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SourceSpec",
+        "type": "object"
+      }
+    },
+    "description": "Generador CAD publicable ``name@version`` (D-149): la lista de promovidos ES la spec.",
+    "properties": {
+      "cqgen_schema_version": {
+        "default": "1.0",
+        "title": "Cqgen Schema Version",
+        "type": "string"
+      },
+      "name": {
+        "description": "kebab-case, ^[a-z0-9][a-z0-9-]{1,63}$",
+        "title": "Name",
+        "type": "string"
+      },
+      "version": {
+        "description": "semver MAJOR.MINOR.PATCH",
+        "title": "Version",
+        "type": "string"
+      },
+      "description": {
+        "default": "",
+        "title": "Description",
+        "type": "string"
+      },
+      "params": {
+        "items": {
+          "$ref": "#/$defs/ParamSpec"
+        },
+        "title": "Params",
+        "type": "array"
+      },
+      "source": {
+        "$ref": "#/$defs/SourceSpec"
+      },
+      "outputs": {
+        "description": "Subconjunto de step|stl|dxf|svg; step y stl siempre",
+        "items": {
+          "type": "string"
+        },
+        "title": "Outputs",
+        "type": "array"
+      },
+      "suggested_bindings": {
+        "items": {
+          "$ref": "#/$defs/ParamBinding"
+        },
+        "title": "Suggested Bindings",
+        "type": "array"
+      },
+      "origin": {
+        "additionalProperties": true,
+        "title": "Origin",
+        "type": "object"
+      },
+      "created_at": {
+        "default": "",
+        "title": "Created At",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "version",
+      "source",
+      "outputs"
+    ],
+    "title": "CadGeneratorSpecV1",
+    "type": "object"
+  },
+  "cqgen_schema_version": "1.0",
+  "catalog": [
+    {
+      "op": "workplane",
+      "category": "workplane",
+      "label_key": "cad.ops.workplane",
+      "category_key": "cad.categories.workplane"
+    },
+    {
+      "op": "rect",
+      "category": "sketch",
+      "label_key": "cad.ops.rect",
+      "category_key": "cad.categories.sketch"
+    },
+    {
+      "op": "circle",
+      "category": "sketch",
+      "label_key": "cad.ops.circle",
+      "category_key": "cad.categories.sketch"
+    },
+    {
+      "op": "polygon",
+      "category": "sketch",
+      "label_key": "cad.ops.polygon",
+      "category_key": "cad.categories.sketch"
+    },
+    {
+      "op": "polyline",
+      "category": "sketch",
+      "label_key": "cad.ops.polyline",
+      "category_key": "cad.categories.sketch"
+    },
+    {
+      "op": "slot",
+      "category": "sketch",
+      "label_key": "cad.ops.slot",
+      "category_key": "cad.categories.sketch"
+    },
+    {
+      "op": "extrude",
+      "category": "solid",
+      "label_key": "cad.ops.extrude",
+      "category_key": "cad.categories.solid"
+    },
+    {
+      "op": "revolve",
+      "category": "solid",
+      "label_key": "cad.ops.revolve",
+      "category_key": "cad.categories.solid"
+    },
+    {
+      "op": "cut",
+      "category": "boolean",
+      "label_key": "cad.ops.cut",
+      "category_key": "cad.categories.boolean"
+    },
+    {
+      "op": "union",
+      "category": "boolean",
+      "label_key": "cad.ops.union",
+      "category_key": "cad.categories.boolean"
+    },
+    {
+      "op": "intersect",
+      "category": "boolean",
+      "label_key": "cad.ops.intersect",
+      "category_key": "cad.categories.boolean"
+    },
+    {
+      "op": "fillet",
+      "category": "modify",
+      "label_key": "cad.ops.fillet",
+      "category_key": "cad.categories.modify"
+    },
+    {
+      "op": "chamfer",
+      "category": "modify",
+      "label_key": "cad.ops.chamfer",
+      "category_key": "cad.categories.modify"
+    },
+    {
+      "op": "rarray",
+      "category": "pattern",
+      "label_key": "cad.ops.rarray",
+      "category_key": "cad.categories.pattern"
+    },
+    {
+      "op": "polar_array",
+      "category": "pattern",
+      "label_key": "cad.ops.polar_array",
+      "category_key": "cad.categories.pattern"
+    },
+    {
+      "op": "shell",
+      "category": "modify",
+      "label_key": "cad.ops.shell",
+      "category_key": "cad.categories.modify"
+    },
+    {
+      "op": "mirror",
+      "category": "modify",
+      "label_key": "cad.ops.mirror",
+      "category_key": "cad.categories.modify"
+    },
+    {
+      "op": "sweep",
+      "category": "advanced",
+      "label_key": "cad.ops.sweep",
+      "category_key": "cad.categories.advanced"
+    },
+    {
+      "op": "loft",
+      "category": "advanced",
+      "label_key": "cad.ops.loft",
+      "category_key": "cad.categories.advanced"
+    },
+    {
+      "op": "spline",
+      "category": "advanced",
+      "label_key": "cad.ops.spline",
+      "category_key": "cad.categories.advanced"
+    },
+    {
+      "op": "thread",
+      "category": "advanced",
+      "label_key": "cad.ops.thread",
+      "category_key": "cad.categories.advanced"
+    }
+  ]
+}

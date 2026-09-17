@@ -881,7 +881,7 @@ export const es: Dictionary = {
       unknownStep: "Ese paso no existe en el documento.",
       invalidBodyName: "El nombre del cuerpo debe ser un identificador válido (letras, dígitos, guion bajo; sin empezar por dígito).",
       duplicateBodyName: "Ese nombre ya lo usa otro cuerpo o parámetro.",
-      reservedName: "Ese nombre está reservado por el script (cq, params, result, __step__ o una palabra clave de Python).",
+      reservedName: "Ese nombre está reservado por el script (cq, params, result, __step__, globals, int, float o una palabra clave de Python).",
       lastBody: "El documento necesita al menos un cuerpo.",
     },
     ops: {
@@ -937,7 +937,8 @@ export const es: Dictionary = {
       noFields: "Esta operación no tiene campos editables.",
       invalidName: "El nombre debe ser un identificador válido (letras, dígitos, guion bajo; sin empezar por dígito).",
       duplicateName: "Ese nombre ya lo usa otro parámetro o cuerpo.",
-      reservedName: "Ese nombre está reservado por el script (cq, params, result, __step__ o una palabra clave de Python).",
+      reservedName: "Ese nombre está reservado por el script (cq, params, result, __step__, globals, int, float o una palabra clave de Python).",
+      invalidUnit: "La unidad debe ser un solo token sin espacios ni saltos de línea (mm, deg, kg/m^3, %).",
       notNumeric: "Sólo se promueven campos numéricos.",
       unknownParam: "Ese parámetro ya no existe.",
       addPoint: "Añadir punto",

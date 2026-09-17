@@ -224,6 +224,9 @@ function expectKey(fn: () => unknown, key: string) {
   expectKey(() => addBody(doc, "1tool"), "cad.tree.invalidBodyName");
   expectKey(() => addBody(doc, "result"), "cad.tree.reservedName");
   expectKey(() => addBody(doc, "class"), "cad.tree.reservedName");
+  // 09-24: espejo de RESERVED_SCRIPT_NAMES de spec.py (09-22) — globals/int/float/__builtins__/__name__.
+  expectKey(() => addBody(doc, "float"), "cad.tree.reservedName");
+  expectKey(() => addBody(doc, "__name__"), "cad.tree.reservedName");
   expectKey(() => addBody(doc, "altura"), "cad.tree.duplicateBodyName");
 
   const rb = setResultBody(b, "tool");
@@ -330,6 +333,11 @@ function expectKey(fn: () => unknown, key: string) {
   expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "cq" }), "cad.params.reservedName");
   expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "params" }), "cad.params.reservedName");
   expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "lambda" }), "cad.params.reservedName");
+  // 09-24: espejo de RESERVED_SCRIPT_NAMES de spec.py (09-22): el compilador emite globals()/int()/float.
+  expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "globals" }), "cad.params.reservedName");
+  expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "int" }), "cad.params.reservedName");
+  expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "float" }), "cad.params.reservedName");
+  expectKey(() => promoteField(doc, "fi1", "radius", { nombre: "__builtins__" }), "cad.params.reservedName");
   expectKey(() => promoteField(doc, "fi1", "selector", { nombre: "sel" }), "cad.params.notNumeric");
   expectKey(() => promoteField(doc, "nope", "radius", { nombre: "x" }), "cad.tree.unknownStep");
 
@@ -364,6 +372,20 @@ function expectKey(fn: () => unknown, key: string) {
   // setParamMeta actualiza rango/unidad/requerido; renameParam renombra promociones y meta.
   const meta = setParamMeta(p, "altura", { min: null, max: 80, requerido: false });
   assert.deepEqual(meta.tree.param_meta?.altura, { unidad: "mm", max: 80, requerido: false, descripcion: "Altura de la caja" });
+  // 09-24: la unidad es un token de UNA línea (UNIT_RE, espejo de spec.py 09-22, CR-02): un salto de
+  // línea o un espacio se rechazan en cliente con cad.params.invalidUnit, antes de tocar el árbol.
+  expectKey(() => setParamMeta(p, "altura", { unidad: "mm\nx = 1" }), "cad.params.invalidUnit");
+  expectKey(() => setParamMeta(p, "altura", { unidad: "m m" }), "cad.params.invalidUnit");
+  expectKey(() => setParamMeta(p, "altura", { unidad: "" }), "cad.params.invalidUnit");
+  expectKey(() => setParamMeta(p, "altura", { unidad: "a".repeat(17) }), "cad.params.invalidUnit");
+  expectKey(() => setParamMeta(p, "altura", { unidad: "mm;" }), "cad.params.invalidUnit");
+  assert.equal(setParamMeta(p, "altura", { unidad: "µm" }).tree.param_meta?.altura?.unidad, "µm");
+  assert.equal(setParamMeta(p, "altura", { unidad: "kg/m^3" }).tree.param_meta?.altura?.unidad, "kg/m^3");
+  assert.equal(setParamMeta(p, "altura", { unidad: "%" }).tree.param_meta?.altura?.unidad, "%");
+  assert.equal(setParamMeta(p, "altura", { unidad: "N·m" }).tree.param_meta?.altura?.unidad, "N·m");
+  assert.equal(setParamMeta(p, "altura", { unidad: "°" }).tree.param_meta?.altura?.unidad, "°");
+  // null borra la unidad (no pasa por UNIT_RE).
+  assert.ok(!("unidad" in (setParamMeta(p, "altura", { unidad: null }).tree.param_meta?.altura ?? {})));
   const rn = renameParam(p, "altura", "h_total");
   assert.deepEqual(findStep(rn.tree, "ex1")?.step.promotions, { distance: "h_total" });
   assert.ok(rn.tree.param_meta && "h_total" in rn.tree.param_meta && !("altura" in rn.tree.param_meta));

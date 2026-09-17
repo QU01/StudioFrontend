@@ -35,14 +35,26 @@ export const STEP_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 /** Identificador Python (`_IDENT_RE` de `spec.py`): nombres de parámetros y cuerpos. */
 export const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Nombres que el script derivado ya usa (`RESERVED_SCRIPT_NAMES`) + palabras clave de Python. */
+/**
+ * Nombres que el script derivado ya usa (`RESERVED_SCRIPT_NAMES`) + palabras clave de Python.
+ * Espejo de `spec.py` (09-22): el compilador emite `globals()`/`int()`/`float` y el sandbox
+ * del worker cuida `__builtins__`/`__name__`; sombrearlos rompe o compromete el script.
+ */
 export const RESERVED_NAMES: ReadonlySet<string> = new Set([
   "cq", "cadquery", "params", "result", "__step__",
+  "globals", "int", "float", "__builtins__", "__name__",
   "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
   "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
   "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
   "try", "while", "with", "yield",
 ]);
+
+/**
+ * Unidad de un parámetro: token de UNA línea (espejo de `spec.UNIT_RE`, 09-22: sin espacios ni
+ * saltos de línea, ≤ 16 caracteres; `mm`, `deg`, `kg/m^3`, `µm`, `%`). El backend es la
+ * autoridad (422); aquí se rechaza antes para que el panel muestre el motivo.
+ */
+export const UNIT_RE = /^[A-Za-z0-9°µ/^*\-·.%()]{1,16}$/;
 
 /** Campos comunes a todo paso que NO son parámetros de la operación (`_BASE_FIELDS`). */
 const BASE_FIELDS: ReadonlySet<string> = new Set(["op", "step_id", "enabled", "promotions", "note"]);
@@ -502,9 +514,14 @@ export function demoteField(doc: CadDocument, stepId: string, field: string): Ca
   return commit(doc, tree);
 }
 
-/** Actualiza rango/unidad/requerido/descripción de un promovido (`null` borra la clave). */
+/**
+ * Actualiza rango/unidad/requerido/descripción de un promovido (`null` borra la clave).
+ * Una `unidad` que no sea un token de una línea (`UNIT_RE`) se rechaza con
+ * `cad.params.invalidUnit` ANTES de tocar el árbol (espejo de `check_unit` de `spec.py`).
+ */
 export function setParamMeta(doc: CadDocument, nombre: string, meta: CadParamMeta): CadDocument {
   if (!promotedNames(doc.tree).has(nombre)) fail("cad.params.unknownParam");
+  if (typeof meta.unidad === "string" && !UNIT_RE.test(meta.unidad)) fail("cad.params.invalidUnit");
   const tree = clone(doc.tree);
   const current = { ...((tree.param_meta ?? {})[nombre] ?? {}) } as CadParamMeta;
   for (const [k, v] of Object.entries(meta)) {

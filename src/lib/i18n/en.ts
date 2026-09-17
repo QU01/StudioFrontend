@@ -888,7 +888,7 @@ export const en = {
       unknownStep: "That step does not exist in the document.",
       invalidBodyName: "The body name must be a valid identifier (letters, digits, underscore; not starting with a digit).",
       duplicateBodyName: "That name is already used by another body or parameter.",
-      reservedName: "That name is reserved by the script (cq, params, result, __step__ or a Python keyword).",
+      reservedName: "That name is reserved by the script (cq, params, result, __step__, globals, int, float or a Python keyword).",
       lastBody: "The document needs at least one body.",
     },
     // Operation labels (D-39/D-162): keys declared by the backend schema (`x-cad.label_key`).
@@ -946,7 +946,8 @@ export const en = {
       noFields: "This operation has no editable fields.",
       invalidName: "The name must be a valid identifier (letters, digits, underscore; not starting with a digit).",
       duplicateName: "That name is already used by another parameter or body.",
-      reservedName: "That name is reserved by the script (cq, params, result, __step__ or a Python keyword).",
+      reservedName: "That name is reserved by the script (cq, params, result, __step__, globals, int, float or a Python keyword).",
+      invalidUnit: "The unit must be a single token without spaces or line breaks (mm, deg, kg/m^3, %).",
       notNumeric: "Only numeric fields can be promoted.",
       unknownParam: "That parameter no longer exists.",
       addPoint: "Add point",

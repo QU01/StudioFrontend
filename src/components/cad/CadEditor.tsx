@@ -397,6 +397,16 @@ export function CadEditor({
   const [sessionId] = useState(newSessionId);
 
   const revRef = useRef<number>(initialDraft?.rev ?? 0);
+  // WR-01 (09-24): PUT en vuelo. Los dos efectos de autoguardado dependen de `saved.state`;
+  // sin este ref, `setSaved(saving)` re-ejecutaba el efecto, que (con `currentJson !== savedJson`
+  // todavía) programaba OTRO temporizador con el MISMO `revRef.current`; si el primer PUT tardaba
+  // más que el debounce, el segundo salía con el `rev` obsoleto y el backend devolvía un 409
+  // `conflicto_revision` fabricado por el propio editor, que lo congelaba en «otra pestaña guardó
+  // antes». El ref se escribe SÓLO dentro del temporizador y del `.then` (nunca en render), se
+  // pone a true ANTES de `setSaved(saving)` y a false ANTES del `setSaved` final para que, si el
+  // árbol cambió durante el PUT, el efecto vuelva a programar ya con el `rev` actualizado. Es
+  // el MISMO ref para el árbol y el script libre: nunca hay dos PUT en vuelo aunque cambie el modo.
+  const saveInFlight = useRef(false);
   const docRef = useRef(doc);
   useEffect(() => {
     docRef.current = doc;
@@ -597,15 +607,19 @@ export function CadEditor({
     [],
   );
 
-  // ── Autoguardado (debounce 1 s, expected_rev) ───────────────────────────────
+  // ── Autoguardado (debounce 1 s, expected_rev; WR-01: nunca con un PUT en vuelo) ──────────
   useEffect(() => {
     if (!draft || draftMissing) return;
     if (currentJson === savedJson) return;
-    if (saved.state === "conflict") return;
+    if (saved.state === "conflict" || saved.state === "saving" || saveInFlight.current) return;
     const seqAtSchedule = editSeqRef.current;
     const timer = setTimeout(() => {
+      saveInFlight.current = true;
       setSaved((s) => ({ ...s, state: "saving" }));
       void saveCadDraft(draftId, toPatch(docRef.current), revRef.current).then((out) => {
+        // El ref cae ANTES de cualquier `setSaved`: el efecto que ese setState dispara ya ve el
+        // `rev` nuevo y sólo reprograma si el árbol cambió durante el PUT (WR-01).
+        saveInFlight.current = false;
         if ("ok" in out) {
           revRef.current = out.value.rev;
           setSavedJson(currentJson);
@@ -631,11 +645,14 @@ export function CadEditor({
   useEffect(() => {
     if (!draft || draftMissing || !freeMode || freeScript === null) return;
     if (freeScript === (scriptSaved ?? draft.script)) return;
-    if (saved.state === "conflict") return;
+    // WR-01: mismo ref que el efecto del árbol — un solo PUT en vuelo aunque cambie el modo.
+    if (saved.state === "conflict" || saved.state === "saving" || saveInFlight.current) return;
     const text = freeScript;
     const timer = setTimeout(() => {
+      saveInFlight.current = true;
       setSaved((s) => ({ ...s, state: "saving" }));
       void saveCadDraft(draftId, { script: text }, revRef.current).then((out) => {
+        saveInFlight.current = false;
         if ("ok" in out) {
           revRef.current = out.value.rev;
           setScriptSaved(text);

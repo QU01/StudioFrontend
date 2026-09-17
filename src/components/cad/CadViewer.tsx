@@ -33,9 +33,17 @@
 // verbatim de `StlViewer` (que queda intacto para `GeometrySection`). Cero hex (RQ-G-5);
 // todo copy por el traductor `t` bajo `cad.viewer.*` (D-162).
 // Hotfix 09: el endpoint del preview exige Bearer (`verify_token`), así que `loadMesh` NO pasa
-// la URL a `STLLoader.load` — la resuelve con `fetchCadBlobUrl` (GET autenticado → `blob:`) y
+// la URL a `STLLoader.load` — la resuelve con `fetchCadBlob` (GET autenticado → `blob:`) y
 // carga desde el blob, revocándolo al terminar; el mesh_index va por `fetchCadJsonWithAuth`.
 // El estado React sigue comparando contra la URL FUENTE (`onDone(ok, url)`), no contra el blob.
+// 09-24 (09-REVIEW CR-03 = 09-VERIFICATION G1): `fitted` SÓLO se marca cuando `fitCamera` encuadró
+// un bbox REAL. Un borrador nuevo (workplane sin sólido) produce un STL válido de 0 triángulos;
+// si ese encuadre contara, la cámara quedaba a ~2,5 mm del origen con `fitted = true` y la
+// PRIMERA malla real se cargaba con la cámara DENTRO del sólido (invisible). Ahora `fitCamera`
+// devuelve `boolean`, `st.fitted = fitCamera(st)` en la rama normal, y una malla nueva que
+// engloba la cámara (`cameraInsideMesh`) se re-encuadra; entre regeneraciones normales la pose
+// se conserva (CAD-19, H-7). Un fallo de carga reporta su motivo (`CadBlobFailure` | "parse").
+// Todo ello lo fija `scripts/harness/cad-viewer-fit.mts` (`scripts/check-cad-harness.sh`).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -43,7 +51,7 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Maximize2 } from "lucide-react";
 import { Badge, Notice } from "@/components/phy/ui";
-import { type CadWorkplane, fetchCadBlobUrl, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
+import { type CadBlobFailure, type CadWorkplane, fetchCadBlob, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
 import { useT } from "@/lib/i18n";
 
 /** Caras y aristas que captura un selector (espejo de `describe_selection` del worker). */
@@ -300,7 +308,10 @@ export interface SceneState {
   meshIndex: CadMeshIndexEntry[] | null;
   observer: ResizeObserver | null;
   raf: number;
-  /** true tras el primer encuadre: las cargas siguientes NO tocan la cámara. */
+  /**
+   * true tras el primer encuadre de un bbox REAL (CR-03): las cargas siguientes NO tocan la
+   * cámara salvo que la malla nueva la englobe (`cameraInsideMesh`).
+   */
   fitted: boolean;
   /** Token de carga: una carga vieja que termina tarde se descarta (`cancelled`). */
   loadToken: number;
@@ -335,28 +346,54 @@ export function emptyScene(): SceneState {
   };
 }
 
-/** Encuadre moviendo la CÁMARA al centro del bbox (Pitfall 6: la geometría no se traslada). @internal */
-export function fitCamera(st: SceneState): void {
+/**
+ * Encuadre moviendo la CÁMARA al centro del bbox (Pitfall 6: la geometría no se traslada).
+ * Devuelve `true` SÓLO si encuadró el bbox REAL de una malla (no vacío); con escena sin malla
+ * o con una malla de 0 triángulos encuadra los planos de diseño o la caja por defecto y
+ * devuelve `false` — ese encuadre NO cuenta como `fitted` (09-REVIEW CR-03 / G1: antes un STL
+ * vacío dejaba `fitted = true` y la primera malla real nacía con la cámara dentro).
+ * @internal
+ */
+export function fitCamera(st: SceneState): boolean {
   const { mesh, camera, controls } = st;
-  if (!camera || !controls) return;
+  if (!camera || !controls) return false;
   const geometry = mesh?.geometry;
   if (geometry && !geometry.boundingBox) geometry.computeBoundingBox();
-  const box = geometry?.boundingBox ?? (
-    st.designPlanes && st.designPlanes.children.length > 0
+  const meshBox = geometry?.boundingBox;
+  const real = !!meshBox && !meshBox.isEmpty();
+  const box = real
+    ? meshBox
+    : st.designPlanes && st.designPlanes.children.length > 0
       ? new THREE.Box3().setFromObject(st.designPlanes)
-      : new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50))
-  );
-  if (!box) return;
+      : new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50));
   const center = box.getCenter(new THREE.Vector3());
   const diag = box.getSize(new THREE.Vector3()).length();
   // Cámara a ~2.5× la diagonal para que la malla quede encuadrada e inspeccionable.
-  const d = Math.max(diag, 1) * (mesh ? 2.5 : 1.2);
+  const d = Math.max(diag, 1) * (real ? 2.5 : 1.2);
   camera.position.set(center.x + d, center.y + d * 0.7, center.z + d);
   camera.near = d / 100;
   camera.far = d * 100;
   camera.updateProjectionMatrix();
   controls.target.copy(center);
   controls.update();
+  return real;
+}
+
+/**
+ * true si la cámara ha quedado DENTRO del bbox de la malla vigente (o la malla desborda
+ * `camera.far`): la vista sería un interior sin sentido y hay que re-encuadrar aunque
+ * `fitted` ya fuera true (CR-03). En cualquier otro caso la pose se conserva (CAD-19, H-7).
+ * @internal
+ */
+export function cameraInsideMesh(st: SceneState): boolean {
+  const { mesh, camera } = st;
+  if (!mesh || !camera) return false;
+  const geometry = mesh.geometry;
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  if (!box || box.isEmpty()) return false;
+  if (box.containsPoint(camera.position)) return true;
+  return box.getSize(new THREE.Vector3()).length() > camera.far;
 }
 
 function disposeHighlight(st: SceneState): void {
@@ -382,19 +419,27 @@ function removeMesh(st: SceneState): void {
 
 /**
  * Intercambia la malla: `camera.position` y `controls.target` quedan INTACTOS salvo en
- * la primera carga (`fitted === false`). `onDone(ok, url)` sólo se llama si la carga
- * sigue vigente (token) — es el único camino hacia el estado React del visor.
+ * la primera carga real (`fitted === false`) o si la malla nueva engloba la cámara.
+ * `onDone(ok, url, reason?)` sólo se llama si la carga sigue vigente (token) — es el único
+ * camino hacia el estado React del visor; `reason` (sólo con `ok === false`) es el motivo
+ * de `fetchCadBlob` o `"parse"` si el STL no se pudo parsear.
  */
-type LoadDone = (ok: boolean, url: string) => void;
+type LoadDone = (ok: boolean, url: string, reason?: CadBlobFailure | "parse") => void;
+
+/** Carga fallida: URL fuente y motivo (se muestra en el `Notice` de error de carga). */
+interface LoadFailure {
+  url: string;
+  reason: string;
+}
 
 /** Único puente hacia el estado React: los setters de `useState` son estables. */
 function loadDone(
   setLoaded: React.Dispatch<React.SetStateAction<{ url: string; version: number } | null>>,
-  setFailedUrl: React.Dispatch<React.SetStateAction<string | null>>,
+  setFailed: React.Dispatch<React.SetStateAction<LoadFailure | null>>,
 ): LoadDone {
-  return (ok, url) => {
+  return (ok, url, reason) => {
     if (ok) setLoaded((prev) => ({ url, version: (prev?.version ?? 0) + 1 }));
-    else setFailedUrl(url);
+    else setFailed({ url, reason: reason ?? "parse" });
   };
 }
 
@@ -404,18 +449,18 @@ export function loadMesh(st: SceneState, url: string, onDone: LoadDone): void {
   if (!scene || !material) return;
   const token = ++st.loadToken;
   // GET autenticado (Bearer) → blob URL; una carga que quedó obsoleta durante el fetch se
-  // descarta (y su blob se revoca) sin reportar. Sin token / !ok ⇒ mismo estado «no se pudo
-  // cargar» que un STL corrupto — nunca una excepción.
-  void fetchCadBlobUrl(url).then((blobUrl) => {
+  // descarta (y su blob se revoca) sin reportar. Sin token / !ok / red ⇒ estado «no se pudo
+  // cargar» CON motivo (`CadBlobFailure`, 09-24 G1) — nunca una excepción.
+  void fetchCadBlob(url).then((r) => {
     if (token !== st.loadToken) {
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (r.ok) URL.revokeObjectURL(r.blobUrl);
       return;
     }
-    if (!blobUrl) {
-      onDone(false, url);
+    if (!r.ok) {
+      onDone(false, url, r.reason);
       return;
     }
-    loadMeshFromBlob(st, token, url, blobUrl, onDone);
+    loadMeshFromBlob(st, token, url, r.blobUrl, onDone);
   });
 }
 
@@ -442,7 +487,8 @@ function loadMeshFromBlob(
         return;
       }
       // A workplane-only preview is a valid STL with zero triangles.
-      // Keep the camera fitted to its planes instead of a zero-size mesh.
+      // Keep the camera fitted to its planes instead of a zero-size mesh; this framing does
+      // NOT count as `fitted` (CR-03): the first real mesh must still be framed.
       if (geom.getAttribute("position").count === 0) {
         geom.dispose();
         removeMesh(st);
@@ -468,16 +514,16 @@ function loadMeshFromBlob(
       st.mesh = new THREE.Mesh(geom, material);
       scene.add(st.mesh);
       resizeWorkPlanes(st);
-      if (!st.fitted) {
-        fitCamera(st);
-        st.fitted = true;
-      }
+      // Primera malla real ⇒ encuadre; malla que engloba la cámara ⇒ re-encuadre; en
+      // cualquier otro caso la pose se conserva (CAD-19, H-7). `fitted` sólo queda true
+      // cuando `fitCamera` encuadró un bbox real (CR-03).
+      if (!st.fitted || cameraInsideMesh(st)) st.fitted = fitCamera(st);
       onDone(true, url);
     },
     undefined,
     () => {
       URL.revokeObjectURL(blobUrl);
-      if (token === st.loadToken) onDone(false, url);
+      if (token === st.loadToken) onDone(false, url, "parse");
     },
   );
 }
@@ -605,9 +651,9 @@ export function CadViewer({
   const [webgl] = useState<boolean>(webglAvailable);
   // Estado React del visor, escrito SÓLO desde los callbacks del loader (asíncronos):
   // `loaded` = última malla montada (su URL y un contador que dispara el repintado del
-  // resaltado); `failedUrl` = URL cuya carga falló. «Cargando» se DERIVA de ambos.
+  // resaltado); `failed` = URL cuya carga falló y su motivo. «Cargando» se DERIVA de ambos.
   const [loaded, setLoaded] = useState<{ url: string; version: number } | null>(null);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState<LoadFailure | null>(null);
   const [meshIndex, setMeshIndex] = useState<CadMeshIndexEntry[] | null>(null);
   const [showWorkplanes, setShowWorkplanes] = useState(true);
   const [visiblePlanes, setVisiblePlanes] = useState<Record<WorkPlaneName, boolean>>({ XY: true, XZ: true, YZ: true });
@@ -671,7 +717,7 @@ export function CadViewer({
       st.observer = observer;
 
       // La URL pudo llegar con la vista oculta: se carga ahora que hay escena.
-      if (st.url) loadMesh(st, st.url, loadDone(setLoaded, setFailedUrl));
+      if (st.url) loadMesh(st, st.url, loadDone(setLoaded, setFailed));
     }
 
     const { renderer, scene, camera, controls } = st;
@@ -735,7 +781,7 @@ export function CadViewer({
       return;
     }
     if (!st.scene) return; // la escena nace con `active`; entonces se carga (efecto 1).
-    loadMesh(st, url, loadDone(setLoaded, setFailedUrl));
+    loadMesh(st, url, loadDone(setLoaded, setFailed));
     return () => {
       // `cancelled`: una carga que termine tras cambiar la URL se descarta.
       st.loadToken += 1;
@@ -863,7 +909,7 @@ export function CadViewer({
   // Estado derivado (sin setState en efectos): la malla anterior sigue visible mientras
   // carga la siguiente; con `url === null` no hay malla.
   const isLoaded = url !== null && loaded?.url === url;
-  const isFailed = url !== null && failedUrl === url && !isLoaded;
+  const isFailed = url !== null && failed?.url === url && !isLoaded;
   const isLoading = url !== null && !isLoaded && !isFailed;
   const hasMesh = url !== null && loaded !== null;
   const showEmpty = url === null && !error;
@@ -1025,7 +1071,11 @@ export function CadViewer({
 
         {isFailed && !error ? (
           <div className="absolute inset-x-0 bottom-0 p-3">
-            <Notice tone="err">{t("cad.viewer.loadError")}</Notice>
+            <Notice tone="err">
+              {t("cad.viewer.loadError")}
+              {"\n"}
+              {t("cad.viewer.loadErrorReason", { reason: failed?.reason ?? "parse" })}
+            </Notice>
           </div>
         ) : null}
 

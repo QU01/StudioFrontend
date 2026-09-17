@@ -985,6 +985,7 @@ export const es: Dictionary = {
       empty: "Sin geometría todavía. Añade un sketch y una extrusión para ver la pieza.",
       noWebgl: "WebGL no está disponible en este navegador; no se puede mostrar el visor 3D. Exporta el STL para inspeccionarlo en tu herramienta CAD.",
       loadError: "No se pudo cargar el STL del preview. Regenera la pieza o revisa el paso marcado.",
+      loadErrorReason: "Motivo: {reason} (no_token = sesión caducada, http_401/403 = sin autorización, http_404 = preview no encontrado, network = backend inaccesible, parse = STL corrupto)",
       canvasLabel: "Visor 3D del diseño. Arrastra para orbitar.",
     },
     // S2.6 · panel de script (09-16, D-146/D-147, CAD-20): copy del UI-SPEC "S2 — script".

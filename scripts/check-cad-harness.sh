@@ -5,7 +5,7 @@
 #
 #   bash scripts/check-cad-harness.sh      # imprime `<harness>: OK` por fichero y `cad-harness: OK`
 #
-# Cada harness corre con `npx --yes tsx@4.23.13 --tsconfig tsconfig.json` para que resuelva
+# Cada harness corre con tsx 4.23.13 vía npx (`--tsconfig tsconfig.json`) para que resuelva
 # `@/` y `three`. La versión va PINEADA y NO se añade a `package.json` a propósito: es el
 # patrón de la fase (09-RESEARCH l. 65/947; SUMMARY 09-14..09-19 ejecutaron sus harness así
 # desde el scratchpad) y evita una dependencia nueva sólo para verificación. `tsx` ya está

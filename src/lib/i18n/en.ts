@@ -997,6 +997,7 @@ export const en = {
       empty: "No geometry yet. Add a sketch and an extrusion to see the part.",
       noWebgl: "WebGL is not available in this browser; the 3D viewer cannot be shown. Export the STL to inspect it in your CAD tool.",
       loadError: "The preview STL could not be loaded. Regenerate the part or review the marked step.",
+      loadErrorReason: "Reason: {reason} (no_token = session expired, http_401/403 = not authorised, http_404 = preview not found, network = backend unreachable, parse = corrupt STL)",
       canvasLabel: "3D viewer of the design. Drag to orbit.",
     },
     // S2.6 · script pane (09-16, D-146/D-147, CAD-20): derived script, irreversible free mode, sandbox run.

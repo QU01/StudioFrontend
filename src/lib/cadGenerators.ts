@@ -1344,18 +1344,41 @@ export function exploreArtifactUrl(runId: string, nodeId: string, filename: stri
 // `phy/stages/common.tsx`).
 
 /**
- * Descarga autenticada de un artefacto y lo expone como `blob:` URL (visores). null sin
- * token o si el backend no responde 2xx. El llamador DEBE `URL.revokeObjectURL` al terminar.
+ * Motivo por el que no se pudo descargar un artefacto (09-24, G1): `no_token` = sin sesión
+ * en `localStorage`; `http_<status>` = el backend respondió pero no 2xx (401/403 sin
+ * autorización, 404 preview no encontrado, 422 sin cabecera Bearer…); `network` = `fetch`
+ * lanzó (backend inaccesible, CORS, abort).
  */
-export async function fetchCadBlobUrl(url: string): Promise<string | null> {
-  if (!getAccessToken()) return null;
+export type CadBlobFailure = "no_token" | "network" | `http_${number}`;
+
+/**
+ * Descarga autenticada de un artefacto y lo expone como `blob:` URL (visores), reportando el
+ * MOTIVO del fallo. El visor (`CadViewer.loadMesh`) usa esta función para mostrarlo en su
+ * `Notice` (09-24, G1: el `null` silencioso de `fetchCadBlobUrl` hacía indistinguibles un
+ * 401, un 404 y la ausencia de token). El llamador DEBE `URL.revokeObjectURL` al terminar.
+ */
+export async function fetchCadBlob(
+  url: string,
+): Promise<{ ok: true; blobUrl: string } | { ok: false; reason: CadBlobFailure }> {
+  if (!getAccessToken()) return { ok: false, reason: "no_token" };
   try {
     const res = await fetchWithAuth(url);
-    if (!res.ok) return null;
-    return URL.createObjectURL(await res.blob());
+    if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+    return { ok: true, blobUrl: URL.createObjectURL(await res.blob()) };
   } catch {
-    return null;
+    return { ok: false, reason: "network" };
   }
+}
+
+/**
+ * Descarga autenticada de un artefacto y lo expone como `blob:` URL (visores). null sin
+ * token o si el backend no responde 2xx. El llamador DEBE `URL.revokeObjectURL` al terminar.
+ * Conserva su contrato `string | null` para `CadArtifactDownload` y `downloadCadArtifact`;
+ * delega en `fetchCadBlob` (que además reporta el motivo).
+ */
+export async function fetchCadBlobUrl(url: string): Promise<string | null> {
+  const r = await fetchCadBlob(url);
+  return r.ok ? r.blobUrl : null;
 }
 
 /** GET autenticado de un JSON de artefacto (p. ej. `mesh_index.json`). null si falla. */

@@ -128,6 +128,7 @@ import {
 import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { sketchWires, type SketchWire } from "@/lib/cadSketch";
 import { useT } from "@/lib/i18n";
+import { useAgentStream } from "@/stores/agentStream";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { CategoryTile, OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
@@ -1017,6 +1018,22 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
 
   const refreshProposal = useCallback(() => setProposalTick((n) => n + 1), []);
 
+  /**
+   * 09-28: la decisión del editor también RESUELVE la confirmación HITL que `cad_optree_edit`
+   * dejó pendiente en el agente. Sin esto la tool sigue pausada (el drawer se queda en
+   * «pensando…» y la card del cockpit viva) aunque el borrador ya cambió. Se manda por el WS
+   * único (`sendConfirmation`, con el session_id); al reanudar, el backend ve la propuesta ya
+   * resuelta y devuelve `resolved_in: "editor"` sin aplicar nada dos veces. Sólo se toca la
+   * confirmación cuyo payload apunta a ESTA propuesta.
+   */
+  const resolveAgentConfirmation = useCallback((proposalId: string, approved: boolean) => {
+    const st = useAgentStream.getState();
+    const pc = st.pendingConfirmation;
+    if (!pc || pc.status !== "pending" || pc.tool !== "cad_optree_edit") return;
+    if (pc.payload?.proposal_id !== proposalId) return;
+    st.sendConfirmation(pc.id, approved);
+  }, []);
+
   /** El árbol aceptado (ya aplicado en disco por el backend) entra como UN solo paso de undo. */
   const applyAcceptedDraft = useCallback(
     (next: CadDraft) => {
@@ -1059,6 +1076,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       setProposalBusy(false);
       if ("ok" in out) {
         handledProposals.current.add(p.proposal_id);
+        resolveAgentConfirmation(p.proposal_id, true);
         applyAcceptedDraft(out.value);
         setProposal((cur) => (cur && cur.proposal_id === p.proposal_id ? { ...cur, status: "accepted", applied_rev: out.value.rev } : cur));
         return;
@@ -1076,7 +1094,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       }
       setProposalError("errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error);
     });
-  }, [pendingProposal, proposalBusy, draftId, applyAcceptedDraft, refreshProposal, t]);
+  }, [pendingProposal, proposalBusy, draftId, applyAcceptedDraft, refreshProposal, resolveAgentConfirmation, t]);
 
   const onRejectProposal = useCallback(() => {
     const p = pendingProposal;
@@ -1087,6 +1105,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       setProposalBusy(false);
       if ("ok" in out || "resolved" in out) {
         handledProposals.current.add(p.proposal_id);
+        resolveAgentConfirmation(p.proposal_id, false);
         proposalCtrl.current?.abort();
         proposalSeq.current += 1;
         setProposalPreview(null);
@@ -1096,7 +1115,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       }
       setProposalError("errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error);
     });
-  }, [pendingProposal, proposalBusy, draftId, refreshProposal]);
+  }, [pendingProposal, proposalBusy, draftId, refreshProposal, resolveAgentConfirmation]);
 
   /** Preview del árbol PROPUESTO en el visor (no persiste; el mismo botón lo quita). */
   const onPreviewProposal = useCallback(() => {

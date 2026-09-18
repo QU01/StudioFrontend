@@ -22,6 +22,7 @@ import {
   defaultStepFor,
   demoteField,
   derivedParams,
+  failureHint,
   findStep,
   hasPreviousStep,
   moveStep,
@@ -586,6 +587,36 @@ function expectKey(fn: () => unknown, key: string) {
   assert.equal(hasPreviousStep(twoBodies.tree, "fi2"), false, "el previo se busca dentro del mismo cuerpo");
   assert.deepEqual(pickTarget(selectStep(twoBodies, "fi2"), SCHEMA), { kind: "no_previous", stepId: "fi2", field: "selector" });
   assert.deepEqual(snapshot(doc), snapshot(createDocument(TOY)), "pickTarget/hasPreviousStep son puras");
+}
+
+// ── Test 8 (09-27, checkpoint 5.4/6/7: fillet/chamfer «BRep_API: command not done») ─────────
+// Con el schema REAL, `defaultStepFor` daba radius/length/thickness = 10 mm a fillet/chamfer/shell
+// (min 0 ⇒ fallback 10): sobre la caja del checkpoint (40×20×10) o la brida (10 de espesor) OCCT
+// no puede construir un redondeo de 10 mm y el paso nace en rojo. Los ops `modify` nacen a 1 mm;
+// los demás numéricos sin default siguen en 10 (extrude/circle/rect).
+{
+  const real: CadSchemaResponse = JSON.parse(readFileSync(join(process.cwd(), "scripts/harness/fixtures/optree-schema.json"), "utf8"));
+  const doc = createDocument(TOY);
+  assert.equal(defaultStepFor(real, "fillet", doc.tree).radius, 1, "fillet nace con 1 mm, no 10");
+  assert.equal(defaultStepFor(real, "chamfer", doc.tree).length, 1, "chamfer nace con 1 mm");
+  assert.ok(!("length2" in defaultStepFor(real, "chamfer", doc.tree)), "length2 opcional no se emite");
+  assert.equal(defaultStepFor(real, "shell", doc.tree).thickness, 1, "shell nace con 1 mm");
+  assert.equal(defaultStepFor(real, "extrude", doc.tree).distance, 10, "extrude sigue en 10");
+  assert.equal(defaultStepFor(real, "circle", doc.tree).radius, 10, "circle sigue en 10");
+  assert.equal(defaultStepFor(real, "rect", doc.tree).x_len, 10);
+  assert.equal(defaultStepFor(real, "fillet", doc.tree).selector, 'faces(">Z")');
+
+  // Pista accionable cuando OCCT rechaza un fillet/chamfer (radio demasiado grande para la
+  // geometría o aristas de costura en el selector): sólo para los ops modify y sólo con los
+  // mensajes de OCCT que significan eso.
+  assert.equal(failureHint("fillet", "BRep_API: command not done"), "cad.editor.modifyHint");
+  assert.equal(failureHint("chamfer", "OCP.OCP.StdFail.StdFail_NotDone: BRep_API: command not done"), "cad.editor.modifyHint");
+  assert.equal(failureHint("fillet", "There are no suitable edges for chamfer or fillet"), "cad.editor.modifyHint");
+  assert.equal(failureHint("shell", "BRep_API: command not done"), "cad.editor.modifyHint");
+  assert.equal(failureHint("extrude", "BRep_API: command not done"), null, "sólo ops modify");
+  assert.equal(failureHint("fillet", "name 'x' is not defined"), null, "sólo los mensajes de OCCT");
+  assert.equal(failureHint("fillet", ""), null);
+  assert.equal(failureHint(undefined, "BRep_API: command not done"), null);
 }
 
 console.log("cad-document: OK");

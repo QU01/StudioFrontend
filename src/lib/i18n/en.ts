@@ -1257,6 +1257,9 @@ export const en = {
       disconnected: "Not connected to the agent: it reconnects on send.",
       disclaimer: "QUO proposes; nothing is applied without your Accept. Each proposal is computed on the current rev and runs in the Studio sandbox.",
       contextPrefix: "[CAD editor · draft {id} «{name}» · rev {rev}] Work on this draft; if you propose tree changes use cad_optree_edit with that draft_id.",
+      newChat: "New global chat opened: «{name}». Further requests from this panel go there.",
+      sessionTitle: "CAD · {name}",
+      newChatFailed: "A new chat could not be opened: the request goes to the current chat.",
     },
     fromRun: {
       title: "Parametric CAD",

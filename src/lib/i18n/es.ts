@@ -1244,6 +1244,9 @@ export const es: Dictionary = {
       disconnected: "Sin conexión con el agente: se reconectará al enviar.",
       disclaimer: "QUO propone; nada se aplica sin tu Aceptar. Cada propuesta se calcula sobre la rev actual y se ejecuta en el sandbox de Studio.",
       contextPrefix: "[Editor CAD · borrador {id} «{name}» · rev {rev}] Trabaja sobre este borrador; si propones cambios al árbol usa cad_optree_edit con ese draft_id.",
+      newChat: "Chat global nuevo abierto: «{name}». Las siguientes peticiones de este panel siguen ahí.",
+      sessionTitle: "CAD · {name}",
+      newChatFailed: "No se pudo abrir un chat nuevo: la petición va al chat actual.",
     },
     fromRun: {
       title: "CAD paramétrico",

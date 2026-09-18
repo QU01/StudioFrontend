@@ -11,6 +11,13 @@
 // La respuesta en streaming del agente se muestra aquí mismo (texto React escapado, T-05.1-38),
 // nunca se aplica nada sin «Aceptar». En modo script libre no hay árbol que proponer: el composer
 // se deshabilita y se dice por qué. Copy por `t` bajo `cad.quo.*` (D-162).
+//
+// Chat NUEVO por defecto (petición del fundador, 09-28): la primera petición desde este panel
+// abre una sesión global nueva del agente (`createAgentSession` + `setSessionId`, el mismo camino
+// que «Nuevo chat» del SessionPicker) titulada con el nombre del borrador, para no mezclar las
+// sugerencias CAD con la conversación que hubiera en el drawer; las siguientes peticiones del
+// mismo panel siguen en esa sesión. Si el backend no crea la sesión, se envía en la actual y se
+// dice (nunca se finge un chat que no existe).
 
 import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { AlertTriangle, ChevronRight, Send } from "lucide-react";
@@ -19,6 +26,7 @@ import type { CadDocument } from "@/lib/cadDocument";
 import { Badge, Notice, labelStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
+import { createAgentSession, renameAgentSession } from "@/lib/agent-api";
 import { OpTreeDiff } from "./OpTreeDiff";
 
 export interface QuoSuggestionsPanelProps {
@@ -108,6 +116,13 @@ export function QuoSuggestionsPanel({
   const connected = useAgentStream((s) => s.connected);
   const connect = useAgentStream((s) => s.connect);
   const sendMessage = useAgentStream((s) => s.sendMessage);
+  const sessionId = useAgentStream((s) => s.sessionId);
+  const setSessionId = useAgentStream((s) => s.setSessionId);
+  const clear = useAgentStream((s) => s.clear);
+  /** Sesión global abierta por este panel (null hasta la primera petición); "fallback" si no se pudo crear. */
+  const [ownSession, setOwnSession] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
 
   // La última respuesta del agente POSTERIOR a nuestro envío (las anteriores son de otras conversaciones).
   const reply = useMemo(() => {
@@ -121,16 +136,32 @@ export function QuoSuggestionsPanel({
   }, [messages, sentAt]);
 
   const send = useCallback(
-    (body: string) => {
+    async (body: string) => {
       const ask = body.trim();
-      if (!ask || freeMode) return;
+      if (!ask || freeMode || opening) return;
+      // Primera petición desde el panel ⇒ chat global NUEVO (también si el drawer cambió de chat después).
+      if (ownSession === null || (ownSession !== "fallback" && sessionId !== ownSession)) {
+        setOpening(true);
+        const creada = await createAgentSession();
+        setOpening(false);
+        if (creada) {
+          clear();
+          setSessionId(creada.id); // sin historial que re-proyectar (patrón SessionPicker)
+          setOwnSession(creada.id);
+          setSessionNotice(t("cad.quo.newChat", { name: draft.name }));
+          void renameAgentSession(creada.id, t("cad.quo.sessionTitle", { name: draft.name }));
+        } else {
+          setOwnSession("fallback");
+          setSessionNotice(t("cad.quo.newChatFailed"));
+        }
+      }
       if (!connected) connect();
       setSentAt(Date.now());
       // Contexto del borrador en el propio turno: QUO usa `draft_id` para `cad_optree_edit`.
       sendMessage(`${t("cad.quo.contextPrefix", { id: draft.draft_id, name: draft.name, rev: currentRev })}\n\n${ask}`);
       setText("");
     },
-    [connected, connect, sendMessage, freeMode, draft.draft_id, draft.name, currentRev, t],
+    [connected, connect, sendMessage, freeMode, opening, ownSession, sessionId, clear, setSessionId, draft.draft_id, draft.name, currentRev, t],
   );
 
   const resolved = proposal && proposal.status !== "pending" ? proposal : null;
@@ -258,7 +289,7 @@ export function QuoSuggestionsPanel({
               key={k}
               type="button"
               disabled={composerDisabled || isStreaming}
-              onClick={() => send(t(`cad.quo.quick.${k}.prompt`))}
+              onClick={() => void send(t(`cad.quo.quick.${k}.prompt`))}
               className="shrink-0 rounded-full px-2.5 transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
               style={{
                 height: "26px",
@@ -279,7 +310,7 @@ export function QuoSuggestionsPanel({
           style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.12)" }}
           onSubmit={(e) => {
             e.preventDefault();
-            send(text);
+            void send(text);
           }}
         >
           <textarea
@@ -288,7 +319,7 @@ export function QuoSuggestionsPanel({
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                send(text);
+                void send(text);
               }
             }}
             rows={2}
@@ -300,7 +331,7 @@ export function QuoSuggestionsPanel({
           />
           <button
             type="submit"
-            disabled={composerDisabled || isStreaming || !text.trim()}
+            disabled={composerDisabled || isStreaming || opening || !text.trim()}
             aria-label={t("cad.quo.send")}
             title={`${t("cad.quo.send")} (Ctrl+Enter)`}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -309,6 +340,9 @@ export function QuoSuggestionsPanel({
             <Send size={15} aria-hidden="true" />
           </button>
         </form>
+        {sessionNotice ? (
+          <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: ownSession === "fallback" ? "var(--warning)" : "var(--electric-bright)" }}>{sessionNotice}</span>
+        ) : null}
         {!connected && !freeMode ? (
           <span className="inline-flex items-center gap-1.5" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: "var(--warning)" }}>
             <AlertTriangle size={12} aria-hidden="true" />

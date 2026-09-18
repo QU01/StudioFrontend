@@ -708,9 +708,12 @@ export async function fetchPhyArtifactBlobUrl(
   runId: string,
   relPath: string,
 ): Promise<string | null> {
-  if (!getAccessToken()) return null;
+  // El endpoint de entregables es PUBLICO (ejecucion local): `fetch` sin `Authorization`
+  // = peticion simple sin preflight CORS, que era lo que Chrome rechazaba con los STL
+  // de cientos de MB (`Failed to fetch` inmediato, 2026-09-18). El guard de path vive
+  // en el backend.
   try {
-    const res = await fetchWithAuth(phyArtifactUrl(modelId, runId, relPath));
+    const res = await fetch(phyArtifactUrl(modelId, runId, relPath));
     if (!res.ok) return null;
     return URL.createObjectURL(await res.blob());
   } catch {

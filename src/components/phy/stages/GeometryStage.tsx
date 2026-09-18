@@ -27,7 +27,7 @@ import type {
   PhySchema,
 } from "@/lib/phyModels";
 import {
-  fetchPhyArtifactBlobUrl,
+  phyArtifactUrl,
   generatePhyGeometry,
   getPhyGeometry,
   listPhyGeometry,
@@ -86,7 +86,6 @@ export function GeometryStage({
   const [unavailable, setUnavailable] = useState<PhyGeometryStatus | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [viewer, setViewer] = useState<{ url: string; file: string; path: string } | null>(null);
   const [partOverride, setPartOverride] = useState<string | null>(null);
 
   const status: PhyGeometryStatus | null = unavailable ?? geometry;
@@ -161,27 +160,20 @@ export function GeometryStage({
     return stlParts[0]?.path ?? null;
   }, [partOverride, stlParts]);
 
-  // Carga la pieza seleccionada en el visor por blob URL autenticado.
-  useEffect(() => {
-    if (!selectedPart) return;
+  // La pieza seleccionada va al visor por su URL DIRECTA (endpoint público, ejecución local):
+  // `STLLoader` la lee como ArrayBuffer. Antes se descargaba entera como `blob:` y Chrome
+  // fallaba al materializar blobs de cientos de MB (`ERR_FAILED 200 (OK)`, 2026-09-18) aunque
+  // el enlace directo descargara sin problema; el CSV de 98 bytes pasaba y el STL de 146 MB no.
+  const viewer = useMemo(() => {
+    if (!selectedPart) return null;
     const stl = stlParts.find((p) => p.path === selectedPart);
-    if (!stl) return;
-    let revoked: string | null = null;
-    let cancelled = false;
-    (async () => {
-      const url = await fetchPhyArtifactBlobUrl(modelId, runId, stl.path);
-      if (cancelled || !url) return;
-      revoked = url;
-      setViewer({ url, file: stl.filename.replace(/\.stl$/i, ""), path: stl.path });
-    })();
-    return () => {
-      cancelled = true;
-      if (revoked) URL.revokeObjectURL(revoked);
-    };
+    if (!stl) return null;
+    return { url: phyArtifactUrl(modelId, runId, stl.path), file: stl.filename.replace(/\.stl$/i, ""), path: stl.path };
   }, [selectedPart, stlParts, modelId, runId]);
 
-  const viewerUrl = viewer && viewer.path === selectedPart ? viewer.url : null;
-  const viewerFile = viewer && viewer.path === selectedPart ? viewer.file : null;
+  // Mientras se genera otra pieza el visor se desmonta (su geometría, >100 MB, quedaría retenida).
+  const viewerUrl = viewer && !isGenerating ? viewer.url : null;
+  const viewerFile = viewer ? viewer.file : null;
 
   const voxelMm = parseFloat(voxel);
   const voxelError =
@@ -192,8 +184,6 @@ export function GeometryStage({
   const handleGenerate = useCallback(async () => {
     setGenError(null);
     setElapsed(0);
-    // Suelta el blob de la generación anterior: son >100 MB y quedarían retenidos.
-    setViewer(null);
     setPartOverride(null);
     if (voxelError) {
       setGenError(`El voxel está ${voxelError}.`);

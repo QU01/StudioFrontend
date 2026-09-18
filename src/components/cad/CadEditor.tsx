@@ -1695,6 +1695,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         }
         side="left"
         width={treeWidth}
+        bottomReserve={62}
         open={treeOpen}
         onToggle={() => setTreeOpen((o) => !o)}
         collapsedSummary={t("cad.tree.steps", { n: rows.length })}
@@ -1715,6 +1716,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         }
         side="right"
         width={paramsWidth}
+        bottomReserve={164}
         open={paramsOpen}
         onToggle={() => setParamsOpen((o) => !o)}
         collapsedSummary={

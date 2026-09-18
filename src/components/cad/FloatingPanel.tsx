@@ -25,6 +25,8 @@ export interface FloatingPanelProps {
   children: ReactNode;
   /** Etiqueta accesible del panel (`aria-label` del `<aside>`). */
   label: string;
+  /** Píxeles que el panel deja libres por abajo (HUD del visor a la izquierda, cubo a la derecha). */
+  bottomReserve?: number;
 }
 
 const surface: CSSProperties = {
@@ -34,7 +36,7 @@ const surface: CSSProperties = {
   backdropFilter: "blur(10px)",
 };
 
-export function FloatingPanel({ title, badges, side, width, open, onToggle, collapsedSummary, collapsedIcon, children, label }: FloatingPanelProps) {
+export function FloatingPanel({ title, badges, side, width, open, onToggle, collapsedSummary, collapsedIcon, children, label, bottomReserve = 0 }: FloatingPanelProps) {
   const t = useT();
   const anchor: CSSProperties = side === "left" ? { left: "16px" } : { right: "16px" };
   if (!open) {
@@ -63,7 +65,7 @@ export function FloatingPanel({ title, badges, side, width, open, onToggle, coll
     <aside
       aria-label={label}
       className="absolute flex flex-col overflow-hidden rounded-xl"
-      style={{ ...surface, ...anchor, top: "16px", width: `${width}px`, maxHeight: "calc(100% - 32px)" }}
+      style={{ ...surface, ...anchor, top: "16px", width: `${width}px`, maxHeight: `calc(100% - ${16 + bottomReserve}px)` }}
     >
       <div className="flex shrink-0 items-center gap-2" style={{ height: "46px", padding: "0 10px 0 16px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
         <span className="truncate" style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", fontWeight: 600, color: "var(--ink-primary)" }}>
@@ -83,7 +85,7 @@ export function FloatingPanel({ title, badges, side, width, open, onToggle, coll
           <ChevronUp size={16} aria-hidden="true" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">{children}</div>
     </aside>
   );
 }

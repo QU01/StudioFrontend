@@ -52,6 +52,7 @@ import {
   Plus,
   Search,
   Spline,
+  Target,
   Trash2,
   Wand2,
 } from "lucide-react";
@@ -535,22 +536,24 @@ export function OpTreePanel({
           const isResult = doc.tree.result_body === body.name;
           return (
             <div key={body.name} role="group" aria-label={t("cad.tree.body", { name: body.name })} className="flex flex-col">
-              <div className="mt-1 flex h-[30px] items-center gap-2 pl-3.5 pr-2">
-                <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-muted)", letterSpacing: "0.02em" }}>
+              <div className="mt-1 flex h-[30px] items-center gap-2 overflow-hidden pl-3.5 pr-2">
+                <span className="min-w-0 truncate" title={body.name} style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-muted)", letterSpacing: "0.02em" }}>
                   {body.name}
                 </span>
                 {isResult ? <Badge tone="ok">{t("cad.tree.resultBadge")}</Badge> : null}
+                <span className="flex-1" />
                 {!isResult && editable && onSetResultBody ? (
                   <button
                     type="button"
                     onClick={() => onSetResultBody(body.name)}
-                    className="rounded px-2 py-0.5 transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-                    style={{ ...labelStyle, textTransform: "none", letterSpacing: 0, background: "transparent", border: "none", cursor: "pointer" }}
+                    aria-label={t("cad.tree.useAsResult", { name: body.name })}
+                    title={t("cad.tree.useAsResult", { name: body.name })}
+                    className={`${iconButtonClass} hover:bg-[var(--surface-3)]`}
+                    style={{ color: "var(--ink-dim)", background: "transparent", border: "none" }}
                   >
-                    {t("cad.tree.useAsResult", { name: body.name })}
+                    <Target size={14} aria-hidden="true" />
                   </button>
                 ) : null}
-                <span className="flex-1" />
                 {canRemoveBody ? (
                   <button
                     type="button"
@@ -589,8 +592,8 @@ export function OpTreePanel({
                         onDrop={editable ? onDrop(row) : undefined}
                         onDragEnd={editable ? onDragEnd : undefined}
                         onClick={() => onSelect(row.step_id)}
-                        title={unknownTitle}
-                        className="group relative flex h-11 items-center gap-2.5 rounded-lg pr-2 transition-colors hover:bg-[var(--surface-2)]"
+                        title={unknownTitle ?? (label !== row.op ? row.op : undefined)}
+                        className="group relative flex h-11 items-center gap-2.5 overflow-hidden rounded-lg pr-2 transition-colors hover:bg-[var(--surface-2)]"
                         style={{
                           paddingLeft: "14px",
                           background: selected ? "rgba(58,160,255,0.12)" : isDrop ? "rgba(105,185,255,0.06)" : undefined,
@@ -630,11 +633,6 @@ export function OpTreePanel({
                             >
                               {label}
                             </span>
-                            {label !== row.op ? (
-                              <span className="truncate" style={{ ...labelStyle, textTransform: "none", letterSpacing: 0, fontSize: "10px" }}>
-                                {row.op}
-                              </span>
-                            ) : null}
                           </span>
                           <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                             {row.summary ? (
@@ -665,7 +663,10 @@ export function OpTreePanel({
                           </span>
                         ) : null}
                         {editable ? (
-                          <>
+                          <span
+                            className="absolute inset-y-0 right-0 flex items-center gap-0.5 pl-6 pr-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"
+                            style={{ background: "linear-gradient(90deg, transparent, var(--surface-2) 30%)" }}
+                          >
                             <button
                               type="button"
                               onClick={(e) => {
@@ -674,7 +675,7 @@ export function OpTreePanel({
                               }}
                               aria-label={row.enabled ? t("cad.tree.disable", { id: row.step_id }) : t("cad.tree.enable", { id: row.step_id })}
                               title={row.enabled ? t("cad.tree.disable", { id: row.step_id }) : t("cad.tree.enable", { id: row.step_id })}
-                              className={`${iconButtonClass} hover:bg-[var(--surface-3)] ${row.enabled ? "opacity-0 focus-visible:opacity-100 group-hover:opacity-100" : ""}`}
+                              className={`${iconButtonClass} hover:bg-[var(--surface-3)]`}
                               style={{ color: "var(--ink-dim)", background: "transparent", border: "none" }}
                             >
                               {row.enabled ? <Eye size={14} aria-hidden="true" /> : <EyeOff size={14} aria-hidden="true" />}
@@ -687,13 +688,13 @@ export function OpTreePanel({
                               }}
                               aria-label={t("cad.tree.remove", { id: row.step_id })}
                               title={t("cad.tree.remove", { id: row.step_id })}
-                              className={`${iconButtonClass} opacity-0 hover:bg-[var(--surface-3)] focus-visible:opacity-100 group-hover:opacity-100`}
+                              className={`${iconButtonClass} hover:bg-[var(--surface-3)]`}
                               style={{ color: "var(--ink-dim)", background: "transparent", border: "none" }}
                             >
                               <Trash2 size={14} aria-hidden="true" />
                             </button>
                             <GripVertical size={14} aria-hidden="true" style={{ color: "var(--ink-dim)", flexShrink: 0 }} />
-                          </>
+                          </span>
                         ) : null}
                       </div>
                       {error ? (
@@ -753,7 +754,7 @@ export function OpTreePanel({
       ) : null}
 
       {/* Leyenda de estados (dots sin `aria-label`: son decorativos, el estado real va en cada fila). */}
-      <div className="flex items-center gap-3 px-4 py-2.5" style={{ ...legendStyle, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+      <div className="flex items-center gap-3 overflow-hidden px-4 py-2.5" style={{ ...legendStyle, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: DOT_COLORS.ok }} />
           {t("cad.tree.legendOk")}
@@ -766,7 +767,7 @@ export function OpTreePanel({
           <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: DOT_COLORS.failed }} />
           {t("cad.tree.legendFailed")}
         </span>
-        <span className="ml-auto truncate">{t("cad.tree.legendHint")}</span>
+        <span className="ml-auto min-w-0 truncate">{t("cad.tree.legendHint")}</span>
       </div>
     </div>
   );

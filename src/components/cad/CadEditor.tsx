@@ -63,7 +63,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ArrowLeft, Redo2, Undo2 } from "lucide-react";
+import { ArrowLeft, Box, Code2, Columns2, Layers, Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CadDeviation,
@@ -125,11 +125,14 @@ import {
   type CadDocument,
   type CadParamMeta,
 } from "@/lib/cadDocument";
-import { Badge, Notice, Panel, PanelHeader, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
+import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
+import { sketchWires, type SketchWire } from "@/lib/cadSketch";
 import { useT } from "@/lib/i18n";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
-import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
+import { CategoryTile, OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
+import { FloatingPanel } from "./FloatingPanel";
+import { QuoSuggestionsPanel } from "./QuoSuggestionsPanel";
 import { PickingToolbar } from "./PickingToolbar";
 import { ViewerStatus, deriveViewerStatus } from "./ViewerStatus";
 import { OpTreeDiff } from "./OpTreeDiff";
@@ -161,8 +164,14 @@ const SELECT_DEBOUNCE_MS = 400;
 const PROPOSAL_POLL_MS = 3000;
 /** Ventana de coalescencia de ediciones sobre el mismo campo (una entrada de historia por ráfaga). */
 const COALESCE_MS = 800;
-/** Ancho por debajo del cual árbol y parámetros se apilan con pestañas (UI-SPEC §Spacing). */
+/** Ancho por debajo del cual los paneles flotantes nacen plegados (09-28; antes, pestañas). */
 const NARROW_QUERY = "(max-width: 1279px)";
+/** Pestañas de la barra (09-28): visor a pantalla completa · código · mixta. */
+type EditorView = "viewer" | "code" | "split";
+const NO_SKETCHES: SketchWire[] = [];
+function narrowInitial(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW_QUERY).matches : false;
+}
 /** `SourceSpec` exige `script` no vacío; con `kind="optree"` el backend lo RECOMPILA e ignora éste. */
 const SOURCE_SCRIPT_PLACEHOLDER = "# derived from the tree — recompiled by the backend";
 
@@ -249,11 +258,12 @@ const EMPTY_PICK_RESULT: PickResult = { stepId: null, field: null, translated: f
 
 const displayStyle: CSSProperties = {
   fontFamily: "var(--quasar-font-display)",
-  fontSize: "24px",
+  fontSize: "14px",
   fontWeight: 600,
   color: "var(--ink-primary)",
   letterSpacing: "0.04em",
   lineHeight: 1.15,
+  margin: 0,
 };
 
 const ghostButtonClass =
@@ -298,10 +308,11 @@ function HeaderParamsBlock({
 }) {
   const t = useT();
   return (
-    <div className="flex flex-col gap-4">
-      <PanelHeader title={t("cad.params.generatorTitle")}>
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", fontWeight: 600, color: "var(--ink-primary)" }}>{t("cad.params.generatorTitle")}</span>
         {params.length > 0 ? <Badge tone="dim">{t("cad.tree.paramChip", { k: params.length })}</Badge> : null}
-      </PanelHeader>
+      </div>
       <Notice tone="warn">{t("cad.tree.freeModeNotice")}</Notice>
       {params.length === 0 ? (
         <Notice tone="info">{t("cad.params.empty")}</Notice>
@@ -475,12 +486,15 @@ export function CadEditor({
   const [narrow, setNarrow] = useState<boolean>(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW_QUERY).matches : false,
   );
-  const [tab, setTab] = useState<"tree" | "params">("tree");
+  // 09-28: pestaña de la barra y paneles flotantes (en pantallas estrechas nacen plegados).
+  const [view, setView] = useState<EditorView>("viewer");
+  const [treeOpen, setTreeOpen] = useState<boolean>(() => !narrowInitial());
+  const [paramsOpen, setParamsOpen] = useState<boolean>(() => !narrowInitial());
+  const [quoOpen, setQuoOpen] = useState(false);
   const lastEdit = useRef<{ key: string; at: number } | null>(null);
 
   // Panel de script (09-16): hash del último árbol compilado en disco, texto libre en edición,
   // último texto libre confirmado, parámetros de la cabecera y estado de la ejecución.
-  const [scriptCollapsed, setScriptCollapsed] = useState(false);
   const [savedHash, setSavedHash] = useState<string | null>(initialDraft?.script_sha256 ?? null);
   const [freeScript, setFreeScript] = useState<string | null>(null);
   const [scriptSaved, setScriptSaved] = useState<string | null>(null);
@@ -1373,7 +1387,10 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         setSelector({ stepId: null, field: null, count: null, kind: null, error: null, checking: false });
         setHighlight(null);
       }
-      if (narrow) setTab("params");
+      if (narrow) {
+        setTreeOpen(false);
+        setParamsOpen(true);
+      }
     },
     [edit, schema, runSelect, narrow, cancelPick],
   );
@@ -1468,7 +1485,19 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     });
   }, [draftId]);
 
-  const viewerHeight = "calc(100vh - 62px - 160px)";
+  // 09-28: wires de los bocetos del árbol para el visor (puro: `cadSketch`). Con el preview del
+  // picking o de una propuesta el árbol mostrado es OTRO, así que no se superponen.
+  const sketches = useMemo(
+    () =>
+      sketchWires({
+        tree: doc.tree,
+        rows,
+        workplanes: regen.workplanes,
+        stepStatus: regen.stepStatus,
+        selectedStepId: doc.selectedStepId,
+      }),
+    [doc.tree, rows, regen.workplanes, regen.stepStatus, doc.selectedStepId],
+  );
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (draftMissing) {
@@ -1589,161 +1618,11 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   const viewerStatusLabel = viewerStatusRow ? opLabel(t, viewerStatusRow.label_key, viewerStatusRow.op) : (viewerStatus?.stepId ?? "");
   const selectedRow = doc.selectedStepId ? rows.find((r) => r.step_id === doc.selectedStepId) : undefined;
   const pickStepLabel = selectedRow ? opLabel(t, selectedRow.label_key, selectedRow.op) : null;
-  const viewer = (
-    <div className="flex min-w-0 flex-col">
-    <PickingToolbar
-      target={target}
-      active={pick !== null}
-      loading={pick?.loading ?? false}
-      readOnly={readOnly}
-      stepLabel={pickStepLabel}
-      onToggle={startPick}
-      onAddFillet={schema ? onAddFillet : undefined}
-    />
-    <div className="relative">
-      {proposalPreviewReady ? (
-        <div className="absolute z-10" style={{ top: "12px", left: "12px" }}>
-          <Badge tone="warn">{t("cad.diff.previewBadge")}</Badge>
-        </div>
-      ) : null}
-    <CadViewer
-      url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
-      meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
-      workplanes={pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
-      active={active}
-      height={viewerHeight}
-      highlight={highlight}
-      pickMode={pickReady && !pick.loading}
-      onPick={onPick}
-      regenerating={running !== null || (pick !== null && pick.loading) || (proposalPreview !== null && proposalPreview.loading)}
-      elapsedS={elapsedS}
-      triangles={regen.triangles}
-      toleranceMm={regen.toleranceMm}
-      degraded={degraded}
-      stale={isStale}
-      error={regen.notice}
-    />
-    {viewerStatus && pick === null && !proposalPreviewReady ? (
-      <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
-    ) : null}
-    </div>
-    </div>
-  );
+  const previewDisabledTitle = degraded ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") }) : null;
 
-  return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
-      {/* Cabecera (UI-SPEC §S2.1). */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <button type="button" onClick={onBack} title={t("cad.editor.backTitle")} className={ghostButtonClass} style={ghostButtonStyle}>
-          <ArrowLeft size={14} aria-hidden="true" />
-          {t("cad.nav.label")}
-        </button>
-        {nameDraft !== null ? (
-          <input
-            type="text"
-            value={nameDraft}
-            autoFocus
-            aria-label={t("cad.editor.nameLabel")}
-            onChange={(e) => setNameDraft(e.target.value)}
-            onBlur={commitName}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitName();
-              } else if (e.key === "Escape") setNameDraft(null);
-            }}
-            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "18px",
-              color: "var(--ink-primary)",
-              background: "var(--surface-0)",
-              border: "1px solid rgba(255,255,255,0.10)",
-              borderRadius: "8px",
-              padding: "4px 10px",
-              minWidth: "280px",
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => (readOnly ? undefined : setNameDraft(draft.name))}
-            disabled={readOnly && !freeMode}
-            title={t("cad.editor.rename")}
-            aria-label={t("cad.editor.rename")}
-            className="rounded-lg px-1 text-left transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-default"
-            style={{ background: "transparent", border: "none" }}
-          >
-            <h1 style={displayStyle}>{draft.name || t("cad.editor.untitled")}</h1>
-          </button>
-        )}
-        {freeMode ? <Badge tone="warn">{t("cad.studio.modeScript")}</Badge> : <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>}
-        {draft.published_as ? <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge> : null}
-        <span
-          role="status"
-          style={{ ...labelStyle, textTransform: "none", letterSpacing: 0, color: saveWarn ? "var(--warning)" : "var(--ink-dim)" }}
-        >
-          {saveLabel}
-        </span>
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={doUndo}
-          disabled={readOnly || doc.history.length === 0}
-          aria-label={t("cad.editor.undo")}
-          title={`${t("cad.editor.undo")} (Ctrl+Z)`}
-          className={iconButtonClass}
-          style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
-        >
-          <Undo2 size={16} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={doRedo}
-          disabled={readOnly || doc.future.length === 0}
-          aria-label={t("cad.editor.redo")}
-          title={`${t("cad.editor.redo")} (Ctrl+Shift+Z)`}
-          className={iconButtonClass}
-          style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
-        >
-          <Redo2 size={16} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setExportOpen(true)}
-          disabled={actionsDisabled}
-          title={disabledTitle ?? undefined}
-          className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "13px",
-            background: "var(--electric)",
-            color: "var(--surface-0)",
-            border: "1px solid var(--electric)",
-            fontWeight: 600,
-          }}
-        >
-          {t("cad.editor.export")}
-        </button>
-        <button
-          type="button"
-          onClick={() => setPublishOpen(true)}
-          disabled={actionsDisabled}
-          title={disabledTitle ?? undefined}
-          className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "13px",
-            background: "var(--surface-3)",
-            color: "var(--ink-primary)",
-            border: "1px solid rgba(255,255,255,0.10)",
-          }}
-        >
-          {t("cad.editor.publish")}
-        </button>
-      </div>
-
-      {/* Bandas: degradación fija (§T), conflicto de rev, error de guardado, origen, catálogo, acción. */}
+  // Bandas: degradación fija (§T), conflicto de rev, error de guardado, origen, catálogo, acción.
+  const notices = (
+    <>
       {degraded ? (
         <Notice tone="err">
           {t("cad.degraded.heading")}
@@ -1767,59 +1646,333 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       {fromNotice ? <Notice tone="info">{fromNotice}</Notice> : null}
       {schema === null && !freeMode ? <Notice tone="warn">{t("cad.editor.schemaMissing")}</Notice> : null}
       {actionError ? <Notice tone="err">{t(actionError)}</Notice> : null}
+    </>
+  );
 
-      {/* Tres paneles ≥ 1280px; una columna con pestañas por debajo (UI-SPEC §Spacing). */}
-      {narrow ? (
-        <div className="flex flex-col gap-6">
-          {viewer}
-          <div role="tablist" aria-label={t("cad.editor.tabTree")} className="flex items-center gap-2">
-            {(["tree", "params"] as const).map((k) => {
-              const activeTab = tab === k;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab}
-                  onClick={() => setTab(k)}
-                  className="rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-                  style={{
-                    fontFamily: "var(--quasar-font-mono)",
-                    fontSize: "13px",
-                    color: activeTab ? "var(--ink-primary)" : "var(--ink-muted)",
-                    background: activeTab ? "rgba(58,160,255,0.08)" : "transparent",
-                    border: `1px solid ${activeTab ? "var(--electric)" : "var(--surface-3)"}`,
-                  }}
-                >
-                  {k === "tree" ? t("cad.editor.tabTree") : t("cad.editor.tabParams")}
-                </button>
-              );
-            })}
-          </div>
-          <Panel className="w-full max-w-[320px]">{tab === "tree" ? treePanel : paramPanel}</Panel>
-        </div>
-      ) : (
-        <div className="grid items-start" style={{ gridTemplateColumns: "280px minmax(480px, 1fr) 320px", gap: "32px" }}>
-          <Panel className="min-w-0">{treePanel}</Panel>
-          <div className="min-w-0">{viewer}</div>
-          <Panel className="min-w-0">{paramPanel}</Panel>
-        </div>
-      )}
+  const treeWidth = narrow ? 280 : 300;
+  const paramsWidth = narrow ? 320 : 340;
+  const stepsBadge = <Badge tone="dim">{t("cad.tree.steps", { n: rows.length })}</Badge>;
 
-      {/* Panel de script (UI-SPEC §S2.6): derivado íntegro en modo árbol; editable + sandbox en modo libre. */}
-      <ScriptPane
-        draft={draft}
-        treeHash={savedHash}
-        treeDirty={treeDirty || saved.state === "saving"}
-        readOnly={degraded}
-        collapsed={scriptCollapsed}
-        onToggleCollapse={() => setScriptCollapsed((c) => !c)}
-        onConvertToFree={convertToFree}
-        script={freeScript}
-        onScriptChange={onScriptChange}
-        onRunScript={runScript}
-        runState={scriptRun.running ? { ...scriptRun, elapsedS } : scriptRun}
+  /** Visor a pantalla completa con el árbol y los parámetros FLOTANDO encima (09-28). */
+  const viewerBlock = (
+    <div className="relative h-full min-h-0 w-full overflow-hidden" style={{ background: "var(--surface-0)" }}>
+      <CadViewer
+        url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
+        meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
+        workplanes={pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
+        active={active && view !== "code"}
+        height="100%"
+        highlight={highlight}
+        pickMode={pickReady && !pick.loading}
+        onPick={onPick}
+        regenerating={running !== null || (pick !== null && pick.loading) || (proposalPreview !== null && proposalPreview.loading)}
+        elapsedS={elapsedS}
+        triangles={regen.triangles}
+        toleranceMm={regen.toleranceMm}
+        degraded={degraded}
+        stale={isStale}
+        error={regen.notice}
+        sketches={pickReady || proposalPreviewReady ? NO_SKETCHES : sketches}
       />
+      {viewerStatus && pick === null && !proposalPreviewReady ? (
+        <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
+      ) : null}
+
+      {/* Columna central: avisos + badge del preview de la propuesta (la barra de picking vive en la barra superior). */}
+      <div className="pointer-events-none absolute left-1/2 top-3 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center gap-2 px-3">
+        {proposalPreviewReady ? <Badge tone="warn">{t("cad.diff.previewBadge")}</Badge> : null}
+        <div className="pointer-events-auto flex w-full flex-col gap-2">{notices}</div>
+      </div>
+
+      <FloatingPanel
+        label={t("cad.tree.title")}
+        title={t("cad.tree.title")}
+        badges={
+          <>
+            {stepsBadge}
+            {pendingProposal ? <Badge tone="warn">{t("cad.diff.badge")}</Badge> : null}
+          </>
+        }
+        side="left"
+        width={treeWidth}
+        open={treeOpen}
+        onToggle={() => setTreeOpen((o) => !o)}
+        collapsedSummary={t("cad.tree.steps", { n: rows.length })}
+        collapsedIcon={<Layers size={16} aria-hidden="true" style={{ color: "var(--electric-bright)" }} />}
+      >
+        {treePanel}
+      </FloatingPanel>
+
+      <FloatingPanel
+        label={t("cad.editor.tabParams")}
+        title={t("cad.editor.tabParams")}
+        badges={
+          selectedRow ? (
+            <span className="truncate" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)" }}>
+              {t("cad.params.stepShort", { n: selectedRow.n })}
+            </span>
+          ) : null
+        }
+        side="right"
+        width={paramsWidth}
+        open={paramsOpen}
+        onToggle={() => setParamsOpen((o) => !o)}
+        collapsedSummary={
+          selectedRow ? `${t("cad.params.stepShort", { n: selectedRow.n })} · ${opLabel(t, selectedRow.label_key, selectedRow.op)}` : t("cad.params.noStepTitle")
+        }
+        collapsedIcon={<CategoryTile category={selectedRow?.category ?? null} size={26} />}
+      >
+        {paramPanel}
+      </FloatingPanel>
+    </div>
+  );
+
+  /** Pestaña «Código»: el script a todo el alto + las sugerencias de QUO (09-28). */
+  const codeBlock = (
+    <ScriptPane
+      draft={draft}
+      treeHash={savedHash}
+      treeDirty={treeDirty || saved.state === "saving"}
+      readOnly={degraded}
+      fill
+      onConvertToFree={convertToFree}
+      script={freeScript}
+      onScriptChange={onScriptChange}
+      onRunScript={runScript}
+      runState={scriptRun.running ? { ...scriptRun, elapsedS } : scriptRun}
+      quo={{ open: quoOpen, pending: pendingProposal ? 1 : 0, onToggle: () => setQuoOpen((o) => !o) }}
+      aside={
+        quoOpen ? (
+          <QuoSuggestionsPanel
+            draft={draft}
+            doc={doc}
+            schema={schema ?? null}
+            proposal={proposal}
+            pendingProposal={pendingProposal}
+            currentRev={draft.rev}
+            busy={proposalBusy}
+            previewing={proposalPreview !== null && pendingProposal !== null && proposalPreview.proposalId === pendingProposal.proposal_id}
+            previewDisabledTitle={previewDisabledTitle}
+            error={proposalError}
+            onAccept={onAcceptProposal}
+            onReject={onRejectProposal}
+            onPreview={() => {
+              onPreviewProposal();
+              if (view === "code") setView("split");
+            }}
+            onClose={() => setQuoOpen(false)}
+            freeMode={freeMode}
+            width={view === "split" ? 380 : 440}
+          />
+        ) : null
+      }
+    />
+  );
+
+  const viewTab = (key: EditorView, label: string, Icon: typeof Box) => {
+    const on = view === key;
+    return (
+      <button
+        key={key}
+        type="button"
+        role="tab"
+        aria-selected={on}
+        onClick={() => setView(key)}
+        className="inline-flex h-[30px] items-center gap-2 rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+        style={{
+          fontFamily: "var(--quasar-font-sans)",
+          fontSize: "12.5px",
+          fontWeight: 600,
+          cursor: "pointer",
+          background: on ? "var(--surface-3)" : "transparent",
+          color: on ? "var(--electric-bright)" : "var(--ink-muted)",
+          border: `1px solid ${on ? "rgba(255,255,255,0.12)" : "transparent"}`,
+        }}
+      >
+        <Icon size={15} aria-hidden="true" />
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Barra de herramientas única (09-28): lo que antes era la cabecera + las pestañas de vista. */}
+      <header
+        className="flex shrink-0 items-center gap-3 px-4"
+        style={{ height: "52px", background: "var(--surface-1)", borderBottom: "1px solid rgba(255,255,255,0.08)" }}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <button type="button" onClick={onBack} title={t("cad.editor.backTitle")} className={ghostButtonClass} style={ghostButtonStyle}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            {t("cad.nav.label")}
+          </button>
+          {nameDraft !== null ? (
+            <input
+              type="text"
+              value={nameDraft}
+              autoFocus
+              aria-label={t("cad.editor.nameLabel")}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={commitName}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitName();
+                } else if (e.key === "Escape") setNameDraft(null);
+              }}
+              className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "14px",
+                color: "var(--ink-primary)",
+                background: "var(--surface-0)",
+                border: "1px solid rgba(255,255,255,0.10)",
+                borderRadius: "8px",
+                padding: "4px 10px",
+                minWidth: "240px",
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => (readOnly ? undefined : setNameDraft(draft.name))}
+              disabled={readOnly && !freeMode}
+              title={t("cad.editor.rename")}
+              aria-label={t("cad.editor.rename")}
+              className="min-w-0 truncate rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-default"
+              style={{ background: "transparent", border: "none" }}
+            >
+              <h1 className="truncate" style={displayStyle}>
+                {draft.name || t("cad.editor.untitled")}
+              </h1>
+            </button>
+          )}
+          {freeMode ? <Badge tone="warn">{t("cad.studio.modeScript")}</Badge> : <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>}
+          {draft.published_as ? <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge> : null}
+          <span
+            role="status"
+            className="truncate"
+            style={{ ...labelStyle, textTransform: "none", letterSpacing: 0, color: saveWarn ? "var(--warning)" : "var(--ink-dim)" }}
+          >
+            {saveLabel}
+          </span>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label={t("cad.editor.viewTabs")}
+          className="flex shrink-0 items-center gap-0.5 rounded-[10px] p-[3px]"
+          style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.08)" }}
+        >
+          {viewTab("viewer", t("cad.editor.viewViewer"), Box)}
+          {viewTab("code", t("cad.editor.viewCode"), Code2)}
+          {viewTab("split", t("cad.editor.viewSplit"), Columns2)}
+        </div>
+
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={doUndo}
+            disabled={readOnly || doc.history.length === 0}
+            aria-label={t("cad.editor.undo")}
+            title={`${t("cad.editor.undo")} (Ctrl+Z)`}
+            className={iconButtonClass}
+            style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
+          >
+            <Undo2 size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={doRedo}
+            disabled={readOnly || doc.future.length === 0}
+            aria-label={t("cad.editor.redo")}
+            title={`${t("cad.editor.redo")} (Ctrl+Shift+Z)`}
+            className={iconButtonClass}
+            style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
+          >
+            <Redo2 size={16} aria-hidden="true" />
+          </button>
+          <span aria-hidden="true" style={{ width: "1px", height: "22px", background: "rgba(255,255,255,0.12)", margin: "0 4px" }} />
+          {/* Picking persistente (G3) en modo compacto: botón siempre visible, motivo en el tooltip. */}
+          {view !== "code" ? (
+            <PickingToolbar
+              compact
+              target={target}
+              active={pick !== null}
+              loading={pick?.loading ?? false}
+              readOnly={readOnly}
+              stepLabel={pickStepLabel}
+              onToggle={startPick}
+              onAddFillet={schema ? onAddFillet : undefined}
+            />
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            disabled={actionsDisabled}
+            title={disabledTitle ?? undefined}
+            className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              background: "var(--electric)",
+              color: "var(--surface-0)",
+              border: "1px solid var(--electric)",
+              fontWeight: 600,
+            }}
+          >
+            {t("cad.editor.export")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPublishOpen(true)}
+            disabled={actionsDisabled}
+            title={disabledTitle ?? undefined}
+            className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              background: "var(--surface-3)",
+              color: "var(--ink-primary)",
+              border: "1px solid rgba(255,255,255,0.10)",
+            }}
+          >
+            {t("cad.editor.publish")}
+          </button>
+        </div>
+      </header>
+
+      {/* Cuerpo: visor a pantalla completa · código · mixta (visor + código). */}
+      <div className="relative min-h-0 flex-1">
+        {view === "viewer" ? viewerBlock : null}
+        {view === "code" ? (
+          <div className="flex h-full min-h-0 flex-col">
+            {degraded || saved.state === "conflict" || (saved.state === "error" && saved.error) || actionError ? (
+              <div className="flex shrink-0 flex-col gap-2 px-3 pt-3">{notices}</div>
+            ) : null}
+            <div className="min-h-0 flex-1">{codeBlock}</div>
+          </div>
+        ) : null}
+        {view === "split" ? (
+          <div className="flex h-full min-h-0">
+            <div className="relative min-w-0" style={{ flex: "11 1 0" }}>
+              {viewerBlock}
+            </div>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              className="flex shrink-0 items-center justify-center"
+              style={{ width: "8px", background: "var(--surface-1)", borderLeft: "1px solid rgba(255,255,255,0.12)" }}
+            >
+              <span aria-hidden="true" style={{ width: "2px", height: "36px", borderRadius: "2px", background: "var(--ink-dim)" }} />
+            </div>
+            <div className="min-w-0" style={{ flex: "9 1 0" }}>
+              {codeBlock}
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       {/* Diálogos (§S2.7 / §S2.8): montados sólo al abrir para que arranquen con el borrador actual. */}
       {exportOpen ? <ExportCadDialog open draftId={draftId} capabilities={backend.capabilities} onClose={() => setExportOpen(false)} /> : null}

@@ -44,6 +44,12 @@ export interface PickingToolbarProps {
   onToggle: (stepId: string, field: string) => void;
   /** Crea un fillet tras el paso seleccionado (CTA de `no_step` / `no_selector`); sin él no hay CTA. */
   onAddFillet?: () => void;
+  /**
+   * 09-28 (rediseño): en la barra superior del editor. El botón sigue SIEMPRE visible y el motivo
+   * de por qué no está disponible va en su `title` (tooltip); sólo se pinta texto con el modo
+   * activo (la pill «Haz click en una cara…»). Sin CTA: «Añadir fillet» vive en el menú del árbol.
+   */
+  compact?: boolean;
 }
 
 const toggleClass =
@@ -51,7 +57,7 @@ const toggleClass =
 
 const hintStyle: CSSProperties = { ...labelStyle, textTransform: "none", letterSpacing: 0, color: "var(--ink-muted)" };
 
-export function PickingToolbar({ target, active, loading, readOnly, stepLabel, onToggle, onAddFillet }: PickingToolbarProps) {
+export function PickingToolbar({ target, active, loading, readOnly, stepLabel, onToggle, onAddFillet, compact = false }: PickingToolbarProps) {
   const t = useT();
   const ready = target.kind === "ready";
   const label = stepLabel ?? (target.kind === "no_step" ? "" : target.stepId);
@@ -64,10 +70,10 @@ export function PickingToolbar({ target, active, loading, readOnly, stepLabel, o
           ? t("cad.picking.hintNoPrevious", { label })
           : null;
   const title = readOnly ? t("cad.tree.readOnlyTitle") : (stateHint ?? (active ? t("cad.picking.hint") : t("cad.picking.button")));
-  const showCta = !readOnly && onAddFillet !== undefined && (target.kind === "no_step" || target.kind === "no_selector");
+  const showCta = !compact && !readOnly && onAddFillet !== undefined && (target.kind === "no_step" || target.kind === "no_selector");
 
   return (
-    <div role="group" aria-label={t("cad.picking.toolbarLabel")} className="flex min-h-8 items-center gap-2 flex-wrap pb-2">
+    <div role="group" aria-label={t("cad.picking.toolbarLabel")} className={compact ? "flex items-center gap-2" : "flex min-h-8 items-center gap-2 flex-wrap pb-2"}>
       <button
         type="button"
         onClick={() => (ready ? onToggle(target.stepId, target.field) : undefined)}
@@ -91,7 +97,7 @@ export function PickingToolbar({ target, active, loading, readOnly, stepLabel, o
         <span style={hintStyle} aria-live="polite">
           {loading ? t("cad.picking.loading") : t("cad.picking.hint")}
         </span>
-      ) : stateHint ? (
+      ) : stateHint && !compact ? (
         <span style={hintStyle}>{stateHint}</span>
       ) : null}
       {showCta ? (

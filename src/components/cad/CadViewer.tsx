@@ -50,6 +50,8 @@ import * as THREE from "three";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Maximize2 } from "lucide-react";
+import { ViewCube, type CubeView, type Quat } from "./ViewCube";
+import type { SketchWire } from "@/lib/cadSketch";
 import { Badge, Notice } from "@/components/phy/ui";
 import { type CadBlobFailure, type CadWorkplane, fetchCadBlob, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
 import { useT } from "@/lib/i18n";
@@ -100,6 +102,8 @@ export interface CadViewerProps {
   onPick?: (faceIndex: number) => void;
   /** Modo «Seleccionar en el visor» activo: hover `--electric-bright` y click ⇒ `onPick`. */
   pickMode?: boolean;
+  /** 09-28: wires de los bocetos del árbol (`cadSketch.sketchWires`); vacío ⇒ nada que pintar. */
+  sketches?: SketchWire[];
 }
 
 // Lee un token de color de marca computado (RQ-G-5: cero hex hardcodeados — el color real
@@ -141,6 +145,8 @@ const WORK_PLANES = [
 ] as const;
 type WorkPlaneName = (typeof WORK_PLANES)[number]["name"];
 const NO_WORKPLANES: CadWorkplane[] = [];
+const NO_SKETCHES: SketchWire[] = [];
+const IDENTITY_QUAT: Quat = [0, 0, 0, 1];
 
 /** Origin planes in model coordinates; helpers never participate in face picking. */
 function createPlane(name: string, token: string, fallback: string): THREE.Group {
@@ -321,7 +327,21 @@ export interface SceneState {
   highlight: CadViewerHighlight | null;
   /** Cara bajo el cursor en modo picking (capa de hover, `--electric-bright`). */
   hoverFace: number | null;
+  /** 09-28: wires de los bocetos (LineLoop/Line + vértices del seleccionado). */
+  sketchGroup: THREE.Group | null;
+  /** 09-28: vuelo de cámara en curso (cubo de orientación / casa); null ⇒ ninguno. */
+  anim: CameraAnim | null;
 }
+
+/** Interpolación de la pose de la cámara (posición y objetivo) durante `CAMERA_FLY_MS`. */
+interface CameraAnim {
+  fromPos: THREE.Vector3;
+  toPos: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  toTarget: THREE.Vector3;
+  start: number;
+}
+const CAMERA_FLY_MS = 320;
 
 /** @internal */
 export function emptyScene(): SceneState {
@@ -343,6 +363,8 @@ export function emptyScene(): SceneState {
     url: null,
     highlight: null,
     hoverFace: null,
+    sketchGroup: null,
+    anim: null,
   };
 }
 
@@ -627,11 +649,123 @@ export function setHoverFace(st: SceneState, face: number | null): boolean {
   return true;
 }
 
+// ── 09-28: bocetos como wires y vuelo de cámara (cubo de orientación) ─────────
+
+function disposeSketches(st: SceneState): void {
+  const group = st.sketchGroup;
+  if (!group) return;
+  st.scene?.remove(group);
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Line || obj instanceof THREE.Points) {
+      obj.geometry.dispose();
+      (obj.material as THREE.Material).dispose();
+    }
+  });
+  st.sketchGroup = null;
+}
+
+/**
+ * Pinta los wires de los bocetos: electric para los de un cuerpo sin volumen, electric-bright y
+ * SIEMPRE visible (sin test de profundidad) para el del paso seleccionado, con sus vértices.
+ * @internal
+ */
+export function paintSketches(st: SceneState, sketches: SketchWire[]): void {
+  disposeSketches(st);
+  const scene = st.scene;
+  if (!scene || sketches.length === 0) return;
+  const group = new THREE.Group();
+  group.name = "sketches";
+  const electric = new THREE.Color(readToken("--electric", "dodgerblue"));
+  const bright = new THREE.Color(readToken("--electric-bright", "deepskyblue"));
+  for (const wire of sketches) {
+    if (wire.points.length < 2) continue;
+    const flat = new Float32Array(wire.points.length * 3);
+    wire.points.forEach((p, i) => {
+      flat[i * 3] = p[0];
+      flat[i * 3 + 1] = p[1];
+      flat[i * 3 + 2] = p[2];
+    });
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(flat, 3));
+    const selected = wire.emphasis === "selected";
+    const mat = new THREE.LineBasicMaterial({
+      color: selected ? bright : electric,
+      transparent: true,
+      opacity: selected ? 1 : 0.85,
+      depthTest: !selected,
+      depthWrite: false,
+    });
+    const line = wire.closed ? new THREE.LineLoop(geom, mat) : new THREE.Line(geom, mat);
+    line.renderOrder = selected ? 3 : 2;
+    group.add(line);
+    if (selected && wire.points.length <= 64) {
+      const pts = new THREE.Points(
+        geom.clone(),
+        new THREE.PointsMaterial({ color: bright, size: 6, sizeAttenuation: false, depthTest: false, depthWrite: false }),
+      );
+      pts.renderOrder = 4;
+      group.add(pts);
+    }
+  }
+  scene.add(group);
+  st.sketchGroup = group;
+}
+
+/** Dirección (unitaria, Z arriba) desde la que mira cada vista del cubo; `top`/`bottom` van un pelo inclinadas para no degenerar los OrbitControls. */
+const VIEW_DIRECTIONS: Record<CubeView, THREE.Vector3> = {
+  front: new THREE.Vector3(0, -1, 0),
+  back: new THREE.Vector3(0, 1, 0),
+  right: new THREE.Vector3(1, 0, 0),
+  left: new THREE.Vector3(-1, 0, 0),
+  top: new THREE.Vector3(0, -0.02, 1).normalize(),
+  bottom: new THREE.Vector3(0, -0.02, -1).normalize(),
+};
+
+/** Centro y distancia actuales (objetivo de los controles y módulo de la pose) para volar sin cambiar el zoom. */
+function flyTo(st: SceneState, dir: THREE.Vector3, target?: THREE.Vector3): void {
+  const { camera, controls } = st;
+  if (!camera || !controls) return;
+  const toTarget = (target ?? controls.target).clone();
+  const dist = Math.max(camera.position.distanceTo(controls.target), 1);
+  const toPos = toTarget.clone().add(dir.clone().normalize().multiplyScalar(dist));
+  st.anim = { fromPos: camera.position.clone(), toPos, fromTarget: controls.target.clone(), toTarget, start: performance.now() };
+}
+
+/** Un paso del vuelo por frame (ease-out cúbico); al terminar deja los controles en la pose final. */
+function stepCameraFlight(st: SceneState): void {
+  const anim = st.anim;
+  const { camera, controls } = st;
+  if (!anim || !camera || !controls) return;
+  const k = Math.min(1, (performance.now() - anim.start) / CAMERA_FLY_MS);
+  const e = 1 - Math.pow(1 - k, 3);
+  camera.position.lerpVectors(anim.fromPos, anim.toPos, e);
+  controls.target.lerpVectors(anim.fromTarget, anim.toTarget, e);
+  if (k >= 1) st.anim = null;
+}
+
+/** Vista ortogonal alineada desde el cubo: misma distancia y mismo objetivo, sólo cambia la dirección. */
+export function flyToView(st: SceneState, view: CubeView): void {
+  flyTo(st, VIEW_DIRECTIONS[view]);
+}
+
+/** «Casa»: isométrica encuadrada sobre el bbox real (o los planos), con vuelo. */
+export function flyHome(st: SceneState): void {
+  const { camera, controls } = st;
+  if (!camera || !controls) return;
+  const before = { pos: camera.position.clone(), target: controls.target.clone() };
+  fitCamera(st);
+  const toPos = camera.position.clone();
+  const toTarget = controls.target.clone();
+  camera.position.copy(before.pos);
+  controls.target.copy(before.target);
+  st.anim = { fromPos: before.pos, toPos, fromTarget: before.target, toTarget, start: performance.now() };
+}
+
 export function CadViewer({
   url,
   meshIndexUrl = null,
   active,
-  height: viewerHeight = "360px",
+  height: viewerHeight = "100%",
   workplanes = NO_WORKPLANES,
   highlight = null,
   regenerating = false,
@@ -644,6 +778,7 @@ export function CadViewer({
   onFit,
   onPick,
   pickMode = false,
+  sketches = NO_SKETCHES,
 }: CadViewerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -657,6 +792,8 @@ export function CadViewer({
   const [meshIndex, setMeshIndex] = useState<CadMeshIndexEntry[] | null>(null);
   const [showWorkplanes, setShowWorkplanes] = useState(true);
   const [visiblePlanes, setVisiblePlanes] = useState<Record<WorkPlaneName, boolean>>({ XY: true, XZ: true, YZ: true });
+  // 09-28: orientación de la cámara para el cubo (se escribe desde el bucle de render, throttled por giro real).
+  const [cubeQuat, setCubeQuat] = useState<Quat>(IDENTITY_QUAT);
 
   // ── Efecto 1 (webgl + active): escena UNA vez, sólo con la vista activa ──────
   useEffect(() => {
@@ -673,6 +810,9 @@ export function CadViewer({
       scene.background = new THREE.Color(readToken("--surface-0", "black"));
 
       const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 5000);
+      // Z arriba (el plano XY es el suelo, convención CAD): ANTES de crear los OrbitControls,
+      // que fijan su cuaternión de referencia a partir de `object.up` en el constructor.
+      camera.up.set(0, 0, 1);
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(window.devicePixelRatio || 1);
       renderer.setSize(width, height);
@@ -723,10 +863,18 @@ export function CadViewer({
     const { renderer, scene, camera, controls } = st;
     if (!renderer || !scene || !camera || !controls) return;
 
+    const lastQuat = new THREE.Quaternion();
     const animate = () => {
       st.raf = requestAnimationFrame(animate);
+      stepCameraFlight(st);
       controls.update();
       renderer.render(scene, camera);
+      // Cubo de orientación: sólo se re-renderiza cuando la cámara giró de verdad.
+      if (lastQuat.angleTo(camera.quaternion) > 1e-4) {
+        lastQuat.copy(camera.quaternion);
+        const q = camera.quaternion;
+        setCubeQuat([q.x, q.y, q.z, q.w]);
+      }
     };
     animate();
 
@@ -755,6 +903,7 @@ export function CadViewer({
         st.material?.dispose();
       }
       disposeHighlight(st);
+      disposeSketches(st);
       disposePlaneGroup(st.workPlanes);
       disposePlaneGroup(st.designPlanes);
       const renderer = st.renderer;
@@ -881,9 +1030,17 @@ export function CadViewer({
   }, [pickMode, onPick, active, meshVersion]);
 
   const handleFit = useCallback(() => {
-    fitCamera(stRef.current);
+    flyHome(stRef.current);
     onFit?.();
   }, [onFit]);
+
+  // ── 09-28: bocetos como wires (se repintan con la malla nueva: misma escena, otro grupo) ──
+  useEffect(() => {
+    paintSketches(stRef.current, sketches);
+  }, [sketches, meshVersion, active]);
+
+  // ── 09-28: cubo de orientación (quaternion de la cámara, escrito desde el bucle de render) ──
+  const onCubeView = useCallback((view: CubeView) => flyToView(stRef.current, view), []);
 
   // ── Fallback textual accesible si WebGL no está disponible ────────────────────
   if (!webgl) {
@@ -891,11 +1048,10 @@ export function CadViewer({
       <div
         role="img"
         aria-label={t("cad.viewer.noWebgl")}
-        className="flex items-center justify-center rounded-lg px-6 text-center"
+        className="flex h-full w-full items-center justify-center px-6 text-center"
         style={{
-          minHeight: viewerHeight,
+          minHeight: viewerHeight === "100%" ? "240px" : viewerHeight,
           background: "var(--surface-0)",
-          border: "1px solid rgba(255,255,255,0.06)",
           color: "var(--ink-muted)",
           fontFamily: "var(--quasar-font-sans)",
           fontSize: "14px",
@@ -912,21 +1068,95 @@ export function CadViewer({
   const isFailed = url !== null && failed?.url === url && !isLoaded;
   const isLoading = url !== null && !isLoaded && !isFailed;
   const hasMesh = url !== null && loaded !== null;
-  const showEmpty = url === null && !error;
+  const showEmpty = url === null && !error && sketches.length === 0;
   const slow = regenerating && elapsedS > SLOW_S;
+  const canFit = hasMesh || Object.values(visiblePlanes).some(Boolean) || (showWorkplanes && workplanes.length > 0) || sketches.length > 0;
 
   return (
-    <div className="flex flex-col gap-2">
-      {/* Cabecera del visor (fila 32px): unidad · triángulos/tolerancia · estados · Ajustar vista. */}
-      <div className="flex min-h-8 items-center gap-2 flex-wrap">
-        <Badge tone="dim">{t("cad.viewer.unit")}</Badge>
-        <span
+    <div
+      className="relative w-full overflow-hidden"
+      style={{ height: viewerHeight, minHeight: viewerHeight === "100%" ? undefined : "360px", background: "var(--surface-0)" }}
+    >
+      {/* Contenedor del canvas three.js — role="img" describe la geometría (accesibilidad). */}
+      <div
+        ref={ref}
+        role="img"
+        aria-label={t("cad.viewer.canvasLabel")}
+        aria-busy={regenerating || isLoading}
+        style={{ position: "absolute", inset: 0 }}
+      />
+
+      {/* Regeneración en curso: la malla anterior sigue visible; barra electric 4px arriba. */}
+      {regenerating ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col">
+          <div
+            className="h-1 w-full overflow-hidden"
+            style={{ background: "var(--surface-3)" }}
+            role="progressbar"
+            aria-label={t("cad.viewer.regenerating")}
+          >
+            <div
+              className="h-full w-1/3 rounded-full"
+              style={{
+                background: "var(--electric)",
+                animation: "cad-viewer-indeterminate 1.2s ease-in-out infinite",
+              }}
+            />
+          </div>
+          <span
+            className="mt-2 self-center rounded-full px-3 py-1"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "12px",
+              color: "var(--ink-primary)",
+              background: "var(--surface-2)",
+              border: "1px solid rgba(255,255,255,0.10)",
+            }}
+          >
+            {t("cad.viewer.regenerating")}
+          </span>
+          <style>{`@keyframes cad-viewer-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }`}</style>
+        </div>
+      ) : null}
+
+      {/* Primera carga (sin malla previa): copy mono de carga. */}
+      {isLoading && !hasMesh ? (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
           style={{
+            color: "var(--ink-muted)",
             fontFamily: "var(--quasar-font-mono)",
-            fontSize: "11px",
-            color: "var(--ink-dim)",
+            fontSize: "12px",
           }}
         >
+          {t("cad.viewer.loading")}
+        </div>
+      ) : null}
+
+      {/* Avisos del visor: sobre el HUD (bottom 56px), centrados y estrechos para no tapar la pieza. */}
+      {showEmpty || (isFailed && !error) || error || (degraded && !error && url !== null) ? (
+        <div className="pointer-events-none absolute inset-x-0 flex justify-center px-3" style={{ bottom: "60px" }}>
+          <div className="pointer-events-auto w-full max-w-xl">
+            {showEmpty ? <Notice tone="info">{t("cad.viewer.empty")}</Notice> : null}
+            {isFailed && !error ? (
+              <Notice tone="err">
+                {t("cad.viewer.loadError")}
+                {"\n"}
+                {t("cad.viewer.loadErrorReason", { reason: failed?.reason ?? "parse" })}
+              </Notice>
+            ) : null}
+            {error ? <Notice tone="err">{error}</Notice> : null}
+            {degraded && !error && url !== null ? <Notice tone="info">{t("cad.degraded.viewerNotice")}</Notice> : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* HUD (abajo a la izquierda): unidad · triángulos/tolerancia · estados · planos · Ajustar vista. */}
+      <div className="absolute flex items-center gap-2 flex-wrap" style={{ left: "16px", bottom: "16px", right: "168px" }}>
+        <span style={hudPillStyle}>
+          <span style={{ color: "var(--electric-bright)" }}>{t("cad.viewer.unit")}</span>
+        </span>
+        <span style={hudPillStyle}>
           {t("cad.viewer.stats", {
             n: triangles != null ? fmtInt(triangles) : "—",
             tol: toleranceMm != null ? String(toleranceMm) : "—",
@@ -935,11 +1165,8 @@ export function CadViewer({
         {slow ? <Badge tone="warn">{t("cad.viewer.slow", { t: Math.round(elapsedS) })}</Badge> : null}
         {stale && !regenerating ? <Badge tone="warn">{t("cad.viewer.stale")}</Badge> : null}
         {degraded ? <Badge tone="err">{t("cad.degraded.viewerBadge")}</Badge> : null}
-        <span className="flex-1" />
-        <div role="group" aria-label={t("cad.viewer.workPlanes")} className="flex items-center gap-1">
-          <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-muted)", marginRight: "4px" }}>
-            {t("cad.viewer.workPlanes")}
-          </span>
+        <div role="group" aria-label={t("cad.viewer.workPlanes")} className="flex items-center gap-1" style={{ ...hudPillStyle, padding: "0 6px 0 10px" }}>
+          <span style={{ color: "var(--ink-dim)", marginRight: "4px" }}>{t("cad.viewer.workPlanes")}</span>
           {WORK_PLANES.map(({ name, token }) => (
             <button
               key={name}
@@ -948,9 +1175,10 @@ export function CadViewer({
               aria-label={t(visiblePlanes[name] ? "cad.viewer.hidePlane" : "cad.viewer.showPlane", { plane: name })}
               title={t(visiblePlanes[name] ? "cad.viewer.hidePlane" : "cad.viewer.showPlane", { plane: name })}
               onClick={() => setVisiblePlanes((prev) => ({ ...prev, [name]: !prev[name] }))}
-              className="h-8 rounded-lg px-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              className="h-6 rounded-md px-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               style={{
-                fontFamily: "var(--quasar-font-mono)", fontSize: "12px",
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "11px",
                 color: visiblePlanes[name] ? `var(${token})` : "var(--ink-dim)",
                 background: visiblePlanes[name] ? "var(--surface-2)" : "transparent",
                 border: `1px solid ${visiblePlanes[name] ? `var(${token})` : "var(--surface-3)"}`,
@@ -966,12 +1194,11 @@ export function CadViewer({
           aria-label={t(showWorkplanes ? "cad.viewer.hideWorkplanes" : "cad.viewer.showWorkplanes")}
           title={t("cad.viewer.workplanesHint")}
           onClick={() => setShowWorkplanes((v) => !v)}
-          className="h-8 rounded-lg px-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          className="transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
           style={{
-            fontFamily: "var(--quasar-font-mono)", fontSize: "12px",
+            ...hudPillStyle,
+            cursor: "pointer",
             color: showWorkplanes ? "var(--electric-bright)" : "var(--ink-dim)",
-            background: showWorkplanes ? "var(--surface-2)" : "transparent",
-            border: "1px solid var(--surface-3)",
           }}
         >
           {t("cad.viewer.designWorkplanes", { n: workplanes.length })}
@@ -979,120 +1206,38 @@ export function CadViewer({
         <button
           type="button"
           onClick={handleFit}
-          disabled={!hasMesh && !Object.values(visiblePlanes).some(Boolean) && !(showWorkplanes && workplanes.length > 0)}
+          disabled={!canFit}
           aria-label={t("cad.viewer.fit")}
           title={t("cad.viewer.fit")}
-          className="flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-          style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "12px",
-            background: "transparent",
-            color: "var(--ink-muted)",
-            border: "1px solid var(--surface-3)",
-          }}
+          className="transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ ...hudPillStyle, cursor: "pointer", gap: "8px" }}
         >
           <Maximize2 size={14} aria-hidden="true" />
           {t("cad.viewer.fit")}
         </button>
       </div>
 
-      <div
-        className="relative w-full overflow-hidden rounded-lg"
-        style={{
-          height: viewerHeight,
-          minHeight: "360px",
-          background: "var(--surface-0)",
-          border: "1px solid rgba(255,255,255,0.06)",
-        }}
-      >
-        {/* Contenedor del canvas three.js — role="img" describe la geometría (accesibilidad). */}
-        <div
-          ref={ref}
-          role="img"
-          aria-label={t("cad.viewer.canvasLabel")}
-          aria-busy={regenerating || isLoading}
-          style={{ width: "100%", height: "100%" }}
-        />
-
-        {/* Regeneración en curso: la malla anterior sigue visible; barra electric 4px arriba. */}
-        {regenerating ? (
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col">
-            <div
-              className="h-1 w-full overflow-hidden"
-              style={{ background: "var(--surface-3)" }}
-              role="progressbar"
-              aria-label={t("cad.viewer.regenerating")}
-            >
-              <div
-                className="h-full w-1/3 rounded-full"
-                style={{
-                  background: "var(--electric)",
-                  animation: "cad-viewer-indeterminate 1.2s ease-in-out infinite",
-                }}
-              />
-            </div>
-            <span
-              className="mx-3 mt-2 self-start rounded-full px-3 py-1"
-              style={{
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "12px",
-                color: "var(--ink-primary)",
-                background: "var(--surface-2)",
-                border: "1px solid rgba(255,255,255,0.10)",
-              }}
-            >
-              {t("cad.viewer.regenerating")}
-            </span>
-            <style>{`@keyframes cad-viewer-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }`}</style>
-          </div>
-        ) : null}
-
-        {/* Primera carga (sin malla previa): copy mono de carga. */}
-        {isLoading && !hasMesh ? (
-          <div
-            className="absolute inset-0 flex items-center justify-center"
-            style={{
-              color: "var(--ink-muted)",
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "12px",
-            }}
-          >
-            {t("cad.viewer.loading")}
-          </div>
-        ) : null}
-
-        {showEmpty ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-6">
-            <div className="max-w-md">
-              <Notice tone="info">{t("cad.viewer.empty")}</Notice>
-            </div>
-          </div>
-        ) : null}
-
-        {isFailed && !error ? (
-          <div className="absolute inset-x-0 bottom-0 p-3">
-            <Notice tone="err">
-              {t("cad.viewer.loadError")}
-              {"\n"}
-              {t("cad.viewer.loadErrorReason", { reason: failed?.reason ?? "parse" })}
-            </Notice>
-          </div>
-        ) : null}
-
-        {error ? (
-          <div className="absolute inset-x-0 bottom-0 p-3">
-            <Notice tone="err">{error}</Notice>
-          </div>
-        ) : null}
-
-        {degraded && !error && url !== null ? (
-          <div className="absolute inset-x-0 bottom-0 p-3">
-            <Notice tone="info">{t("cad.degraded.viewerNotice")}</Notice>
-          </div>
-        ) : null}
+      {/* Cubo de orientación (abajo a la derecha). */}
+      <div className="absolute" style={{ right: "16px", bottom: "16px" }}>
+        <ViewCube quaternion={cubeQuat} onView={onCubeView} onHome={handleFit} />
       </div>
     </div>
   );
 }
+
+/** Pill del HUD del visor: mono 11 sobre superficie translúcida (sin hex, RQ-G-5). */
+const hudPillStyle: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  height: "30px",
+  padding: "0 10px",
+  borderRadius: "8px",
+  background: "rgba(24,29,35,0.92)",
+  border: "1px solid rgba(255,255,255,0.12)",
+  fontFamily: "var(--quasar-font-mono)",
+  fontSize: "11px",
+  color: "var(--ink-muted)",
+  whiteSpace: "nowrap",
+};
 
 export default CadViewer;

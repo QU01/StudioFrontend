@@ -33,10 +33,10 @@ import {
   type CadFieldSpec,
   type CadParamMeta,
 } from "@/lib/cadDocument";
-import { Badge, Notice, PanelHeader, inputStyle, labelStyle } from "@/components/phy/ui";
+import { Badge, Notice, inputStyle, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
 import { SelectorInput } from "./SelectorInput";
-import { opLabel } from "./OpTreePanel";
+import { CategoryTile, opLabel } from "./OpTreePanel";
 
 /** Estado del selector asistido que el editor mantiene (conteo/error del backend). */
 export interface ParamPanelSelectorHelper {
@@ -197,36 +197,48 @@ function NumberField({
   const bad = outOfRange(value, field.min, field.max);
   const [promoteError, setPromoteError] = useState<string | null>(null);
   const id = `${step.step_id}-${field.name}`;
+  const unit = field.unit && field.unit !== "-" ? field.unit : null;
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <label htmlFor={id} style={microLabel}>
         {field.name}
-        {field.unit && field.unit !== "-" ? ` [${field.unit}]` : ""}
+        {unit ? ` [${unit}]` : ""}
       </label>
       <div className="flex items-center gap-2">
-        <DraftNumberInput
-          id={id}
-          step={field.type === "integer" ? 1 : "any"}
-          value={typeof value === "number" ? value : null}
-          readOnly={readOnly || promoted !== null}
-          disabled={readOnly}
-          aria-invalid={bad || undefined}
-          onCommit={(v) => onUpdateStep(step.step_id, { [field.name]: field.type === "integer" ? Math.round(v) : v })}
-          className="flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        {/* Caja de 36px: valor · «= nombre» si está promovido · unidad como sufijo (09-28). */}
+        <div
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5"
           style={{
-            ...monoInput,
-            width: undefined,
-            color: promoted ? "var(--ink-muted)" : "var(--ink-primary)",
-            border: `1px solid ${bad ? "var(--error)" : "rgba(255,255,255,0.10)"}`,
+            height: "36px",
+            background: promoted ? "rgba(58,160,255,0.06)" : "var(--surface-0)",
+            border: `1px solid ${bad ? "var(--error)" : promoted ? "rgba(58,160,255,0.45)" : "rgba(255,255,255,0.10)"}`,
           }}
-        />
-        {promoted ? (
-          <span
-            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)", whiteSpace: "nowrap" }}
-          >
-            {t("cad.params.promotedAs", { name: promoted })}
-          </span>
-        ) : null}
+        >
+          <DraftNumberInput
+            id={id}
+            step={field.type === "integer" ? 1 : "any"}
+            value={typeof value === "number" ? value : null}
+            readOnly={readOnly || promoted !== null}
+            disabled={readOnly}
+            aria-invalid={bad || undefined}
+            onCommit={(v) => onUpdateStep(step.step_id, { [field.name]: field.type === "integer" ? Math.round(v) : v })}
+            className="min-w-0 flex-1 bg-transparent outline-none disabled:cursor-not-allowed"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              color: promoted ? "var(--ink-muted)" : "var(--ink-primary)",
+              border: "none",
+              padding: 0,
+              background: "transparent",
+            }}
+          />
+          {promoted ? (
+            <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--electric-bright)", whiteSpace: "nowrap" }}>
+              {t("cad.params.promotedAs", { name: promoted })}
+            </span>
+          ) : null}
+          {unit ? <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)" }}>{unit}</span> : null}
+        </div>
         <button
           type="button"
           disabled={readOnly || typeof value !== "number"}
@@ -247,8 +259,10 @@ function NumberField({
           }}
           className={iconButtonClass}
           style={{
-            color: promoted ? "var(--electric)" : "var(--ink-dim)",
-            background: promoted ? "rgba(58,160,255,0.08)" : "transparent",
+            width: "36px",
+            height: "36px",
+            color: promoted ? "var(--electric-bright)" : "var(--ink-dim)",
+            background: promoted ? "rgba(58,160,255,0.14)" : "transparent",
             border: `1px solid ${promoted ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
           }}
         >
@@ -320,20 +334,39 @@ function ChoiceField({ step, field, readOnly, onUpdateStep }: FieldProps) {
   );
 }
 
-function BoolField({ step, field, readOnly, onUpdateStep }: FieldProps) {
+function BoolField({ t, step, field, readOnly, onUpdateStep }: FieldProps) {
   const id = `${step.step_id}-${field.name}`;
+  const on = step[field.name] === true;
   return (
-    <label htmlFor={id} className="flex items-center gap-2" style={{ ...microLabel, cursor: readOnly ? "default" : "pointer" }}>
-      <input
-        id={id}
-        type="checkbox"
-        checked={step[field.name] === true}
-        disabled={readOnly}
-        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.checked })}
-        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-      />
-      {field.name}
-    </label>
+    <div className="flex h-9 items-center justify-between gap-3">
+      <label htmlFor={id} style={{ ...microLabel, cursor: readOnly ? "default" : "pointer" }}>
+        {field.name}
+      </label>
+      {/* Interruptor (09-28): el `<input type="checkbox">` sigue siendo el control real (Tab/espacio). */}
+      <label htmlFor={id} className="inline-flex items-center gap-2" style={{ cursor: readOnly ? "default" : "pointer" }}>
+        <input
+          id={id}
+          type="checkbox"
+          checked={on}
+          disabled={readOnly}
+          onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.checked })}
+          className="peer sr-only"
+        />
+        <span
+          aria-hidden="true"
+          className="relative inline-block rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--ring)]"
+          style={{ width: "36px", height: "20px", background: on ? "var(--electric)" : "var(--surface-3)", border: `1px solid ${on ? "var(--electric)" : "rgba(255,255,255,0.12)"}` }}
+        >
+          <span
+            className="absolute rounded-full transition-all"
+            style={{ top: "2px", left: on ? "16px" : "2px", width: "14px", height: "14px", background: on ? "var(--surface-0)" : "var(--ink-muted)" }}
+          />
+        </span>
+        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: on ? "var(--electric-bright)" : "var(--ink-dim)" }}>
+          {on ? t("cad.params.boolOn") : t("cad.params.boolOff")}
+        </span>
+      </label>
+    </div>
   );
 }
 
@@ -531,8 +564,8 @@ function ParamRow({
   const idBase = `param-${spec.nombre}`;
   return (
     <div
-      className="flex flex-col gap-2 rounded-lg p-3"
-      style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.06)" }}
+      className="flex flex-col gap-2 rounded-[10px] p-3"
+      style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.08)" }}
     >
       <div className="flex items-end gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -646,6 +679,14 @@ function ParamRow({
 
 // ── Panel ─────────────────────────────────────────────────────────────────────
 
+const sectionStripStyle: CSSProperties = {
+  height: "40px",
+  padding: "0 16px",
+  borderTop: "1px solid rgba(255,255,255,0.08)",
+  borderBottom: "1px solid rgba(255,255,255,0.08)",
+  background: "rgba(10,14,20,0.35)",
+};
+
 export function ParamPanel({
   doc,
   schema,
@@ -673,18 +714,28 @@ export function ParamPanel({
   const fieldProps = (field: CadFieldSpec): FieldProps => ({ t, doc, step: step!, field, readOnly, onUpdateStep });
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4">
-        <PanelHeader
-          title={
-            step && row
-              ? t("cad.params.opTitle", { n: row.n, label: opLabel(t, row.label_key, row.op) })
-              : t("cad.params.opTitle", { n: "—", label: "—" })
-          }
-        />
-        {!step ? (
-          <Notice tone="info">{t("cad.params.noStep")}</Notice>
-        ) : !known ? (
+    <div className="flex flex-col">
+      {/* Cabecera de la operación (09-28): tile de categoría · etiqueta · «paso n · cuerpo · categoría». */}
+      <div className="flex items-center gap-2.5 px-4 pb-1 pt-3">
+        <CategoryTile category={row?.category ?? null} size={32} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3
+            className="truncate"
+            style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "14px", fontWeight: 600, color: "var(--ink-primary)", margin: 0 }}
+          >
+            {step && row ? opLabel(t, row.label_key, row.op) : t("cad.params.noStepTitle")}
+          </h3>
+          <span className="truncate" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)" }}>
+            {step && row
+              ? t("cad.params.stepMeta", { n: row.n, body: row.body, category: row.category ?? row.op })
+              : t("cad.params.noStep")}
+          </span>
+        </div>
+        {readOnly && step ? <Badge tone="dim">{t("cad.params.readOnly")}</Badge> : null}
+      </div>
+
+      <div className="flex flex-col gap-3.5 px-4 pb-4 pt-2">
+        {!step ? null : !known ? (
           <>
             <Notice tone="info">{t("cad.params.unknownOp", { kind: step.op })}</Notice>
             <dl className="flex flex-col gap-1">
@@ -703,7 +754,7 @@ export function ParamPanel({
         ) : fields.length === 0 ? (
           <Notice tone="info">{t("cad.params.noFields")}</Notice>
         ) : (
-          <div className="flex flex-col gap-4" style={readOnly ? { opacity: 0.55 } : undefined}>
+          <div className="flex flex-col gap-3.5" style={readOnly ? { opacity: 0.55 } : undefined}>
             {fields.map((field) => {
               switch (field.type) {
                 case "number":
@@ -762,14 +813,27 @@ export function ParamPanel({
         )}
       </div>
 
-      <div className="flex flex-col gap-4">
-        <PanelHeader title={t("cad.params.generatorTitle")}>
-          {params.length > 0 ? <Badge tone="dim">{t("cad.tree.paramChip", { k: params.length })}</Badge> : null}
-        </PanelHeader>
+      {/* «Parámetros del generador» (la spec, D-148). */}
+      <div className="flex items-center gap-2.5" style={sectionStripStyle}>
+        <span style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", fontWeight: 600, color: "var(--ink-primary)" }}>
+          {t("cad.params.generatorTitle")}
+        </span>
+        {params.length > 0 ? (
+          <span
+            className="inline-flex items-center rounded-full px-2"
+            style={{ height: "20px", fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--electric)", background: "rgba(58,160,255,0.14)" }}
+          >
+            {params.length}
+          </span>
+        ) : null}
+        <span className="flex-1" />
+        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: "var(--ink-dim)" }}>{t("cad.params.specHint")}</span>
+      </div>
+      <div className="flex flex-col gap-2 p-3">
         {params.length === 0 ? (
           <Notice tone="info">{t("cad.params.empty")}</Notice>
         ) : (
-          <div className="flex flex-col gap-3" style={readOnly ? { opacity: 0.55 } : undefined}>
+          <div className="flex flex-col gap-2" style={readOnly ? { opacity: 0.55 } : undefined}>
             {params.map((spec) => (
               <ParamRow
                 key={spec.nombre}

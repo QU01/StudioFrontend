@@ -859,6 +859,13 @@ export const en = {
       publishedAs: "published as {ref}",
       backTitle: "Back to the CAD view",
       bodyDefaultName: "body{n}",
+      // 09-28 (redesign): single toolbar with view tabs and collapsible floating panels.
+      viewTabs: "Editor view",
+      viewViewer: "3D viewer",
+      viewCode: "Code",
+      viewSplit: "Split",
+      collapsePanel: "Collapse the {panel} panel",
+      expandPanel: "Expand the {panel} panel",
     },
     // S2.2 · operation tree (09-15, D-146/D-158/D-39, CAD-16).
     tree: {
@@ -875,6 +882,17 @@ export const en = {
       disable: "Disable step {id}",
       dragHandle: "Drag to reorder",
       paramChip: "{k} param",
+      // 09-28 (redesign): short actions of the floating panel, menu filter and legend.
+      addOpShort: "Operation",
+      addBodyShort: "Body",
+      searchOp: "Search operation…",
+      searchEmpty: "No operation matches.",
+      insertAfter: "inserted after step {n} · {body}",
+      insertAtEnd: "inserted at the end of {body}",
+      legendOk: "regenerated",
+      legendStale: "pending",
+      legendFailed: "failed",
+      legendHint: "Del removes · drag to reorder",
       stateOk: "ok",
       stateStale: "outdated — pending regeneration",
       stateFailed: "failed",
@@ -978,6 +996,13 @@ export const en = {
       bodyRef: "body",
       noOtherBody: "— no other body —",
       readOnly: "Read-only",
+      // 09-28 (redesign): operation header, switches and spec section.
+      noStepTitle: "No step selected",
+      stepMeta: "step {n} · {body} · {category}",
+      stepShort: "step {n}",
+      specHint: "the spec",
+      boolOn: "yes",
+      boolOff: "no",
     },
     // S2.5 · assisted selector (09-15, D-159 base slice, CAD-17).
     selector: {
@@ -1028,6 +1053,18 @@ export const en = {
       loadError: "The preview STL could not be loaded. Regenerate the part or review the marked step.",
       loadErrorReason: "Reason: {reason} (no_token = session expired, http_401/403 = not authorised, http_404 = preview not found, network = backend unreachable, parse = corrupt STL)",
       canvasLabel: "3D viewer of the design. Drag to orbit.",
+      // 09-28 (redesign): orientation cube (bottom-right corner of the viewer).
+      cube: {
+        label: "Orientation cube",
+        front: "Front",
+        back: "Back",
+        left: "Left",
+        right: "Right",
+        top: "Top",
+        bottom: "Bottom",
+        home: "Isometric view and fit",
+        hint: "click a face",
+      },
       // 09-25 (G4, CAD-16/19): explanatory state over the canvas when there is no solid to show
       // (`ViewerStatus`); `{label}` is the last executed step.
       status: {
@@ -1062,6 +1099,11 @@ export const en = {
       editorLabel: "CadQuery script",
       loadingEditor: "loading the editor…",
       scriptSaveFailed: "The script could not be saved: {error}",
+      // 09-28 (redesign): full-height «Code» tab.
+      inSync: "in sync",
+      lines: "{n} lines",
+      readOnlyDerived: "read-only · derived from the tree",
+      freeEditable: "editable · free script",
     },
     // S2.7 · export dialog (09-16, D-160/D-100/D-107, CAD-9/CAD-4): declared formats, tolerance, sha256.
     export: {
@@ -1178,6 +1220,43 @@ export const en = {
       stale: "This proposal was computed on revision {base} and the draft is now at revision {rev}: it cannot be applied. Reject it and ask QUO to recompute.",
       staleTitle: "The draft changed after the proposal was computed",
       staleError: "The draft changed after the proposal was computed: nothing was applied.",
+    },
+    // 09-28 (redesign): QUO suggestions section in the «Code» tab (D-153, CAD-25).
+    quo: {
+      short: "QUO",
+      toggle: "QUO suggestions",
+      title: "QUO suggestions",
+      scope: "about this draft",
+      close: "Hide the QUO panel",
+      pendingCount: "{n} pending",
+      proposalTitle: "QUO proposal: {n} changes",
+      revs: "computed on rev {base} · draft at rev {rev}",
+      statusPending: "pending",
+      status: {
+        accepted: "applied",
+        rejected: "rejected",
+        superseded: "superseded",
+      },
+      ago: "{t} ago",
+      undoHint: "undo available",
+      noPending: "No pending proposals. Ask for a change below and QUO will propose a tree edit you review here before applying it.",
+      freeModeNote: "This design is a free script: QUO cannot propose tree changes. Edit the script by hand or ask for help in the chat.",
+      replyTitle: "QUO replies",
+      replying: "typing…",
+      waiting: "waiting for QUO's reply…",
+      toolsUsed: "tools: {tools}",
+      quick: {
+        explain: { label: "Explain the script", prompt: "Explain step by step what this CadQuery script builds and which parameters it exposes." },
+        parametrize: { label: "Parametrize", prompt: "Propose which tree dimensions should be promoted to generator parameters, with name, unit and range, and apply it as a proposal." },
+        ranges: { label: "Review ranges", prompt: "Review promoted parameters without a range or with ranges inconsistent with the geometry and propose safe ranges." },
+        simplify: { label: "Simplify", prompt: "Propose how to simplify the operation tree without changing the resulting geometry." },
+      },
+      placeholder: "Ask QUO for a change… e.g. «add a 3 mm fillet to the vertical edges»",
+      askLabel: "Ask QUO for a change",
+      send: "Send to QUO",
+      disconnected: "Not connected to the agent: it reconnects on send.",
+      disclaimer: "QUO proposes; nothing is applied without your Accept. Each proposal is computed on the current rev and runs in the Studio sandbox.",
+      contextPrefix: "[CAD editor · draft {id} «{name}» · rev {rev}] Work on this draft; if you propose tree changes use cad_optree_edit with that draft_id.",
     },
     fromRun: {
       title: "Parametric CAD",

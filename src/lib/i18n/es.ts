@@ -853,6 +853,13 @@ export const es: Dictionary = {
       publishedAs: "publicado como {ref}",
       backTitle: "Volver a la vista CAD",
       bodyDefaultName: "cuerpo{n}",
+      // 09-28 (rediseño): barra única con pestañas de vista y paneles flotantes plegables.
+      viewTabs: "Vista del editor",
+      viewViewer: "Visor 3D",
+      viewCode: "Código",
+      viewSplit: "Mixta",
+      collapsePanel: "Plegar el panel {panel}",
+      expandPanel: "Desplegar el panel {panel}",
     },
     tree: {
       title: "Árbol de operaciones",
@@ -868,6 +875,17 @@ export const es: Dictionary = {
       disable: "Deshabilitar el paso {id}",
       dragHandle: "Arrastra para reordenar",
       paramChip: "{k} param",
+      // 09-28 (rediseño): acciones cortas del panel flotante, filtro del menú y leyenda.
+      addOpShort: "Operación",
+      addBodyShort: "Cuerpo",
+      searchOp: "Buscar operación…",
+      searchEmpty: "Ninguna operación coincide.",
+      insertAfter: "se inserta tras el paso {n} · {body}",
+      insertAtEnd: "se inserta al final de {body}",
+      legendOk: "regenerado",
+      legendStale: "pendiente",
+      legendFailed: "falló",
+      legendHint: "Supr borra · arrastra para reordenar",
       stateOk: "ok",
       stateStale: "obsoleta — pendiente de regenerar",
       stateFailed: "falló",
@@ -969,6 +987,13 @@ export const es: Dictionary = {
       bodyRef: "cuerpo",
       noOtherBody: "— sin otro cuerpo —",
       readOnly: "Sólo lectura",
+      // 09-28 (rediseño): cabecera de la operación, interruptores y sección de la spec.
+      noStepTitle: "Sin paso seleccionado",
+      stepMeta: "paso {n} · {body} · {category}",
+      stepShort: "paso {n}",
+      specHint: "la spec",
+      boolOn: "sí",
+      boolOff: "no",
     },
     selector: {
       label: "selector",
@@ -1015,6 +1040,18 @@ export const es: Dictionary = {
       loadError: "No se pudo cargar el STL del preview. Regenera la pieza o revisa el paso marcado.",
       loadErrorReason: "Motivo: {reason} (no_token = sesión caducada, http_401/403 = sin autorización, http_404 = preview no encontrado, network = backend inaccesible, parse = STL corrupto)",
       canvasLabel: "Visor 3D del diseño. Arrastra para orbitar.",
+      // 09-28 (rediseño): cubo de orientación (esquina inferior derecha del visor).
+      cube: {
+        label: "Cubo de orientación",
+        front: "Frente",
+        back: "Atrás",
+        left: "Izquierda",
+        right: "Derecha",
+        top: "Arriba",
+        bottom: "Abajo",
+        home: "Vista isométrica y ajustar",
+        hint: "clic en una cara",
+      },
       // 09-25 (G4, CAD-16/19): estado explicativo sobre el canvas cuando no hay sólido que
       // enseñar (`ViewerStatus`); `{label}` es el último paso ejecutado.
       status: {
@@ -1049,6 +1086,11 @@ export const es: Dictionary = {
       editorLabel: "Script CadQuery",
       loadingEditor: "cargando el editor…",
       scriptSaveFailed: "No se pudo guardar el script: {error}",
+      // 09-28 (rediseño): pestaña «Código» a todo el alto.
+      inSync: "sincronizado",
+      lines: "{n} líneas",
+      readOnlyDerived: "sólo lectura · derivado del árbol",
+      freeEditable: "editable · script libre",
     },
     // S2.7 · exportar (09-16, D-160/D-100/D-107, CAD-9/CAD-4): copy del UI-SPEC "S2 — exportar (diálogo)".
     export: {
@@ -1165,6 +1207,43 @@ export const es: Dictionary = {
       stale: "Esta propuesta se calculó sobre la revisión {base} y el borrador va por la {rev}: no se puede aplicar. Recházala y pide a QUO que la recalcule.",
       staleTitle: "El borrador cambió después de calcular la propuesta",
       staleError: "El borrador cambió después de calcular la propuesta: no se aplicó nada.",
+    },
+    // 09-28 (rediseño): sección de sugerencias de QUO en la pestaña «Código» (D-153, CAD-25).
+    quo: {
+      short: "QUO",
+      toggle: "Sugerencias de QUO",
+      title: "Sugerencias de QUO",
+      scope: "sobre este borrador",
+      close: "Ocultar el panel de QUO",
+      pendingCount: "{n} pendiente",
+      proposalTitle: "Propuesta de QUO: {n} cambios",
+      revs: "calculada sobre rev {base} · borrador en rev {rev}",
+      statusPending: "pendiente",
+      status: {
+        accepted: "aplicada",
+        rejected: "rechazada",
+        superseded: "reemplazada",
+      },
+      ago: "hace {t}",
+      undoHint: "deshacer disponible",
+      noPending: "No hay propuestas pendientes. Pide un cambio abajo y QUO propondrá una edición del árbol que revisarás aquí antes de aplicarla.",
+      freeModeNote: "Este diseño es un script libre: QUO no puede proponer cambios al árbol. Edita el script a mano o pide ayuda en el chat.",
+      replyTitle: "QUO responde",
+      replying: "escribiendo…",
+      waiting: "esperando la respuesta de QUO…",
+      toolsUsed: "herramientas: {tools}",
+      quick: {
+        explain: { label: "Explicar el script", prompt: "Explica paso a paso qué construye este script CadQuery y qué parámetros expone." },
+        parametrize: { label: "Parametrizar", prompt: "Propón qué dimensiones del árbol conviene promover a parámetros del generador, con nombre, unidad y rango, y aplícalo como propuesta." },
+        ranges: { label: "Revisar rangos", prompt: "Revisa los parámetros promovidos sin rango o con rangos inconsistentes con la geometría y propón rangos seguros." },
+        simplify: { label: "Simplificar", prompt: "Propón cómo simplificar el árbol de operaciones sin cambiar la geometría resultante." },
+      },
+      placeholder: "Pide un cambio a QUO… p. ej. «añade un redondeo de 3 mm a las aristas verticales»",
+      askLabel: "Pedir un cambio a QUO",
+      send: "Enviar a QUO",
+      disconnected: "Sin conexión con el agente: se reconectará al enviar.",
+      disclaimer: "QUO propone; nada se aplica sin tu Aceptar. Cada propuesta se calcula sobre la rev actual y se ejecuta en el sandbox de Studio.",
+      contextPrefix: "[Editor CAD · borrador {id} «{name}» · rev {rev}] Trabaja sobre este borrador; si propones cambios al árbol usa cad_optree_edit con ese draft_id.",
     },
     fromRun: {
       title: "CAD paramétrico",

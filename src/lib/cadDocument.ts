@@ -166,9 +166,12 @@ function fieldSpec(schema: CadSchemaResponse | null | undefined, op: string, nam
 
 /**
  * Paso nuevo con los defaults del schema y valores seguros para los requeridos, para que el
- * árbol siga siendo válido nada más añadirlo: numéricos ⇒ el mínimo declarado o 10 mm,
- * `selector` ⇒ `faces(">Z")`, `body_ref` ⇒ otro cuerpo del documento, `points` ⇒ triángulo.
- * Los opcionales sin default no se emiten.
+ * árbol siga siendo válido nada más añadirlo: numéricos ⇒ el mínimo declarado o 10 mm
+ * (1 mm en los ops `modify` — fillet/chamfer/shell —: un redondeo de 10 mm no cabe en la caja
+ * 40×20×10 ni en una brida de 10 mm de espesor y OCCT lo rechaza con «BRep_API: command not
+ * done», así que el paso nacía en rojo; 09-27, checkpoint 5.4/7), `selector` ⇒ `faces(">Z")`,
+ * `body_ref` ⇒ otro cuerpo del documento, `points` ⇒ triángulo. Los opcionales sin default no
+ * se emiten.
  */
 export function defaultStepFor(
   schema: CadSchemaResponse | null | undefined,
@@ -177,6 +180,7 @@ export function defaultStepFor(
   bodyName?: string,
 ): CadStep {
   const step: CadStep = { op, step_id: tree ? nextStepId(tree, op) : `${op}1`, enabled: true };
+  const fallbackMm = opXCad(schema, op)?.category === "modify" ? 1 : 10;
   for (const f of opFields(schema, op)) {
     if (f.default !== undefined && f.default !== null) {
       step[f.name] = f.default;
@@ -186,7 +190,7 @@ export function defaultStepFor(
     switch (f.type) {
       case "number": {
         const lo = typeof f.min === "number" ? f.min : null;
-        step[f.name] = lo !== null && lo > 0 ? lo : 10;
+        step[f.name] = lo !== null && lo > 0 ? lo : fallbackMm;
         break;
       }
       case "integer": {
@@ -224,6 +228,20 @@ export function defaultStepFor(
     }
   }
   return step;
+}
+
+/**
+ * Pista accionable (clave i18n) cuando OCCT rechaza un paso `modify` (fillet/chamfer/shell):
+ * «BRep_API: command not done» = el radio/longitud/espesor no cabe en la geometría (p. ej.
+ * 10 mm sobre una caja de 10 de alto o dos redondeos que se tocan); «There are no suitable
+ * edges…» = el selector sólo capturó aristas de costura de caras cilíndricas (`edges("|Z")`
+ * sobre un cilindro). Para cualquier otro op o mensaje devuelve null: el mensaje de OCCT ya
+ * se muestra íntegro y no hay pista honesta que añadir (09-27, checkpoint 5.4/6/7).
+ */
+export function failureHint(op: string | undefined, message: string): string | null {
+  if (op !== "fillet" && op !== "chamfer" && op !== "shell") return null;
+  if (/command not done|no suitable edges/i.test(message)) return "cad.editor.modifyHint";
+  return null;
 }
 
 // ── Consultas ─────────────────────────────────────────────────────────────────

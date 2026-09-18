@@ -18,7 +18,7 @@
 // (editar ⇒ regenera), `mín`/`máx` (vacíos ⇒ `Badge warn` «sin rango»), `requerido` y
 // `despromover`. Sin panel de expresiones (D-148). Copy por `t` bajo `cad.params.*` (D-162).
 
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties, type InputHTMLAttributes } from "react";
 import { Plus, Trash2, Variable } from "lucide-react";
 import type { CadParamSpec, CadSchemaResponse, CadStep } from "@/lib/cadGenerators";
 import {
@@ -114,6 +114,48 @@ function toNumber(raw: string): number | null {
   return Number.isFinite(v) ? v : null;
 }
 
+/**
+ * `<input type="number">` gobernado por un BORRADOR de texto (09-27, checkpoint 5.4): un input
+ * controlado directamente por el número no se puede vaciar — `onChange("")` ⇒ `null` ⇒ se
+ * ignora y el valor anterior vuelve, así que el siguiente dígito se CONCATENA (10 → «1» → «12»)
+ * y cualquier radio de fillet acababa en ≥ 10 mm, que OCCT rechaza. Mientras el campo tiene el
+ * foco el texto vive aquí; sólo los números válidos se confirman con `onCommit`; al perder el
+ * foco el texto vuelve al valor confirmado (un borrador vacío o inválido no cambia el paso).
+ */
+function DraftNumberInput({
+  value,
+  onCommit,
+  onFocus,
+  onBlur,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
+  value: number | null;
+  onCommit: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft !== null ? draft : value === null ? "" : String(value);
+  return (
+    <input
+      {...rest}
+      type="number"
+      value={shown}
+      onFocus={(e) => {
+        setDraft(value === null ? "" : String(value));
+        onFocus?.(e);
+      }}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const v = toNumber(e.target.value);
+        if (v !== null) onCommit(v);
+      }}
+      onBlur={(e) => {
+        setDraft(null);
+        onBlur?.(e);
+      }}
+    />
+  );
+}
+
 function rangeText(t: Translate, f: { min?: number | null; max?: number | null; unit?: string | null }): string {
   return t("cad.common.outOfRange", {
     lo: f.min ?? "−∞",
@@ -162,19 +204,14 @@ function NumberField({
         {field.unit && field.unit !== "-" ? ` [${field.unit}]` : ""}
       </label>
       <div className="flex items-center gap-2">
-        <input
+        <DraftNumberInput
           id={id}
-          type="number"
           step={field.type === "integer" ? 1 : "any"}
-          value={typeof value === "number" ? value : ""}
+          value={typeof value === "number" ? value : null}
           readOnly={readOnly || promoted !== null}
           disabled={readOnly}
           aria-invalid={bad || undefined}
-          onChange={(e) => {
-            const v = toNumber(e.target.value);
-            if (v === null) return;
-            onUpdateStep(step.step_id, { [field.name]: field.type === "integer" ? Math.round(v) : v });
-          }}
+          onCommit={(v) => onUpdateStep(step.step_id, { [field.name]: field.type === "integer" ? Math.round(v) : v })}
           className="flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             ...monoInput,
@@ -383,16 +420,13 @@ function PointsField({ t, step, field, readOnly, onUpdateStep }: FieldProps) {
         {points.map((p, i) => (
           <div key={i} className="flex items-center gap-2">
             {[0, 1].map((k) => (
-              <input
+              <DraftNumberInput
                 key={k}
-                type="number"
                 step="any"
                 aria-label={`${field.name} ${i + 1} ${k === 0 ? "x" : "y"}`}
-                value={typeof p[k] === "number" ? p[k] : ""}
+                value={typeof p[k] === "number" ? p[k] : null}
                 disabled={readOnly}
-                onChange={(e) => {
-                  const v = toNumber(e.target.value);
-                  if (v === null) return;
+                onCommit={(v) => {
                   const next = points.map((q) => [...q]);
                   next[i][k] = v;
                   write(next);
@@ -547,17 +581,13 @@ function ParamRow({
             {t("cad.params.value")}
             {spec.unidad && spec.unidad !== "-" ? ` [${spec.unidad}]` : ""}
           </label>
-          <input
+          <DraftNumberInput
             id={`${idBase}-value`}
-            type="number"
             step="any"
-            value={spec.default}
+            value={typeof spec.default === "number" ? spec.default : null}
             disabled={readOnly}
             aria-invalid={bad || undefined}
-            onChange={(e) => {
-              const v = toNumber(e.target.value);
-              if (v !== null) onParamValueChange(spec.nombre, v);
-            }}
+            onCommit={(v) => onParamValueChange(spec.nombre, v)}
             className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
             style={{ ...monoInput, border: `1px solid ${bad ? "var(--error)" : "rgba(255,255,255,0.10)"}` }}
           />

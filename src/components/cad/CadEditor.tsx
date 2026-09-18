@@ -99,6 +99,7 @@ import {
   defaultStepFor,
   demoteField,
   derivedParams,
+  failureHint,
   findStep,
   hasPreviousStep,
   moveStep,
@@ -810,13 +811,18 @@ export function CadEditor({
           if (failed && labels.has(failed)) {
             const row = labels.get(failed)!;
             const label = opLabel(t, row.label_key, row.op);
+            // 09-27: «BRep_API: command not done» en fillet/chamfer/shell no explica nada por sí
+            // solo (radio que no cabe, aristas de costura); la pista va detrás del mensaje íntegro.
+            const hintKey = failureHint(row.op, message);
+            const stepError = hintKey ? `${t("cad.editor.stepFailed", { label, message })}
+${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             setRegen((r) => ({
               ...r,
               nonce: v.nonce,
               workplanes: v.workplanes ?? [],
               tree,
               failedStep: failed,
-              stepErrors: { [failed]: t("cad.editor.stepFailed", { label, message }) },
+              stepErrors: { [failed]: stepError },
               notice:
                 row.n > 1
                   ? t("cad.editor.stoppedAt", { n: row.n, label, prev: row.n - 1 })

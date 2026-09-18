@@ -838,6 +838,7 @@ export const es: Dictionary = {
       tabTree: "Árbol",
       tabParams: "Parámetros",
       stepFailed: "{label} falló: {message}",
+      modifyHint: "El radio, la longitud o el espesor no cabe en la geometría (p. ej. 10 mm sobre una caja de 10 mm de alto, o dos redondeos que se tocan), o el selector sólo captura aristas de costura de caras cilíndricas (edges(\"|Z\") sobre un cilindro). Usa un valor menor o acota el selector: edges(\">Z\"), edges(\"%CIRCLE\"), faces(\">Z\").",
       stoppedAt: "La regeneración se detuvo en el paso {n} · {label}. Se muestra la geometría hasta el paso {prev}. Corrige el paso marcado o deshaz el último cambio.",
       stoppedAtFirst: "La regeneración se detuvo en el paso {n} · {label}. Aún no hay geometría. Corrige el paso marcado o deshaz el último cambio.",
       timeout: "La regeneración excedió el tiempo límite ({t}). Reduce la complejidad del paso {n} o divide la pieza en cuerpos.",

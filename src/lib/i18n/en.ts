@@ -844,6 +844,7 @@ export const en = {
       tabTree: "Tree",
       tabParams: "Parameters",
       stepFailed: "{label} failed: {message}",
+      modifyHint: "The radius, length or thickness does not fit the geometry (e.g. 10 mm on a 10 mm-high box, or two rounds that meet), or the selector only captures seam edges of cylindrical faces (edges(\"|Z\") on a cylinder). Use a smaller value or narrow the selector — edges(\">Z\"), edges(\"%CIRCLE\"), faces(\">Z\").",
       stoppedAt: "Regeneration stopped at step {n} · {label}. Showing the geometry up to step {prev}. Fix the marked step or undo the last change.",
       stoppedAtFirst: "Regeneration stopped at step {n} · {label}. There is no geometry yet. Fix the marked step or undo the last change.",
       timeout: "Regeneration exceeded the time limit ({t}). Reduce the complexity of step {n} or split the part into bodies.",

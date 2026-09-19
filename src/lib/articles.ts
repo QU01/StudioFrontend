@@ -151,6 +151,37 @@ export async function deleteArticle(id: number): Promise<void> {
   if (!res.ok && res.status !== 404) throw await readError(res, "No se pudo eliminar el artículo.");
 }
 
+// ── Publicación (10-10, PUB-6) ───────────────────────────────────────────────
+// `POST articles/<id>/publish/`: el documento congelado (`published_json`, cada
+// widgetEmbed con su `data_snapshot`) y el Markdown de exportación. El servidor
+// vuelve a validar todo (core/publishing.py: validate_article(frozen=True)) y
+// responde con el artículo (`status: "published"`, `published_version` + 1).
+
+export interface ArticlePublishPayload {
+  slug: string;
+  title?: string;
+  summary?: string;
+  visibility: "public" | "unlisted";
+  license?: string;
+  tags?: string[];
+  cover?: number | null;
+  published_json: JSONContent;
+  published_md: string;
+}
+
+export async function publishArticle(id: number, payload: ArticlePublishPayload): Promise<Article> {
+  const res = await fetchWithAuth(`${BASE}${id}/publish/`, { method: "POST", body: JSON.stringify(payload) });
+  if (!res.ok) throw await readError(res, "No se pudo publicar el artículo.");
+  return (await res.json()) as Article;
+}
+
+/** Vuelve a borrador (`visibility: private`); la URL pública deja de responder. */
+export async function unpublishArticle(id: number): Promise<Article> {
+  const res = await fetchWithAuth(`${BASE}${id}/unpublish/`, { method: "POST" });
+  if (!res.ok) throw await readError(res, "No se pudo despublicar el artículo.");
+  return (await res.json()) as Article;
+}
+
 /**
  * Prefijo absoluto de `/media/` del Django al que apunta la app: el servidor exige
  * que `image.src` empiece por él. `DJANGO_API_BASE` termina en `/api`; el media

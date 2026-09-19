@@ -63,6 +63,20 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-error: var(--error);
+  /* Tokens del renderer público (10-10): `src/lib/quasar-render/` es espejo byte a
+     byte de website/src/quasar-render y usa las clases `quasar-*` del website
+     (website/tailwind.config.js → theme.extend.colors.quasar). Para que la vista
+     previa del artículo se vea como la web pública, se declaran aquí con los mismos
+     valores; se mapean a los tokens de marca cuando coinciden. */
+  --color-quasar-bg: var(--surface-0);
+  --color-quasar-elevated: #111826;
+  --color-quasar-surface: #1A2332;
+  --color-quasar-deepest: #060910;
+  --color-quasar-primary: #2BA8C0;
+  --color-quasar-glow: #00E5FF;
+  --color-quasar-accent: #00AAFF;
+  --color-quasar-deep: #0D47A1;
+  --color-quasar-magenta: var(--magenta);
   /* Quasar font families */
   --quasar-font-display: var(--font-orbitron), sans-serif;
   --quasar-font-sans:    var(--font-inter), sans-serif;
@@ -911,12 +925,9 @@ html.demo-mode ::-webkit-scrollbar { display: none; }
 .qa-cover-thumb { width: 96px; height: 60px; border-radius: var(--radius-md); object-fit: cover; background: var(--surface-0); border: 1px solid var(--border); flex-shrink: 0; }
 .qa-cover-empty { display: flex; align-items: center; justify-content: center; color: var(--ink-dim); border-style: dashed; }
 
-.qa-preview-note {
-  display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 14px;
-  border-radius: var(--radius-md); font-family: var(--quasar-font-sans); font-size: 12.5px;
-  color: var(--ink-muted); background: color-mix(in srgb, var(--electric) 8%, var(--surface-1));
-  border: 1px solid color-mix(in srgb, var(--electric) 30%, transparent);
-}
+/* Vista previa pública (10-10): el renderer del website pinta sobre fondo `quasar-bg`. */
+.qa-preview-scroll { background: var(--surface-0); font-family: var(--quasar-font-sans); }
+.qa-preview-scroll .quasar-article { color: var(--ink-muted); }
 
 /* ── Barra de herramientas ── */
 .qa-editor-shell { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); overflow: visible; }

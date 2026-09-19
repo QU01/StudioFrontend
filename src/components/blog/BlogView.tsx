@@ -4,38 +4,49 @@
 // (`editingId`). Se monta oculta en page.tsx como el resto de vistas y sólo pide
 // la lista la primera vez que se activa. Exportar/Importar .md usan
 // `articleMarkdown.ts` (importado bajo demanda: arrastra tiptap).
+//
+// 10-10: Publicar / Republicar (vN) / Despublicar desde la tarjeta. Publicar abre
+// `PublishArticleDialog` con el artículo completo (pide `content_json`); el
+// enlace público sale de `publicArticleUrl`.
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
-import { Clock, Download, FileText, Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Clock, Download, ExternalLink, EyeOff, FileText, Loader2, Pencil, Plus, Send, Trash2, Upload } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthContext";
 import { useT } from "@/lib/i18n";
+import { PUBLIC_SITE_BASE } from "@/lib/auth";
 import {
   createArticle,
   deleteArticle,
+  emptyDoc,
   getArticle,
   listArticles,
   mediaPrefix,
+  unpublishArticle,
   ArticleError,
   type Article,
   type ArticleSummary,
 } from "@/lib/articles";
-import { slugify } from "@/lib/publishing";
+import { publicArticleUrl, slugify } from "@/lib/publishing";
+import { PublishArticleDialog } from "@/components/publishing/PublishArticleDialog";
 import { ArticleEditor } from "./ArticleEditor";
 
 interface BlogViewProps {
   /** `true` cuando la vista está visible (page.tsx monta todas ocultas). */
   active?: boolean;
-  /** 10-10: diálogo de publicación. */
-  onPublish?: (article: Article) => void;
 }
 
-export function BlogView({ active = true, onPublish }: BlogViewProps) {
+export function BlogView({ active = true }: BlogViewProps) {
   const t = useT();
+  const { user } = useAuth();
+  const username = user?.username ?? "";
   const [articles, setArticles] = useState<ArticleSummary[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [importing, setImporting] = useState(false);
+  /** Artículo completo cuyo diálogo de publicación está abierto. */
+  const [publishTarget, setPublishTarget] = useState<Article | null>(null);
   const loadedOnceRef = useRef(false);
   const importRef = useRef<HTMLInputElement>(null);
 
@@ -83,6 +94,31 @@ export function BlogView({ active = true, onPublish }: BlogViewProps) {
       await deleteArticle(a.id);
       setArticles((prev) => (prev ?? []).filter((x) => x.id !== a.id));
       toast.success(t("blog.deleted"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("blog.loadFailed"));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePublish = async (a: ArticleSummary) => {
+    setBusyId(a.id);
+    try {
+      setPublishTarget(await getArticle(a.id));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("blog.loadFailed"));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUnpublish = async (a: ArticleSummary) => {
+    if (!window.confirm(t("blog.confirmUnpublish", { title: a.title || t("blog.untitled") }))) return;
+    setBusyId(a.id);
+    try {
+      const saved = await unpublishArticle(a.id);
+      handleSaved(saved);
+      toast.success(t("blog.unpublished"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("blog.loadFailed"));
     } finally {
@@ -142,7 +178,6 @@ export function BlogView({ active = true, onPublish }: BlogViewProps) {
           setEditingId(null);
           void reload();
         }}
-        onPublish={onPublish}
         onSaved={handleSaved}
       />
     );
@@ -197,13 +232,26 @@ export function BlogView({ active = true, onPublish }: BlogViewProps) {
               <ArticleCard
                 article={a}
                 busy={busyId === a.id}
+                publicUrl={a.status === "published" && username ? publicArticleUrl(PUBLIC_SITE_BASE, username, a.slug) : null}
                 onEdit={() => setEditingId(a.id)}
                 onExport={() => void handleExport(a)}
                 onDelete={() => void handleDelete(a)}
+                onPublish={() => void handlePublish(a)}
+                onUnpublish={() => void handleUnpublish(a)}
               />
             </li>
           ))}
         </ul>
+      )}
+
+      {publishTarget && (
+        <PublishArticleDialog
+          isOpen
+          onClose={() => setPublishTarget(null)}
+          article={publishTarget}
+          editorDoc={publishTarget.content_json && publishTarget.content_json.type === "doc" ? publishTarget.content_json : emptyDoc()}
+          onPublished={handleSaved}
+        />
       )}
     </div>
   );
@@ -214,15 +262,21 @@ export function BlogView({ active = true, onPublish }: BlogViewProps) {
 function ArticleCard({
   article: a,
   busy,
+  publicUrl,
   onEdit,
   onExport,
   onDelete,
+  onPublish,
+  onUnpublish,
 }: {
   article: ArticleSummary;
   busy: boolean;
+  publicUrl: string | null;
   onEdit: () => void;
   onExport: () => void;
   onDelete: () => void;
+  onPublish: () => void;
+  onUnpublish: () => void;
 }) {
   const t = useT();
   const published = a.status === "published";
@@ -274,7 +328,14 @@ function ArticleCard({
             {t("blog.card.updated", { date: formatDate(a.updated_at) })}
           </span>
           <span>{t("blog.card.reading", { min: a.reading_time_min })}</span>
-          <span>/{a.slug}</span>
+          {publicUrl ? (
+            <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline truncate" style={{ color: "var(--electric)" }} title={publicUrl}>
+              <ExternalLink size={11} />
+              {publicUrl.replace(/^https?:\/\//, "")}
+            </a>
+          ) : (
+            <span>/{a.slug}</span>
+          )}
           {a.tags.length > 0 && <span className="truncate">{a.tags.map((x) => `#${x}`).join(" ")}</span>}
         </div>
       </div>
@@ -283,6 +344,22 @@ function ArticleCard({
           <Pencil size={13} />
           {t("blog.card.edit")}
         </button>
+        <button
+          type="button"
+          className="qa-btn-ghost"
+          onClick={onPublish}
+          disabled={busy}
+          title={published ? t("blog.card.republish", { n: a.published_version + 1 }) : t("blog.card.publish")}
+        >
+          <Send size={13} />
+          {published ? t("blog.card.republish", { n: a.published_version + 1 }) : t("blog.card.publish")}
+        </button>
+        {published && (
+          <button type="button" className="qa-btn-ghost" onClick={onUnpublish} disabled={busy} title={t("blog.card.unpublish")}>
+            <EyeOff size={13} />
+            {t("blog.card.unpublish")}
+          </button>
+        )}
         <button type="button" className="qa-btn-ghost" onClick={onExport} disabled={busy} title={t("blog.card.exportMd")}>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           {t("blog.card.exportMd")}

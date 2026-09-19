@@ -5,17 +5,24 @@
 // 1,5 s a `PATCH articles/<id>/` con indicador Guardado / Guardando… / Error.
 //
 // Se carga SIEMPRE por `dynamic(..., { ssr: false })` desde ArticleEditor.tsx:
-// tiptap necesita DOM. "Publicar" y "Vista previa" son ganchos para 10-10.
+// tiptap necesita DOM.
+//
+// 10-10: los tres selectores (widget / dashboard / artefacto) entran por los
+// callbacks de `buildExtensions` — las funciones que recibe el editor son estables
+// (sólo llaman a un setter) para no recrearlo —, "Publicar" abre
+// `PublishArticleDialog` con el documento vivo y "Vista previa" pinta el artículo
+// con el renderer público (ArticlePreview).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor, type JSONContent } from "@tiptap/react";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { toast } from "sonner";
 import {
   AlertCircle,
   ArrowLeft,
   Check,
+  ExternalLink,
   Eye,
-  EyeOff,
   ImagePlus,
   Loader2,
   Send,
@@ -36,22 +43,34 @@ import {
   type Article,
   type ArticlePatch,
 } from "@/lib/articles";
-import { buildExtensions, type SlashCallbacks } from "./extensions";
+import { PublishArticleDialog } from "@/components/publishing/PublishArticleDialog";
+import {
+  buildExtensions,
+  clampRows,
+  type ArtifactCardAttrs,
+  type DashboardEmbedAttrs,
+  type EditorCallbacks,
+  type SlashCallbacks,
+  type UpdateAttrs,
+  type WidgetEmbedAttrs,
+} from "./extensions";
 import { EditorToolbar } from "./EditorToolbar";
 import { TagsInput } from "./TagsInput";
+import { ArticlePreview } from "./ArticlePreview";
+import { WidgetPickerModal, type WidgetPickerValue } from "./pickers/WidgetPickerModal";
+import { DashboardPickerModal, type DashboardPickerValue } from "./pickers/DashboardPickerModal";
+import { ArtifactPickerModal, type ArtifactPickerValue } from "./pickers/ArtifactPickerModal";
 
 export interface ArticleEditorProps {
   articleId: number;
   onBack: () => void;
-  /** 10-10: abre el diálogo de publicación con el artículo ya guardado. */
-  onPublish?: (article: Article) => void;
-  /** Cada autoguardado correcto (para refrescar la lista sin volver a pedirla). */
+  /** Cada autoguardado o publicación correctos (para refrescar la lista sin volver a pedirla). */
   onSaved?: (article: Article) => void;
 }
 
 const AUTOSAVE_MS = 1500;
 
-export default function ArticleEditorInner({ articleId, onBack, onPublish, onSaved }: ArticleEditorProps) {
+export default function ArticleEditorInner({ articleId, onBack, onSaved }: ArticleEditorProps) {
   const t = useT();
   const [article, setArticle] = useState<Article | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -90,22 +109,29 @@ export default function ArticleEditorInner({ articleId, onBack, onPublish, onSav
     );
   }
   // `key`: el formulario se inicializa desde el artículo cargado (sin setState en efectos).
-  return <EditorForm key={article.id} initial={article} onBack={onBack} onPublish={onPublish} onSaved={onSaved} />;
+  return <EditorForm key={article.id} initial={article} onBack={onBack} onSaved={onSaved} />;
 }
 
 // ─── Formulario + editor ──────────────────────────────────────────────────────
 
 type SaveStatus = "saved" | "dirty" | "saving" | "error";
 
+/** Selector abierto: inserción (con el editor) o edición de un nodo existente. */
+type PickerState =
+  | { kind: "widget"; mode: "insert"; editor: Editor }
+  | { kind: "widget"; mode: "edit"; initial: WidgetPickerValue | null; update: UpdateAttrs }
+  | { kind: "dashboard"; mode: "insert"; editor: Editor }
+  | { kind: "dashboard"; mode: "edit"; initial: { published_dashboard_id: number | null; display: DashboardEmbedAttrs["display"] }; update: UpdateAttrs }
+  | { kind: "artifact"; mode: "insert"; editor: Editor }
+  | { kind: "artifact"; mode: "edit"; initial: { kind: ArtifactCardAttrs["kind"]; id: number | null }; update: UpdateAttrs };
+
 function EditorForm({
   initial,
   onBack,
-  onPublish,
   onSaved,
 }: {
   initial: Article;
   onBack: () => void;
-  onPublish?: (article: Article) => void;
   onSaved?: (article: Article) => void;
 }) {
   const t = useT();
@@ -123,7 +149,19 @@ function EditorForm({
   const [coverUploading, setCoverUploading] = useState(false);
   const [status, setStatus] = useState<SaveStatus>("saved");
   const [serverError, setServerError] = useState<{ field: string | null; message: string } | null>(null);
-  const [preview, setPreview] = useState(false);
+  // Vista previa: el documento se captura al activarla (el editor sigue montado, oculto).
+  const [previewDoc, setPreviewDoc] = useState<JSONContent | null>(null);
+  // Estado de publicación (cambia al publicar/republicar desde aquí).
+  const [pub, setPub] = useState<Pick<Article, "status" | "published_version" | "published_at" | "visibility" | "license">>({
+    status: initial.status,
+    published_version: initial.published_version,
+    published_at: initial.published_at,
+    visibility: initial.visibility,
+    license: initial.license,
+  });
+  // Documento capturado al pulsar "Publicar" (el diálogo congela ESE documento).
+  const [publishDoc, setPublishDoc] = useState<JSONContent | null>(null);
+  const [picker, setPicker] = useState<PickerState | null>(null);
 
   // ── Autoguardado ──────────────────────────────────────────────────────────
   const latestRef = useRef<Article>(initial);
@@ -255,20 +293,36 @@ function EditorForm({
   useEffect(() => {
     tRef.current = t;
   }, [t]);
+  // Los callbacks que recibe el editor son estables: sólo abren el selector con
+  // `setPicker` (un setter) y el resto del estado se lee al confirmar.
   const slashCallbacks = useMemo<SlashCallbacks>(
     () => ({
+      onInsertWidget: (editor) => setPicker({ kind: "widget", mode: "insert", editor }),
+      onInsertDashboard: (editor) => setPicker({ kind: "dashboard", mode: "insert", editor }),
+      onInsertArtifact: (editor) => setPicker({ kind: "artifact", mode: "insert", editor }),
       onUnavailable: (what) => toast.info(tRef.current("blog.editor.insertSoon", { what })),
     }),
     [],
   );
-  const extensions = useMemo(
-    () =>
-      buildExtensions({
-        ...slashCallbacks,
-        onUploadError: (err) => toast.error(err instanceof Error ? err.message : tRef.current("blog.editor.uploadFailed")),
-      }),
-    [slashCallbacks],
-  );
+  const extensions = useMemo(() => {
+    const callbacks: EditorCallbacks = {
+      ...slashCallbacks,
+      onUploadError: (err) => toast.error(err instanceof Error ? err.message : tRef.current("blog.editor.uploadFailed")),
+      onConfigureWidget: (node: ProseMirrorNode, update) => {
+        const attrs = node.attrs as WidgetEmbedAttrs;
+        setPicker({ kind: "widget", mode: "edit", initial: attrs.widget ? { widget: attrs.widget, h: clampRows(attrs.h) } : null, update });
+      },
+      onConfigureDashboard: (node: ProseMirrorNode, update) => {
+        const attrs = node.attrs as DashboardEmbedAttrs;
+        setPicker({ kind: "dashboard", mode: "edit", initial: { published_dashboard_id: attrs.published_dashboard_id, display: attrs.display }, update });
+      },
+      onConfigureArtifact: (node: ProseMirrorNode, update) => {
+        const attrs = node.attrs as ArtifactCardAttrs;
+        setPicker({ kind: "artifact", mode: "edit", initial: { kind: attrs.kind, id: attrs.id }, update });
+      },
+    };
+    return buildExtensions(callbacks);
+  }, [slashCallbacks]);
 
   const editor = useEditor(
     {
@@ -281,41 +335,111 @@ function EditorForm({
     [extensions, queue],
   );
 
+  // ── Selectores (10-10) ────────────────────────────────────────────────────
+  const closePicker = useCallback(() => setPicker(null), []);
+
+  const confirmWidget = (value: WidgetPickerValue) => {
+    if (!picker || picker.kind !== "widget") return;
+    const attrs: WidgetEmbedAttrs = { schema: 1, h: clampRows(value.h), caption: "", widget: value.widget };
+    if (picker.mode === "insert") picker.editor.chain().focus().insertContent({ type: "widgetEmbed", attrs }).run();
+    else picker.update({ widget: value.widget, h: clampRows(value.h) });
+    setPicker(null);
+  };
+
+  const confirmDashboard = (value: DashboardPickerValue) => {
+    if (!picker || picker.kind !== "dashboard") return;
+    if (picker.mode === "insert") picker.editor.chain().focus().insertContent({ type: "dashboardEmbed", attrs: { schema: 1, ...value } }).run();
+    else picker.update({ ...value });
+    setPicker(null);
+  };
+
+  const confirmArtifact = (value: ArtifactPickerValue) => {
+    if (!picker || picker.kind !== "artifact") return;
+    if (picker.mode === "insert") picker.editor.chain().focus().insertContent({ type: "artifactCard", attrs: { schema: 1, ...value } }).run();
+    else picker.update({ ...value });
+    setPicker(null);
+  };
+
   // ── Acciones de cabecera ──────────────────────────────────────────────────
-  const handlePublish = async () => {
+  /** Envía lo pendiente sin esperar al debounce; false si el guardado falló (el toast ya avisó). */
+  const flushNow = async (): Promise<boolean> => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     await flush();
-    if (Object.keys(pendingRef.current).length > 0) return; // el guardado falló: el toast ya avisó
-    if (onPublish) onPublish(latestRef.current);
-    else toast.info(t("blog.editor.publishSoon"));
+    return Object.keys(pendingRef.current).length === 0;
+  };
+
+  const handlePublish = async () => {
+    if (!editor) return;
+    if (!(await flushNow())) return;
+    setPublishDoc(editor.getJSON());
+  };
+
+  const handlePublished = (saved: Article) => {
+    latestRef.current = saved;
+    setTitle(saved.title);
+    setSlug(saved.slug);
+    setSlugTouched(true);
+    setSummary(saved.summary ?? "");
+    setPub({ status: saved.status, published_version: saved.published_version, published_at: saved.published_at, visibility: saved.visibility, license: saved.license });
+    onSavedRef.current?.(saved);
+  };
+
+  const togglePreview = () => {
+    if (previewDoc) setPreviewDoc(null);
+    else if (editor) setPreviewDoc(editor.getJSON());
   };
 
   const publicUrl = username && slugValid ? publicArticleUrl(PUBLIC_SITE_BASE, username, slug) : null;
+  const isPublished = pub.status === "published" && pub.published_version > 0;
+  const publishedUrl = isPublished && username ? publicArticleUrl(PUBLIC_SITE_BASE, username, latestRef.current.slug) : null;
 
   return (
     <div className="flex flex-col h-full min-h-0">
+      {previewDoc && (
+        <ArticlePreview
+          article={{
+            slug,
+            title,
+            summary,
+            tags,
+            license: pub.license,
+            cover_url: cover?.url ?? null,
+            published_version: pub.published_version,
+            published_at: pub.published_at,
+          }}
+          doc={previewDoc}
+          onBack={() => setPreviewDoc(null)}
+        />
+      )}
+      {/* El editor sigue montado durante la vista previa (tiptap no se recrea). */}
+      <div className={previewDoc ? "hidden" : "flex flex-col h-full min-h-0"}>
       {/* Barra superior */}
       <div className="qa-topbar">
         <button type="button" onClick={onBack} className="qa-btn-ghost">
           <ArrowLeft size={13} />
           {t("blog.editor.back")}
         </button>
+        {isPublished && (
+          <span className="qa-badge" style={{ color: "var(--success)", borderColor: "color-mix(in srgb, var(--success) 45%, transparent)" }}>
+            {t("blog.editor.publishedBadge", { n: pub.published_version })}
+          </span>
+        )}
+        {publishedUrl && (
+          <a href={publishedUrl} target="_blank" rel="noopener noreferrer" className="qa-btn-ghost" title={publishedUrl}>
+            <ExternalLink size={13} />
+            {t("blog.editor.openPublic")}
+          </a>
+        )}
         <div className="flex-1" />
         <SaveIndicator status={status} />
-        <button
-          type="button"
-          onClick={() => setPreview((p) => !p)}
-          className="qa-btn-ghost"
-          aria-pressed={preview}
-          data-active={preview ? "true" : undefined}
-        >
-          {preview ? <EyeOff size={13} /> : <Eye size={13} />}
+        <button type="button" onClick={togglePreview} className="qa-btn-ghost" disabled={!editor}>
+          <Eye size={13} />
           {t("blog.editor.preview")}
         </button>
-        <button type="button" onClick={() => void handlePublish()} className="qa-btn-primary" disabled={status === "saving"}>
+        <button type="button" onClick={() => void handlePublish()} className="qa-btn-primary" disabled={status === "saving" || !editor}>
           <Send size={13} />
-          {t("blog.editor.publish")}
+          {isPublished ? t("blog.editor.republish", { n: pub.published_version + 1 }) : t("blog.editor.publish")}
         </button>
       </div>
 
@@ -377,13 +501,6 @@ function EditorForm({
             </div>
           </section>
 
-          {preview && (
-            <div className="qa-preview-note" role="note">
-              <Eye size={14} />
-              <span>{t("blog.editor.previewSoon")}</span>
-            </div>
-          )}
-
           {/* Editor */}
           <div className="qa-editor-shell">
             <EditorToolbar editor={editor} callbacks={slashCallbacks} />
@@ -391,6 +508,38 @@ function EditorForm({
           </div>
         </div>
       </div>
+      </div>
+
+      {/* Selectores (10-10) */}
+      <WidgetPickerModal
+        isOpen={picker?.kind === "widget"}
+        initial={picker?.kind === "widget" && picker.mode === "edit" ? picker.initial : null}
+        onClose={closePicker}
+        onConfirm={confirmWidget}
+      />
+      <DashboardPickerModal
+        isOpen={picker?.kind === "dashboard"}
+        initial={picker?.kind === "dashboard" && picker.mode === "edit" ? picker.initial : null}
+        onClose={closePicker}
+        onConfirm={confirmDashboard}
+      />
+      <ArtifactPickerModal
+        isOpen={picker?.kind === "artifact"}
+        initial={picker?.kind === "artifact" && picker.mode === "edit" ? picker.initial : null}
+        onClose={closePicker}
+        onConfirm={confirmArtifact}
+      />
+
+      {/* Publicar (10-10) */}
+      {publishDoc && (
+        <PublishArticleDialog
+          isOpen
+          onClose={() => setPublishDoc(null)}
+          article={{ ...latestRef.current, ...pub }}
+          editorDoc={publishDoc}
+          onPublished={handlePublished}
+        />
+      )}
     </div>
   );
 }

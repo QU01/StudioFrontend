@@ -385,6 +385,67 @@ export async function unpublishDashboard(id: number): Promise<void> {
   if (!res.ok) throw new PublishError(res.status, await readErrors(res));
 }
 
+// ── Artefactos publicados (PUB-7; 10-10 los usa desde el selector del artículo) ──
+// `GET/POST published-artifacts/`. `meta` lo rellena el servidor con
+// `artifact_public_meta` (sólo campos inocuos) y es lo que pinta la tarjeta.
+export type PublishedArtifactKind =
+  | "dataset"
+  | "pipeline"
+  | "checkpoint"
+  | "designer"
+  | "domain_model"
+  | "cad_generator"
+  | "design_workflow"
+  | "phy_run";
+
+export interface PublishedArtifact {
+  id: number;
+  kind: PublishedArtifactKind;
+  object_id: number | null;
+  external_ref: string;
+  title: string;
+  slug: string;
+  summary: string;
+  visibility: Visibility;
+  license: string;
+  meta: Record<string, unknown>;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublishedArtifactCreate {
+  kind: PublishedArtifactKind;
+  object_id: number;
+  slug: string;
+  title: string;
+  summary?: string;
+  visibility?: Exclude<Visibility, "private">;
+  license?: string;
+}
+
+export async function listPublishedArtifacts(filter: { kind?: PublishedArtifactKind; object_id?: number } = {}): Promise<PublishedArtifact[]> {
+  const params = new URLSearchParams();
+  if (filter.kind) params.set("kind", filter.kind);
+  if (filter.object_id != null) params.set("object_id", String(filter.object_id));
+  const qs = params.toString();
+  const res = await fetchWithAuth(`${DJANGO_API_BASE}/published-artifacts/${qs ? `?${qs}` : ""}`);
+  if (!res.ok) throw new PublishError(res.status, await readErrors(res));
+  const data = (await res.json()) as unknown;
+  if (Array.isArray(data)) return data as PublishedArtifact[];
+  const results = (data as { results?: unknown })?.results;
+  return Array.isArray(results) ? (results as PublishedArtifact[]) : [];
+}
+
+export async function createPublishedArtifact(payload: PublishedArtifactCreate): Promise<PublishedArtifact> {
+  const res = await fetchWithAuth(`${DJANGO_API_BASE}/published-artifacts/`, {
+    method: "POST",
+    body: JSON.stringify({ visibility: "public", summary: "", ...payload }),
+  });
+  if (!res.ok) throw new PublishError(res.status, await readErrors(res));
+  return (await res.json()) as PublishedArtifact;
+}
+
 export interface PublishPreflight {
   caps: Record<string, number>;
   media_prefix: string;

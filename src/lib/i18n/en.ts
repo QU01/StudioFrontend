@@ -1491,6 +1491,7 @@ export const en = {
       loadFailed: "The article could not be loaded.",
       titlePlaceholder: "Article title",
       slug: "Slug",
+      details: "Details",
       slugPlaceholder: "my-article",
       slugInvalid: "Lowercase letters, digits and hyphens only (1-80 characters).",
       slugReserved: "That slug is reserved.",

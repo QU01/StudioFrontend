@@ -21,7 +21,11 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  ChevronDown,
   ExternalLink,
+  Hash,
+  Image as ImageIcon,
+  Link2,
   Eye,
   ImagePlus,
   Loader2,
@@ -161,6 +165,9 @@ function EditorForm({
   });
   // Documento capturado al pulsar "Publicar" (el diálogo congela ESE documento).
   const [publishDoc, setPublishDoc] = useState<JSONContent | null>(null);
+  // Metadatos plegados por defecto: la página es para escribir. Se abren a mano o si
+  // el slug es inválido (hay que verlo para corregirlo).
+  const [metaOpen, setMetaOpen] = useState(false);
   const [picker, setPicker] = useState<PickerState | null>(null);
 
   // ── Autoguardado ──────────────────────────────────────────────────────────
@@ -455,8 +462,22 @@ function EditorForm({
             aria-label={t("blog.editor.titlePlaceholder")}
           />
 
-          {/* Metadatos */}
-          <section className="qa-meta">
+          {/* Metadatos (plegados) */}
+          <section className="qa-meta" data-open={metaOpen || !!slugError ? "true" : "false"}>
+            <button type="button" className="qa-meta-toggle" onClick={() => setMetaOpen((o) => !o)} aria-expanded={metaOpen || !!slugError}>
+              <span className="qa-meta-chip" style={slugError ? { color: "var(--error)" } : undefined}>
+                <Link2 size={12} />
+                <span className="qa-mono truncate">{slugError ? t("blog.editor.slug") + " ✕" : publicUrl ?? `/${slug || "…"}`}</span>
+              </span>
+              <span className="qa-meta-chip"><Hash size={12} />{tags.length ? tags.map((x) => `#${x}`).join(" ") : t("blog.editor.tags")}</span>
+              <span className="qa-meta-chip"><ImageIcon size={12} />{cover ? t("blog.editor.cover") + " ✓" : t("blog.editor.cover")}</span>
+              <span className="flex-1" />
+              <span className="qa-meta-chip qa-meta-chip--action">
+                {t("blog.editor.details")}
+                <ChevronDown size={13} className="qa-meta-chevron" />
+              </span>
+            </button>
+            <div className="qa-meta-body">
             <div className="qa-meta-row">
               <label className="qa-field">
                 <span className="qa-label">{t("blog.editor.slug")}</span>
@@ -498,6 +519,7 @@ function EditorForm({
                   className="qa-input resize-y"
                 />
               </label>
+            </div>
             </div>
           </section>
 

@@ -4,17 +4,45 @@
 // artículo. attrs = {schema: 1, h (filas de 80 px, 1-40), caption, widget: Widget}.
 // El borrador puede carecer de `data_snapshot`; al publicar (10-10) se congela.
 //
-// En este plan la vista es una TARJETA DE MARCADOR: muestra tipo/título/alto y
-// dos acciones. "Configurar" delega en `options.onConfigure` — el gancho por el
-// que 10-10 enchufa el selector real sin tocar el esquema.
+// La vista renderiza el widget EN VIVO con `WidgetRenderer` (el mismo del builder)
+// y los datos de la corrida a la que está atado; "Configurar" delega en
+// `options.onConfigure` (el selector de 10-10). Al publicar, `data_snapshot`
+// congela exactamente lo que se ve aquí.
 
+import { useEffect, useState } from "react";
 import { Node, mergeAttributes } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { LayoutPanelTop, Settings2, Trash2 } from "lucide-react";
-import type { Widget } from "@/components/dashboard-builder/types";
+import type { RunSummary, Widget } from "@/components/dashboard-builder/types";
+import { WidgetRenderer } from "@/components/dashboard-builder/WidgetRenderer";
+import { listRuns } from "@/lib/dashboardSources";
 import { ROW_HEIGHT } from "@/lib/publishing";
 import { jsonAttr, stringAttr } from "./attrs";
+
+/** Corridas persistidas (caché de 15 s en dashboardSources); null mientras cargan. */
+function useRuns(): RunSummary[] | null {
+  const [runs, setRuns] = useState<RunSummary[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    listRuns().then((r) => { if (!cancelled) setRuns(r); });
+    return () => { cancelled = true; };
+  }, []);
+  return runs;
+}
+
+/** Datos del widget como los resuelve el builder: `run.results[node_id]` de la corrida ligada (o la más reciente). */
+function LiveWidget({ widget }: { widget: Widget }) {
+  const runs = useRuns();
+  if (runs === null) return <div className="qa-embed-live-empty">Cargando datos…</div>;
+  const run = runs.find((r) => r.id === widget.binding?.run_id) ?? runs[0];
+  const value = run?.results?.[widget.binding?.node_id ?? ""];
+  return (
+    <div className="qa-embed-live">
+      <WidgetRenderer widget={widget} value={value} />
+    </div>
+  );
+}
 
 export type UpdateAttrs = (attrs: Record<string, unknown>) => void;
 
@@ -69,10 +97,14 @@ function WidgetEmbedView({ node, updateAttributes, deleteNode, selected, editor,
             {rows} {rows === 1 ? "fila" : "filas"} · {rows * ROW_HEIGHT}px
           </span>
         </div>
-        <div className="qa-embed-body">
-          <strong>{widgetTitle(attrs.widget)}</strong>
-          <span>El widget se renderiza en la vista previa y al publicar.</span>
-        </div>
+        {attrs.widget ? (
+          <LiveWidget widget={attrs.widget} />
+        ) : (
+          <div className="qa-embed-body">
+            <strong>{widgetTitle(attrs.widget)}</strong>
+            <span>Configura el widget para verlo aquí.</span>
+          </div>
+        )}
         {editable && (
           <div className="qa-embed-actions">
             <button

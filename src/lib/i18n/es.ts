@@ -1478,6 +1478,7 @@ export const es: Dictionary = {
       loadFailed: "No se pudo cargar el artículo.",
       titlePlaceholder: "Título del artículo",
       slug: "Slug",
+      details: "Detalles",
       slugPlaceholder: "mi-articulo",
       slugInvalid: "Sólo minúsculas, dígitos y guiones (1-80 caracteres).",
       slugReserved: "Ese slug está reservado.",

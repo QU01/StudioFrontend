@@ -85,17 +85,39 @@ function WidgetEmbedView({ node, updateAttributes, deleteNode, selected, editor,
   const options = extension.options as WidgetEmbedOptions;
   const editable = editor.isEditable;
   const rows = clampRows(attrs.h);
+  const runId = attrs.widget?.binding?.run_id ?? null;
+  // Cabecera (10-14): `WIDGET · <TIPO>` · corrida · filas · Configurar · papelera.
   return (
     <NodeViewWrapper className="qa-embed" data-selected={selected ? "true" : undefined}>
       <div className="qa-embed-card" style={{ minHeight: rows * ROW_HEIGHT }} contentEditable={false}>
         <div className="qa-embed-head">
           <span className="qa-embed-kind">
-            <LayoutPanelTop size={13} />
+            <LayoutPanelTop size={12} />
             Widget · {attrs.widget?.type ?? "—"}
           </span>
-          <span className="qa-embed-meta">
-            {rows} {rows === 1 ? "fila" : "filas"} · {rows * ROW_HEIGHT}px
+          <span className="qa-embed-run" title={widgetTitle(attrs.widget)}>
+            {runId !== null ? `corrida #${runId}` : attrs.widget ? "corrida más reciente" : "sin configurar"}
           </span>
+          <span className="qa-embed-spacer" />
+          <span className="qa-embed-meta">
+            {rows} {rows === 1 ? "fila" : "filas"}
+          </span>
+          {editable && (
+            <>
+              <button
+                type="button"
+                onClick={() => options.onConfigure?.(node, updateAttributes)}
+                disabled={!options.onConfigure}
+                title={options.onConfigure ? "Configurar widget" : "Disponible en el siguiente paso"}
+              >
+                <Settings2 size={12} />
+                Configurar
+              </button>
+              <button type="button" onClick={deleteNode} title="Quitar widget" aria-label="Quitar widget" className="qa-danger qa-embed-iconbtn">
+                <Trash2 size={13} />
+              </button>
+            </>
+          )}
         </div>
         {attrs.widget ? (
           <LiveWidget widget={attrs.widget} />
@@ -103,23 +125,6 @@ function WidgetEmbedView({ node, updateAttributes, deleteNode, selected, editor,
           <div className="qa-embed-body">
             <strong>{widgetTitle(attrs.widget)}</strong>
             <span>Configura el widget para verlo aquí.</span>
-          </div>
-        )}
-        {editable && (
-          <div className="qa-embed-actions">
-            <button
-              type="button"
-              onClick={() => options.onConfigure?.(node, updateAttributes)}
-              disabled={!options.onConfigure}
-              title={options.onConfigure ? "Configurar widget" : "Disponible en el siguiente paso"}
-            >
-              <Settings2 size={13} />
-              Configurar
-            </button>
-            <button type="button" onClick={deleteNode} title="Quitar" className="qa-danger">
-              <Trash2 size={13} />
-              Quitar
-            </button>
           </div>
         )}
       </div>

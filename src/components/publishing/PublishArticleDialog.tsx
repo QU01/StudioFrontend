@@ -39,6 +39,8 @@ export interface PublishArticleDialogProps {
   /** Documento actual del editor (content_json vivo, sin snapshots). */
   editorDoc: JSONContent;
   onPublished?: (article: Article) => void;
+  /** Visibilidad/licencia elegidas fuera del diálogo (carril "Publicación" del editor, 10-14). */
+  initial?: { visibility?: "public" | "unlisted"; license?: string };
 }
 
 const SOURCE_LABELS: Array<{ key: keyof SnapshotOptions; label: string }> = [
@@ -48,7 +50,7 @@ const SOURCE_LABELS: Array<{ key: keyof SnapshotOptions; label: string }> = [
   { key: "datasetProfile", label: "Perfil del dataset activo" },
 ];
 
-export function PublishArticleDialog({ isOpen, onClose, article, editorDoc, onPublished }: PublishArticleDialogProps) {
+export function PublishArticleDialog({ isOpen, onClose, article, editorDoc, onPublished, initial }: PublishArticleDialogProps) {
   const { user } = useAuth();
   const widgets = useMemo(() => collectWidgetEmbeds(editorDoc), [editorDoc]);
   const customJsWithSources = useMemo(() => widgets.filter(usesSources), [widgets]);
@@ -149,8 +151,8 @@ export function PublishArticleDialog({ isOpen, onClose, article, editorDoc, onPu
         title: article.title,
         slug: article.slug,
         summary: article.summary,
-        visibility: article.visibility === "unlisted" ? "unlisted" : "public",
-        license: article.license,
+        visibility: initial?.visibility ?? (article.visibility === "unlisted" ? "unlisted" : "public"),
+        license: initial?.license ?? article.license,
       }}
       report={report}
       computing={computing}

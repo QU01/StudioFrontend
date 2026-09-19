@@ -37,7 +37,8 @@ export interface PublishDialogProps {
   confirmLabel?: string;
 }
 
-const LICENSES = ["", "CC-BY-4.0", "CC-BY-SA-4.0", "CC-BY-NC-4.0", "MIT", "All rights reserved"];
+/** Licencias que ofrece el selector (también el carril "Publicación" del editor, 10-14). */
+export const LICENSES = ["", "CC-BY-4.0", "CC-BY-SA-4.0", "CC-BY-NC-4.0", "MIT", "All rights reserved"];
 
 export function PublishDialog({
   isOpen, onClose, heading, initial, report, computing, blocked, children, urlPreview, onConfirm, confirmLabel = "Publicar",

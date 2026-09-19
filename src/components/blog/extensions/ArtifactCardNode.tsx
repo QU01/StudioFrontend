@@ -8,7 +8,9 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { Package, Settings2, Trash2 } from "lucide-react";
+import { ExternalLink, Package, Settings2, Trash2 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthContext";
+import { PUBLIC_SITE_BASE } from "@/lib/auth";
 import { intAttr, jsonAttr, stringAttr } from "./attrs";
 import type { UpdateAttrs } from "./WidgetEmbedNode";
 
@@ -67,53 +69,66 @@ function formatMetaValue(value: unknown): string {
   return JSON.stringify(value).slice(0, 80);
 }
 
+/** Resumen compacto de los metadatos públicos: hasta 3 pares `clave: valor`. */
+function metaSummary(meta: Record<string, unknown> | null): string {
+  if (!meta || typeof meta !== "object") return "";
+  return Object.entries(meta)
+    .slice(0, 3)
+    .map(([k, v]) => `${k}: ${formatMetaValue(v)}`)
+    .join(" · ");
+}
+
 function ArtifactCardView({ node, updateAttributes, deleteNode, selected, editor, extension }: NodeViewProps) {
   const attrs = node.attrs as ArtifactCardAttrs;
   const options = extension.options as ArtifactCardOptions;
+  const { user } = useAuth();
   const editable = editor.isEditable;
   const kindLabel = attrs.kind && attrs.kind in ARTIFACT_KIND_LABELS ? ARTIFACT_KIND_LABELS[attrs.kind as ArtifactKind] : "Artefacto";
-  const meta = attrs.meta && typeof attrs.meta === "object" ? Object.entries(attrs.meta).slice(0, 8) : [];
+  const sub = attrs.summary || metaSummary(attrs.meta) || (attrs.published_artifact_id ? `#${attrs.published_artifact_id} · publicado en tu perfil` : "Sin enlazar · elige un artefacto publicado");
+  const profileUrl = user?.username ? `${PUBLIC_SITE_BASE.replace(/\/+$/, "")}/u/${user.username}` : null;
+  // Tarjeta de referencia (10-14): acento magenta, icono de 44 px, KIND · título · resumen · "Ver en el perfil".
   return (
     <NodeViewWrapper className="qa-embed" data-selected={selected ? "true" : undefined}>
-      <div className="qa-embed-card qa-embed-card--artifact" contentEditable={false}>
-        <div className="qa-embed-head">
-          <span className="qa-embed-kind">
-            <Package size={13} />
-            <span className="qa-badge">{kindLabel}</span>
-          </span>
-          <span className="qa-embed-meta">{attrs.published_artifact_id ? `#${attrs.published_artifact_id}` : "sin enlazar"}</span>
-        </div>
-        <div className="qa-embed-body">
-          <strong>{attrs.title || "Artefacto sin título"}</strong>
-          {attrs.summary && <span>{attrs.summary}</span>}
-          {meta.length > 0 && (
-            <dl className="qa-meta-grid">
-              {meta.map(([key, value]) => (
-                <div key={key}>
-                  <dt>{key}</dt>
-                  <dd>{formatMetaValue(value)}</dd>
-                </div>
-              ))}
-            </dl>
+      <div className="qa-refcard qa-refcard--artifact" contentEditable={false}>
+        <span className="qa-refcard-icon">
+          <Package size={20} />
+        </span>
+        <span className="qa-refcard-text">
+          <span className="qa-refcard-kind">{kindLabel}</span>
+          <span className="qa-refcard-title">{attrs.title || "Artefacto sin título"}</span>
+          <span className="qa-refcard-sub" title={sub}>{sub}</span>
+        </span>
+        <span className="qa-refcard-side">
+          <a
+            className="qa-refcard-link"
+            href={profileUrl ?? "#"}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={profileUrl && attrs.published_artifact_id ? undefined : "true"}
+            onClick={(e) => {
+              if (!profileUrl || !attrs.published_artifact_id) e.preventDefault();
+            }}
+          >
+            Ver en el perfil
+            <ExternalLink size={12} />
+          </a>
+          {editable && (
+            <span className="qa-refcard-actions">
+              <button
+                type="button"
+                onClick={() => options.onConfigure?.(node, updateAttributes)}
+                disabled={!options.onConfigure}
+                title={options.onConfigure ? "Elegir artefacto" : "Disponible en el siguiente paso"}
+              >
+                <Settings2 size={12} />
+                Configurar
+              </button>
+              <button type="button" onClick={deleteNode} title="Quitar artefacto" aria-label="Quitar artefacto" className="qa-danger qa-embed-iconbtn">
+                <Trash2 size={13} />
+              </button>
+            </span>
           )}
-        </div>
-        {editable && (
-          <div className="qa-embed-actions">
-            <button
-              type="button"
-              onClick={() => options.onConfigure?.(node, updateAttributes)}
-              disabled={!options.onConfigure}
-              title={options.onConfigure ? "Elegir artefacto" : "Disponible en el siguiente paso"}
-            >
-              <Settings2 size={13} />
-              Configurar
-            </button>
-            <button type="button" onClick={deleteNode} title="Quitar" className="qa-danger">
-              <Trash2 size={13} />
-              Quitar
-            </button>
-          </div>
-        )}
+        </span>
       </div>
     </NodeViewWrapper>
   );

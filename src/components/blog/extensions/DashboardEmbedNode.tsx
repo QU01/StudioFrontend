@@ -43,48 +43,53 @@ function DashboardEmbedView({ node, updateAttributes, deleteNode, selected, edit
   const options = extension.options as DashboardEmbedOptions;
   const editable = editor.isEditable;
   const url = attrs.username && attrs.slug ? publicDashboardUrl(PUBLIC_SITE_BASE, attrs.username, attrs.slug) : null;
+  // Tarjeta de referencia (10-14): icono · DASHBOARD · título · ruta · abrir / configurar / quitar.
   return (
     <NodeViewWrapper className="qa-embed" data-selected={selected ? "true" : undefined}>
-      <div className="qa-embed-card qa-embed-card--dashboard" contentEditable={false}>
-        <div className="qa-embed-head">
-          <span className="qa-embed-kind">
-            <LayoutDashboard size={13} />
-            Dashboard · {attrs.display === "compact" ? "compacto" : "completo"}
+      <div className="qa-refcard qa-refcard--dashboard" contentEditable={false}>
+        <span className="qa-refcard-icon">
+          <LayoutDashboard size={20} />
+        </span>
+        <span className="qa-refcard-text">
+          <span className="qa-refcard-kind">Dashboard · {attrs.display === "compact" ? "compacto" : "completo"}</span>
+          <span className="qa-refcard-title">{attrs.title || "Dashboard sin título"}</span>
+          <span className="qa-refcard-sub qa-mono">
+            {attrs.username && attrs.slug ? `/u/${attrs.username}/d/${attrs.slug}` : "Sin enlazar · elige un dashboard publicado"}
+            {attrs.published_dashboard_id ? ` · #${attrs.published_dashboard_id}` : ""}
           </span>
-          <span className="qa-embed-meta">{attrs.published_dashboard_id ? `#${attrs.published_dashboard_id}` : "sin enlazar"}</span>
-        </div>
-        <div className="qa-embed-body">
-          <strong>{attrs.title || "Dashboard sin título"}</strong>
-          <span className="qa-mono">{attrs.username && attrs.slug ? `/u/${attrs.username}/d/${attrs.slug}` : "—"}</span>
-        </div>
-        <div className="qa-embed-actions">
-          <button
-            type="button"
-            disabled={!url}
-            onClick={() => url && window.open(url, "_blank", "noopener")}
+        </span>
+        <span className="qa-refcard-side">
+          <a
+            className="qa-refcard-link"
+            href={url ?? "#"}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={url ? undefined : "true"}
+            onClick={(e) => {
+              if (!url) e.preventDefault();
+            }}
             title="Abrir el dashboard publicado"
           >
-            <ExternalLink size={13} />
             Abrir dashboard
-          </button>
+            <ExternalLink size={12} />
+          </a>
           {editable && (
-            <>
+            <span className="qa-refcard-actions">
               <button
                 type="button"
                 onClick={() => options.onConfigure?.(node, updateAttributes)}
                 disabled={!options.onConfigure}
                 title={options.onConfigure ? "Elegir dashboard" : "Disponible en el siguiente paso"}
               >
-                <Settings2 size={13} />
+                <Settings2 size={12} />
                 Configurar
               </button>
-              <button type="button" onClick={deleteNode} title="Quitar" className="qa-danger">
+              <button type="button" onClick={deleteNode} title="Quitar dashboard" aria-label="Quitar dashboard" className="qa-danger qa-embed-iconbtn">
                 <Trash2 size={13} />
-                Quitar
               </button>
-            </>
+            </span>
           )}
-        </div>
+        </span>
       </div>
     </NodeViewWrapper>
   );

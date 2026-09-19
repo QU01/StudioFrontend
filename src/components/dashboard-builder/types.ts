@@ -226,3 +226,8 @@ export interface RunSummary {
   finished_at: string | null;
   results: NodeResultMap;
 }
+
+// ── Publicación (Fase 10, PUB-4) ─────────────────────────────────────────────
+// Un widget publicado es el widget del builder + sus datos congelados. El esquema
+// completo del snapshot vive en @/lib/publishing (mismos caps que core/publishing.py).
+export type { DataSnapshot, PublishedWidget } from "@/lib/publishing";

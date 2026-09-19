@@ -8,7 +8,7 @@ import "react-resizable/css/styles.css";
 // Loaded client-only to avoid SSR issues with getBoundingClientRect inside WidthProvider
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const GridLayout = dynamic(() => import("react-grid-layout"), { ssr: false }) as ComponentType<any>;
-import { Plus, Save, Trash2, Layout } from "lucide-react";
+import { Plus, Save, Trash2, Layout, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
 import type { DashboardDef, Widget, LayoutItem, RunSummary, WidgetType } from "./types";
@@ -18,6 +18,8 @@ import { WidgetRenderer } from "./WidgetRenderer";
 import { WidgetPalette } from "./WidgetPalette";
 import { WidgetConfigPanel } from "./WidgetConfigPanel";
 import { SaveModal } from "@/components/ui/SaveModal";
+import { PublishDashboardDialog } from "@/components/publishing/PublishDashboardDialog";
+import { listPublishedDashboards, type PublishedDashboardSummary } from "@/lib/publishing";
 
 function generateId() {
   return `w-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -32,6 +34,15 @@ export function DashboardBuilderView() {
   const [savedDashboards, setSavedDashboards] = useState<DashboardDef[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  // Publicación en el perfil público (Fase 10, PUB-4): el diálogo congela los datos
+  // de cada widget (snapshot) y muestra qué sale del equipo antes de enviar.
+  const [isPublishOpen, setIsPublishOpen] = useState(false);
+  const [published, setPublished] = useState<PublishedDashboardSummary[]>([]);
+  const publishedOfThis = dashboard.id ? published.find(p => p.source_dashboard === dashboard.id) ?? null : null;
+
+  useEffect(() => {
+    listPublishedDashboards().then(setPublished).catch(() => {});
+  }, []);
 
   useEffect(() => {
     // Fetch pipeline runs from Django (persisted across sessions)
@@ -196,6 +207,15 @@ export function DashboardBuilderView() {
             <Save size={13} />
             {isSaving ? "Saving…" : "Save"}
           </button>
+          <button
+            onClick={() => (dashboard.id ? setIsPublishOpen(true) : setIsSaveModalOpen(true))}
+            disabled={dashboard.widgets.length === 0}
+            title={dashboard.id ? "Publicar en tu perfil público" : "Guarda el dashboard para poder publicarlo"}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-medium text-[#0A0E14] bg-gradient-to-r from-[#00f0ff] to-[#0a58ca] disabled:opacity-40 hover:brightness-110 transition-all"
+          >
+            <UploadCloud size={13} />
+            {publishedOfThis ? `Republicar (v${publishedOfThis.version})` : "Publicar"}
+          </button>
         </div>
       </div>
 
@@ -264,6 +284,16 @@ export function DashboardBuilderView() {
           onUpdate={updateWidget}
         />
       </div>
+      <PublishDashboardDialog
+        isOpen={isPublishOpen}
+        onClose={() => setIsPublishOpen(false)}
+        dashboard={dashboard}
+        runs={runs}
+        previous={publishedOfThis && publishedOfThis.visibility !== "private"
+          ? { slug: publishedOfThis.slug, visibility: publishedOfThis.visibility, license: publishedOfThis.license, summary: publishedOfThis.summary }
+          : null}
+        onPublished={() => { listPublishedDashboards().then(setPublished).catch(() => {}); }}
+      />
       <SaveModal
         isOpen={isSaveModalOpen}
         onClose={() => setIsSaveModalOpen(false)}

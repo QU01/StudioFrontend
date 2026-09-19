@@ -21,6 +21,7 @@ import { usePhyNavigation } from "@/stores/phyNavigation";
 import { CadStudioView } from "@/components/cad/CadStudioView";
 import { useCadNavigation } from "@/stores/cadNavigation";
 import { ProfileView } from "@/components/profile/ProfileView";
+import { BlogView } from "@/components/blog/BlogView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
@@ -156,6 +157,10 @@ export default function Home() {
         {/* Ajustes de perfil (10-06): página completa, misma convención de montaje oculto. */}
         <div style={{ display: activeView === "profile" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <ProfileView />
+        </div>
+        {/* Blog (10-09): lista + editor de artículos; pide la lista la primera vez que se activa. */}
+        <div style={{ display: activeView === "blog" ? "flex" : "none", height: "100%", flexDirection: "column", overflowY: "auto" }}>
+          <BlogView active={activeView === "blog"} />
         </div>
       </main>
 

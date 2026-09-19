@@ -5,7 +5,7 @@ import { useState } from "react";
 import {
   LayoutDashboard, Database, GitBranch, Brain,
   Settings, User, Mail, LogOut,
-  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow, Cuboid, UserCircle,
+  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow, Cuboid, UserCircle, PenLine,
   type LucideIcon,
 } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -56,6 +56,8 @@ const navSections: { header: string; items: NavItem[] }[] = [
       { icon: Fan,            label: "Phy Models",        id: "phy-models",       hasSubmenu: false },
       // Vista propia "CAD" (09-14, D-161): inicio + editor CadQuery; montada oculta en page.tsx.
       { icon: Cuboid,         label: "CAD",               id: "cad",              hasSubmenu: false, labelKey: "cad.nav.label" },
+      // Blog (10-09): mis artículos + editor tiptap; montada oculta en page.tsx.
+      { icon: PenLine,        label: "Blog",              id: "blog",             hasSubmenu: false, labelKey: "blog.nav.label" },
     ],
   },
   {

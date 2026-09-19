@@ -1384,6 +1384,72 @@ export const en = {
       downloadPending: "download from the pipeline directory (no download endpoint yet)",
     },
   },
+  // Session menu in the navbar (10-06).
+  auth: {
+    menu: {
+      publicProfile: "My public profile",
+      profileSettings: "Profile settings",
+      logout: "Sign out",
+      openMenu: "Account menu",
+    },
+    status: {
+      title: "Account status",
+      username: "Username",
+      email: "Email",
+      emailVerified: "Email verified",
+      yes: "yes",
+      no: "no",
+      resend: "Resend verification",
+      resending: "Sending…",
+      resent: "Verification email sent. Check your inbox.",
+      resendFailed: "The verification email could not be sent.",
+      active: "Active account",
+      pending: "Pending activation",
+    },
+  },
+  // Profile settings view (10-06).
+  profile: {
+    nav: {
+      label: "Profile",
+    },
+    title: "Profile settings",
+    subtitle: "This is what other people see on your public page.",
+    viewPublic: "View my public profile",
+    save: "Save changes",
+    saving: "Saving…",
+    saved: "Profile saved.",
+    saveFailed: "The profile could not be saved.",
+    loadFailed: "The profile could not be loaded.",
+    noChanges: "No changes to save.",
+    sections: {
+      identity: "Identity",
+      about: "About you",
+    },
+    fields: {
+      displayName: "Display name",
+      displayNamePlaceholder: "How you want to be called",
+      location: "Location",
+      locationPlaceholder: "City, country",
+      website: "Website",
+      websitePlaceholder: "https://",
+      skills: "Skills",
+      skillsPlaceholder: "Type a skill and press Enter",
+      skillsHelp: "Enter or comma adds; Backspace removes the last one. Up to {max}.",
+      skillsFull: "Maximum of {max} skills reached.",
+      bio: "Bio",
+      bioPlaceholder: "A few lines about what you do and what you build.",
+    },
+    avatar: {
+      label: "Avatar",
+      dropHint: "Drop an image or click to choose one",
+      dropActive: "Drop it here",
+      formats: "PNG, JPEG or WebP · up to 5 MB",
+      uploading: "Uploading…",
+      uploaded: "Avatar updated.",
+      failed: "The avatar could not be uploaded.",
+      change: "Change",
+    },
+  },
 } as const;
 
 /**

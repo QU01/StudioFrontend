@@ -20,6 +20,7 @@ import { PhyModelsView } from "@/components/phy/PhyModelsView";
 import { usePhyNavigation } from "@/stores/phyNavigation";
 import { CadStudioView } from "@/components/cad/CadStudioView";
 import { useCadNavigation } from "@/stores/cadNavigation";
+import { ProfileView } from "@/components/profile/ProfileView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
@@ -113,6 +114,8 @@ export default function Home() {
           // se toca `activeView`: si el usuario salió a Pipeline, fue por algo (D-128:
           // visibilidad sí, interrupción no).
           onOpenChat={() => setChatOpen(true)}
+          // Menú de usuario (10-06): "Ajustes de perfil" cambia a la vista profile.
+          onOpenProfile={() => navigateTo("profile")}
         />
       </div>
 
@@ -149,6 +152,10 @@ export default function Home() {
         {/* Vista CAD (09-14, D-161/H-7): montada oculta con `active` — el visor no crea WebGL a ciegas. */}
         <div style={{ display: activeView === "cad" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
           <CadStudioView active={activeView === "cad"} />
+        </div>
+        {/* Ajustes de perfil (10-06): página completa, misma convención de montaje oculto. */}
+        <div style={{ display: activeView === "profile" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <ProfileView />
         </div>
       </main>
 

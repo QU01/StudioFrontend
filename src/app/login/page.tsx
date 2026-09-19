@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/components/auth/AuthContext";
 import { DJANGO_API_BASE } from "@/lib/auth";
 import { useRouter } from "next/navigation";
-import { Lock, User, Target, ArrowRight, Loader2 } from "lucide-react";
+import { Lock, User, ArrowRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -35,19 +35,43 @@ export default function LoginPage() {
         body: JSON.stringify({ username, password }),
       });
 
-      const data = await res.json();
+      let data: Record<string, unknown> = {};
+      try {
+        data = await res.json();
+      } catch {
+        /* 429 u otros pueden venir sin cuerpo JSON */
+      }
 
-      if (res.ok) {
+      if (res.ok && typeof data.access === "string" && typeof data.refresh === "string") {
         await loginUser(data.access, data.refresh);
         router.push("/");
-      } else {
-        const errorMsg = typeof data === 'object' && Object.values(data)[0] 
-          ? String((Object.values(data)[0] as any[])[0] || Object.values(data)[0]) 
-          : "Authentication failed. Please check your credentials.";
-        setError(data.detail || errorMsg);
+        return;
       }
+
+      // Contraseña correcta pero cuenta no activa (beta cerrada, 10-02).
+      if (res.status === 403) {
+        if (data.code === "account_pending") {
+          setError("Tu cuenta aún no ha sido activada por un administrador.");
+        } else if (data.code === "email_unverified") {
+          setError("Verifica tu correo antes de entrar.");
+        } else {
+          setError(typeof data.detail === "string" ? data.detail : "No tienes acceso.");
+        }
+        return;
+      }
+      if (res.status === 401) {
+        setError("Usuario o contraseña incorrectos.");
+        return;
+      }
+      if (res.status === 429) {
+        setError("Demasiados intentos, espera un momento.");
+        return;
+      }
+      setError(
+        typeof data.detail === "string" ? data.detail : "No se pudo iniciar sesión. Revisa tus credenciales."
+      );
     } catch {
-      setError("Network error. Make sure the backend is running.");
+      setError("Error de red. Comprueba que el servidor esté en marcha.");
     } finally {
       setLoading(false);
     }
@@ -55,7 +79,7 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-[#0d1117] flex items-center justify-center relative overflow-hidden">
-      {/* Dynamic Background Elements */}
+      {/* Fondo dinámico */}
       <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-[#00f0ff] rounded-full mix-blend-screen filter blur-[150px] opacity-20 animate-pulse" />
       <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-[#0a58ca] rounded-full mix-blend-screen filter blur-[150px] opacity-20 animate-pulse" style={{ animationDelay: "2s" }} />
       
@@ -92,10 +116,10 @@ export default function LoginPage() {
           </div>
 
           <h2 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-white to-white/60 text-center tracking-tight mb-2">
-            Welcome Back
+            Bienvenido de nuevo
           </h2>
           <p className="text-white/40 text-sm text-center mb-8">
-            Sign in to continue to Quasar Studio
+            Inicia sesión para continuar en Quasar Studio
           </p>
 
           {error && (
@@ -112,7 +136,8 @@ export default function LoginPage() {
               <input
                 className="w-full bg-[#0d1117]/80 text-white border border-white/10 rounded-xl py-3.5 pl-11 pr-4 outline-none focus:border-[#00f0ff]/50 focus:bg-[#0d1117] focus:shadow-[0_0_15px_rgba(0,240,255,0.1)] transition-all placeholder:text-white/20"
                 type="text"
-                placeholder="Username"
+                placeholder="Usuario"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -126,7 +151,8 @@ export default function LoginPage() {
               <input
                 className="w-full bg-[#0d1117]/80 text-white border border-white/10 rounded-xl py-3.5 pl-11 pr-4 outline-none focus:border-[#00f0ff]/50 focus:bg-[#0d1117] focus:shadow-[0_0_15px_rgba(0,240,255,0.1)] transition-all placeholder:text-white/20"
                 type="password"
-                placeholder="Password"
+                placeholder="Contraseña"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -141,11 +167,11 @@ export default function LoginPage() {
               {loading ? (
                 <>
                   <Loader2 className="animate-spin" size={20} />
-                  Authenticating...
+                  Entrando…
                 </>
               ) : (
                 <>
-                  Sign In
+                  Iniciar sesión
                   <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
                 </>
               )}
@@ -153,9 +179,9 @@ export default function LoginPage() {
           </form>
 
           <p className="text-white/40 text-sm text-center mt-8">
-            Don't have an account?{" "}
+            ¿No tienes cuenta?{" "}
             <Link href="/register" className="text-[#00f0ff] hover:text-white transition-colors font-medium">
-              Create one now
+              Crea una ahora
             </Link>
           </p>
         </div>

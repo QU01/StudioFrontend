@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { LogOut, MessageCircle, Cpu, Bell, Brain, BarChart2, Zap, CheckCircle2, Database } from "lucide-react";
+import { MessageCircle, Cpu, Bell, Brain, BarChart2, Zap, CheckCircle2, Database } from "lucide-react";
 import { fetchSystemInfo, type SystemInfo } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthContext";
 import { onAgentEvent } from "@/lib/agent-events";
 import Link from "next/link";
 import { DataDrawer } from "./DataDrawer";
 import { AgentMiniPanel } from "@/components/agent/AgentMiniPanel";
+import { UserMenu } from "./UserMenu";
 
 interface NavbarProps {
   onToggleSidebar?: () => void;
@@ -21,6 +22,9 @@ interface NavbarProps {
   agentViewActive?: boolean;
   /** Abre el drawer (idempotente). NO alterna: la pill nunca cierra el chat. */
   onOpenChat?: () => void;
+  // ── Menú de usuario (10-06) ─────────────────────────────────────────────────
+  /** Navega a la vista "profile" (ajustes de perfil). La conoce sólo page.tsx. */
+  onOpenProfile?: () => void;
 }
 
 const notifications = [
@@ -64,8 +68,9 @@ export function Navbar({
   onToggleChat,
   agentViewActive,
   onOpenChat,
+  onOpenProfile,
 }: NavbarProps) {
-  const { user, logoutUser } = useAuth();
+  const { user } = useAuth();
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [sys, setSys] = useState<SystemInfo | null>(null);
   const [isDataDrawerOpen, setDataDrawerOpen] = useState(false);
@@ -393,35 +398,8 @@ export function Navbar({
             </button>
 
             {user ? (
-              <>
-                <button
-                  className="px-3 py-4 h-full cursor-pointer flex items-center transition-colors"
-                  style={{ color: 'var(--ink-dim)', background: 'none', border: 'none' }}
-                  title="Logout"
-                  onClick={logoutUser}
-                  onMouseEnter={e => (e.currentTarget.style.color = 'var(--error)')}
-                  onMouseLeave={e => (e.currentTarget.style.color = 'var(--ink-dim)')}
-                >
-                  <LogOut size={15} />
-                </button>
-                <button
-                  className="pl-2 pr-0 py-4 h-full cursor-pointer flex items-center"
-                  title={user.username}
-                  style={{ background: 'none', border: 'none' }}
-                >
-                  <div
-                    className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm uppercase"
-                    style={{
-                      fontFamily: 'var(--quasar-font-display)',
-                      background: 'linear-gradient(135deg, var(--electric), var(--cyan-glow))',
-                      color: '#0A0E14',
-                      boxShadow: 'var(--glow-electric)',
-                    }}
-                  >
-                    {user.username.charAt(0)}
-                  </div>
-                </button>
-              </>
+              // Avatar real (o iniciales) con menú: perfil público, ajustes, salir (10-06).
+              <UserMenu onOpenProfile={onOpenProfile} />
             ) : (
               <Link
                 href="/login"

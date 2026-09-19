@@ -5,7 +5,7 @@ import { useState } from "react";
 import {
   LayoutDashboard, Database, GitBranch, Brain,
   Settings, User, Mail, LogOut,
-  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow, Cuboid,
+  ChevronDown, LayoutPanelTop, LibraryBig, Atom, Bot, Fan, Workflow, Cuboid, UserCircle,
   type LucideIcon,
 } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -61,6 +61,8 @@ const navSections: { header: string; items: NavItem[] }[] = [
   {
     header: "System",
     items: [
+      // Ajustes de perfil (10-06): avatar, bio, skills y estado de la cuenta.
+      { icon: UserCircle, label: "Perfil",   id: "profile",  hasSubmenu: false, labelKey: "profile.nav.label" },
       { icon: Settings, label: "Settings", id: "settings", hasSubmenu: false },
     ],
   }

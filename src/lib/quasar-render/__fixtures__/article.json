@@ -1,0 +1,180 @@
+{
+  "slug": "diseno-compresor-centrifugo-surrogate",
+  "title": "Diseñar un compresor centrífugo con un surrogate calibrado",
+  "summary": "Cómo cerramos una corrida de diseño con σ honesta y un frente de Pareto reproducible.",
+  "excerpt": "Una corrida de diseño no vale nada si la σ que reporta no está calibrada. En este artículo recorremos la corrida 42…",
+  "tags": ["turbomaquinaria", "surrogate", "diseño"],
+  "license": "CC-BY-4.0",
+  "cover_url": "/media/uploads/12/portada.webp",
+  "reading_time_min": 6,
+  "published_version": 2,
+  "published_at": "2026-09-18T16:00:00Z",
+  "author": { "username": "nvazquez", "display_name": "Nick Vázquez", "avatar_url": null },
+  "embedded_dashboards": {
+    "7": {
+      "id": 7,
+      "slug": "compresor-centrifugo-demo",
+      "title": "Compresor centrífugo — corrida de diseño",
+      "summary": "Versión compacta embebida en el artículo.",
+      "description": null,
+      "license": "CC-BY-4.0",
+      "version": 3,
+      "published_at": "2026-09-18T15:04:00Z",
+      "author": { "username": "nvazquez", "display_name": "Nick Vázquez", "avatar_url": null },
+      "render_meta": { "schema": 1, "cols": 12, "row_height": 80 },
+      "layout": [
+        { "i": "w-metric", "x": 0, "y": 0, "w": 4, "h": 2 },
+        { "i": "w-table", "x": 4, "y": 0, "w": 8, "h": 3 }
+      ],
+      "widgets": [
+        {
+          "id": "w-metric",
+          "type": "MetricCard",
+          "binding": { "run_id": 42, "node_id": "eval", "field_path": "metrics.eta_is" },
+          "config": { "title": "Eficiencia isentrópica", "suffix": "%" },
+          "data_snapshot": { "schema": 1, "captured_at": "2026-09-18T15:03:40Z", "value": 84.27, "bytes": 5 }
+        },
+        {
+          "id": "w-table",
+          "type": "DataTable",
+          "binding": { "run_id": 42, "node_id": "sweep", "field_path": "rows" },
+          "config": { "title": "Barrido de PR" },
+          "data_snapshot": {
+            "schema": 1,
+            "captured_at": "2026-09-18T15:03:40Z",
+            "value": {
+              "columns": ["PR", "eta_is", "SM"],
+              "rows": [
+                { "PR": 2.4, "eta_is": 0.861, "SM": 0.21 },
+                { "PR": 2.8, "eta_is": 0.855, "SM": 0.18 },
+                { "PR": 3.2, "eta_is": 0.843, "SM": 0.15 }
+              ]
+            },
+            "bytes": 200
+          }
+        }
+      ]
+    }
+  },
+  "content": {
+    "type": "doc",
+    "content": [
+      { "type": "heading", "attrs": { "level": 1 }, "content": [{ "type": "text", "text": "Por qué la σ importa más que el óptimo" }] },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "Una corrida de diseño reporta un candidato " },
+          { "type": "text", "text": "recomendado", "marks": [{ "type": "bold" }] },
+          { "type": "text", "text": ", pero ese número sólo vale si la " },
+          { "type": "text", "text": "incertidumbre", "marks": [{ "type": "italic" }] },
+          { "type": "text", "text": " que lo acompaña está " },
+          { "type": "text", "text": "calibrada", "marks": [{ "type": "underline" }] },
+          { "type": "text", "text": ". La σ cruda del surrogate " },
+          { "type": "text", "text": "no es una garantía", "marks": [{ "type": "strike" }] },
+          { "type": "text", "text": " — es una costura. Lo explica el " },
+          { "type": "text", "text": "informe de calibración", "marks": [{ "type": "link", "attrs": { "href": "https://example.com/calibracion" } }] },
+          { "type": "text", "text": " y el campo " },
+          { "type": "text", "text": "sigma_calibrated", "marks": [{ "type": "code" }] },
+          { "type": "text", "text": " del candidato." },
+          { "type": "hardBreak" },
+          { "type": "text", "text": "Este enlace no debe renderizarse como enlace: " },
+          { "type": "text", "text": "javascript:alert(1)", "marks": [{ "type": "link", "attrs": { "href": "javascript:alert(1)" } }] },
+          { "type": "text", "text": "." }
+        ]
+      },
+      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "La corrida 42 en cifras" }] },
+      {
+        "type": "widgetEmbed",
+        "attrs": {
+          "schema": 1,
+          "h": 3,
+          "caption": "Figura 1 — barrido de relación de presión (snapshot congelado al publicar).",
+          "widget": {
+            "id": "w-plot",
+            "type": "PlotlyChart",
+            "binding": { "run_id": 42, "node_id": "sweep", "field_path": "chart" },
+            "config": { "title": "η_is vs PR" },
+            "data_snapshot": {
+              "schema": 1,
+              "captured_at": "2026-09-18T15:03:40Z",
+              "value": {
+                "traces": [{ "type": "scatter", "mode": "lines+markers", "name": "η_is", "x": [2.4, 2.8, 3.2, 3.6, 4.0], "y": [0.861, 0.855, 0.843, 0.826, 0.802] }],
+                "layout": { "xaxis": { "title": { "text": "PR" } }, "yaxis": { "title": { "text": "η_is" } } }
+              },
+              "bytes": 300
+            }
+          }
+        }
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "PR objetivo ≥ 3.2 con margen de bombeo ≥ 0.15." }] }] },
+          { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Fidelidad meanline en el barrido, cfd-lite en la verificación." }] }] },
+          { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Cobertura 2σ dentro de banda: " }, { "type": "text", "text": "0.94", "marks": [{ "type": "code" }] }] }] }
+        ]
+      },
+      { "type": "heading", "attrs": { "level": 3 }, "content": [{ "type": "text", "text": "Procedimiento" }] },
+      {
+        "type": "orderedList",
+        "content": [
+          { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Muestrear θ con LHS (64 puntos)." }] }] },
+          { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Entrenar el surrogate y calibrar σ con hold-out." }] }] },
+          { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Optimizar el frente y verificar el recomendado en cfd-lite." }] }] }
+        ]
+      },
+      {
+        "type": "blockquote",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Si el engine no puede sostener la σ, responde «No sé». Eso también es un resultado." }] }]
+      },
+      { "type": "heading", "attrs": { "level": 4 }, "content": [{ "type": "text", "text": "Lectura del candidato" }] },
+      {
+        "type": "codeBlock",
+        "attrs": { "language": "python" },
+        "content": [{ "type": "text", "text": "dr = run.results[\"design_run\"]\ncand = dr[\"pareto_front\"][dr[\"recommended\"]]\nprint(cand[\"PR\"], cand[\"sigma_calibrated\"])" }]
+      },
+      { "type": "horizontalRule" },
+      {
+        "type": "image",
+        "attrs": {
+          "src": "/media/uploads/12/impulsor.webp",
+          "upload_id": 12,
+          "alt": "Impulsor del compresor centrífugo",
+          "width": 1200,
+          "height": 675,
+          "caption": "Impulsor de 64 mm generado con el generador CAD paramétrico."
+        }
+      },
+      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "El dashboard completo" }] },
+      {
+        "type": "dashboardEmbed",
+        "attrs": { "schema": 1, "published_dashboard_id": 7, "slug": "compresor-centrifugo-demo", "username": "nvazquez", "title": "Compresor centrífugo — corrida de diseño", "display": "compact" }
+      },
+      {
+        "type": "dashboardEmbed",
+        "attrs": { "schema": 1, "published_dashboard_id": 99, "slug": "dashboard-privado", "username": "nvazquez", "title": "Dashboard privado (no resuelto)", "display": "compact" }
+      },
+      {
+        "type": "artifactCard",
+        "attrs": {
+          "schema": 1,
+          "kind": "designer",
+          "id": 5,
+          "published_artifact_id": 31,
+          "title": "Diseñador de compresores centrífugos",
+          "summary": "Meanline + surrogate calibrado, exporta el frente como CSV.",
+          "meta": { "description": "Diseñador meanline", "n_versions": 3, "versions": ["1.2.0", "1.1.0", "1.0.0"], "secret_path": { "nested": true } }
+        }
+      },
+      { "type": "tableOfContents", "attrs": {}, "content": [{ "type": "text", "text": "nodo desconocido: no debe pintarse" }] },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "Marca desconocida conservada como texto: " },
+          { "type": "text", "text": "resaltado", "marks": [{ "type": "highlight" }, { "type": "bold" }] },
+          { "type": "text", "text": "." }
+        ]
+      }
+    ]
+  }
+}

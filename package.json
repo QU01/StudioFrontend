@@ -30,6 +30,7 @@
     "markdown-it": "^15.0.2",
     "next": "16.2.1",
     "plotly.js": "^3.4.0",
+    "plotly.js-dist-min": "^4.1.1",
     "prismjs": "^1.30.0",
     "prosemirror-markdown": "^1.13.7",
     "react": "19.2.4",

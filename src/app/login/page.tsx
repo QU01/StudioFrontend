@@ -136,7 +136,7 @@ export default function LoginPage() {
               <input
                 className="w-full bg-[#0d1117]/80 text-white border border-white/10 rounded-xl py-3.5 pl-11 pr-4 outline-none focus:border-[#00f0ff]/50 focus:bg-[#0d1117] focus:shadow-[0_0_15px_rgba(0,240,255,0.1)] transition-all placeholder:text-white/20"
                 type="text"
-                placeholder="Usuario"
+                placeholder="Usuario o correo"
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}

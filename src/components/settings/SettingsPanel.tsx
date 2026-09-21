@@ -11,6 +11,7 @@ import {
   type ProviderId,
 } from "@/lib/agent-api";
 import { useLocale, useT, type Locale } from "@/lib/i18n";
+import { McpServersPanel } from "./McpServersPanel";
 
 // Model catalogs (RESEARCH, current 2026). NO gemini-2.0-* (discontinued 2026-06-01).
 const GEMINI_MODELS = [
@@ -292,6 +293,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 { id: "openrouter", label: "OpenRouter" },
                 { id: "ollama", label: "Ollama" },
                 { id: "openai_compatible", label: "OpenAI-compat" },
+                { id: "opencode_go", label: "OpenCode Go" },
                 { id: "codex", label: "Codex (ChatGPT)" },
               ] as { id: ProviderId; label: string }[]
             ).map((p) => {
@@ -359,6 +361,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   ? "anthropic/claude-3.5-sonnet"
                   : provider === "codex"
                   ? "gpt-6-astra (vacío = el de tu plan)"
+                  : provider === "opencode_go"
+                  ? "glm-5.1 (el selector del cockpit lista los del plan)"
                   : "gpt-4o-mini"
               }
               className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
@@ -390,6 +394,18 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               }}
             />
           </div>
+        )}
+
+        {/* OpenCode Go (ADR 0005): base fija (opencode.ai/zen/go/v1), key de opencode.ai/auth.
+            Aviso honesto: no todos los modelos del plan usan tools con la misma fiabilidad y
+            QUO depende de ellas. */}
+        {provider === "opencode_go" && (
+          <p className="text-[10px] text-white/40 leading-relaxed">
+            Suscripción OpenCode Go: la clave <code>sk-…</code> se crea en{" "}
+            <span className="font-mono text-white/60">opencode.ai/auth</span>. La API base es fija
+            (<span className="font-mono">opencode.ai/zen/go/v1</span>). Elige un modelo con buen
+            soporte de <em>function calling</em>: QUO depende de las herramientas.
+          </p>
         )}
 
         {/* Estado de la suscripción (Codex) — sustituye al campo de clave, que en este
@@ -471,6 +487,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             {errorMsg}
           </div>
         )}
+
+        {/* Servidores MCP externos (ADR 0005): fuera del bloque del proveedor porque son
+            independientes de él — sus secretos entran por aquí, nunca por el chat. */}
+        <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+          <McpServersPanel />
+        </div>
       </div>
 
       {/* Footer / save */}

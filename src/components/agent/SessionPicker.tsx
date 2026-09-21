@@ -182,9 +182,9 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
     }
     const creada = await createAgentSession();
     clear();
-    // Si el POST tampoco responde, "default" es el chat que el backend materializa
-    // solo al primer mensaje: se degrada a un chat vacío usable, no a un id fantasma.
-    setSessionId(creada?.id ?? "default");
+    // Si el POST tampoco responde se queda SIN chat (`null`, D-163): el siguiente envío
+    // volverá a intentar crearlo vía `ensureSession`. Nunca un id inventado.
+    setSessionId(creada?.id ?? null);
     recargar();
   }, [porBorrar, sessionId, sesiones, recargar, switchSession, clear, setSessionId]);
 

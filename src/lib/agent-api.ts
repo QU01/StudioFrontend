@@ -10,6 +10,7 @@ export type ProviderId =
   | "ollama"
   | "openai_compatible"
   | "openrouter"
+  | "opencode_go" // ADR 0005 (D-168): suscripción OpenCode Go, gateway OpenAI-compatible
   | "codex";
 
 /**
@@ -188,7 +189,10 @@ export interface AgentEvent {
     // ── Progreso de corrida (Fase 05.1, additive — poller server-side) ─────────
     | "run_progress" // {run_id, status, progress} ← RunRegistry.get() snapshot
     // ── Razonamiento del modelo (Fase 05.1, additive — thought parts de ADK) ────
-    | "thinking"; // {content} ← Part(thought=True): reasoning_content/thinking_blocks
+    | "thinking" // {content} ← Part(thought=True): reasoning_content/thinking_blocks
+    // ── ADR 0005 (aditivos) ────────────────────────────────────────────────────
+    | "session_created" // {id} ← el servidor materializó el chat al primer mensaje (D-163)
+    | "cancelled"; // el turno se cortó a petición del usuario (D-167)
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -234,6 +238,11 @@ export interface ChatMessage {
 export interface SendMessageOptions {
   session_id?: string; // D-122/D-123: el turno pertenece a una sesión persistente
   attachment_ids?: string[]; // D-118: adjuntos ya subidos que acompañan al turno
+  /**
+   * ADR 0005: `"text"` → el backend inyecta los PDF como TEXTO extraído (el modelo
+   * activo no tiene visión, D-119) en vez de como bytes. Sin él: multimodal ("inline").
+   */
+  attachments_mode?: "inline" | "text";
 }
 
 export interface AgentWebSocket {
@@ -250,6 +259,8 @@ export interface AgentWebSocket {
     payload?: Record<string, unknown>,
     sessionId?: string
   ) => void;
+  /** D-167: pide al backend cortar el turno en curso del chat. */
+  sendCancel: (sessionId: string) => void;
   close: () => void;
 }
 
@@ -314,6 +325,7 @@ export function createAgentWebSocket(
       if (opts?.attachment_ids !== undefined && opts.attachment_ids.length > 0) {
         message_.attachment_ids = opts.attachment_ids;
       }
+      if (opts?.attachments_mode === "text") message_.attachments_mode = "text";
       const payload = JSON.stringify(message_);
 
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -354,6 +366,12 @@ export function createAgentWebSocket(
         setTimeout(() => clearInterval(interval), 5000);
       }
     },
+    sendCancel(sessionId: string) {
+      // Sólo tiene sentido con el socket abierto: si no hay canal no hay turno que cortar.
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "cancel", session_id: sessionId }));
+      }
+    },
     close() {
       closed = true;
       ws?.close();
@@ -374,6 +392,11 @@ export interface AgentTopologyEntry {
   kind: AgentKind;
   tools: string[];
   classes?: Record<string, string>; // tool → clase de acción (D-83)
+  /** ADR 0005: `false` cuando el agente existe en la topología pero está apagado por
+   *  configuración (el researcher sin `QUASAR_RESEARCH_ENABLED`). Ausente = activo. */
+  enabled?: boolean;
+  /** ADR 0005 (D-165): tools MCP registradas para este agente (`mcp_<servidor>_*`). */
+  dynamic_tools?: string[];
 }
 
 export interface AgentTopology {
@@ -507,6 +530,194 @@ export async function renameAgentSession(id: string, title: string): Promise<boo
 export async function deleteAgentSession(id: string): Promise<boolean> {
   try {
     const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ── Ficheros del workspace del chat (ADR 0005 · D-163) ──────────────────────────
+
+export type SessionFileKind = "attachment" | "research" | "output" | "skill" | "other";
+
+export interface SessionFile {
+  /** Ruta relativa al workspace del chat (POSIX). */
+  path: string;
+  size: number;
+  modified: number;
+  kind: SessionFileKind;
+}
+
+/** GET /api/agent/sessions/{id}/files — lo mismo que ve la tool del agente. Degrada a []. */
+export async function listSessionFiles(sessionId: string): Promise<SessionFile[]> {
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/files`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { files?: SessionFile[] };
+    return Array.isArray(data?.files) ? data.files : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * GET /api/agent/sessions/{id}/files/{path} — descarga un fichero del workspace.
+ *
+ * Va por `fetchWithAuth` (el JWT viaja en header; un `<a href>` directo no lo lleva) y
+ * se entrega como blob con `<a download>`. Cada segmento de la ruta se codifica por
+ * separado para conservar las barras. Degrada a false.
+ */
+export async function downloadSessionFile(sessionId: string, path: string): Promise<boolean> {
+  try {
+    const ruta = path.split("/").map(encodeURIComponent).join("/");
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/files/${ruta}`
+    );
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = path.split("/").pop() || "fichero";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Cap del visor: un fichero de texto mayor se ofrece sólo como descarga. */
+export const FILE_VIEWER_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Lee un fichero de TEXTO del workspace para el visor (D-171). Mismo endpoint que la
+ * descarga; el cap evita traer al DOM un log de cientos de MB. Nunca lanza.
+ */
+export async function readSessionFileText(
+  sessionId: string,
+  path: string
+): Promise<{ text: string } | { error: string }> {
+  try {
+    const ruta = path.split("/").map(encodeURIComponent).join("/");
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/files/${ruta}`
+    );
+    if (!res.ok) return { error: `No se pudo abrir «${path}» (HTTP ${res.status})` };
+    const blob = await res.blob();
+    if (blob.size > FILE_VIEWER_MAX_BYTES) {
+      return { error: `«${path}» supera los ${FILE_VIEWER_MAX_BYTES / (1024 * 1024)} MB del visor: descárgalo.` };
+    }
+    return { text: await blob.text() };
+  } catch {
+    return { error: `No se pudo abrir «${path}»` };
+  }
+}
+
+// ── Servidores MCP externos (ADR 0005 · D-165) ──────────────────────────────────
+
+export type McpTransport = "stdio" | "http" | "sse";
+
+export interface McpServerInput {
+  name: string;
+  transport: McpTransport;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  read_only?: boolean;
+}
+
+/** Vista pública de un servidor: SIN valores de secretos (sólo sus claves). */
+export interface McpServerView {
+  name: string;
+  transport: McpTransport;
+  command: string | null;
+  args: string[];
+  env_keys: string[];
+  url: string | null;
+  header_keys: string[];
+  read_only: boolean;
+  enabled: boolean;
+  tools: { name: string; description: string }[];
+  installed_at: string | null;
+  prefix: string;
+}
+
+async function _detail(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { detail?: unknown };
+    return typeof data?.detail === "string" ? data.detail : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function listMcpServers(): Promise<{ enabled: boolean; servers: McpServerView[] }> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/mcp/servers`);
+    if (!res.ok) return { enabled: true, servers: [] };
+    const data = (await res.json()) as { enabled?: boolean; servers?: McpServerView[] };
+    return { enabled: data.enabled !== false, servers: Array.isArray(data.servers) ? data.servers : [] };
+  } catch {
+    return { enabled: true, servers: [] };
+  }
+}
+
+export async function probeMcpServer(
+  input: McpServerInput
+): Promise<{ tools: { name: string; description: string }[] } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/mcp/servers/probe`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) return { error: await _detail(res, "No se pudo conectar con el servidor MCP") };
+    const data = (await res.json()) as { tools?: { name: string; description: string }[] };
+    return { tools: Array.isArray(data.tools) ? data.tools : [] };
+  } catch {
+    return { error: "No se pudo conectar con el servidor MCP" };
+  }
+}
+
+export async function installMcpServer(input: McpServerInput): Promise<McpServerView | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/mcp/servers`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) return { error: await _detail(res, "No se pudo instalar el servidor MCP") };
+    return (await res.json()) as McpServerView;
+  } catch {
+    return { error: "No se pudo instalar el servidor MCP" };
+  }
+}
+
+export async function patchMcpServer(
+  name: string,
+  patch: { enabled?: boolean; read_only?: boolean }
+): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/mcp/servers/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function removeMcpServer(name: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/mcp/servers/${encodeURIComponent(name)}`, {
       method: "DELETE",
     });
     return res.ok;

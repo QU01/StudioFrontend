@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  createAgentSession,
   createAgentWebSocket,
   getAgentSession,
   type AgentEvent,
@@ -30,6 +31,13 @@ import type { AgentDisplayState, AgentStates, StreamEntry } from "@/components/a
 
 /** Handle del socket ÚNICO. Vive en el módulo, no en el estado: no es dato de UI. */
 let socket: AgentWebSocket | null = null;
+
+/**
+ * Creación de sesión EN VUELO (D-163). Dos disparos casi simultáneos (adjuntar y enviar,
+ * o las dos superficies) comparten la misma promesa: sin esto se crearían dos chats y el
+ * adjunto quedaría en el workspace de uno mientras el turno sale por el otro.
+ */
+let creandoSesion: Promise<string | null> | null = null;
 
 function nanoid(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -115,6 +123,18 @@ export interface PendingConfirmation {
   payload?: Record<string, unknown>;
 }
 
+/**
+ * Mensaje escrito MIENTRAS el agente ejecuta un turno (D-170). El backend sirve un turno
+ * por chat, así que el texto espera aquí y sale solo en cuanto el turno actual cierra
+ * (`done`/`cancelled`/`error`). Se lleva los adjuntos que estaban listos al encolarlo:
+ * los del turno siguiente son otros.
+ */
+export interface QueuedMessage {
+  id: string;
+  content: string;
+  refs: AttachmentRef[];
+}
+
 export interface AgentStreamState {
   // ── Estado ────────────────────────────────────────────────────────────────────
   connected: boolean;
@@ -124,12 +144,19 @@ export interface AgentStreamState {
   messages: ChatMessage[];
   agentStates: AgentStates;
   activeRuns: Record<string, ActiveRun>;
-  /** Chat activo (D-122/D-123). Lo conmuta `switchSession` desde el SessionPicker. */
-  sessionId: string;
+  /**
+   * Chat activo (D-122/D-123). Lo conmuta `switchSession` desde el SessionPicker.
+   * `null` = todavía ninguno (D-163): el primer envío o adjunto lo crea vía
+   * `ensureSession`. Antes arrancaba en el literal `"default"`, y ese chat único
+   * acumulaba en `agent_workspaces/default/` los adjuntos de TODAS las conversaciones.
+   */
+  sessionId: string | null;
   /** El historial del chat activo se está cargando (skeleton del transcript). */
   loadingSession: boolean;
   /** Adjuntos del turno en curso (D-118) — los ids listos viajan en el envío. */
   pendingAttachments: PendingAttachment[];
+  /** Mensajes en espera mientras hay un turno en curso (D-170). */
+  queuedMessages: QueuedMessage[];
   // ── Proveedor/modelo activos (D-119/D-125) ──────────────────────────────────
   // Los publica el ProviderIndicator desde la MISMA respuesta de `fetchModelCatalog`
   // que llena su selector: una sola fuente, un solo fetch. El plan 11 (adjuntos) lee
@@ -157,9 +184,21 @@ export interface AgentStreamState {
   // ── Acciones ──────────────────────────────────────────────────────────────────
   connect: () => void;
   disconnect: () => void;
-  sendMessage: (content: string, opts?: SendMessageOptions) => void;
+  /**
+   * Envía el mensaje o, si hay un turno en curso, lo ENCOLA (D-170): sale solo al cerrar
+   * el turno. Devuelve `"sent"` o `"queued"`.
+   */
+  sendMessage: (content: string, opts?: SendMessageOptions) => Promise<"sent" | "queued">;
+  removeQueuedMessage: (id: string) => void;
   sendConfirmation: (id: string, approved: boolean, payload?: Record<string, unknown>) => void;
-  setSessionId: (id: string) => void;
+  /** D-167: corta el turno en curso del chat activo. */
+  cancelTurn: () => void;
+  setSessionId: (id: string | null) => void;
+  /**
+   * Garantiza un chat REAL (D-163): devuelve el activo o crea uno en el backend (uuid de
+   * ADK — el cliente nunca inventa ids, T-05.1-13). `null` si el backend no responde.
+   */
+  ensureSession: () => Promise<string | null>;
   /** Alterna de chat y re-proyecta su historial. NO reconecta el WS (AG-10). */
   switchSession: (id: string) => Promise<void>;
   // ── Adjuntos del turno (D-118) — los maneja AttachmentBar desde las 2 superficies ──
@@ -181,9 +220,10 @@ const INITIAL = {
   messages: [] as ChatMessage[],
   agentStates: {} as AgentStates,
   activeRuns: {} as Record<string, ActiveRun>,
-  sessionId: "default",
+  sessionId: null as string | null,
   loadingSession: false,
   pendingAttachments: [] as PendingAttachment[],
+  queuedMessages: [] as QueuedMessage[],
   activeProvider: null as string | null,
   activeModelId: null as string | null,
   activeVision: null as boolean | null,
@@ -206,7 +246,12 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     if (socket) return;
     socket = createAgentWebSocket(
       (event) => reduce(set, get, event),
-      (connected) => set({ connected }),
+      // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
+      // `isStreaming` bloquea el compositor, así que un turno que se cortó (el backend se
+      // reinició, la red parpadeó) dejaba el chat mudo para siempre esperando un `done`
+      // que ya no puede llegar. Lo que se sabe es que no hay canal; se dice y se devuelve
+      // el control. Las tool calls en curso se marcan "conexión perdida" en el stream.
+      (connected) => set(connected ? { connected } : { connected, isStreaming: false }),
     );
   },
 
@@ -218,47 +263,51 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     set({ connected: false });
   },
 
-  sendMessage: (content, opts) => {
+  ensureSession: async () => {
+    const actual = get().sessionId;
+    if (actual) return actual;
+    if (!creandoSesion) {
+      creandoSesion = createAgentSession()
+        .then((creada) => {
+          // Si mientras tanto alguien fijó un chat (SessionPicker), gana ése.
+          if (get().sessionId) return get().sessionId;
+          if (!creada) return null;
+          set({ sessionId: creada.id });
+          return creada.id;
+        })
+        .finally(() => {
+          creandoSesion = null;
+        });
+    }
+    return creandoSesion;
+  },
+
+  sendMessage: async (content, opts) => {
     const text = content.trim();
-    if (!text) return;
-    const { sessionId, messages, pendingAttachments } = get();
+    if (!text) return "sent";
     // Sólo viajan los adjuntos que el backend YA registró: un `ref` es la prueba de
     // que el fichero está en el workspace y tiene id citable. Las dos superficies
     // impiden enviar mientras haya alguno subiendo, así que aquí no se pierde nada
     // en silencio (los `error` sí se descartan: el usuario los vio en rojo y envió).
-    const listos = pendingAttachments.filter((a) => a.status === "ready" && a.ref);
+    const listos = get().pendingAttachments.filter((a) => a.status === "ready" && a.ref);
     const refs = listos.map((a) => a.ref as AttachmentRef);
-    const userMsg: ChatMessage = {
-      id: nanoid(),
-      role: "user",
-      content: text,
-      timestamp: Date.now(),
-    };
-    const opciones: SendMessageOptions = { session_id: sessionId, ...opts };
-    // `attachment_ids` sólo viaja si hay adjuntos (extensión aditiva, Pitfall 9):
-    // sin ellos el JSON del WS es bit-idéntico al de antes de esta fase.
-    if (refs.length > 0) opciones.attachment_ids = refs.map((r) => r.id);
-    set((s) => ({
-      // El turno del usuario aterriza en las DOS superficies del mismo stream, y se
-      // lleva sus adjuntos: en el timeline son artefactos citables, no ficheros
-      // anónimos (D-118).
-      entries: [
-        ...s.entries,
-        {
-          kind: "text",
-          id: nanoid(),
-          agent: "usuario",
-          content: text,
-          ...(refs.length > 0 ? { attachments: refs } : {}),
-        },
-      ],
-      messages: [...s.messages, userMsg],
-      isStreaming: true,
-      // Turno enviado → la barra se vacía (los ficheros ya viven en el workspace).
-      pendingAttachments: [],
-    }));
-    socket?.send(text, messages, opciones);
+    // Turno en curso → a la cola (D-170). El backend rechaza dos turnos solapados en
+    // el mismo chat; en vez de bloquear el compositor, el mensaje espera y sale solo.
+    // Los adjuntos listos se van CON él: la barra queda libre para el siguiente.
+    if (get().isStreaming) {
+      set((s) => ({
+        queuedMessages: [...s.queuedMessages, { id: nanoid(), content: text, refs }],
+        pendingAttachments: [],
+      }));
+      return "queued";
+    }
+    await dispatchMessage(set, get, text, refs, opts);
+    return "sent";
   },
+
+  removeQueuedMessage: (id) =>
+    set((s) => ({ queuedMessages: s.queuedMessages.filter((m) => m.id !== id) })),
+
 
   // ── Adjuntos del turno (D-118) ──────────────────────────────────────────────
   addPendingAttachment: (attachment) =>
@@ -274,10 +323,16 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   removePendingAttachment: (localId) =>
     set((s) => ({ pendingAttachments: s.pendingAttachments.filter((a) => a.localId !== localId) })),
 
+  cancelTurn: () => {
+    const { sessionId, isStreaming } = get();
+    if (!sessionId || !isStreaming) return;
+    socket?.sendCancel(sessionId);
+  },
+
   sendConfirmation: (id, approved, payload) => {
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
-    // sesión equivocada (Pitfall 8).
-    socket?.sendConfirmation(id, approved, payload, get().sessionId);
+    // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
+    socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
     set((s) => ({
       isStreaming: approved ? true : s.isStreaming, // aprobado → la tool reanuda
       entries: s.entries.map((e) => {
@@ -353,8 +408,97 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       // al chat siguiente mandaría ids que el backend aísla por sesión (T-05.1-21) y
       // descarta — el agente no vería los ficheros y el usuario no sabría por qué.
       pendingAttachments: [],
+      queuedMessages: [],
     }),
 }));
+
+type SetState = (
+  partial:
+    | Partial<AgentStreamState>
+    | ((state: AgentStreamState) => Partial<AgentStreamState>),
+) => void;
+
+// ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──
+
+async function dispatchMessage(
+  set: SetState,
+  get: () => AgentStreamState,
+  text: string,
+  refs: AttachmentRef[],
+  opts?: SendMessageOptions,
+): Promise<void> {
+  // Chat REAL antes de hablar (D-163). Si no se pudo crear, el turno no sale: el
+  // backend lo habría creado igual, pero el store se quedaría sin saber en qué chat
+  // aterrizó el mensaje hasta el `session_created` — y los adjuntos ya subidos
+  // vivirían en otro workspace.
+  const sessionId = await get().ensureSession();
+  if (!sessionId) {
+    set((s) => ({
+      entries: [
+        ...s.entries,
+        {
+          kind: "error",
+          id: nanoid(),
+          message: "No se pudo crear el chat. Revisa la conexión con el backend.",
+          ts: Date.now(),
+        },
+      ],
+    }));
+    return;
+  }
+  const { messages, activeVision } = get();
+  const userMsg: ChatMessage = {
+    id: nanoid(),
+    role: "user",
+    content: text,
+    timestamp: Date.now(),
+  };
+  const opciones: SendMessageOptions = { session_id: sessionId, ...opts };
+  // `attachment_ids` sólo viaja si hay adjuntos (extensión aditiva, Pitfall 9):
+  // sin ellos el JSON del WS es bit-idéntico al de antes de esta fase.
+  if (refs.length > 0) {
+    opciones.attachment_ids = refs.map((r) => r.id);
+    // Sin visión (según el catálogo REAL, D-119) el PDF viaja como texto extraído
+    // (ADR 0005): antes se bloqueaba el adjunto; ahora QUO lo lee igual.
+    if (activeVision === false) opciones.attachments_mode = "text";
+  }
+  set((s) => ({
+    // El turno del usuario aterriza en las DOS superficies del mismo stream, y se
+    // lleva sus adjuntos: en el timeline son artefactos citables, no ficheros
+    // anónimos (D-118).
+    entries: [
+      ...s.entries,
+      {
+        kind: "text",
+        id: nanoid(),
+        agent: "usuario",
+        content: text,
+        ...(refs.length > 0 ? { attachments: refs } : {}),
+      },
+    ],
+    messages: [...s.messages, userMsg],
+    isStreaming: true,
+    // Turno enviado → la barra se vacía (los ficheros ya viven en el workspace).
+    pendingAttachments: [],
+  }));
+  socket?.send(text, messages, opciones);
+}
+
+/**
+ * Al cerrar un turno, despacha el siguiente mensaje en cola (D-170). Sólo si no hay una
+ * confirmación HITL pendiente: mientras el humano decide, un mensaje nuevo abriría otro
+ * turno por encima de la tool pausada. Se difiere un tick para salir del `set` del reductor.
+ */
+function flushQueue(set: SetState, get: () => AgentStreamState): void {
+  const { queuedMessages, pendingConfirmation, isStreaming } = get();
+  if (isStreaming || queuedMessages.length === 0) return;
+  if (pendingConfirmation?.status === "pending") return;
+  const [siguiente, ...resto] = queuedMessages;
+  set({ queuedMessages: resto });
+  setTimeout(() => {
+    void dispatchMessage(set, get, siguiente.content, siguiente.refs);
+  }, 0);
+}
 
 // ── Reductor ÚNICO ──────────────────────────────────────────────────────────────
 // Es la lógica que hasta 05.1 vivía DUPLICADA en AgentPage.handleEvent (timeline
@@ -363,11 +507,6 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
 // Un solo socket ⇒ un solo consumidor de eventos ⇒ los efectos de borde (dot del
 // navbar D-88, canvas) se emiten aquí, una vez.
 
-type SetState = (
-  partial:
-    | Partial<AgentStreamState>
-    | ((state: AgentStreamState) => Partial<AgentStreamState>),
-) => void;
 
 /** Un elemento del historial es un evento si trae `type` string (contrato D-123). */
 function isAgentEvent(x: unknown): x is AgentEvent {
@@ -737,6 +876,57 @@ function reduce(
       break;
     }
 
+    case "session_created": {
+      // D-163: el servidor creó el chat porque el turno salió sin uno (cliente viejo o
+      // carrera). El store lo adopta para que los siguientes mensajes vayan al mismo.
+      if (replay) break;
+      if (typeof event.id === "string" && event.id && !get().sessionId) {
+        set({ sessionId: event.id });
+      }
+      break;
+    }
+
+    case "cancelled": {
+      // D-167: el usuario cortó el turno. Lo que estaba corriendo se marca como tal (no
+      // como éxito ni como fallo del agente) y el compositor se libera con el `done`
+      // que el backend manda a continuación.
+      if (replay) break;
+      set((s) => {
+        const agentStates: AgentStates = {};
+        for (const [name, st] of Object.entries(s.agentStates)) {
+          agentStates[name] = st === "running" || st === "blocked" ? "idle" : st;
+        }
+        const entries: StreamEntry[] = s.entries.map((e) =>
+          e.kind === "tool" && e.status === "running"
+            ? { ...e, status: "error" as const, output: "cancelado por el usuario" }
+            : e,
+        );
+        entries.push({
+          kind: "placeholder",
+          id: nanoid(),
+          label: "Turno detenido por el usuario",
+          ts: Date.now(),
+        });
+        const lastMsg = s.messages[s.messages.length - 1];
+        const messages =
+          lastMsg?.id === "streaming"
+            ? [...s.messages.slice(0, -1), { ...lastMsg, id: nanoid() }]
+            : s.messages;
+        return {
+          agentStates,
+          entries,
+          messages,
+          isStreaming: false,
+          activeTool: null,
+          pendingConfirmation:
+            s.pendingConfirmation?.status === "pending" ? null : s.pendingConfirmation,
+        };
+      });
+      // Tras cancelar NO se despacha la cola: el usuario paró; la cola queda visible y
+      // el siguiente envío (o borrar los chips) es decisión suya.
+      break;
+    }
+
     case "done": {
       if (!replay) dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
       set((s) => {
@@ -763,6 +953,7 @@ function reduce(
               : s.pendingConfirmation,
         };
       });
+      if (!replay) flushQueue(set, get);
       break;
     }
 
@@ -791,6 +982,7 @@ function reduce(
         isStreaming: false,
         activeTool: null,
       }));
+      if (!replay) flushQueue(set, get);
       break;
     }
 

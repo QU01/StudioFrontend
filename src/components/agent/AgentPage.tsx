@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, KeyboardEvent } from "react";
-import { Send, Loader2 } from "lucide-react";
+import { Send, Square } from "lucide-react";
 import {
   fetchAgentTopology,
   type AgentTopology,
@@ -12,6 +12,7 @@ import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards, agentesVisibles } from "./cockpit/AgentCards";
 import { CollapsibleSection } from "./cockpit/CollapsibleSection";
+import { WorkspaceFiles } from "./cockpit/WorkspaceFiles";
 import { OperationsStream } from "./cockpit/OperationsStream";
 import { SessionPicker } from "./SessionPicker";
 import { ProviderIndicator } from "./ProviderIndicator";
@@ -48,6 +49,7 @@ export type AgentStates = Record<string, AgentDisplayState>;
 // SECRETOS en el cliente: esto es una preferencia de UI.
 const LS_TOPOLOGY_EXPANDED = "cockpit.topology.expanded";
 const LS_CARDS_EXPANDED = "cockpit.cards.expanded";
+const LS_WORKSPACE_EXPANDED = "cockpit.workspace.expanded";
 
 // Copy VERBATIM del UI-SPEC (tabla de Copywriting). En constantes y no incrustado en
 // el JSX: los gates que lo comprueban son greps literales y el formateo del JSX los
@@ -200,6 +202,9 @@ export function AgentPage({ active }: AgentPageProps) {
   const isStreaming = useAgentStream((s) => s.isStreaming);
   const connect = useAgentStream((s) => s.connect);
   const sendMessage = useAgentStream((s) => s.sendMessage);
+  const cancelTurn = useAgentStream((s) => s.cancelTurn);
+  const queuedMessages = useAgentStream((s) => s.queuedMessages);
+  const removeQueuedMessage = useAgentStream((s) => s.removeQueuedMessage);
   const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
   // Enviar con un adjunto a medio subir mandaría el turno SIN él: su id todavía no
   // existe. El fichero se perdería en silencio y el agente contestaría sobre algo que
@@ -264,12 +269,13 @@ export function AgentPage({ active }: AgentPageProps) {
 
   const sendIntent = useCallback(() => {
     const text = inputValue.trim();
-    if (!text || isStreaming || subiendoAdjuntos) return;
+    if (!text || subiendoAdjuntos) return;
     setInputValue("");
     // El store añade la entrada del usuario al stream compartido y le engancha los
     // adjuntos listos (D-118) — por eso el call site no cambia en ninguna superficie.
-    sendMessage(text);
-  }, [inputValue, isStreaming, subiendoAdjuntos, sendMessage]);
+    // Con un turno en curso el store lo ENCOLA (D-170) y saldrá solo al terminar.
+    void sendMessage(text);
+  }, [inputValue, subiendoAdjuntos, sendMessage]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -391,6 +397,12 @@ export function AgentPage({ active }: AgentPageProps) {
               onSeleccionarAgente={setAgenteFiltro}
             />
           </CollapsibleSection>
+
+          {/* Ficheros del workspace del chat (ADR 0005, D-163): lo que QUO ve con
+              `list_workspace_files` es lo que el ingeniero ve y descarga aquí. */}
+          <CollapsibleSection label="Workspace" summary={null} storageKey={LS_WORKSPACE_EXPANDED}>
+            <WorkspaceFiles />
+          </CollapsibleSection>
         </div>
 
         {/* Columna derecha: stream + input de intención */}
@@ -426,6 +438,43 @@ export function AgentPage({ active }: AgentPageProps) {
               border: "1px solid rgba(255,255,255,0.06)",
             }}
           >
+            {/* D-170: mensajes en espera mientras corre el turno. Chips con quitar; salen
+                solos al cerrar el turno (o se quedan si el usuario pulsó Detener). */}
+            {queuedMessages.length > 0 && (
+              <div style={{ width: "100%", display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                {queuedMessages.map((m) => (
+                  <span
+                    key={m.id}
+                    title={m.content}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      maxWidth: "100%",
+                      padding: "3px 8px",
+                      borderRadius: "var(--radius-sm)",
+                      border: "1px dashed rgba(255,255,255,0.18)",
+                      fontFamily: "var(--quasar-font-mono)",
+                      fontSize: "11px",
+                      color: "var(--ink-muted)",
+                    }}
+                  >
+                    <span style={{ color: "var(--ink-dim)" }}>en cola ·</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {m.content}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeQueuedMessage(m.id)}
+                      aria-label="Quitar de la cola"
+                      style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-dim)", padding: 0 }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <textarea
               className="flex-1 bg-transparent resize-none focus:outline-none"
               style={{
@@ -441,7 +490,7 @@ export function AgentPage({ active }: AgentPageProps) {
                 lineHeight: 1.5,
                 color: "var(--ink-primary)",
               }}
-              placeholder="Describe tu objetivo de diseño…"
+              placeholder={isStreaming ? "Escribe; se enviará cuando termine el turno…" : "Describe tu objetivo de diseño…"}
               value={inputValue}
               rows={1}
               onChange={(e) => {
@@ -451,6 +500,26 @@ export function AgentPage({ active }: AgentPageProps) {
               }}
               onKeyDown={handleKeyDown}
             />
+            {/* D-167: mientras el turno corre, el mismo hueco es el botón DETENER (neutro,
+                no electric: interrumpir no es la acción que se quiere entrenar como refleja).
+                Antes el botón sólo giraba y el ingeniero no tenía forma de cortar un turno. */}
+            {isStreaming ? (
+              <button
+                onClick={cancelTurn}
+                aria-label="Detener el turno"
+                title="Detener el turno en curso"
+                className="hitl-focusable flex-shrink-0 flex items-center justify-center transition-all"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: "var(--radius-md)",
+                  background: "var(--surface-3)",
+                  border: "1px solid rgba(255,255,255,0.10)",
+                }}
+              >
+                <Square size={13} style={{ color: "var(--ink-primary)" }} fill="currentColor" />
+              </button>
+            ) : (
             <button
               onClick={sendIntent}
               disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
@@ -478,12 +547,9 @@ export function AgentPage({ active }: AgentPageProps) {
                   185 declaraciones reales), y --ink-primary (#F5F7FA) es el token de
                   tinta primaria: la diferencia es imperceptible y el color deja de ser
                   un literal suelto. */}
-              {isStreaming ? (
-                <Loader2 size={15} className="animate-spin" style={{ color: "var(--ink-primary)" }} />
-              ) : (
-                <Send size={15} style={{ color: "var(--ink-primary)" }} />
-              )}
+              <Send size={15} style={{ color: "var(--ink-primary)" }} />
             </button>
+            )}
           </AttachmentBar>
         </div>
       </div>

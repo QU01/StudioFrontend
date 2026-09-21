@@ -28,7 +28,7 @@ import { useAgentStream, type PendingAttachment } from "@/stores/agentStream";
 /** Copy VERBATIM del UI-SPEC — en constantes de una línea para que el gate lo halle entero. */
 const COPY_ADJUNTAR = "Adjuntar archivo";
 const COPY_SIN_VISION = "El modelo activo no soporta imágenes — elige un modelo con visión para adjuntar";
-const COPY_SIN_PDF = "El modelo activo no soporta PDF";
+const COPY_PDF_COMO_TEXTO = "El modelo activo no ve PDF: QUO lo leerá como texto extraído";
 const COPY_VISION_DESCONOCIDA = "Capacidad de visión desconocida para este modelo";
 const COPY_REINTENTAR = "Reintentar";
 
@@ -61,13 +61,18 @@ const EXT_A_MIME: Record<string, string> = {
   markdown: "text/markdown",
   pdf: "application/pdf",
   csv: "text/csv",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 
 const MIME_PDF = "application/pdf";
-/** Extensiones que dependen de la visión del modelo (imágenes + PDF). */
-const ACCEPT_VISION = ".png,.jpg,.jpeg,.webp,.pdf";
-/** D-121: markdown y CSV se aceptan SIEMPRE — son texto y funcionan en todo proveedor. */
-const ACCEPT_SIEMPRE = ".md,.markdown,.csv";
+/** Extensiones que dependen de la visión del modelo (imágenes). */
+const ACCEPT_VISION = ".png,.jpg,.jpeg,.webp";
+/**
+ * D-121 / ADR 0005: markdown, CSV, DOCX y PDF se aceptan SIEMPRE. El DOCX llega al
+ * modelo como texto extraído; el PDF va como bytes con visión y como texto sin ella
+ * (`attachments_mode: "text"`), así que ya no depende de la capacidad del modelo.
+ */
+const ACCEPT_SIEMPRE = ".md,.markdown,.csv,.docx,.pdf";
 
 function mimeEfectivo(file: File): string {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -98,15 +103,15 @@ function tamano(bytes: number): string {
 function motivoBloqueo(mime: string, vision: boolean | null): string | null {
   if (vision === true) return null;
   if (vision === null) return null; // rama propia: degradación honesta, espeja /physics-capabilities
-  // vision === false — el modelo activo NO ve.
+  // vision === false — el modelo activo NO ve. Sólo las imágenes se bloquean: el PDF
+  // tiene camino de texto (ADR 0005) y se AVISA en vez de bloquear.
   if (mime.startsWith("image/")) return COPY_SIN_VISION;
-  if (mime === MIME_PDF) return COPY_SIN_PDF;
-  return null; // markdown y CSV pasan siempre (D-121)
+  return null; // markdown, CSV, DOCX y PDF pasan siempre (D-121 / ADR 0005)
 }
 
 /** ¿Este MIME depende de la visión del modelo? Gobierna el aviso de capacidad desconocida. */
 function dependeDeVision(mime: string): boolean {
-  return mime.startsWith("image/") || mime === MIME_PDF;
+  return mime.startsWith("image/");
 }
 
 /**
@@ -137,7 +142,7 @@ interface AttachmentBarProps {
 export function AttachmentBar({ children, style }: AttachmentBarProps) {
   // Una sola fuente para la capacidad: el catálogo del proxy, vía el store.
   const vision = useAgentStream((s) => s.activeVision);
-  const sessionId = useAgentStream((s) => s.sessionId);
+  const ensureSession = useAgentStream((s) => s.ensureSession);
   const adjuntos = useAgentStream((s) => s.pendingAttachments);
   const addPendingAttachment = useAgentStream((s) => s.addPendingAttachment);
   const updatePendingAttachment = useAgentStream((s) => s.updatePendingAttachment);
@@ -154,6 +159,16 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
 
   const subir = useCallback(
     async (localId: string, file: File) => {
+      // El adjunto vive en el workspace de SU chat: se garantiza uno REAL antes de subir
+      // (D-163). Sin chat no hay a dónde subirlo.
+      const sessionId = await ensureSession();
+      if (!sessionId) {
+        updatePendingAttachment(localId, {
+          status: "error",
+          error: `No se pudo subir «${file.name}». Reintentar`,
+        });
+        return;
+      }
       const res = await uploadAttachment(sessionId, file);
       if ("error" in res) {
         // El motivo REAL del backend (413/415/409 ya traducidos al copy del UI-SPEC),
@@ -163,7 +178,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
       }
       updatePendingAttachment(localId, { status: "ready", ref: res, error: null, mime: res.mime });
     },
-    [sessionId, updatePendingAttachment],
+    [ensureSession, updatePendingAttachment],
   );
 
   const aceptar = useCallback(
@@ -256,8 +271,13 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
 
   // El aviso de capacidad desconocida se muestra cuando de verdad importa: hay un
   // fichero que depende de la visión y el catálogo no sabe si el modelo la tiene.
+  // Sin visión y con un PDF adjunto se avisa del camino de texto (ADR 0005).
   const avisoCapacidad =
-    vision === null && adjuntos.some((a) => dependeDeVision(a.mime)) ? COPY_VISION_DESCONOCIDA : null;
+    vision === null && adjuntos.some((a) => dependeDeVision(a.mime))
+      ? COPY_VISION_DESCONOCIDA
+      : vision === false && adjuntos.some((a) => a.mime === MIME_PDF)
+        ? COPY_PDF_COMO_TEXTO
+        : null;
 
   return (
     <div

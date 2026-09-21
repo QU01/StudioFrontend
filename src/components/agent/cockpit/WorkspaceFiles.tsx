@@ -1,0 +1,289 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, Eye, FolderOpen, RefreshCw } from "lucide-react";
+import { downloadSessionFile, listSessionFiles, type SessionFile, type SessionFileKind } from "@/lib/agent-api";
+import { useAgentStream } from "@/stores/agentStream";
+import { AttachmentTypeIcon } from "../AttachmentBar";
+import { FileViewer, isViewable } from "./FileViewer";
+
+// ── Explorador de ficheros del workspace del chat (ADR 0005, D-163) ─────────────
+//
+// Muestra lo MISMO que la tool `list_workspace_files` le enseña a QUO (el backend usa
+// una sola implementación para los dos) y permite descargar cualquier fichero. Hasta
+// ahora el agente podía escribir en su workspace y el ingeniero no tenía forma de ver
+// ni bajar el resultado: sólo lo leía de refilón en el output de una tool.
+//
+// Se refresca al montar, al cambiar de chat y cuando un turno TERMINA (un turno pudo
+// escribir ficheros). No se sondea: el workspace sólo cambia por turnos o por adjuntos,
+// y los dos pasan por este mismo store.
+
+const ETIQUETA: Record<SessionFileKind, string> = {
+  attachment: "Adjuntos",
+  research: "Investigación",
+  output: "Resultados",
+  skill: "Scripts de skills",
+  other: "Otros",
+};
+
+const ORDEN: SessionFileKind[] = ["attachment", "output", "research", "skill", "other"];
+
+const MIME_POR_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  pdf: "application/pdf",
+  csv: "text/csv",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
+function mimeDe(path: string): string {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  return MIME_POR_EXT[ext] ?? "application/octet-stream";
+}
+
+/** Toda cantidad con su unidad (D-85). */
+function tamano(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function WorkspaceFiles() {
+  const sessionId = useAgentStream((s) => s.sessionId);
+  const isStreaming = useAgentStream((s) => s.isStreaming);
+  /** `null` = cargando; `[]` = el backend dice que no hay ficheros. */
+  const [ficheros, setFicheros] = useState<SessionFile[] | null>(null);
+  const [bajando, setBajando] = useState<string | null>(null);
+  const [fallo, setFallo] = useState<string | null>(null);
+  /** Fichero abierto en el visor (D-171): informes markdown, notas, CSV, logs… */
+  const [abierto, setAbierto] = useState<SessionFile | null>(null);
+  const streamingPrevio = useRef(isStreaming);
+
+  // Siempre vía promesa: así también sirve desde un efecto sin setState síncrono.
+  const recargar = useCallback(() => {
+    const carga = sessionId ? listSessionFiles(sessionId) : Promise.resolve<SessionFile[]>([]);
+    return carga.then((lista) => setFicheros(lista)); // degrada a [] por contrato
+  }, [sessionId]);
+
+  // Al montar y al cambiar de chat. Sin setState SÍNCRONO dentro del efecto (React 19,
+  // `react-hooks/set-state-in-effect` — el mismo muro que CollapsibleSection documenta):
+  // todo el estado se fija tras una promesa, como hace SessionPicker con su lista.
+  useEffect(() => {
+    let cancelado = false;
+    const carga = sessionId ? listSessionFiles(sessionId) : Promise.resolve<SessionFile[]>([]);
+    void carga.then((lista) => {
+      if (!cancelado) setFicheros(lista);
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, [sessionId]);
+
+  // Cuando un turno TERMINA (true → false): pudo escribir ficheros.
+  useEffect(() => {
+    const antes = streamingPrevio.current;
+    streamingPrevio.current = isStreaming;
+    if (!(antes && !isStreaming) || !sessionId) return;
+    let cancelado = false;
+    void listSessionFiles(sessionId).then((lista) => {
+      if (!cancelado) setFicheros(lista);
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, [isStreaming, sessionId]);
+
+  const descargar = useCallback(
+    async (path: string) => {
+      if (!sessionId) return;
+      setBajando(path);
+      setFallo(null);
+      const ok = await downloadSessionFile(sessionId, path);
+      setBajando(null);
+      if (!ok) setFallo(`No se pudo descargar «${path}»`);
+    },
+    [sessionId],
+  );
+
+  const grupos = ORDEN.map((kind) => ({
+    kind,
+    items: (ficheros ?? []).filter((f) => f.kind === kind),
+  })).filter((g) => g.items.length > 0);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "11px",
+            color: "var(--ink-muted)",
+            letterSpacing: "0.04em",
+          }}
+        >
+          {ficheros === null
+            ? "cargando…"
+            : ficheros.length === 0
+              ? "sin ficheros todavía"
+              : `${ficheros.length} ${ficheros.length === 1 ? "fichero" : "ficheros"}`}
+        </span>
+        <button
+          type="button"
+          onClick={() => void recargar()}
+          aria-label="Actualizar la lista de ficheros"
+          title="Actualizar"
+          className="hitl-focusable"
+          style={{ background: "transparent", border: "none", cursor: "pointer", padding: 4, color: "var(--ink-muted)" }}
+        >
+          <RefreshCw size={13} />
+        </button>
+      </div>
+
+      {fallo && (
+        <div style={{ fontSize: "12px", color: "var(--error)" }} role="alert">
+          {fallo}
+        </div>
+      )}
+
+      {ficheros !== null && ficheros.length === 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: "12px",
+            color: "var(--ink-dim)",
+            padding: "8px 0",
+          }}
+        >
+          <FolderOpen size={14} />
+          <span>Los adjuntos y lo que QUO escriba en el workspace aparecerán aquí.</span>
+        </div>
+      )}
+
+      {grupos.map((g) => (
+        <div key={g.kind} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "10px",
+              textTransform: "uppercase",
+              letterSpacing: "0.12em",
+              color: "var(--ink-dim)",
+            }}
+          >
+            {ETIQUETA[g.kind]}
+          </div>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            {g.items.map((f) => (
+              <li
+                key={f.path}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "6px 8px",
+                  borderRadius: "var(--radius-sm)",
+                  background: "var(--surface-2)",
+                  border: "1px solid rgba(255,255,255,0.06)",
+                  minWidth: 0,
+                }}
+              >
+                <AttachmentTypeIcon mime={mimeDe(f.path)} color="var(--ink-muted)" />
+                {/* Los ficheros de texto se ABREN en el visor al pulsar el nombre (D-171);
+                    los binarios sólo se descargan. */}
+                {isViewable(f.path) ? (
+                  <button
+                    type="button"
+                    onClick={() => setAbierto(f)}
+                    title={`Abrir ${f.path}`}
+                    className="hitl-focusable"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      textAlign: "left",
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                      fontSize: "12px",
+                      color: "var(--electric)",
+                    }}
+                  >
+                    {f.path}
+                  </button>
+                ) : (
+                  <span
+                    title={f.path}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      fontSize: "12px",
+                      color: "var(--ink-primary)",
+                    }}
+                  >
+                    {f.path}
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "10px",
+                    color: "var(--ink-dim)",
+                    flexShrink: 0,
+                  }}
+                >
+                  {tamano(f.size)}
+                </span>
+                {isViewable(f.path) && (
+                  <button
+                    type="button"
+                    onClick={() => setAbierto(f)}
+                    aria-label={`Ver ${f.path}`}
+                    title="Ver"
+                    className="hitl-focusable"
+                    style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2, color: "var(--ink-muted)", flexShrink: 0 }}
+                  >
+                    <Eye size={13} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void descargar(f.path)}
+                  disabled={bajando === f.path}
+                  aria-label={`Descargar ${f.path}`}
+                  title="Descargar"
+                  className="hitl-focusable disabled:opacity-40"
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                    padding: 2,
+                    color: "var(--ink-muted)",
+                    flexShrink: 0,
+                  }}
+                >
+                  <Download size={13} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+
+      {abierto && sessionId && (
+        <FileViewer sessionId={sessionId} file={abierto} onClose={() => setAbierto(null)} />
+      )}
+    </div>
+  );
+}

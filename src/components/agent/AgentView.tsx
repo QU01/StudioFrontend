@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
-import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings } from "lucide-react";
+import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
 import {
   restoreProviderFromBridge,
   type ChatMessage,
@@ -240,6 +240,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const verdictsMap = useAgentStream((s) => s.verdicts);
   const connect = useAgentStream((s) => s.connect);
   const sendMessageToAgent = useAgentStream((s) => s.sendMessage);
+  const cancelTurn = useAgentStream((s) => s.cancelTurn);
   const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
   // Enviar con un adjunto a medio subir mandaría el turno SIN él (su id aún no existe):
   // el fichero se perdería en silencio. Mismo guard que el cockpit, mismo store.
@@ -270,12 +271,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
 
   const sendMessage = useCallback(() => {
     const text = inputValue.trim();
-    if (!text || isStreaming || subiendoAdjuntos) return;
+    if (!text || subiendoAdjuntos) return;
     setInputValue("");
     // El store añade la burbuja del usuario, engancha los adjuntos listos (D-118) y
-    // envía por el WS único.
-    sendMessageToAgent(text);
-  }, [inputValue, isStreaming, subiendoAdjuntos, sendMessageToAgent]);
+    // envía por el WS único; con un turno en curso lo encola (D-170).
+    void sendMessageToAgent(text);
+  }, [inputValue, subiendoAdjuntos, sendMessageToAgent]);
 
   const respondConfirmation = useCallback(
     (approved: boolean, payload?: Record<string, unknown>) => {
@@ -457,7 +458,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           <textarea
             className="flex-1 bg-transparent text-sm text-white/90 placeholder:text-white/30 resize-none focus:outline-none leading-relaxed"
             style={{ minHeight: 36, maxHeight: 140 }}
-            placeholder="Describe what you want to do…"
+            placeholder={isStreaming ? "Escribe; se enviará al terminar el turno…" : "Describe what you want to do…"}
             value={inputValue}
             rows={1}
             onChange={(e) => {
@@ -466,8 +467,19 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
               e.target.style.height = Math.min(e.target.scrollHeight, 140) + "px";
             }}
             onKeyDown={handleKeyDown}
-            disabled={isStreaming}
           />
+          {/* D-167: durante el turno el hueco del botón es DETENER (neutro). */}
+          {isStreaming ? (
+            <button
+              onClick={cancelTurn}
+              aria-label="Detener el turno"
+              title="Detener el turno en curso"
+              className="flex-shrink-0 flex h-9 w-9 items-center justify-center rounded-lg transition-all duration-200"
+              style={{ background: "var(--surface-3)", border: "1px solid rgba(255,255,255,0.10)" }}
+            >
+              <Square size={12} className="text-white" fill="currentColor" />
+            </button>
+          ) : (
           <button
             onClick={sendMessage}
             disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
@@ -493,12 +505,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
                   : "none",
             }}
           >
-            {isStreaming ? (
-              <Loader2 size={14} className="text-white animate-spin" />
-            ) : (
-              <Send size={14} className="text-white" />
-            )}
+            <Send size={14} className="text-white" />
           </button>
+          )}
         </AttachmentBar>
         <p className="text-center text-[9px] text-white/18 mt-1.5">
           Enter to send · Shift+Enter for new line

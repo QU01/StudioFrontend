@@ -125,6 +125,14 @@ const edges: Edge[] = [
     animated: true,
     style: { stroke: "var(--electric)", strokeWidth: 1.5 },
   },
+  // ADR 0005: segundo sub-agente (investigación con red acotada), misma arista de transfer.
+  {
+    id: "quo-researcher",
+    source: "quo",
+    target: "researcher",
+    animated: true,
+    style: { stroke: "var(--electric)", strokeWidth: 1.5 },
+  },
 ];
 
 /**
@@ -146,7 +154,7 @@ export function TopologyGraph({
       {
         id: "quo",
         type: "agent",
-        position: { x: 70, y: 12 },
+        position: { x: 150, y: 12 },
         data: { name: "quo", role: "coordinador", state: st("quo") },
         draggable: false,
         selectable: false,
@@ -154,8 +162,16 @@ export function TopologyGraph({
       {
         id: "design_copilot",
         type: "agent",
-        position: { x: 70, y: 108 },
+        position: { x: 20, y: 108 },
         data: { name: "design_copilot", role: "sub-agente", state: st("design_copilot") },
+        draggable: false,
+        selectable: false,
+      },
+      {
+        id: "researcher",
+        type: "agent",
+        position: { x: 280, y: 108 },
+        data: { name: "researcher", role: "sub-agente · investigación", state: st("researcher") },
         draggable: false,
         selectable: false,
       },
@@ -163,7 +179,7 @@ export function TopologyGraph({
       {
         id: "verifier-group",
         type: "groupbox",
-        position: { x: 18, y: 214 },
+        position: { x: 98, y: 214 },
         data: { label: "servicio independiente" },
         style: { width: 260, height: 108 },
         draggable: false,
@@ -172,7 +188,7 @@ export function TopologyGraph({
       {
         id: "verification_agent",
         type: "agent",
-        position: { x: 40, y: 250 },
+        position: { x: 120, y: 250 },
         data: { name: "verification_agent", role: "servicio · verificador", state: st("verification_agent") },
         draggable: false,
         selectable: false,

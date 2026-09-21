@@ -15,8 +15,12 @@ import type { AgentKind, AgentTopology } from "@/lib/agent-api";
 const FALLBACK_AGENTS: Array<{ name: string; role: string; kind: AgentKind }> = [
   { name: "quo", role: "coordinador", kind: "coordinator" },
   { name: "design_copilot", role: "sub-agente", kind: "sub_agent" },
+  { name: "researcher", role: "sub-agente · investigación", kind: "sub_agent" }, // ADR 0005
   { name: "verification_agent", role: "servicio · verificador", kind: "service" },
 ];
+
+/** Copy del estado apagado por configuración (ADR 0005): la card no desaparece, lo dice. */
+const COPY_DESACTIVADO = "desactivado por configuración";
 
 // Copy VERBATIM — el MISMO que lleva la caja punteada del grafo (TopologyGraph,
 // GroupBoxNode). Colapsada la topología, esta card es donde sobrevive el mensaje.
@@ -65,7 +69,9 @@ function AgentCard({
   role,
   state,
   tools,
+  dynamicTools,
   esVerificador,
+  desactivado,
   transferActivo,
   seleccionada,
   onSeleccionar,
@@ -74,7 +80,9 @@ function AgentCard({
   role: string;
   state: AgentDisplayState;
   tools: string[] | null;
+  dynamicTools: string[];
   esVerificador: boolean;
+  desactivado: boolean;
   transferActivo: boolean;
   seleccionada: boolean;
   onSeleccionar: () => void;
@@ -161,6 +169,43 @@ function AgentCard({
       {/* El verificador conserva su tratamiento de "servicio independiente" (D-78): la
           card absorbe lo que la caja punteada del grafo comunicaba, para que el mensaje
           no dependa de expandir la topología. */}
+      {/* ADR 0005: un agente apagado por configuración se muestra y se explica, no se
+          esconde — esconderlo haría creer que la capacidad no existe. */}
+      {desactivado && (
+        <div
+          style={{
+            marginTop: 8,
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "11px",
+            color: "var(--warning)",
+            textTransform: "uppercase",
+            letterSpacing: "0.08em",
+          }}
+        >
+          {COPY_DESACTIVADO}
+        </div>
+      )}
+      {/* ADR 0005 (D-165): tools MCP externas registradas — con badge para distinguirlas
+          de las de plataforma (cada llamada pide aprobación salvo servidores read-only). */}
+      {dynamicTools.length > 0 && (
+        <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 4 }}>
+          {dynamicTools.map((t) => (
+            <span
+              key={t}
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "10px",
+                padding: "2px 6px",
+                borderRadius: "var(--radius-sm)",
+                border: "1px solid color-mix(in oklch, var(--cyan) 40%, transparent)",
+                color: "var(--cyan)",
+              }}
+            >
+              MCP · {t}
+            </span>
+          ))}
+        </div>
+      )}
       {esVerificador && (
         <div
           style={{
@@ -243,6 +288,10 @@ export interface AgenteVisible {
   tools: string[] | null;
   /** Se conserva del dato real: el ROL decide el tratamiento (D-78), no el nombre. */
   kind: AgentKind;
+  /** ADR 0005: apagado por configuración (researcher sin bandera). */
+  enabled: boolean;
+  /** ADR 0005 (D-165): tools MCP dinámicas del agente. */
+  dynamicTools: string[];
 }
 
 /**
@@ -257,13 +306,22 @@ export interface AgenteVisible {
  */
 export function agentesVisibles(topology: AgentTopology | null): AgenteVisible[] {
   if (!topology) {
-    return FALLBACK_AGENTS.map((a) => ({ name: a.name, role: a.role, tools: null, kind: a.kind }));
+    return FALLBACK_AGENTS.map((a) => ({ name: a.name, role: a.role, tools: null, kind: a.kind, enabled: true, dynamicTools: [] }));
   }
   return topology.agents.map((a) => ({
     name: a.name,
-    role: a.kind === "coordinator" ? "coordinador" : a.kind === "service" ? "servicio" : "sub-agente",
+    role:
+      a.kind === "coordinator"
+        ? "coordinador"
+        : a.kind === "service"
+          ? "servicio"
+          : a.name === "researcher"
+            ? "sub-agente · investigación"
+            : "sub-agente",
     tools: a.tools,
     kind: a.kind,
+    enabled: a.enabled !== false,
+    dynamicTools: Array.isArray(a.dynamic_tools) ? a.dynamic_tools : [],
   }));
 }
 
@@ -299,7 +357,9 @@ export function AgentCards({
             role={a.role}
             state={state}
             tools={a.tools}
+            dynamicTools={a.dynamicTools}
             esVerificador={a.kind === "service"}
+            desactivado={!a.enabled}
             // El coordinador delegó: la única arista de la topología es
             // coordinador→sub-agente, así que un sub-agente ejecutando ES ese
             // transfer estando activo. Se deriva del estado real, no se inventa.

@@ -50,6 +50,7 @@ import type { AgentVerdict } from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
 import { CommandDiff } from "./CommandDiff";
 import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
+import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
 
 type HitlVariant =
   | "destructive"
@@ -58,7 +59,8 @@ type HitlVariant =
   | "budget"
   | "residual"
   | "recommend"
-  | "command";
+  | "command"
+  | "mcp_call"; // ADR 0005: herramienta de un servidor MCP externo (card genérica de ADK)
 
 interface HitlCardProps {
   confirmId: string;
@@ -86,6 +88,8 @@ const COMMAND_SUBTITLE =
   "El agente quiere ejecutar un comando en el workspace de este chat. Revisa el archivo completo y el diff antes de aprobar.";
 const COMMAND_FILE_LABEL = "Archivo a ejecutar (completo)";
 const COMMAND_INLINE_LABEL = "Código inline (-c)";
+const MCP_CALL_SUBTITLE =
+  "Herramienta externa MCP: revisa el nombre del servidor y los argumentos antes de aprobar. Quasar no controla lo que ese servidor hace con ellos.";
 
 /**
  * Sentinela que el backend pone en `files[0].path` cuando el "fichero" es código
@@ -113,6 +117,9 @@ function classify(tool: string, hint: string): HitlVariant {
   // vista. La clase se decide por el NOMBRE de la tool (dato del backend), nunca
   // por palabras dentro de un texto que el agente controla.
   if (t.includes("run_workspace_command")) return "command";
+  // ADR 0005: toda tool ``mcp_<servidor>_*`` es externa; su clase la decide el backend por
+  // el nombre (prefijo de ADK), nunca por el hint.
+  if (t.startsWith("mcp_")) return "mcp_call";
   if (t.includes("session_mode") || t.includes("research")) return "research";
   if (t.includes("residual")) return "residual";
   if (t.includes("recommend")) return "recommend";
@@ -414,6 +421,9 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
   // Tools CAD de QUO (09-11): el material (árbol / script íntegro / coste) lo pinta CadHitlContent.
   const isCad = CAD_HITL_TOOLS.has(tool);
   const cadNeutral = isCad && cadHitlApproveTone(tool) === "neutral";
+  // Administración (ADR 0005): instalar/crear skills y servidores MCP. El material (SKILL.md
+  // íntegro / tools descubiertas) lo pinta SkillHitlContent; el CTA es NEUTRO (D-117).
+  const isAdmin = ADMIN_HITL_TOOLS.has(tool);
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const resolved = status !== "pending";
 
@@ -471,7 +481,9 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
   const recommendBlocked = variant === "recommend" && !approvedVerdict;
 
   const budget = variant === "budget" ? extractBudget(hint) : null;
-  const approveLabel = isCad
+  const approveLabel = isAdmin
+    ? adminHitlApproveLabel(tool)
+    : isCad
     ? cadHitlApproveLabel(tool, t)
     : isCommand
       ? "Ejecutar comando"
@@ -480,7 +492,7 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
         : "Aprobar";
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
-  const neutral = isCommand || cadNeutral;
+  const neutral = isCommand || cadNeutral || isAdmin || variant === "mcp_call";
   const approveDisabled = recommendBlocked;
 
   return (
@@ -522,7 +534,13 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
                   y el punto 3 del UI-SPEC ya la pinta entera, resuelta y en mono. */}
               {isCommand ? (
                 COMMAND_SUBTITLE
-              ) : isCad ? (
+              ) : variant === "mcp_call" ? (
+                <>
+                  <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--cyan)" }}>{tool}</span>
+                  {" — "}
+                  {MCP_CALL_SUBTITLE}
+                </>
+              ) : isCad || isAdmin ? (
                 // Las tools CAD no repiten el hint: CadHitlContent pinta la propuesta entera.
                 <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
               ) : (
@@ -537,6 +555,7 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
 
             {/* Tools CAD (09-16): árbol como pasos, script ÍNTEGRO + diff, o coste (D-150/D-115). */}
             {isCad ? <CadHitlContent tool={tool} payload={payload} /> : null}
+            {isAdmin ? <SkillHitlContent tool={tool} payload={payload} /> : null}
 
             {/* Presupuesto HF visible en mono con unidad (D-93). */}
             {budget ? (

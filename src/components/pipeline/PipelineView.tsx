@@ -123,7 +123,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
         },
       }));
       const reconstructedEdges = (pipeline.edges ?? []).map((e: any) => ({
-        id: `e-${e.source}-${e.target}`,
+        id: `e-${e.source}-${e.sourceHandle ?? ""}-${e.target}-${e.targetHandle ?? ""}`,
         source: e.source,
         target: e.target,
         sourceHandle: e.sourceHandle ?? null,
@@ -805,7 +805,7 @@ export function PipelineView({ activeView }: { activeView?: string }) {
       }));
       setNodes(reconstructed);
       const reconstructedEdges = (detail.edges ?? []).map((e: any) => ({
-        id: `e-${e.source}-${e.target}`,
+        id: `e-${e.source}-${e.sourceHandle ?? ""}-${e.target}-${e.targetHandle ?? ""}`,
         source: e.source,
         target: e.target,
         sourceHandle: e.sourceHandle,

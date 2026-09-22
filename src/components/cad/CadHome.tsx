@@ -22,7 +22,7 @@
 // `cad.home.*` / `cad.backend.*` / `cad.degraded.*`. Las listas se leen con error explícito
 // (`fetchCadDrafts` / `fetchCadGenerators`) para poder ofrecer «Reintentar».
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Cuboid, Play, Trash2 } from "lucide-react";
 import type { GeometryBackend } from "@/lib/geometry";
 import type {
@@ -217,10 +217,21 @@ export function CadHome({
   const [runTarget, setRunTarget] = useState<CadGeneratorSummary | null>(null);
   const [versionsOf, setVersionsOf] = useState<Record<string, string[] | null>>({});
 
+  // Relectura al VOLVER a la sección: la vista vive montada con `display:none`, y el
+  // agente publica generadores fuera de ella (`cad_generator_create`), así que la foto
+  // tomada en la primera activación se quedaba vieja hasta reiniciar la app.
+  const prevActive = useRef(active);
+
   // Lectura de las dos listas al activarse y en cada `Reintentar` / `refreshKey`.
   useEffect(() => {
-    if (!active) return;
-    if (drafts !== null && drafts.tick === key && generators !== null && generators.tick === key) return;
+    if (!active) {
+      prevActive.current = false;
+      return;
+    }
+    const reactivated = !prevActive.current;
+    prevActive.current = true;
+    const fresh = drafts !== null && drafts.tick === key && generators !== null && generators.tick === key;
+    if (fresh && !reactivated) return;
     let cancelled = false;
     (async () => {
       const [d, g] = await Promise.all([fetchCadDrafts(), fetchCadGenerators()]);

@@ -1,7 +1,8 @@
 "use client";
 
-// HooksCodePanel (02-UI-SPEC §Screen 2, D-46). Columna derecha del editor: tabs
-// "Forward model" | "Residuales" con Monaco (patrón CustomPythonEditorModal:
+// HooksCodePanel (02-UI-SPEC §Screen 2, D-46). Editor de hooks: tabs
+// "Forward model" | "Residuales" con Monaco. Vive dentro del modal de
+// HooksCodeLauncher (`expanded`): embebido en la columna quedaba en miniatura (patrón CustomPythonEditorModal:
 // @monaco-editor/react dynamic ssr:false, JetBrains Mono 14px, fondo --surface-1).
 //
 // SEGURIDAD (T-02-28): el frontend NUNCA evalúa este código. Monaco es SOLO texto;
@@ -37,6 +38,8 @@ interface HooksCodePanelProps {
   onFeaturesChange: (src: string) => void;
   residual: ResidualSpecEditable;
   onResidualChange: (next: ResidualSpecEditable) => void;
+  /** Dentro del modal a pantalla casi completa: editores secundarios más altos. */
+  expanded?: boolean;
 }
 
 type Tab = "forward" | "residuals";
@@ -63,6 +66,7 @@ export function HooksCodePanel({
   onFeaturesChange,
   residual,
   onResidualChange,
+  expanded = false,
 }: HooksCodePanelProps) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("forward");
@@ -93,7 +97,6 @@ export function HooksCodePanel({
     <div
       className="flex flex-col rounded-xl overflow-hidden h-full min-h-0"
       style={{ background: "var(--surface-1)", border: "1px solid var(--border)" }}
-      data-tour="dm-hooks"
     >
       {/* Tabs */}
       <div className="flex items-center gap-1 px-3 pt-3 shrink-0">
@@ -148,7 +151,7 @@ export function HooksCodePanel({
             <details
               className="rounded-md shrink-0"
               style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
-              open
+              open={!expanded}
             >
               <summary
                 className="cursor-pointer px-3 py-2 text-[length:var(--text-xs)] uppercase"
@@ -221,7 +224,7 @@ export function HooksCodePanel({
             </span>
             <div
               className="rounded-md overflow-hidden"
-              style={{ border: "1px solid var(--border)", height: 160 }}
+              style={{ border: "1px solid var(--border)", height: expanded ? "28%" : 160 }}
             >
               <MonacoEditor
                 height="100%"
@@ -295,7 +298,7 @@ export function HooksCodePanel({
                 {(term.template ?? "") === "custom" || (term.template ?? "") === "" ? (
                   <div
                     className="rounded-md overflow-hidden"
-                    style={{ border: "1px solid var(--border)", height: 140 }}
+                    style={{ border: "1px solid var(--border)", height: expanded ? 260 : 140 }}
                   >
                     <MonacoEditor
                       height="100%"

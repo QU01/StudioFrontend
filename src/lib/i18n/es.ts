@@ -231,6 +231,18 @@ export const es: Dictionary = {
       weightLabel: "peso",
       removeTermLabel: "Eliminar término de residual",
       addTerm: "Añadir término",
+      cardTitle: "Hooks Python",
+      openEditor: "Abrir editor de código",
+      modalTitle: "Editor de hooks Python",
+      done: "Listo",
+      closeLabel: "Cerrar el editor de código",
+      summaryForward: "forward_src · {lines} líneas",
+      summaryFeaturesSet: "features_src definido",
+      summaryFeaturesEmpty: "features_src vacío · θ normalizado",
+      summaryResiduals: "{count} términos de residual",
+      emptyForward: "# forward_src vacío — abre el editor para escribirlo",
+      liveEditNote:
+        "Los cambios del editor se aplican al modelo mientras escribes; cerrar no descarta nada. Guarda el modelo para publicarlos.",
     },
     tour: {
       launch: "Tour guiado",
@@ -262,7 +274,7 @@ export const es: Dictionary = {
         },
         hooks: {
           title: "El hook forward y el sandbox",
-          body: "Aquí escribes el Python que convierte θ en magnitudes de interés. Lee el bloque de contrato sobre el editor: un record por fila de θ, todas las QoIs declaradas presentes, una lista g con un float por restricción, y un source no vacío. El editor no ejecuta nada — la ejecución ocurre en un proceso sandboxed aparte en el backend, una invocación por batch, con un tope de 120 segundos.",
+          body: "Aquí escribes el Python que convierte θ en magnitudes de interés: abre el editor de código desde esta tarjeta y lee el bloque de contrato sobre el editor: un record por fila de θ, todas las QoIs declaradas presentes, una lista g con un float por restricción, y un source no vacío. El editor no ejecuta nada — la ejecución ocurre en un proceso sandboxed aparte en el backend, una invocación por batch, con un tope de 120 segundos.",
         },
         testbench: {
           title: "Ejecutar el modelo",

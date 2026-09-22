@@ -235,6 +235,18 @@ export const en = {
       weightLabel: "weight",
       removeTermLabel: "Remove residual term",
       addTerm: "Add term",
+      cardTitle: "Python hooks",
+      openEditor: "Open code editor",
+      modalTitle: "Python hooks editor",
+      done: "Done",
+      closeLabel: "Close the code editor",
+      summaryForward: "forward_src · {lines} lines",
+      summaryFeaturesSet: "features_src set",
+      summaryFeaturesEmpty: "features_src empty · θ normalised",
+      summaryResiduals: "{count} residual terms",
+      emptyForward: "# forward_src is empty — open the editor to write it",
+      liveEditNote:
+        "Editor changes apply to the model as you type; closing never discards anything. Save the model to publish them.",
     },
     tour: {
       launch: "Guided tour",
@@ -265,7 +277,7 @@ export const en = {
         },
         hooks: {
           title: "The forward hook and the sandbox",
-          body: "This is where you write the Python that turns θ into quantities of interest. Read the contract block above the editor: one record per θ row, every declared QoI present, a g list of one float per constraint, and a non-empty source. The editor never runs anything — execution happens in a separate sandboxed process on the backend, one invocation per batch, with a 120-second cap.",
+          body: "This is where you write the Python that turns θ into quantities of interest: open the code editor from this card and read the contract block above the editor: one record per θ row, every declared QoI present, a g list of one float per constraint, and a non-empty source. The editor never runs anything — execution happens in a separate sandboxed process on the backend, one invocation per batch, with a 120-second cap.",
         },
         testbench: {
           title: "Running the model",

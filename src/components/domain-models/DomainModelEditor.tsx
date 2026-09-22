@@ -6,7 +6,8 @@
 //     el JSON Schema del backend (getDomainModelSchema, D-39) — θ, QoIs, restricciones
 //     graduadas, envelope (read-only derivado de los bounds de θ), escalera de
 //     fidelidad, y "Configuración ML — defaults del Modelo de Dominio" (D-50).
-//   - Derecha: HooksCodePanel (Monaco) para forward/residuales con aviso de sandbox.
+//   - Derecha: HooksCodeLauncher — resumen del código + modal con el HooksCodePanel
+//     (Monaco) para forward/residuales con aviso de sandbox.
 //
 // Estados: pristine / dirty (chip "Cambios sin guardar") / validating / invalid
 // (ValidationPanel COMPARTIDO con los errores 422 del backend — un solo lenguaje de
@@ -41,7 +42,8 @@ import { SectionHelp, FieldHelp } from "./FieldHelp";
 import { QuoProposalPanel } from "./QuoProposalPanel";
 import { ConstraintRow } from "./ConstraintRow";
 import { FidelityLadderForm } from "./FidelityLadderForm";
-import { HooksCodePanel, type ResidualSpecEditable } from "./HooksCodePanel";
+import { type ResidualSpecEditable } from "./HooksCodePanel";
+import { HooksCodeLauncher } from "./HooksCodeLauncher";
 
 interface DomainModelEditorProps {
   name: string;
@@ -758,9 +760,9 @@ export function DomainModelEditor({
           </Section>
         </div>
 
-        {/* ── Columna derecha: hooks Python (Monaco) ── */}
-        <div className="xl:sticky xl:top-4" style={{ height: "min(80vh, 900px)" }}>
-          <HooksCodePanel
+        {/* ── Columna derecha: hooks Python (resumen + editor en modal) ── */}
+        <div className="xl:sticky xl:top-4">
+          <HooksCodeLauncher
             forwardSrc={spec.forward_src}
             onForwardChange={(src) => patchSpec({ forward_src: src })}
             featuresSrc={spec.features_src ?? ""}

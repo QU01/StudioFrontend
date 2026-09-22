@@ -16,6 +16,7 @@ import {
 } from "@/components/design-workflows/DesignWorkflowsView";
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
+import { ExternalApprovalHost } from "@/components/agent/external/ExternalApprovalHost";
 import { PhyModelsView } from "@/components/phy/PhyModelsView";
 import { usePhyNavigation } from "@/stores/phyNavigation";
 import { CadStudioView } from "@/components/cad/CadStudioView";
@@ -178,6 +179,10 @@ export default function Home() {
           <AgentChatDrawer onClose={() => setChatOpen(false)} />
         </div>
       )}
+
+      {/* Aprobaciones pedidas por agentes externos vía el servidor MCP local (ADR 0006):
+          globales, no dentro del chat — el agente externo no sabe en qué vista está el usuario. */}
+      <ExternalApprovalHost />
 
       {/* Demo mode: URL-based autoplay (needs Suspense for useSearchParams) */}
       <Suspense>

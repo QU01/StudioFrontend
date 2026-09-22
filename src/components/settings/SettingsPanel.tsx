@@ -6,12 +6,15 @@ import {
   setProvider,
   getQuasarBridge,
   fetchCodexStatus,
+  fetchClaudeCodeStatus,
   PROVIDERS_SIN_CLAVE,
+  type ClaudeCodeStatus,
   type CodexStatus,
   type ProviderId,
 } from "@/lib/agent-api";
 import { useLocale, useT, type Locale } from "@/lib/i18n";
 import { McpServersPanel } from "./McpServersPanel";
+import { ExternalAgentsPanel } from "./ExternalAgentsPanel";
 
 // Model catalogs (RESEARCH, current 2026). NO gemini-2.0-* (discontinued 2026-06-01).
 const GEMINI_MODELS = [
@@ -19,10 +22,73 @@ const GEMINI_MODELS = [
   { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro (potente)" },
 ];
 
+// Claude Code (ADR 0007) acepta alias: la suscripción decide a qué versión apunta cada uno.
+const CLAUDE_CODE_MODELS = [
+  { id: "default", label: "Por defecto de tu plan" },
+  { id: "sonnet", label: "Sonnet (equilibrado)" },
+  { id: "opus", label: "Opus (máxima capacidad)" },
+  { id: "haiku", label: "Haiku (rápido)" },
+];
+
 const OLLAMA_DEFAULT_BASE = "http://localhost:11434/v1";
 const OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
+
+// Estado del proveedor Claude Code (ADR 0007). Sin campo de clave: el usuario inicia
+// sesión en SU Claude Code con el flujo de Anthropic; Quasar nunca ve la credencial.
+function ClaudeCodeStatusBlock({ status }: { status: ClaudeCodeStatus | undefined }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-[11px] uppercase tracking-widest text-white/40">Suscripción</label>
+      {status === undefined ? (
+        <div className="flex items-center gap-2 text-[11px] text-white/40">
+          <Loader2 size={12} className="animate-spin" /> Comprobando Claude Code…
+        </div>
+      ) : status.available ? (
+        <div
+          className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: "color-mix(in oklch, var(--success) 10%, transparent)",
+            color: "var(--success)",
+          }}
+        >
+          <ShieldCheck size={13} className="mt-0.5 flex-shrink-0" />
+          <span>
+            Claude Code {status.version ?? ""} con sesión iniciada
+            {status.plan ? ` (plan ${status.plan})` : ""}
+            {status.account && status.account !== "claude.ai" ? ` — autenticación: ${status.account}` : ""}.
+            Los turnos consumen tu propia suscripción.
+          </span>
+        </div>
+      ) : (
+        <div
+          className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: "color-mix(in oklch, var(--warning) 12%, transparent)",
+            color: "var(--warning)",
+          }}
+        >
+          <ShieldAlert size={13} className="mt-0.5 flex-shrink-0" />
+          <span>
+            {status.error || "Claude Code no está listo"}
+            {status.installed === false ? (
+              <>
+                {" "}Instálalo desde <span className="font-mono">claude.com/claude-code</span> y después ejecuta{" "}
+                <code>claude auth login</code> en una terminal.
+              </>
+            ) : null}
+          </span>
+        </div>
+      )}
+      <p className="text-[10px] text-white/30 leading-relaxed">
+        Sin API key: QUO ejecuta tu Claude Code, sin modificar y aislado (sólo con las herramientas de
+        Quasar), y la sesión la inicias tú en tu terminal con <code>claude auth login</code>. Quasar
+        nunca lee ni guarda tus credenciales. El uso cuenta contra los límites de tu plan.
+      </p>
+    </div>
+  );
+}
 
 interface SettingsPanelProps {
   onClose?: () => void;
@@ -43,6 +109,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [errorMsg, setErrorMsg] = useState<string>("");
   /** `undefined` = aún sin consultar (sólo se consulta al elegir Codex). */
   const [codex, setCodex] = useState<CodexStatus | undefined>(undefined);
+  /** Igual para Claude Code (ADR 0007): sólo al elegir ese proveedor. */
+  const [claudeCode, setClaudeCode] = useState<ClaudeCodeStatus | undefined>(undefined);
 
   const sinClave = PROVIDERS_SIN_CLAVE.includes(provider);
 
@@ -54,6 +122,19 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     setCodex(undefined);
     void fetchCodexStatus().then((st) => {
       if (!cancelled) setCodex(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider]);
+
+  // Estado de Claude Code (instalado, versión, sesión), sólo con ese proveedor elegido.
+  useEffect(() => {
+    if (provider !== "claude_code") return;
+    let cancelled = false;
+    setClaudeCode(undefined);
+    void fetchClaudeCodeStatus().then((st) => {
+      if (!cancelled) setClaudeCode(st);
     });
     return () => {
       cancelled = true;
@@ -97,6 +178,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     // reales vía /provider/models).
     if (provider === "codex" && GEMINI_MODELS.some((m) => m.id === modelId)) {
       setModelId("");
+    }
+    // Claude Code sólo acepta alias (default/sonnet/opus/haiku): cualquier otro id se
+    // normaliza al de tu plan.
+    if (provider === "claude_code" && !CLAUDE_CODE_MODELS.some((m) => m.id === modelId)) {
+      setModelId("default");
     }
   }, [provider, modelId]);
 
@@ -295,6 +381,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 { id: "openai_compatible", label: "OpenAI-compat" },
                 { id: "opencode_go", label: "OpenCode Go" },
                 { id: "codex", label: "Codex (ChatGPT)" },
+                { id: "claude_code", label: "Claude (tu suscripción)" },
+                { id: "anthropic", label: "Anthropic (API)" },
               ] as { id: ProviderId; label: string }[]
             ).map((p) => {
               const active = provider === p.id;
@@ -332,7 +420,24 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         {/* Model selector */}
         <div className="space-y-1.5">
           <label className="text-[11px] uppercase tracking-widest text-white/40">Modelo</label>
-          {provider === "gemini" ? (
+          {provider === "claude_code" ? (
+            <select
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+              className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
+              style={{
+                backgroundColor: "var(--surface-3)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                color: "#fff",
+              }}
+            >
+              {CLAUDE_CODE_MODELS.map((m) => (
+                <option key={m.id} value={m.id} style={{ backgroundColor: "#1A2332" }}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : provider === "gemini" ? (
             <select
               value={modelId}
               onChange={(e) => setModelId(e.target.value)}
@@ -361,6 +466,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   ? "anthropic/claude-3.5-sonnet"
                   : provider === "codex"
                   ? "gpt-6-astra (vacío = el de tu plan)"
+                  : provider === "anthropic"
+                  ? "claude-sonnet-5"
                   : provider === "opencode_go"
                   ? "glm-5.1 (el selector del cockpit lista los del plan)"
                   : "gpt-4o-mini"
@@ -410,7 +517,9 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 
         {/* Estado de la suscripción (Codex) — sustituye al campo de clave, que en este
             proveedor no existe: la credencial es la del CLI de Codex. */}
-        {sinClave ? (
+        {provider === "claude_code" ? (
+          <ClaudeCodeStatusBlock status={claudeCode} />
+        ) : sinClave ? (
           <div className="space-y-1.5">
             <label className="text-[11px] uppercase tracking-widest text-white/40">
               Suscripción
@@ -492,6 +601,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             independientes de él — sus secretos entran por aquí, nunca por el chat. */}
         <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
           <McpServersPanel />
+        </div>
+
+        {/* Studio como servidor MCP local para agentes externos (ADR 0006). */}
+        <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+          <ExternalAgentsPanel />
         </div>
       </div>
 

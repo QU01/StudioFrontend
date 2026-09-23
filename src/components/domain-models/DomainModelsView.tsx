@@ -39,6 +39,8 @@ import { TestBenchPanel } from "./TestBenchPanel";
 
 interface DomainModelsViewProps {
   onNavigate?: (view: string) => void;
+  /** La vista vive montada oculta (page.tsx): recarga el registro cada vez que se activa. */
+  active?: boolean;
 }
 
 type LoadState = "loading" | "error" | "ready";
@@ -74,7 +76,7 @@ const outlineButtonStyle: React.CSSProperties = {
   border: "1px solid var(--surface-3)",
 };
 
-export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
+export function DomainModelsView({ onNavigate, active = true }: DomainModelsViewProps) {
   const t = useT();
   const [models, setModels] = useState<DomainModelGroup[]>([]);
   const [state, setState] = useState<LoadState>("loading");
@@ -123,9 +125,14 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
     }
   }, []);
 
-  // Carga inicial: el fetch async encierra el setState en su callback (no un setState
-  // síncrono en el cuerpo del efecto → satisface react-hooks/set-state-in-effect).
+  // Carga al ACTIVAR la vista, no sólo al montar: page.tsx la monta oculta al arrancar
+  // la app, así que un Modelo de Dominio publicado después (p.ej. por QUO) o una sesión
+  // iniciada después del montaje no aparecían nunca — el registro se quedaba con la
+  // lista (vacía) del arranque. Las recargas posteriores no vuelven al skeleton: la
+  // lista anterior se ve hasta que llega la nueva. El fetch async encierra el setState
+  // en su callback (satisface react-hooks/set-state-in-effect).
   useEffect(() => {
+    if (!active) return;
     let alive = true;
     (async () => {
       try {
@@ -140,7 +147,7 @@ export function DomainModelsView({ onNavigate }: DomainModelsViewProps) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [active]);
 
   // Abrir un modelo: carga el spec de la versión más reciente para el tab Editor.
   const openModel = useCallback(async (model: DomainModelGroup) => {

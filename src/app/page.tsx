@@ -140,7 +140,7 @@ export default function Home() {
           <TemplateGallery onNavigate={navigateTo} />
         </div>
         <div style={{ display: activeView === "domain-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <DomainModelsView onNavigate={navigateTo} />
+          <DomainModelsView onNavigate={navigateTo} active={activeView === "domain-models"} />
         </div>
         <div style={{ display: activeView === "design-workflows" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <DesignWorkflowsView onNavigate={navigateTo} active={activeView === "design-workflows"} />

@@ -90,6 +90,16 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
   const [refresco, setRefresco] = useState(0);
   const raizRef = useRef<HTMLDivElement>(null);
   const recargar = useCallback(() => setRefresco((n) => n + 1), []);
+  // Foco + selección al ENTRAR en edición, una sola vez. Tiene que ser un callback ref
+  // ESTABLE: uno inline es una función nueva en cada render, React lo re-invoca tras
+  // cada tecla y `select()` dejaba todo el texto seleccionado — la siguiente letra lo
+  // reemplazaba y sólo se podía escribir un carácter a la vez.
+  const enfocarAlEditar = useCallback((el: HTMLInputElement | null) => {
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  }, []);
 
   // La lista se pide al backend al montar (hace falta para titular el chat activo),
   // al abrir el panel y tras cada mutación. Nunca se parchea en memoria: el UI no
@@ -362,10 +372,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
                         // Foco por `ref`: enfocar un input de edición es correcto y
                         // esperable; enfocar una acción DESTRUCTIVA no lo es. El diálogo
                         // de borrado de abajo no recibe foco inicial — D-117/UI-SPEC §7.
-                        ref={(el) => {
-                          el?.focus();
-                          el?.select();
-                        }}
+                        ref={enfocarAlEditar}
                         value={borrador}
                         onChange={(e) => setBorrador(e.target.value)}
                         onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
+import { useEffect, useState, useCallback, KeyboardEvent } from "react";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
 import {
   restoreProviderFromBridge,
@@ -22,6 +22,7 @@ import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { SessionPicker } from "@/components/agent/SessionPicker";
 import { AttachmentBar } from "@/components/agent/AttachmentBar";
 import { agentSwitchView } from "@/lib/agent-events";
+import { useStickToBottom } from "@/lib/useStickToBottom";
 
 // El puente tool_end → canvases se movió VERBATIM a `lib/agent-canvas-bridge.ts`:
 // con el WS único (05.1-03) el store es el único consumidor de eventos y lo emite
@@ -250,12 +251,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
 
   const [inputValue, setInputValue] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, isStreaming]);
+  // Sigue el final sólo si el usuario ya estaba abajo; enviar un mensaje vuelve a anclar.
+  const userTurns = messages.filter((m) => m.role === "user").length;
+  const { ref: scrollRef, onScroll: onMessagesScroll } = useStickToBottom<HTMLDivElement>(
+    messages,
+    userTurns,
+  );
 
   // On mount, re-apply the saved (encrypted) provider + key to the backend so QUO
   // works after a restart without the user re-pasting the key (D-24). No-op in web/dev.
@@ -376,7 +377,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       )}
 
       {/* Message area */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar">
+      <div
+        ref={scrollRef}
+        onScroll={onMessagesScroll}
+        className="flex-1 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar"
+      >
         {messages.length === 0 ? (
           <WelcomeCard />
         ) : (

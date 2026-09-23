@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight, X } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
 import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 // La MISMA lista de estados terminales que usa el reductor del store: con la
 // condición copiada a mano aquí, un estado nuevo del backend dejaría la entrada
 // "en curso" para siempre en el stream y terminada en el mini-panel.
-import { TERMINAL_RUN_STATUSES } from "@/stores/agentStream";
+import { TERMINAL_RUN_STATUSES, useAgentStream } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
 import { VisualizationArtifact, parseVisualizationSpec } from "../VisualizationArtifact";
 import { PipelineArtifact, parseAgentPipelineGraph } from "../PipelineArtifact";
@@ -16,6 +16,7 @@ import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
+import { useStickToBottom } from "@/lib/useStickToBottom";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string): string {
@@ -697,12 +698,14 @@ export function OperationsStream({
   filtroAgente = null,
   onLimpiarFiltro,
 }: OperationsStreamProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries, filtroAgente]);
+  // Sigue el final sólo si el usuario ya estaba abajo: con QUO trabajando, cada
+  // actualización del stream devolvía abajo a quien subía a releer. Enviar un mensaje
+  // o cambiar la lente vuelve a anclar (intención explícita de ver lo último).
+  const userTurns = useAgentStream((s) => s.messages.filter((m) => m.role === "user").length);
+  const { ref: scrollRef, onScroll: onStreamScroll } = useStickToBottom<HTMLDivElement>(
+    entries,
+    `${filtroAgente ?? ""}|${userTurns}`,
+  );
 
   // Las no coincidentes se OCULTAN, no se atenúan: la lente es limpia (UI-SPEC §2).
   const visibles = filtroAgente
@@ -819,6 +822,7 @@ export function OperationsStream({
       ) : (
         <div
           ref={scrollRef}
+          onScroll={onStreamScroll}
           aria-live="polite"
           style={{
             flex: 1,

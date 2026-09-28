@@ -232,7 +232,9 @@ export interface AgentEvent {
     | "cancelled" // el turno se cortó a petición del usuario (D-167)
     // ── ADR 0008 · tareas asíncronas (11-07/11-15, aditivos) ───────────────────
     | "task_update" // {session_id, task} ← cambio de una tarea (snapshot completo)
-    | "task_notice"; // {session_id, task_id, agent, status, auto_resume} ← fin de tarea/ciclo
+    | "task_notice" // {session_id, task_id, agent, status, auto_resume} ← fin de tarea/ciclo
+    // ── ADR 0008 · confirmaciones persistentes (11-13/11-22, aditivo) ──────────
+    | "confirmation_update"; // {session_id, id, status} ← transición en el registro de confirmaciones
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -259,8 +261,11 @@ export interface AgentEvent {
   // ── Additive ADR 0008 (11-15; opcionales — consumidores viejos los ignoran) ──
   session_id?: string; // task_update/task_notice: chat al que pertenece la tarea
   task?: TaskSnapshot; // task_update: snapshot completo (se valida antes de reducir)
-  task_id?: string; // task_notice
+  task_id?: string | null; // task_notice · tool_confirmation (11-13): tarea de origen, si la hay
   auto_resume?: boolean; // task_notice: `auto_resume_on_task_done` del chat (D-210)
+  // ── Additive 11-13/11-22 (tool_confirmation; opcionales — consumidores viejos los ignoran) ──
+  created_at?: string; // ISO-8601 UTC: cuándo se pidió la confirmación
+  expires_at?: string; // ISO-8601 UTC: cuándo caduca sin respuesta (D-187)
 }
 
 export interface ToolCallDisplay {

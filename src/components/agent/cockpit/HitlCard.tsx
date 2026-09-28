@@ -45,7 +45,7 @@
 // igualdad exacta sobre 87.780 caracteres). Que el humano lo VEA es cosa de este
 // fichero: a partir de D-117, el render ES el control.
 
-import { CheckCircle, XCircle, ShieldAlert } from "lucide-react";
+import { CheckCircle, XCircle, ShieldAlert, Clock, CircleDashed } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
 import { CommandDiff } from "./CommandDiff";
@@ -66,7 +66,19 @@ interface HitlCardProps {
   confirmId: string;
   tool: string;
   hint: string;
-  status: "pending" | "approved" | "rejected";
+  /**
+   * `expired` (11-22 · D-187, C-12): venció sin respuesta — NO es un rechazo y no se pinta como
+   * tal. `legacy`: confirmación de una sesión anterior ausente del registro — ya no se puede
+   * responder, así que se pinta colapsada y sin botones.
+   */
+  status: "pending" | "approved" | "rejected" | "expired" | "legacy";
+  /** Modo de la confirmación (11-22): `pending` no bloquea el turno y cambia el copy de «Aprobado». */
+  mode?: "foreground" | "pending";
+  /**
+   * WS caído (11-22 · C-15): los botones se deshabilitan y la tarjeta sigue abierta. No toca
+   * colores, foco ni el contenido de la tarjeta.
+   */
+  disabled?: boolean;
   /** Veredictos por run_id — gating de recommend_candidate (D-79). */
   verdicts: Record<string, AgentVerdict>;
   /**
@@ -414,7 +426,72 @@ function CommandDetails({ data }: { data: CommandPayload }) {
   );
 }
 
-export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, compact = false }: HitlCardProps) {
+/**
+ * Fila colapsada de los estados que NO son una decisión del humano (11-22 · UI-SPEC §S7.2):
+ * `expired` (`Clock`, `--ink-muted`, con la cola que aclara que no fue un rechazo) y `legacy`
+ * (`CircleDashed`, `--ink-dim`). Distinta de `denied` en icono, color y texto (C-12): se lee
+ * igual en escala de grises. Sin botones: no hay nada que responder.
+ */
+function UnansweredRow({ tool, state }: { tool: string; state: "expired" | "legacy" }) {
+  const t = useT();
+  const expired = state === "expired";
+  const color = expired ? "var(--ink-muted)" : "var(--ink-dim)";
+  return (
+    <div
+      style={{
+        padding: "12px",
+        borderRadius: "var(--radius-md)",
+        background: "var(--surface-2)",
+        border: "1px solid rgba(255,255,255,0.06)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 4,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {expired ? (
+          <Clock size={14} style={{ color, flexShrink: 0 }} />
+        ) : (
+          <CircleDashed size={14} style={{ color, flexShrink: 0 }} />
+        )}
+        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)" }}>{tool}</span>
+        <span style={{ flex: 1 }} />
+        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color, textAlign: "right" }}>
+          {expired ? t("agent.pending.expired") : t("agent.pending.legacy")}
+        </span>
+      </div>
+      {expired ? (
+        <span style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "12px", lineHeight: 1.5, color: "var(--ink-dim)" }}>
+          {t("agent.pending.expiredDetail")}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** «Aprobada — cola»: la palabra en `--success` (la hereda del contenedor), la cola en `--ink-dim`. */
+function approvedPendingParts(text: string) {
+  const i = text.indexOf(" — ");
+  if (i < 0) return text;
+  return (
+    <>
+      {text.slice(0, i)}
+      <span style={{ color: "var(--ink-dim)" }}>{text.slice(i)}</span>
+    </>
+  );
+}
+
+export function HitlCard({
+  tool,
+  hint,
+  status,
+  mode,
+  disabled = false,
+  verdicts,
+  payload,
+  onRespond,
+  compact = false,
+}: HitlCardProps) {
   const t = useT();
   const variant = classify(tool, hint);
   const isCommand = variant === "command";
@@ -426,6 +503,11 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
   const isAdmin = ADMIN_HITL_TOOLS.has(tool);
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const resolved = status !== "pending";
+
+  // ── Sin respuesta posible (11-22): caducada o de una sesión anterior. ──
+  if (status === "expired" || status === "legacy") {
+    return <UnansweredRow tool={tool} state={status} />;
+  }
 
   // ── Estado resuelto: colapsada con badge (patrón Aprobado/Rechazado). ──
   if (resolved) {
@@ -470,7 +552,11 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
         ) : null}
         <span style={{ flex: 1 }} />
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: ok ? "var(--success)" : "var(--error)" }}>
-          {ok ? "Aprobado" : "Rechazado"}
+          {ok
+            ? mode === "pending"
+              ? approvedPendingParts(t("agent.pending.approvedPending"))
+              : t("agent.pending.approved")
+            : t("agent.pending.rejected")}
         </span>
       </div>
     );
@@ -493,7 +579,8 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
   const neutral = isCommand || cadNeutral || isAdmin || variant === "mcp_call";
-  const approveDisabled = recommendBlocked;
+  // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
+  const approveDisabled = recommendBlocked || disabled;
 
   return (
     <div
@@ -675,7 +762,8 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
           <CheckCircle size={15} /> {approveLabel}
         </button>
         <button
-          onClick={() => onRespond(false)}
+          onClick={() => !disabled && onRespond(false)}
+          disabled={disabled}
           className="hitl-focusable"
           style={{
             display: "inline-flex",
@@ -684,7 +772,8 @@ export function HitlCard({ tool, hint, status, verdicts, payload, onRespond, com
             gap: 6,
             padding: "9px 14px",
             borderRadius: "var(--radius-md)",
-            cursor: "pointer",
+            cursor: disabled ? "not-allowed" : "pointer",
+            opacity: disabled ? 0.4 : 1,
             fontFamily: "var(--quasar-font-sans)",
             fontSize: "14px",
             fontWeight: 600,

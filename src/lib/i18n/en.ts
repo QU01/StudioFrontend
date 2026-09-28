@@ -1707,6 +1707,28 @@ export const en = {
       drawerStrip: "pending: {n} · running: {m}",
       drawerGo: "Go",
     },
+    // S7 · PendingConfirmCard and terminal confirmation states (11-UI-SPEC §Copywriting
+    // `agent.pending.*`, D-187, D-115). Durations use the same template in en/es:
+    // `{h} h {m} min` · `{m} min` · `{s} s` (`formatRemaining`, lib/pendingConfirmations.ts).
+    pending: {
+      from: "from {agent}",
+      fromTask: "from {agent} · task {id}",
+      age: "waiting for {time}",
+      expiresIn: "expires in {time}",
+      expiresAt: "expires {date}",
+      nonBlocking: "The agent keeps working; your decision is applied when you give it.",
+      approved: "Approved",
+      rejected: "Rejected",
+      approvedPending: "Approved — the result reaches QUO in its next turn.",
+      expired: "Expired without an answer",
+      expiredDetail: "The agent was told it expired, not that you rejected it.",
+      legacy: "Confirmation from an earlier session — it can no longer be answered.",
+      offline: "No connection — the buttons return when Studio reconnects. The confirmation stays open.",
+      pill: "{agent} · pending: {n}",
+      notifyTitle: "QUO is waiting for your approval",
+      notifyBody: "{tool} · expires in {time}",
+      notifyReminder: "One hour left to answer QUO",
+    },
   },
 } as const;
 

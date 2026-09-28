@@ -1,6 +1,10 @@
 import { fetchWithAuth } from "./auth";
+// Sólo tipos (se borra en compilación): el cliente de tareas importa `API_BASE`/`_detail` de
+// aquí, así que un import de valor en sentido contrario sería un ciclo en runtime.
+import type { TaskSnapshot } from "./agentTasks";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+// Exportado para los clientes REST hermanos (`agentTasks.ts`, 11-15): una sola base de API.
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 // ── Provider / model / key wiring (D-24, RQ-X-1) ────────────────────────────────
@@ -225,7 +229,10 @@ export interface AgentEvent {
     | "thinking" // {content} ← Part(thought=True): reasoning_content/thinking_blocks
     // ── ADR 0005 (aditivos) ────────────────────────────────────────────────────
     | "session_created" // {id} ← el servidor materializó el chat al primer mensaje (D-163)
-    | "cancelled"; // el turno se cortó a petición del usuario (D-167)
+    | "cancelled" // el turno se cortó a petición del usuario (D-167)
+    // ── ADR 0008 · tareas asíncronas (11-07/11-15, aditivos) ───────────────────
+    | "task_update" // {session_id, task} ← cambio de una tarea (snapshot completo)
+    | "task_notice"; // {session_id, task_id, agent, status, auto_resume} ← fin de tarea/ciclo
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -249,6 +256,11 @@ export interface AgentEvent {
   progress?: Record<string, unknown>; // run_progress: {phase, evals_done, n_evals, …}
   model_id?: string; // text_chunk: modelo que generó el turno (D-125)
   attachments?: { id: string; filename: string; mime: string }[]; // adjuntos del turno (D-118)
+  // ── Additive ADR 0008 (11-15; opcionales — consumidores viejos los ignoran) ──
+  session_id?: string; // task_update/task_notice: chat al que pertenece la tarea
+  task?: TaskSnapshot; // task_update: snapshot completo (se valida antes de reducir)
+  task_id?: string; // task_notice
+  auto_resume?: boolean; // task_notice: `auto_resume_on_task_done` del chat (D-210)
 }
 
 export interface ToolCallDisplay {
@@ -684,7 +696,7 @@ export interface McpServerView {
   prefix: string;
 }
 
-async function _detail(res: Response, fallback: string): Promise<string> {
+export async function _detail(res: Response, fallback: string): Promise<string> {
   try {
     const data = (await res.json()) as { detail?: unknown };
     return typeof data?.detail === "string" ? data.detail : fallback;

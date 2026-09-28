@@ -249,7 +249,9 @@ export interface AgentEvent {
   from?: string; // agent_transfer: agente que cede la conversación
   to?: string; // agent_transfer: agente receptor
   state?: "idle" | "running" | "blocked"; // agent_state: estado derivado del agente
-  mode?: "production" | "research"; // session_mode: modo de sesión (D-92)
+  // session_mode: modo de sesión (D-92) · tool_confirmation (11-13): `foreground` bloquea el
+  // turno, `pending` no (D-187). El reductor lo estrecha según `type`.
+  mode?: "production" | "research" | "foreground" | "pending";
   verdict?: AgentVerdict; // verdict: dato tipado del verification_agent
   payload?: Record<string, unknown>; // tool_confirmation con plan parseado (D-89)
   // ── Additive Fase 05.1 (todos opcionales — consumidores viejos los ignoran) ──

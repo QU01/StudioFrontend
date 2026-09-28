@@ -18,6 +18,7 @@ import { DashboardArtifact, parseDashboardArtifact } from "@/components/agent/Da
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
+import { PendingConfirmCard } from "@/components/agent/cockpit/PendingConfirmCard";
 import { TaskCard } from "@/components/agent/cockpit/TaskCard";
 import { TaskNotice } from "@/components/agent/cockpit/TaskNotice";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
@@ -256,6 +257,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const tasksMap = useAgentStream((s) => s.tasks);
   const upsertTask = useAgentStream((s) => s.upsertTask);
   const entries = useAgentStream((s) => s.entries);
+  // Confirmaciones persistentes (11-22 · D-187): metadatos del marco y estado del WS (C-15).
+  const confirmationsMap = useAgentStream((s) => s.confirmations);
+  const online = useAgentStream((s) => s.connected);
 
   const [inputValue, setInputValue] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -288,12 +292,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   }, [inputValue, subiendoAdjuntos, sendMessageToAgent]);
 
   const respondConfirmation = useCallback(
-    (approved: boolean, payload?: Record<string, unknown>) => {
-      if (!confirmation) return;
+    (confirmId: string, approved: boolean, payload?: Record<string, unknown>) => {
       // D-89: el payload editado (p.ej. {plan}) viaja de vuelta a la tool pausada.
-      sendConfirmation(confirmation.id, approved, payload);
+      sendConfirmation(confirmId, approved, payload);
     },
-    [confirmation, sendConfirmation]
+    [sendConfirmation]
   );
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -313,6 +316,14 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
     .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
   const taskNotices = entries.filter(
     (e): e is Extract<typeof e, { kind: "task_notice" }> => e.kind === "task_notice",
+  );
+  // Confirmaciones del drawer (D-187): TODAS las abiertas —puede haber varias, de primer plano y
+  // de modo `pending`— y, hasta que el turno cierre, la de primer plano ya resuelta (su badge,
+  // como antes). El historial de confirmaciones cerradas vive en el cockpit.
+  const openConfirmations = entries.filter(
+    (e): e is Extract<typeof e, { kind: "hitl" | "plan_confirm" }> =>
+      (e.kind === "hitl" || e.kind === "plan_confirm") &&
+      (e.status === "pending" || e.confirmId === confirmation?.id),
   );
 
   const openCockpit = useCallback(() => {
@@ -428,30 +439,52 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         {/* HITL confirmation prompt — card por clase de consecuencia (D-93). Mismo
             componente que el cockpit: variantes destructivo/costoso/research/hf_eval/
             residual/recommend, con recommend_candidate gated por veredicto (D-79). */}
-        {confirmation &&
-          (confirmation.plan ? (
-            // D-89: plan tipado EDITABLE (misma card que el cockpit). El plan editado
-            // hace round-trip vía onRespond(approved, {plan}) → sendConfirmation.
-            <PlanConfirmCard
-              confirmId={confirmation.id}
-              plan={confirmation.plan}
-              status={confirmation.status === "approved" ? "confirmed" : confirmation.status}
-              onRespond={(approved, payload) => respondConfirmation(approved, payload)}
-            />
-          ) : (
-            <HitlCard
-              confirmId={confirmation.id}
-              tool={confirmation.tool}
-              hint={confirmation.hint}
-              status={confirmation.status}
-              verdicts={verdictsMap}
-              // Mismo control en el drawer que en el cockpit: el diálogo de comandos
-              // no puede ser más pobre según por dónde entre el ingeniero (D-115).
-              payload={confirmation.payload}
-              onRespond={respondConfirmation}
-              compact
-            />
-          ))}
+        {openConfirmations.map((c) => (
+          <PendingConfirmCard
+            key={c.id}
+            confirmation={confirmationsMap[c.confirmId]}
+            live={c.status === "pending"}
+            offline={!online}
+          >
+            {c.kind === "plan_confirm" ? (
+              c.status === "expired" || c.status === "legacy" ? (
+                <HitlCard
+                  confirmId={c.confirmId}
+                  tool={confirmationsMap[c.confirmId]?.tool ?? "confirm_design_plan"}
+                  hint=""
+                  status={c.status}
+                  verdicts={verdictsMap}
+                  onRespond={() => {}}
+                  compact
+                />
+              ) : (
+                // D-89: plan tipado EDITABLE (misma card que el cockpit). El plan editado
+                // hace round-trip vía onRespond(approved, {plan}) → sendConfirmation.
+                <PlanConfirmCard
+                  confirmId={c.confirmId}
+                  plan={c.plan}
+                  status={c.status}
+                  onRespond={(approved, payload) => respondConfirmation(c.confirmId, approved, payload)}
+                />
+              )
+            ) : (
+              <HitlCard
+                confirmId={c.confirmId}
+                tool={c.tool}
+                hint={c.hint}
+                status={c.status}
+                mode={confirmationsMap[c.confirmId]?.mode}
+                disabled={!online}
+                verdicts={verdictsMap}
+                // Mismo control en el drawer que en el cockpit: el diálogo de comandos
+                // no puede ser más pobre según por dónde entre el ingeniero (D-115).
+                payload={c.payload}
+                onRespond={(approved) => respondConfirmation(c.confirmId, approved)}
+                compact
+              />
+            )}
+          </PendingConfirmCard>
+        ))}
 
         {isStreaming && !lastIsAssistant && (
           <div className="flex gap-2 items-center">

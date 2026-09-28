@@ -18,6 +18,13 @@ import {
   seedTasks,
   type TaskSnapshot,
 } from "@/lib/agentTasks";
+import {
+  applyConfirmationUpdate,
+  isConfirmationStatus,
+  listSessionConfirmations,
+  reconcileConfirmations,
+  type ConfirmationState,
+} from "@/lib/pendingConfirmations";
 import { dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
@@ -111,12 +118,17 @@ export interface PendingAttachment {
   file: File;
 }
 
-/** Confirmación HITL pendiente (shape del drawer, conservado verbatim). */
+/**
+ * Confirmación HITL EN PRIMER PLANO (shape del drawer, conservado). Desde 11-22 (D-187, C-16) es
+ * SÓLO la `foreground` más reciente —la que tiene la tool del turno esperando—: es la única que
+ * bloquea la cola de mensajes. Las de modo `pending` viven en el mapa `confirmations` y en sus
+ * entradas del stream, y no bloquean nada. `expired`: el registro la venció sin respuesta.
+ */
 export interface PendingConfirmation {
   id: string;
   tool: string;
   hint: string;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "expired";
   /** Plan editable (D-89): presente cuando tool_confirmation trae payload.plan. */
   plan?: Record<string, unknown> | null;
   /**
@@ -157,6 +169,13 @@ export interface AgentStreamState {
    * tarjeta se repinta en sitio. Al reabrir un chat se siembra desde el REST del registro.
    */
   tasks: Record<string, TaskSnapshot>;
+  /**
+   * Confirmaciones HITL del chat activo por id (11-22 · D-187): origen, modo, creación,
+   * caducidad y estado. Admite VARIAS abiertas a la vez; las entradas `hitl`/`plan_confirm` del
+   * stream llevan el estado que se pinta y esto lleva los metadatos del marco
+   * (`PendingConfirmCard`). Al reabrir un chat se reconcilia con el REST del registro.
+   */
+  confirmations: Record<string, ConfirmationState>;
   /**
    * Chat activo (D-122/D-123). Lo conmuta `switchSession` desde el SessionPicker.
    * `null` = todavía ninguno (D-163): el primer envío o adjunto lo crea vía
@@ -239,6 +258,7 @@ const INITIAL = {
   agentStates: {} as AgentStates,
   activeRuns: {} as Record<string, ActiveRun>,
   tasks: {} as Record<string, TaskSnapshot>,
+  confirmations: {} as Record<string, ConfirmationState>,
   sessionId: null as string | null,
   loadingSession: false,
   pendingAttachments: [] as PendingAttachment[],
@@ -353,7 +373,13 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
     socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
     set((s) => ({
-      isStreaming: approved ? true : s.isStreaming, // aprobado → la tool reanuda
+      // Aprobado → la tool en primer plano reanuda el turno. Una de modo `pending` (D-187) no
+      // tiene turno que reanudar: su resultado llega a QUO en el próximo, y marcar `isStreaming`
+      // dejaría el compositor esperando un `done` que no va a llegar.
+      isStreaming: approved && s.confirmations[id]?.mode !== "pending" ? true : s.isStreaming,
+      confirmations: s.confirmations[id]
+        ? { ...s.confirmations, [id]: { ...s.confirmations[id], status: approved ? "approved" : "denied" } }
+        : s.confirmations,
       entries: s.entries.map((e) => {
         if (e.kind === "plan_confirm" && e.confirmId === id) {
           return { ...e, status: approved ? ("confirmed" as const) : ("rejected" as const) };
@@ -421,6 +447,28 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
         return seedTasks(s.entries, s.tasks, frescas, id);
       });
     });
+
+    // Confirmaciones (D-187, S7.3): el replay dejó cada tarjeta del historial en `legacy` (sin
+    // botones). El REGISTRO de la sesión dice cuáles siguen vivas: sólo esas recuperan los
+    // botones; las decididas o caducadas se colapsan con su estado real, y las ausentes siguen
+    // `legacy` — nunca un botón que no puede funcionar (T-11-22-01). Mismo guard de chat.
+    void listSessionConfirmations(id).then((registro) => {
+      if (get().sessionId !== id || registro.length === 0) return;
+      set((s) => {
+        const r = reconcileConfirmations(
+          s.entries,
+          registro.filter((c) => c.session_id === id),
+          s.confirmations,
+        );
+        // Una `foreground` que sigue `pending` en el registro tiene una tool esperando en el
+        // backend: es la confirmación en primer plano del chat (bloquea la cola, C-16).
+        return {
+          entries: r.entries,
+          confirmations: r.confirmations,
+          pendingConfirmation: s.pendingConfirmation ?? foregroundPending(r.entries, r.confirmations),
+        };
+      });
+    });
   },
 
   upsertTask: (snapshot) => {
@@ -439,6 +487,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       activeRuns: {},
       // Las tareas son del chat: al alternar, las del nuevo se siembran desde el REST.
       tasks: {},
+      // Igual que las confirmaciones: las del chat nuevo se reconcilian con su registro.
+      confirmations: {},
       pendingConfirmation: null,
       activeTool: null,
       activeAgent: null,
@@ -526,9 +576,37 @@ async function dispatchMessage(
 }
 
 /**
+ * La confirmación `foreground` más reciente que el registro tiene `pending` (11-22), con el
+ * material de su entrada. Al reabrir un chat es la que tiene una tool esperando en el backend.
+ */
+function foregroundPending(
+  entries: readonly StreamEntry[],
+  confirmations: Readonly<Record<string, ConfirmationState>>,
+): PendingConfirmation | null {
+  let best: ConfirmationState | null = null;
+  for (const c of Object.values(confirmations)) {
+    if (c.mode !== "foreground" || c.status !== "pending") continue;
+    if (!best || (c.createdAt ?? "") > (best.createdAt ?? "")) best = c;
+  }
+  if (!best) return null;
+  const id = best.id;
+  const e = entries.find(
+    (x): x is Extract<StreamEntry, { kind: "hitl" | "plan_confirm" }> =>
+      (x.kind === "hitl" || x.kind === "plan_confirm") && x.confirmId === id,
+  );
+  if (!e || e.status !== "pending") return null;
+  if (e.kind === "plan_confirm") {
+    return { id, tool: best.tool, hint: "", status: "pending", plan: e.plan, payload: { plan: e.plan } };
+  }
+  return { id, tool: e.tool, hint: e.hint, status: "pending", plan: null, payload: e.payload };
+}
+
+/**
  * Al cerrar un turno, despacha el siguiente mensaje en cola (D-170). Sólo si no hay una
- * confirmación HITL pendiente: mientras el humano decide, un mensaje nuevo abriría otro
- * turno por encima de la tool pausada. Se difiere un tick para salir del `set` del reductor.
+ * confirmación HITL EN PRIMER PLANO pendiente: mientras el humano decide, un mensaje nuevo
+ * abriría otro turno por encima de la tool pausada. Las de modo `pending` (D-187) no bloquean:
+ * `pendingConfirmation` sólo guarda la `foreground` (C-16). Se difiere un tick para salir del
+ * `set` del reductor.
  */
 function flushQueue(set: SetState, get: () => AgentStreamState): void {
   const { queuedMessages, pendingConfirmation, isStreaming } = get();
@@ -757,15 +835,12 @@ function reduce(
     }
 
     case "tool_confirmation": {
-      // En REPLAY se descarta ENTERO, y es deliberado: el backend proyecta el historial
-      // con `track_calls=False`, así que esas confirmaciones NO están registradas como
-      // pendientes en `_pending_confirmations` — no son reanudables. Pintar su card con
-      // los botones vivos ofrecería al ingeniero un "Aprobar" que no puede funcionar.
-      // La union StreamEntry no tiene hoy un estado "histórico/caducado" con el que
-      // renderizarla honestamente: registrado en deferred-items para el plan 13, dueño
-      // del render del stream.
-      if (replay) break;
-      dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
+      // En REPLAY la tarjeta ya NO se descarta (11-22 · D-187): nace `legacy` —colapsada y SIN
+      // botones— y la reconciliación con el registro (`switchSession`) la devuelve viva sólo si
+      // el backend la tiene `pending`. La razón del descarte original sigue en pie: el historial
+      // se proyecta con `track_calls=False` y nada garantiza que la tool siga esperando, así que
+      // pintar botones sin preguntar al registro ofrecería un "Aprobar" que no puede funcionar.
+      if (!replay) dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
       if (!event.id && !event.tool) break;
       const confirmId = event.id ?? nanoid();
       const planPayload =
@@ -774,48 +849,98 @@ function reduce(
           : null;
       const tool = event.tool ?? "acción";
       const hint = event.hint ?? "Esta acción requiere tu confirmación.";
-      set((s) => ({
-        // El agente emisor queda esperando decisión HITL.
-        agentStates: { ...s.agentStates, [agent]: "awaiting" as AgentDisplayState },
-        entries: [
-          ...s.entries,
-          planPayload
-            ? {
-                // tool_confirmation CON payload.plan → artefacto tipado editable (D-89).
-                kind: "plan_confirm",
-                id: nanoid(),
-                confirmId,
-                plan: planPayload,
-                status: "pending",
-                ts: Date.now(),
-              }
-            : {
-                // sin payload.plan → HITL por clase de consecuencia (D-93).
-                kind: "hitl",
-                id: nanoid(),
-                confirmId,
-                tool,
-                hint,
-                status: "pending",
-                // El payload viaja ÍNTEGRO hasta la card. `run_workspace_command`
-                // (05.1-09) manda aquí el fichero completo que se va a ejecutar y el
-                // diff desde la última aprobación: si el store se los come, la HitlCard
-                // sólo puede enseñar el hint —una línea de texto— y el humano aprueba
-                // sin ver el material. Tras D-117 no hay nada detrás de ese diálogo.
-                payload: event.payload,
-                ts: Date.now(),
-              },
-        ],
-        pendingConfirmation: {
-          id: confirmId,
-          tool,
-          hint,
-          status: "pending",
-          plan: planPayload,
-          payload: event.payload,
-        },
-        isStreaming: false,
-      }));
+      // `pending` (D-187) no bloquea el turno: el agente sigue trabajando. Sin campo (backend o
+      // runtime que aún no lo manda) es la confirmación de siempre, en primer plano.
+      const mode = event.mode === "pending" ? "pending" : "foreground";
+      const foreground = mode === "foreground";
+      const status = replay ? ("legacy" as const) : ("pending" as const);
+      const meta: ConfirmationState = {
+        id: confirmId,
+        tool,
+        agent,
+        taskId: event.task_id ?? null,
+        mode,
+        createdAt: event.created_at ?? null,
+        expiresAt: event.expires_at ?? null,
+        status,
+      };
+      set((s) => {
+        // Un mismo id dos veces (historial duplicado, reenvío) no pinta dos tarjetas.
+        if (s.entries.some((e) => (e.kind === "hitl" || e.kind === "plan_confirm") && e.confirmId === confirmId)) {
+          return { confirmations: { ...s.confirmations, [confirmId]: { ...s.confirmations[confirmId], ...meta } } };
+        }
+        const entry: StreamEntry = planPayload
+          ? {
+              // tool_confirmation CON payload.plan → artefacto tipado editable (D-89).
+              kind: "plan_confirm",
+              id: nanoid(),
+              confirmId,
+              plan: planPayload,
+              status,
+              ts: Date.now(),
+            }
+          : {
+              // sin payload.plan → HITL por clase de consecuencia (D-93).
+              kind: "hitl",
+              id: nanoid(),
+              confirmId,
+              tool,
+              hint,
+              status,
+              // El payload viaja ÍNTEGRO hasta la card. `run_workspace_command`
+              // (05.1-09) manda aquí el fichero completo que se va a ejecutar y el
+              // diff desde la última aprobación: si el store se los come, la HitlCard
+              // sólo puede enseñar el hint —una línea de texto— y el humano aprueba
+              // sin ver el material. Tras D-117 no hay nada detrás de ese diálogo.
+              payload: event.payload,
+              ts: Date.now(),
+            };
+        const base = {
+          entries: [...s.entries, entry],
+          confirmations: { ...s.confirmations, [confirmId]: meta },
+        };
+        // Replay o modo `pending`: ni el agente queda esperando ni el turno se detiene, y la
+        // cola sigue libre (C-16). Sólo la de primer plano ocupa `pendingConfirmation`.
+        if (replay || !foreground) return base;
+        return {
+          ...base,
+          // El agente emisor queda esperando decisión HITL.
+          agentStates: { ...s.agentStates, [agent]: "awaiting" as AgentDisplayState },
+          pendingConfirmation: {
+            id: confirmId,
+            tool,
+            hint,
+            status: "pending" as const,
+            plan: planPayload,
+            payload: event.payload,
+          },
+          isStreaming: false,
+        };
+      });
+      break;
+    }
+
+    case "confirmation_update": {
+      // 11-13 (D-187): transición en el registro — `approved`/`denied`/`expired` (o `pending`).
+      // Igual en vivo que en replay; sólo cuenta la del chat activo. `expired` NO es un rechazo:
+      // la tarjeta se colapsa con su propio estado (C-12).
+      const sid = event.session_id;
+      const id = event.id;
+      const nuevo = event.status;
+      if (!id || !isConfirmationStatus(nuevo)) break;
+      if (sid && sid !== get().sessionId) break;
+      set((s) => {
+        const r = applyConfirmationUpdate(s.entries, s.confirmations, id, nuevo);
+        const pc = s.pendingConfirmation;
+        return {
+          entries: r.entries,
+          confirmations: r.confirmations,
+          pendingConfirmation:
+            pc && pc.id === id && nuevo !== "pending"
+              ? { ...pc, status: nuevo === "denied" ? ("rejected" as const) : nuevo }
+              : pc,
+        };
+      });
       break;
     }
 
@@ -856,7 +981,9 @@ function reduce(
     }
 
     case "session_mode": {
-      if (event.mode) set({ sessionMode: event.mode });
+      // `mode` también lo usa `tool_confirmation` (foreground/pending): aquí sólo valen los dos
+      // modos de sesión.
+      if (event.mode === "production" || event.mode === "research") set({ sessionMode: event.mode });
       break;
     }
 

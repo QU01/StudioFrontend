@@ -9,6 +9,7 @@ import {
   type AttachmentRef,
 } from "@/lib/agent-api";
 import type { TaskNoticeEntry, TaskStreamEntry } from "@/lib/agentTasks";
+import type { HitlStreamEntry, PlanConfirmStreamEntry } from "@/lib/pendingConfirmations";
 import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards, agentesVisibles } from "./cockpit/AgentCards";
@@ -143,32 +144,13 @@ export type StreamEntry =
   | { kind: "thinking"; id: string; agent: string; content: string; ts: number }
   | { kind: "transfer"; id: string; from: string; to: string; ts: number }
   | { kind: "error"; id: string; tool?: string; message: string; ts: number }
-  // Plan parseado editable (D-89): tool_confirmation CON payload.plan.
-  | {
-      kind: "plan_confirm";
-      id: string;
-      confirmId: string;
-      plan: Record<string, unknown>;
-      status: "pending" | "confirmed" | "rejected";
-      ts: number;
-    }
-  // HITL por clase de consecuencia (D-93): tool_confirmation SIN payload.plan.
-  | {
-      kind: "hitl";
-      id: string;
-      confirmId: string;
-      tool: string;
-      hint: string;
-      status: "pending" | "approved" | "rejected";
-      /**
-       * Payload crudo del tool_confirmation. Para `run_workspace_command` trae el
-       * comando, el cwd y el fichero ÍNTEGRO que el humano debe leer antes de
-       * aprobar (D-115) — sin él, la card es un "Aprobar" sin material que revisar,
-       * que es justo lo que D-117 deja como único riesgo.
-       */
-      payload?: Record<string, unknown>;
-      ts: number;
-    }
+  // Plan parseado editable (D-89): tool_confirmation CON payload.plan. Y HITL por clase de
+  // consecuencia (D-93): tool_confirmation SIN payload.plan. Sus tipos viven en
+  // `pendingConfirmations.ts` (11-22 · D-187) con los estados `expired` (caducó sin respuesta) y
+  // `legacy` (del historial, ausente del registro: no se puede responder), que es lo que la
+  // reconciliación al reabrir un chat escribe en ellas.
+  | PlanConfirmStreamEntry
+  | HitlStreamEntry
   // Veredicto tipado del verification_agent (D-79).
   | { kind: "verdict"; id: string; verdict: AgentVerdict; ts: number }
   // Progreso de una corrida de diseño (SC-3, bloque C). UNA entrada por `runId`:

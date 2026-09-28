@@ -16,6 +16,7 @@ import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
+import { PendingConfirmCard } from "./PendingConfirmCard";
 import { TaskCard } from "./TaskCard";
 import { TaskNotice } from "./TaskNotice";
 import { useStickToBottom } from "@/lib/useStickToBottom";
@@ -714,6 +715,10 @@ export function OperationsStream({
   const tasks = useAgentStream((s) => s.tasks);
   const sessionId = useAgentStream((s) => s.sessionId);
   const upsertTask = useAgentStream((s) => s.upsertTask);
+  // Confirmaciones persistentes (11-22 · D-187): metadatos del marco por id y el estado del WS —
+  // sin conexión los botones se deshabilitan y la tarjeta sigue abierta (C-15).
+  const confirmations = useAgentStream((s) => s.confirmations);
+  const online = useAgentStream((s) => s.connected);
 
   // Las no coincidentes se OCULTAN, no se atenúan: la lente es limpia (UI-SPEC §2).
   const visibles = filtroAgente
@@ -739,12 +744,31 @@ export function OperationsStream({
         return <ErrorEntry entry={entry} />;
       case "plan_confirm":
         return (
-          <PlanConfirmCard
-            confirmId={entry.confirmId}
-            plan={entry.plan}
-            status={entry.status}
-            onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
-          />
+          <PendingConfirmCard
+            confirmation={confirmations[entry.confirmId]}
+            live={entry.status === "pending"}
+            offline={!online}
+          >
+            {entry.status === "expired" || entry.status === "legacy" ? (
+              // Caducada o de una sesión anterior: la misma fila colapsada que la HitlCard
+              // (C-12); `PlanConfirmCard` sólo conoce confirmado/rechazado.
+              <HitlCard
+                confirmId={entry.confirmId}
+                tool={confirmations[entry.confirmId]?.tool ?? "confirm_design_plan"}
+                hint=""
+                status={entry.status}
+                verdicts={verdicts}
+                onRespond={() => {}}
+              />
+            ) : (
+              <PlanConfirmCard
+                confirmId={entry.confirmId}
+                plan={entry.plan}
+                status={entry.status}
+                onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
+              />
+            )}
+          </PendingConfirmCard>
         );
       case "verdict":
         return <VerdictCard verdict={entry.verdict} />;
@@ -752,17 +776,25 @@ export function OperationsStream({
         return <RunProgressEntry entry={entry} />;
       case "hitl":
         return (
-          <HitlCard
-            confirmId={entry.confirmId}
-            tool={entry.tool}
-            hint={entry.hint}
-            status={entry.status}
-            verdicts={verdicts}
-            // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
-            // dentro (D-115): sin este prop la card no tiene material que enseñar.
-            payload={entry.payload}
-            onRespond={(approved) => onRespond(entry.confirmId, approved)}
-          />
+          <PendingConfirmCard
+            confirmation={confirmations[entry.confirmId]}
+            live={entry.status === "pending"}
+            offline={!online}
+          >
+            <HitlCard
+              confirmId={entry.confirmId}
+              tool={entry.tool}
+              hint={entry.hint}
+              status={entry.status}
+              mode={confirmations[entry.confirmId]?.mode}
+              disabled={!online}
+              verdicts={verdicts}
+              // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
+              // dentro (D-115): sin este prop la card no tiene material que enseñar.
+              payload={entry.payload}
+              onRespond={(approved) => onRespond(entry.confirmId, approved)}
+            />
+          </PendingConfirmCard>
         );
       case "task":
         return <TaskCard task={tasks[entry.taskId]} sessionId={sessionId} onSnapshot={upsertTask} />;

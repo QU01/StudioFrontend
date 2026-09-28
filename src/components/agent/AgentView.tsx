@@ -18,6 +18,8 @@ import { DashboardArtifact, parseDashboardArtifact } from "@/components/agent/Da
 import { VerdictCard } from "@/components/agent/cockpit/VerdictCard";
 import { HitlCard } from "@/components/agent/cockpit/HitlCard";
 import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
+import { TaskCard } from "@/components/agent/cockpit/TaskCard";
+import { TaskNotice } from "@/components/agent/cockpit/TaskNotice";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { SessionPicker } from "@/components/agent/SessionPicker";
 import { AttachmentBar } from "@/components/agent/AttachmentBar";
@@ -248,6 +250,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const subiendoAdjuntos = useAgentStream((s) =>
     s.pendingAttachments.some((a) => a.status === "uploading"),
   );
+  // Tareas asíncronas del chat activo (11-15 · D-184): las MISMAS tarjetas que el cockpit,
+  // del mismo mapa del store, y los avisos de fin de tarea (S6.3).
+  const sessionId = useAgentStream((s) => s.sessionId);
+  const tasksMap = useAgentStream((s) => s.tasks);
+  const upsertTask = useAgentStream((s) => s.upsertTask);
+  const entries = useAgentStream((s) => s.entries);
 
   const [inputValue, setInputValue] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -299,6 +307,13 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   // Los veredictos ya llegan indexados por run_id desde el store (gating de
   // recommend_candidate en la HitlCard, D-79); la lista es su proyección para render.
   const verdicts = Object.values(verdictsMap);
+  // Tarjetas de la sesión activa, por orden de creación; debajo del último mensaje.
+  const tasks = Object.values(tasksMap)
+    .filter((t) => t.session_id === sessionId)
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+  const taskNotices = entries.filter(
+    (e): e is Extract<typeof e, { kind: "task_notice" }> => e.kind === "task_notice",
+  );
 
   const openCockpit = useCallback(() => {
     agentSwitchView("agente"); // la vista Agente existe desde 04-06
@@ -393,6 +408,17 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
             )
           )
         )}
+
+        {/* Tareas asíncronas (D-184): UNA tarjeta por tarea, actualizada en sitio, y el aviso
+            de sistema de fin de tarea (S6.3). Mismo componente que el cockpit. */}
+        {tasks.map((task) => (
+          <TaskCard key={task.task_id} task={task} sessionId={sessionId} onSnapshot={upsertTask} />
+        ))}
+        {taskNotices.map((n) => (
+          <div key={n.id} className="animate-fade-in-up">
+            <TaskNotice taskId={n.taskId} agent={n.taskAgent} status={n.status} autoResume={n.autoResume} />
+          </div>
+        ))}
 
         {/* Veredictos del verification_agent — dato tipado, nunca sólo prosa (D-79) */}
         {verdicts.map((v, i) => (

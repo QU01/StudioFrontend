@@ -16,6 +16,8 @@ import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
+import { TaskCard } from "./TaskCard";
+import { TaskNotice } from "./TaskNotice";
 import { useStickToBottom } from "@/lib/useStickToBottom";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
@@ -707,6 +709,12 @@ export function OperationsStream({
     `${filtroAgente ?? ""}|${userTurns}`,
   );
 
+  // Tareas asíncronas (11-15 · D-184): la entrada `task` sólo apunta al mapa `tasks`; el
+  // snapshot vivo sale de aquí y la tarjeta se repinta en sitio con cada `task_update`.
+  const tasks = useAgentStream((s) => s.tasks);
+  const sessionId = useAgentStream((s) => s.sessionId);
+  const upsertTask = useAgentStream((s) => s.upsertTask);
+
   // Las no coincidentes se OCULTAN, no se atenúan: la lente es limpia (UI-SPEC §2).
   const visibles = filtroAgente
     ? entries.filter((e) => !tieneAgente(e) || e.agent === filtroAgente)
@@ -754,6 +762,17 @@ export function OperationsStream({
             // dentro (D-115): sin este prop la card no tiene material que enseñar.
             payload={entry.payload}
             onRespond={(approved) => onRespond(entry.confirmId, approved)}
+          />
+        );
+      case "task":
+        return <TaskCard task={tasks[entry.taskId]} sessionId={sessionId} onSnapshot={upsertTask} />;
+      case "task_notice":
+        return (
+          <TaskNotice
+            taskId={entry.taskId}
+            agent={entry.taskAgent}
+            status={entry.status}
+            autoResume={entry.autoResume}
           />
         );
       case "placeholder":

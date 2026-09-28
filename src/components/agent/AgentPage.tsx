@@ -8,6 +8,7 @@ import {
   type AgentVerdict,
   type AttachmentRef,
 } from "@/lib/agent-api";
+import type { TaskNoticeEntry, TaskStreamEntry } from "@/lib/agentTasks";
 import { useAgentStream } from "@/stores/agentStream";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards, agentesVisibles } from "./cockpit/AgentCards";
@@ -184,6 +185,13 @@ export type StreamEntry =
       progress: Record<string, unknown>;
       ts: number;
     }
+  // Tarea asíncrona de agente (ADR 0008, 11-15 · D-184): UNA entrada por `taskId`, que sólo
+  // apunta al mapa `tasks` del store — es el snapshot el que cambia con cada `task_update`,
+  // igual que `run_progress` se actualiza en sitio por `runId`.
+  | TaskStreamEntry
+  // Aviso de sistema de fin de tarea (S6.3). Lleva el agente en `taskAgent`, NO en `agent`:
+  // el filtro por agente del cockpit oculta lo que trae `agent` y este aviso no se esconde.
+  | TaskNoticeEntry
   // Fallback defensivo para eventos sin card dedicada.
   | { kind: "placeholder"; id: string; label: string; ts: number };
 

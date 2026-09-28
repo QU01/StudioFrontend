@@ -11,6 +11,13 @@ import {
   type SendMessageOptions,
   type ToolCallDisplay,
 } from "@/lib/agent-api";
+import {
+  applyTaskUpdate,
+  isTaskSnapshot,
+  listSessionTasks,
+  seedTasks,
+  type TaskSnapshot,
+} from "@/lib/agentTasks";
 import { dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
@@ -145,6 +152,12 @@ export interface AgentStreamState {
   agentStates: AgentStates;
   activeRuns: Record<string, ActiveRun>;
   /**
+   * Tareas asíncronas del chat activo por `task_id` (ADR 0008, 11-15 · D-184). La entrada
+   * `task` del stream sólo apunta aquí: cada `task_update` reemplaza el snapshot y la
+   * tarjeta se repinta en sitio. Al reabrir un chat se siembra desde el REST del registro.
+   */
+  tasks: Record<string, TaskSnapshot>;
+  /**
    * Chat activo (D-122/D-123). Lo conmuta `switchSession` desde el SessionPicker.
    * `null` = todavía ninguno (D-163): el primer envío o adjunto lo crea vía
    * `ensureSession`. Antes arrancaba en el literal `"default"`, y ese chat único
@@ -201,6 +214,11 @@ export interface AgentStreamState {
   ensureSession: () => Promise<string | null>;
   /** Alterna de chat y re-proyecta su historial. NO reconecta el WS (AG-10). */
   switchSession: (id: string) => Promise<void>;
+  /**
+   * Aplica un snapshot de tarea que devolvió una acción REST (cancelar/reanudar) sin esperar
+   * al `task_update` del WS. Se ignora si es de otro chat.
+   */
+  upsertTask: (snapshot: TaskSnapshot) => void;
   // ── Adjuntos del turno (D-118) — los maneja AttachmentBar desde las 2 superficies ──
   addPendingAttachment: (attachment: PendingAttachment) => void;
   updatePendingAttachment: (localId: string, patch: Partial<PendingAttachment>) => void;
@@ -220,6 +238,7 @@ const INITIAL = {
   messages: [] as ChatMessage[],
   agentStates: {} as AgentStates,
   activeRuns: {} as Record<string, ActiveRun>,
+  tasks: {} as Record<string, TaskSnapshot>,
   sessionId: null as string | null,
   loadingSession: false,
   pendingAttachments: [] as PendingAttachment[],
@@ -387,6 +406,26 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // añade `stream_events` al cerrar el turno). Sin sellar aquí, el input quedaría
     // bloqueado en "enviando" por un turno que terminó hace días.
     set({ loadingSession: false, isStreaming: false, activeTool: null });
+
+    // Tarjetas de tarea (D-184): se reconstruyen desde el REGISTRO de tareas del backend, no
+    // desde el replay del WS — el historial de ADK no las contiene y una tarea sigue viva
+    // aunque su turno terminara. Por promesa y con el mismo guard de chat que el historial.
+    void listSessionTasks(id).then((lista) => {
+      if (get().sessionId !== id || lista.length === 0) return;
+      set((s) => {
+        // Un `task_update` en vivo pudo llegar mientras volaba el fetch: gana el más nuevo.
+        const frescas = lista.filter((t) => {
+          const actual = s.tasks[t.task_id];
+          return !actual || actual.updated_at <= t.updated_at;
+        });
+        return seedTasks(s.entries, s.tasks, frescas, id);
+      });
+    });
+  },
+
+  upsertTask: (snapshot) => {
+    if (!isTaskSnapshot(snapshot) || snapshot.session_id !== get().sessionId) return;
+    set((s) => applyTaskUpdate(s.entries, s.tasks, snapshot));
   },
 
   setActiveModel: (provider, modelId, vision) =>
@@ -398,6 +437,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       messages: [],
       agentStates: {},
       activeRuns: {},
+      // Las tareas son del chat: al alternar, las del nuevo se siembran desde el REST.
+      tasks: {},
       pendingConfirmation: null,
       activeTool: null,
       activeAgent: null,
@@ -983,6 +1024,41 @@ function reduce(
         activeTool: null,
       }));
       if (!replay) flushQueue(set, get);
+      break;
+    }
+
+    case "task_update": {
+      // ADR 0008 (D-184): UNA tarjeta por tarea, actualizada EN SITIO por `task_id` — el
+      // registro publica un `task_update` por cada tool call del sub-agente, y apilar una fila
+      // por evento ahogaría el timeline (mismo motivo que `run_progress`). Igual en vivo que
+      // en replay: el snapshot es la verdad completa de la tarea, no un delta. El WS reenvía
+      // las sesiones vistas por la conexión; sólo cuenta la del chat activo.
+      const snap = event.task;
+      if (!isTaskSnapshot(snap)) break;
+      const sid = event.session_id ?? snap.session_id;
+      if (!sid || sid !== get().sessionId || snap.session_id !== sid) break;
+      set((s) => applyTaskUpdate(s.entries, s.tasks, snap));
+      break;
+    }
+
+    case "task_notice": {
+      // S6.3 (D-184, D-210): UN aviso de sistema al cerrar una tarea o un ciclo. Nunca abre
+      // un turno (eso lo decide el backend con `auto_resume_on_task_done`). En replay se
+      // ignora: releer un chat no puede volver a anunciar tareas de hace días.
+      if (replay) break;
+      // Sin estado no hay aviso honesto que dar: no se inventa uno (RQ-G-3).
+      if (!event.task_id || !event.status) break;
+      if (!event.session_id || event.session_id !== get().sessionId) break;
+      const notice: StreamEntry = {
+        kind: "task_notice",
+        id: nanoid(),
+        taskId: event.task_id,
+        taskAgent: event.agent ?? AGENT_FALLBACK,
+        status: event.status,
+        autoResume: event.auto_resume === true,
+        ts: Date.now(),
+      };
+      set((s) => ({ entries: [...s.entries, notice] }));
       break;
     }
 

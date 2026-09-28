@@ -1628,6 +1628,22 @@ export const en = {
       redo: "Redo",
     },
   },
+  agent: {
+    // S1 · DiffView / CommandDiff (11-UI-SPEC §Copywriting `agent.diff.*`, D-207, D-115).
+    diff: {
+      sinceApproval: "Changes since the last approval",
+      byVersion: "Changes by section — {base} → {next}",
+      firstExecution: "First run — no previous approval. All content is new.",
+      noChanges: "No changes since your last approval.",
+      unchanged: "no changes",
+      sectionAdded: "new section",
+      sectionRemoved: "section removed",
+      fullSection: "{section} — full new version",
+      newModel: "New model — no previous version to compare. All content is new.",
+      unreadable:
+        "The diff for this change could not be read. Without it in view, approving would be signing blind.",
+    },
+  },
 } as const;
 
 /**

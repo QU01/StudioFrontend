@@ -1615,4 +1615,18 @@ export const es: Dictionary = {
       redo: "Rehacer",
     },
   },
+  agent: {
+    diff: {
+      sinceApproval: "Cambios desde la última aprobación",
+      byVersion: "Cambios por sección — {base} → {next}",
+      firstExecution: "Primera ejecución — sin aprobación previa. Todo el contenido es nuevo.",
+      noChanges: "Sin cambios desde tu última aprobación.",
+      unchanged: "sin cambios",
+      sectionAdded: "sección nueva",
+      sectionRemoved: "sección eliminada",
+      fullSection: "{section} — versión nueva completa",
+      newModel: "Modelo nuevo — sin versión anterior con la que comparar. Todo el contenido es nuevo.",
+      unreadable: "No se pudo leer el diff de este cambio. Sin verlo, aprobar sería firmar a ciegas.",
+    },
+  },
 };

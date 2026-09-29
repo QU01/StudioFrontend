@@ -1736,6 +1736,71 @@ export const en = {
       notifyBody: "{tool} · expires in {time}",
       notifyReminder: "One hour left to answer QUO",
     },
+    // S2/S3 · approval cards of `domain_model_edit` and `cad_script_edit` (11-UI-SPEC §Copywriting
+    // `agent.edit.*`, D-207, D-206, D-115). 11-32 adds `caseRowNoRef`, `caseOk`, `caseFail`,
+    // `cadBlocked`, `cadBaseLabel`, `cadNextLabel` and `convertsToScript` for states the table does
+    // not spell out.
+    edit: {
+      intro:
+        "QUO proposes version {next} of {name}, built from {base}. Everything not shown as changed is inherited unchanged.",
+      changelog: "Changelog",
+      changelogMissing: "No changelog provided.",
+      check: "Pre-registration check",
+      checkPassed: "passed · cases: {n}",
+      checkFailed: "failed",
+      caseNominal: "nominal θ",
+      caseRow: "{name}: {qoi} = {got} {unit} (expected {expected} ± {tol})",
+      caseRowNoRef: "{name}: {qoi} = {got} {unit}",
+      caseOk: "ok",
+      caseFail: "fails",
+      nonFinite: "non-finite result (nan/inf)",
+      checkBlocked: "The check did not pass: this version cannot be registered. QUO received the error.",
+      numeric: "Numeric values changed ({n})",
+      numericNone: "No numeric value changed.",
+      requirements: "Required packages",
+      approve: "Register {ref}",
+      reject: "Reject",
+      blocked: "Cannot register: fix the findings above first.",
+      cadBlocked: "Cannot save: fix the findings above first.",
+      cadIntroDraft: 'QUO proposes to change the script of draft "{name}".',
+      cadIntroGenerator:
+        "QUO proposes to change the script of {ref}. The published version does not change: approving saves it as a derived draft, and publishing is a separate step.",
+      cadBaseLabel: "current script",
+      cadNextLabel: "proposed script",
+      convertsToScript:
+        "This draft is an operation tree: saving the script turns it into a free script, and it cannot go back to a tree.",
+      geometry: "Geometry change",
+      colBefore: "before",
+      colAfter: "after",
+      colChange: "change",
+      solids: "solids",
+      bbox: "bounding box",
+      volume: "volume",
+      solidsChanged: "solid count changes",
+      noBefore: "no previous version",
+      preview: "Preview",
+      previewAlt: "Preview of {name} ({state})",
+      previewMissing: "No preview image available.",
+      previewFailed: "The preview failed at step {step}: {message}. This script cannot be saved until it builds.",
+    },
+    // Findings of the registry gates (11-UI-SPEC §Copywriting `agent.findings.*`, D-208, D-205,
+    // C-10, C-11). `metadataTitle`/`metadataBody` (11-32): invalid `metadatos` also block (11-21).
+    findings: {
+      piiTitle: "Personal data detected — registration blocked",
+      piiBody:
+        "The registry never stores personal data. Remove it from these fields (ask QUO or edit it yourself) and propose again.",
+      kindEmail: "email",
+      kindPhone: "phone number",
+      kindOther: "personal identifier",
+      lintTitle: "Numbers without a source ({n}) — registration blocked",
+      lintBody:
+        "Each threshold or constant needs a source (extracted table, attachment) or the SUPUESTO tag.",
+      assumptionsTitle: "Declared assumptions ({n})",
+      assumptionsBody:
+        "These values carry the SUPUESTO tag: they enter the model without a source. Check them before approving.",
+      metadataTitle: "Invalid metadata ({n}) — registration blocked",
+      metadataBody: "The metadatos schema is closed: remove or fix these keys and propose again.",
+    },
   },
   // Python packages of the sandbox (11-28 · UI-SPEC §S5, D-197, D-198, D-201, D-211).
   packages: {

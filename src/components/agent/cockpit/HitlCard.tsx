@@ -45,7 +45,7 @@
 // igualdad exacta sobre 87.780 caracteres). Que el humano lo VEA es cosa de este
 // fichero: a partir de D-117, el render ES el control.
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { CheckCircle, XCircle, ShieldAlert, Clock, CircleDashed } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
@@ -59,6 +59,7 @@ import {
 import { CommandDiff } from "./CommandDiff";
 import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
 import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
+import { EDIT_HITL_TOOLS, EditHitlContent, editHitlApproveLabel, editHitlBlockedReason } from "./EditHitlContent";
 
 type HitlVariant =
   | "destructive"
@@ -148,6 +149,9 @@ function classify(tool: string, hint: string): HitlVariant {
   // una propuesta con aprobación NEUTRA. Por el NOMBRE de la tool, nunca por el hint.
   if (t === "uninstall_python_package") return "destructive";
   if (t === "install_python_package") return "costly";
+  // Edición con diff (11-32 · UI-SPEC §S2/§S3): propuesta con aprobación NEUTRA, por el NOMBRE. Un
+  // borrador llamado «elimina_soporte» no convierte «Guardar script» en un botón destructivo.
+  if (EDIT_HITL_TOOLS.has(t)) return "costly";
   if (t.includes("session_mode") || t.includes("research")) return "research";
   if (t.includes("residual")) return "residual";
   if (t.includes("recommend")) return "recommend";
@@ -512,6 +516,10 @@ export function HitlCard({
   // Casilla «Permitir compilar…» de la tarjeta de paquetes: desmarcada de partida (C-5) y SIN
   // memoria entre tarjetas; viaja en el payload de la aprobación como `allow_build`.
   const [allowBuild, setAllowBuild] = useState(false);
+  // Edición con diff (11-32): `DiffView` avisa si el payload resulta ilegible; se suma al motivo puro
+  // de `editHitlBlockedReason` (la dirección segura del fallo es la que produce más lectura, D-115).
+  const [editUnreadable, setEditUnreadable] = useState(false);
+  const markEditUnreadable = useCallback(() => setEditUnreadable(true), []);
   const variant = classify(tool, hint);
   const isCommand = variant === "command";
   // Tools CAD de QUO (09-11): el material (árbol / script íntegro / coste) lo pinta CadHitlContent.
@@ -524,7 +532,17 @@ export function HitlCard({
   // deshabilitada mientras haya rechazadas o falte marcar la compilación (C-4, C-5).
   const isPackage = PACKAGE_HITL_TOOLS.has(tool);
   const isPackageInstall = tool === "install_python_package";
+  // Edición con diff de modelos de dominio y scripts CAD (11-32): el material lo pinta EditHitlContent.
+  const isEdit = EDIT_HITL_TOOLS.has(tool);
   const commandData = isCommand ? parseCommandPayload(payload) : null;
+  const editRef =
+    isEdit && payload
+      ? typeof payload.next_ref === "string"
+        ? payload.next_ref
+        : typeof payload.name === "string"
+          ? payload.name
+          : null
+      : null;
   const resolved = status !== "pending";
 
   // ── Sin respuesta posible (11-22): caducada o de una sesión anterior. ──
@@ -573,6 +591,13 @@ export function HitlCard({
             {commandData.command.join(" ")}
           </span>
         ) : null}
+        {/* Edición con diff (11-32 · UI-SPEC §S2): la ref aprobada sobrevive al colapso, en mono,
+            para auditoría visual (`name@next` del modelo o el nombre del borrador CAD). */}
+        {editRef ? (
+          <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)", wordBreak: "break-all" }}>
+            {editRef}
+          </span>
+        ) : null}
         <span style={{ flex: 1 }} />
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: ok ? "var(--success)" : "var(--error)" }}>
           {ok
@@ -591,7 +616,13 @@ export function HitlCard({
 
   const budget = variant === "budget" ? extractBudget(hint) : null;
   const packageBlocked = isPackageInstall ? packageInstallBlocked(payload, allowBuild, t) : null;
-  const approveLabel = isPackage
+  // Edición con diff (11-32): hallazgos que bloquean, prueba o vista previa fallida, o diff ilegible.
+  const editBlocked = isEdit
+    ? editHitlBlockedReason(payload, t, tool) ?? (editUnreadable ? t("agent.diff.unreadable") : null)
+    : null;
+  const approveLabel = isEdit
+    ? editHitlApproveLabel(tool, payload, t)
+    : isPackage
     ? isPackageInstall
       ? t("packages.install", { n: parsePackagePlan(payload)?.distributions.length ?? 0 })
       : t("packages.uninstallCta")
@@ -606,9 +637,9 @@ export function HitlCard({
         : "Aprobar";
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
-  const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || variant === "mcp_call";
+  const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || variant === "mcp_call";
   // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
-  const approveDisabled = recommendBlocked || disabled || packageBlocked !== null;
+  const approveDisabled = recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null;
   // La aprobación de `install_python_package` devuelve el plan con `allow_build` según la casilla
   // (11-17: el backend compila sólo si llega `true`); el resto responde sólo con la decisión.
   const approve = () =>
@@ -661,7 +692,7 @@ export function HitlCard({
                   {" — "}
                   {MCP_CALL_SUBTITLE}
                 </>
-              ) : isCad || isAdmin || isPackage ? (
+              ) : isCad || isAdmin || isPackage || isEdit ? (
                 // Las tools CAD no repiten el hint: CadHitlContent pinta la propuesta entera.
                 <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
               ) : (
@@ -677,6 +708,8 @@ export function HitlCard({
             {/* Tools CAD (09-16): árbol como pasos, script ÍNTEGRO + diff, o coste (D-150/D-115). */}
             {isCad ? <CadHitlContent tool={tool} payload={payload} /> : null}
             {isAdmin ? <SkillHitlContent tool={tool} payload={payload} /> : null}
+            {/* Edición con diff (11-32, D-207/D-115): diff por sección, prueba, hallazgos y geometría. */}
+            {isEdit ? <EditHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Paquetes de Python (11-28, D-198): la lista COMPLETA antes de instalar nada. */}
             {isPackageInstall ? (
               <PackageInstallCard
@@ -779,7 +812,7 @@ export function HitlCard({
         <button
           onClick={() => !approveDisabled && approve()}
           disabled={approveDisabled}
-          title={packageBlocked ?? undefined}
+          title={packageBlocked ?? editBlocked ?? undefined}
           className="hitl-focusable"
           style={{
             flex: 1,
@@ -830,7 +863,7 @@ export function HitlCard({
         >
           {/* El rechazo del comando lleva sustantivo: en el diálogo de seguridad
               crítico, un verbo suelto es ambiguo justo donde no puede serlo. */}
-          <XCircle size={15} /> {isCommand ? "Rechazar comando" : "Rechazar"}
+          <XCircle size={15} /> {isCommand ? "Rechazar comando" : isEdit ? t("agent.edit.reject") : "Rechazar"}
         </button>
       </div>
     </div>

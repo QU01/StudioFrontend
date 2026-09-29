@@ -27,6 +27,15 @@ import {
   type ConfirmationState,
 } from "@/lib/pendingConfirmations";
 import {
+  applyDocumentsUpdate,
+  insertDocumentsRequest,
+  listDocumentRequests,
+  parseDocumentRequest,
+  reconcileDocumentRequests,
+  syncDocsTaskEnded,
+  type DocumentRequest,
+} from "@/lib/documentRequests";
+import {
   REMINDER_BEFORE_MS,
   attentionOrigin,
   clearAttention,
@@ -255,6 +264,11 @@ export interface AgentStreamState {
    * al `task_update` del WS. Se ignora si es de otro chat.
    */
   upsertTask: (snapshot: TaskSnapshot) => void;
+  /**
+   * Solicitud de documentos actualizada que devolvió el backend al subir un PDF enlazado (11-39 ·
+   * D-192), sin esperar al `documents_update` del WS. Mismo reductor que el evento.
+   */
+  applyDocumentRequest: (request: DocumentRequest) => void;
   // ── Adjuntos del turno (D-118) — los maneja AttachmentBar desde las 2 superficies ──
   addPendingAttachment: (attachment: PendingAttachment) => void;
   updatePendingAttachment: (localId: string, patch: Partial<PendingAttachment>) => void;
@@ -467,8 +481,19 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
           const actual = s.tasks[t.task_id];
           return !actual || actual.updated_at <= t.updated_at;
         });
-        return seedTasks(s.entries, s.tasks, frescas, id);
+        const r = seedTasks(s.entries, s.tasks, frescas, id);
+        return { ...r, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
       });
+    });
+
+    // Documentos pedidos (11-39 · D-192): el replay dejó cada tarjeta con la salida de la tool
+    // (todo `pendiente`); el backend dice qué llegó de verdad, y además conoce las solicitudes de
+    // tareas en segundo plano, cuyo `tool_end` no está en el historial del chat. Mismo guard.
+    void listDocumentRequests(id).then((requests) => {
+      if (get().sessionId !== id || requests.length === 0) return;
+      set((s) => ({
+        entries: syncDocsTaskEnded(reconcileDocumentRequests(s.entries, requests), s.tasks),
+      }));
     });
 
     // Confirmaciones (D-187, S7.3): el replay dejó cada tarjeta del historial en `legacy` (sin
@@ -496,8 +521,11 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
 
   upsertTask: (snapshot) => {
     if (!isTaskSnapshot(snapshot) || snapshot.session_id !== get().sessionId) return;
-    set((s) => applyTaskUpdate(s.entries, s.tasks, snapshot));
+    set((s) => withTaskUpdate(s, snapshot));
   },
+
+  applyDocumentRequest: (request) =>
+    set((s) => ({ entries: syncDocsTaskEnded(applyDocumentsUpdate(s.entries, request), s.tasks) })),
 
   setActiveModel: (provider, modelId, vision) =>
     set({ activeProvider: provider, activeModelId: modelId, activeVision: vision }),
@@ -531,6 +559,18 @@ type SetState = (
     | Partial<AgentStreamState>
     | ((state: AgentStreamState) => Partial<AgentStreamState>),
 ) => void;
+
+/**
+ * `task_update` aplicado (11-15) + `taskEnded` de las tarjetas de documentos que pidió esa tarea
+ * (11-39): cuando la tarea de origen termina, su `RequestDocsCard` lo dice sin esperar a nada más.
+ */
+function withTaskUpdate(
+  s: AgentStreamState,
+  snapshot: TaskSnapshot,
+): Pick<AgentStreamState, "entries" | "tasks"> {
+  const r = applyTaskUpdate(s.entries, s.tasks, snapshot);
+  return { tasks: r.tasks, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
+}
 
 // ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──
 
@@ -876,7 +916,7 @@ function reduce(
       if (!replay) dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
       set((s) => {
         // entries: cerrar la última tool-call running que coincida por nombre
-        const entries = [...s.entries];
+        let entries = [...s.entries];
         // Salida recortada para el modelo (11-09 · D-203): las marcas se copian SÓLO si vienen;
         // sin ellas la entrada es la de siempre. Igual en vivo que en replay.
         const recorte =
@@ -886,12 +926,23 @@ function reduce(
                 ...(typeof event.result_handle === "string" ? { resultHandle: event.result_handle } : {}),
               }
             : {};
+        let closed = -1;
         for (let i = entries.length - 1; i >= 0; i--) {
           const e = entries[i];
           if (e.kind === "tool" && e.tool === event.tool && e.status === "running") {
             entries[i] = { ...e, output: event.output ?? "", status: "done", ...recorte };
+            closed = i;
             break;
           }
+        }
+        // Documentos pedidos (11-39 · D-192): UNA entrada `documents_request` justo tras la tool,
+        // también en replay (al reabrir, la reconciliación con el REST corrige su estado).
+        const docsRequest = parseDocumentRequest(event.tool, event.output);
+        if (docsRequest) {
+          entries = syncDocsTaskEnded(
+            insertDocumentsRequest(entries, closed, docsRequest, Date.now()),
+            s.tasks,
+          );
         }
 
         const lastMsg = s.messages[s.messages.length - 1];
@@ -1261,7 +1312,18 @@ function reduce(
       if (!isTaskSnapshot(snap)) break;
       const sid = event.session_id ?? snap.session_id;
       if (!sid || sid !== get().sessionId || snap.session_id !== sid) break;
-      set((s) => applyTaskUpdate(s.entries, s.tasks, snap));
+      set((s) => withTaskUpdate(s, snap));
+      break;
+    }
+
+    case "documents_update": {
+      // 11-30/11-39 (D-192): la solicitud COMPLETA con el estado real de cada entrada. Sustituye
+      // en sitio la tarjeta con el mismo `request_id` o la crea (una solicitud de una tarea en
+      // segundo plano sólo llega por aquí). Igual en vivo que en replay; sólo el chat activo.
+      if (!event.session_id || event.session_id !== get().sessionId) break;
+      set((s) => ({
+        entries: syncDocsTaskEnded(applyDocumentsUpdate(s.entries, event), s.tasks),
+      }));
       break;
     }
 

@@ -241,7 +241,9 @@ export interface AgentEvent {
     | "task_update" // {session_id, task} ← cambio de una tarea (snapshot completo)
     | "task_notice" // {session_id, task_id, agent, status, auto_resume} ← fin de tarea/ciclo
     // ── ADR 0008 · confirmaciones persistentes (11-13/11-22, aditivo) ──────────
-    | "confirmation_update"; // {session_id, id, status} ← transición en el registro de confirmaciones
+    | "confirmation_update" // {session_id, id, status} ← transición en el registro de confirmaciones
+    // ── Documentos pedidos al usuario (11-30/11-39, aditivo) ───────────────────
+    | "documents_update"; // {session_id, request} ← solicitud completa de request_documents_from_user
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -281,6 +283,8 @@ export interface AgentEvent {
   // `null` si el almacén de resultados no pudo escribirse.
   truncated?: boolean;
   result_handle?: string | null;
+  // ── Additive 11-30/11-39 (documents_update; se valida antes de reducir) ──
+  request?: unknown;
 }
 
 export interface ToolCallDisplay {
@@ -840,17 +844,30 @@ export const ATTACHMENT_MAX_PER_SESSION = 20;
  */
 export async function uploadAttachment(
   sessionId: string,
-  file: File
+  file: File,
+  // Documentos pedidos (11-39 · D-192): con `link`, el adjunto se enlaza a la entrada
+  // `itemIndex` de la solicitud `requestId` de `request_documents_from_user` (11-30). Sin él, el
+  // `FormData` es exactamente el de siempre (firma retrocompatible).
+  link?: { requestId: string; itemIndex: number }
 ): Promise<AttachmentRef | { error: string }> {
   try {
     const body = new FormData();
     body.append("file", file);
+    if (link) {
+      body.append("request_id", link.requestId);
+      body.append("item_index", String(link.itemIndex));
+    }
     const res = await fetchWithAuth(
       `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/attachments`,
       { method: "POST", body }
     );
 
     if (!res.ok) {
+      // Enlace rechazado (11-30): 404 solicitud de otro chat, 422 entrada inexistente, 415 no-PDF.
+      // El `detail` del backend es el error legible de la fila de la tarjeta.
+      if (link && (res.status === 404 || res.status === 415 || res.status === 422)) {
+        return { error: await _detail(res, `HTTP ${res.status}`) };
+      }
       if (res.status === 413) {
         return { error: `«${file.name}» supera el límite de ${ATTACHMENT_MAX_MB} MB por archivo` };
       }

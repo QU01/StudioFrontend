@@ -10,6 +10,7 @@ import {
 } from "@/lib/agent-api";
 import type { TaskNoticeEntry, TaskStreamEntry } from "@/lib/agentTasks";
 import type { HitlStreamEntry, PlanConfirmStreamEntry } from "@/lib/pendingConfirmations";
+import type { DocumentRequest } from "@/lib/documentRequests";
 import { useAgentStream } from "@/stores/agentStream";
 import { useT } from "@/lib/i18n";
 import { goToCard, type CardTarget } from "@/lib/attention";
@@ -183,6 +184,17 @@ export type StreamEntry =
   // Aviso de sistema de fin de tarea (S6.3). Lleva el agente en `taskAgent`, NO en `agent`:
   // el filtro por agente del cockpit oculta lo que trae `agent` y este aviso no se esconde.
   | TaskNoticeEntry
+  // Documentos pedidos al usuario (11-39 · D-192): UNA entrada por solicitud, actualizada en sitio
+  // por `request_id`; el estado de cada fila lo manda el backend (`documents_update` o el REST al
+  // reabrir). Sin campo `agent` a propósito: el filtro por agente nunca esconde una petición al
+  // usuario. `taskEnded` se deriva del estado de la tarea de origen (11-15).
+  | {
+      kind: "documents_request";
+      id: string;
+      request: DocumentRequest;
+      taskEnded?: boolean;
+      ts: number;
+    }
   // Fallback defensivo para eventos sin card dedicada.
   | { kind: "placeholder"; id: string; label: string; ts: number };
 

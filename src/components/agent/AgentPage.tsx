@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, KeyboardEvent } from "react";
 import { Send, Square } from "lucide-react";
 import {
   fetchAgentTopology,
@@ -11,9 +11,12 @@ import {
 import type { TaskNoticeEntry, TaskStreamEntry } from "@/lib/agentTasks";
 import type { HitlStreamEntry, PlanConfirmStreamEntry } from "@/lib/pendingConfirmations";
 import { useAgentStream } from "@/stores/agentStream";
+import { useT } from "@/lib/i18n";
+import { goToCard, type CardTarget } from "@/lib/attention";
 import { TopologyGraph } from "./cockpit/TopologyGraph";
 import { AgentCards, agentesVisibles } from "./cockpit/AgentCards";
 import { CollapsibleSection } from "./cockpit/CollapsibleSection";
+import { TasksPendingSection, TasksPendingSummary } from "./cockpit/TasksPendingSection";
 import { WorkspaceFiles } from "./cockpit/WorkspaceFiles";
 import { OperationsStream } from "./cockpit/OperationsStream";
 import { SessionPicker } from "./SessionPicker";
@@ -52,6 +55,8 @@ export type AgentStates = Record<string, AgentDisplayState>;
 const LS_TOPOLOGY_EXPANDED = "cockpit.topology.expanded";
 const LS_CARDS_EXPANDED = "cockpit.cards.expanded";
 const LS_WORKSPACE_EXPANDED = "cockpit.workspace.expanded";
+// «Tareas y pendientes» (11-25 · §S6.4, D-187): tercera sección, colapsada por defecto como las otras.
+const LS_TASKS_EXPANDED = "cockpit.tasks.expanded";
 
 // Copy VERBATIM del UI-SPEC (tabla de Copywriting). En constantes y no incrustado en
 // el JSX: los gates que lo comprueban son greps literales y el formateo del JSX los
@@ -221,6 +226,18 @@ export function AgentPage({ active }: AgentPageProps) {
     (s) => s.pendingConfirmation?.status === "pending",
   );
 
+  // «Tareas y pendientes» (11-25 · D-187, D-210): lo abierto en el chat activo.
+  const sessionId = useAgentStream((s) => s.sessionId);
+  const tasks = useAgentStream((s) => s.tasks);
+  const confirmations = useAgentStream((s) => s.confirmations);
+  const t = useT();
+  // Contenedor del stream: `Ir a la tarjeta` busca la entrada DENTRO de él (las tarjetas llevan
+  // `data-confirm-id` / `data-task-card`, ids DOM estables por confirmación y por tarea).
+  const streamRef = useRef<HTMLDivElement>(null);
+  const irATarjeta = useCallback((target: CardTarget) => {
+    goToCard(streamRef.current, target);
+  }, []);
+
   const [topology, setTopology] = useState<AgentTopology | null>(null);
   const [inputValue, setInputValue] = useState("");
   // Filtro por agente (D-126): una LENTE DE LECTURA sobre el stream, no un canal.
@@ -388,6 +405,22 @@ export function AgentPage({ active }: AgentPageProps) {
             />
           </CollapsibleSection>
 
+          {/* Tareas y confirmaciones abiertas del chat (11-25 · §S6.4, D-187): una pendiente
+              nunca es invisible — el resumen colapsado la cuenta en --warning. Al pie, la
+              bandera auto_resume_on_task_done del chat (D-210). */}
+          <CollapsibleSection
+            label={t("agent.tasks.section")}
+            summary={<TasksPendingSummary tasks={tasks} confirmations={confirmations} sessionId={sessionId} />}
+            storageKey={LS_TASKS_EXPANDED}
+          >
+            <TasksPendingSection
+              tasks={tasks}
+              confirmations={confirmations}
+              sessionId={sessionId}
+              onGoTo={irATarjeta}
+            />
+          </CollapsibleSection>
+
           {/* Ficheros del workspace del chat (ADR 0005, D-163): lo que QUO ve con
               `list_workspace_files` es lo que el ingeniero ve y descarga aquí. */}
           <CollapsibleSection label="Workspace" summary={null} storageKey={LS_WORKSPACE_EXPANDED}>
@@ -405,7 +438,7 @@ export function AgentPage({ active }: AgentPageProps) {
             minWidth: 0,
           }}
         >
-          <div style={{ flex: 1, minHeight: 0 }}>
+          <div ref={streamRef} style={{ flex: 1, minHeight: 0 }}>
             <OperationsStream
               entries={entries}
               verdicts={verdicts}

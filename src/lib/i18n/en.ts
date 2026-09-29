@@ -1706,6 +1706,13 @@ export const en = {
         "Off: you get a notice and QUO sees the result with your next message. On: QUO opens a turn by itself, which uses context.",
       drawerStrip: "pending: {n} · running: {m}",
       drawerGo: "Go",
+      // 11-25: the two halves of `summary`/`drawerStrip`, so the pending half can carry
+      // `--warning` on its own; plus the list labels and the settings read error.
+      summaryRunning: "running: {m}",
+      summaryPending: "pending: {n}",
+      pendingList: "Pending confirmations",
+      openTasksList: "Open tasks",
+      settingsError: "This chat's setting could not be read. It stays off until it loads.",
     },
     // S7 · PendingConfirmCard and terminal confirmation states (11-UI-SPEC §Copywriting
     // `agent.pending.*`, D-187, D-115). Durations use the same template in en/es:

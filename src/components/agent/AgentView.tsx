@@ -21,6 +21,8 @@ import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
 import { PendingConfirmCard } from "@/components/agent/cockpit/PendingConfirmCard";
 import { TaskCard } from "@/components/agent/cockpit/TaskCard";
 import { TaskNotice } from "@/components/agent/cockpit/TaskNotice";
+import { TasksPendingStrip } from "@/components/agent/cockpit/TasksPendingSection";
+import { goToCard, type CardTarget } from "@/lib/attention";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { SessionPicker } from "@/components/agent/SessionPicker";
 import { AttachmentBar } from "@/components/agent/AttachmentBar";
@@ -326,6 +328,15 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       (e.status === "pending" || e.confirmId === confirmation?.id),
   );
 
+  // Franja «pending: {n} · running: {m}» (11-25 · §S6.4): `Go` busca la tarjeta en el área de
+  // mensajes del drawer y la resalta (regla 6).
+  const irATarjeta = useCallback(
+    (target: CardTarget) => {
+      goToCard(scrollRef.current, target);
+    },
+    [scrollRef],
+  );
+
   const openCockpit = useCallback(() => {
     agentSwitchView("agente"); // la vista Agente existe desde 04-06
     onClose?.();
@@ -394,6 +405,15 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
           )}
         </div>
       </div>
+
+      {/* Tareas y confirmaciones abiertas (D-187): franja fija de 32px bajo la cabecera, sólo
+          cuando hay algo abierto. La bandera auto_resume vive en el cockpit, no aquí. */}
+      <TasksPendingStrip
+        tasks={tasksMap}
+        confirmations={confirmationsMap}
+        sessionId={sessionId}
+        onGo={irATarjeta}
+      />
 
       {/* Settings overlay — proveedor/modelo/clave (D-24) */}
       {showSettings && (

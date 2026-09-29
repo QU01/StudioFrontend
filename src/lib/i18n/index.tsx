@@ -64,6 +64,36 @@ function interpolate(
   );
 }
 
+/**
+ * Pure translator for code that lives OUTSIDE React (the WS store, 11-25): same resolution
+ * order as `useT()` — active dictionary -> English -> the raw `path`.
+ */
+export function translate(
+  locale: Locale,
+  path: string,
+  vars?: Record<string, string | number>
+): string {
+  const hit = lookup(DICTIONARIES[locale], path);
+  if (typeof hit === "string") return interpolate(hit, vars);
+  const fallback = lookup(en, path);
+  if (typeof fallback === "string") return interpolate(fallback, vars);
+  return path;
+}
+
+/**
+ * The locale the user chose, read from `localStorage` (the same key `LocaleProvider`
+ * persists). Outside the browser, or with storage blocked, it is the default `en`.
+ */
+export function readStoredLocale(): Locale {
+  try {
+    if (typeof window === "undefined") return "en";
+    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    return isLocale(stored) ? stored : "en";
+  } catch {
+    return "en";
+  }
+}
+
 export function LocaleProvider({ children }: { children: ReactNode }) {
   // The initial render MUST be the static default. Reading `localStorage`
   // during render would desynchronise the prerendered HTML from the first
@@ -138,14 +168,5 @@ export function useLocale(): LocaleContextValue {
  */
 export function useT(): Translate {
   const { locale } = useLocale();
-  return useCallback<Translate>(
-    (path, vars) => {
-      const hit = lookup(DICTIONARIES[locale], path);
-      if (typeof hit === "string") return interpolate(hit, vars);
-      const fallback = lookup(en, path);
-      if (typeof fallback === "string") return interpolate(fallback, vars);
-      return path;
-    },
-    [locale]
-  );
+  return useCallback<Translate>((path, vars) => translate(locale, path, vars), [locale]);
 }

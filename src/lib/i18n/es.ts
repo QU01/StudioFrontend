@@ -1688,6 +1688,11 @@ export const es: Dictionary = {
         "Desactivado: recibes un aviso y QUO ve el resultado con tu próximo mensaje. Activado: QUO abre un turno por su cuenta, lo que consume contexto.",
       drawerStrip: "pendientes: {n} · en curso: {m}",
       drawerGo: "Ir",
+      summaryRunning: "en curso: {m}",
+      summaryPending: "pendientes: {n}",
+      pendingList: "Confirmaciones pendientes",
+      openTasksList: "Tareas abiertas",
+      settingsError: "No se pudo leer el ajuste de este chat. Sigue desactivado hasta que cargue.",
     },
     pending: {
       from: "de {agent}",

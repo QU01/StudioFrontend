@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useAgentStream } from "@/stores/agentStream";
+import { useT } from "@/lib/i18n";
+import { usePendingTitle } from "@/lib/attention";
+import type { ConfirmationState } from "@/lib/pendingConfirmations";
 
 // ── Pill de continuidad cross-vista (D-128, UI-SPEC §4) ─────────────────────────
 //
@@ -38,6 +41,20 @@ function comoNumero(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
+/**
+ * Pill de recuento (11-25 · §S6.4, D-187): con 2 o más confirmaciones `pending` el texto pasa a
+ * «{agente} · pending: {n}»; con una (o ninguna) devuelve `null` y se conserva el copy existente.
+ * El agente es el de la pendiente más reciente (la que acaba de pedir al usuario).
+ */
+export function pendingPill(
+  confirmations: Readonly<Record<string, ConfirmationState>>,
+): { agent: string; n: number } | null {
+  const pendientes = Object.values(confirmations).filter((c) => c.status === "pending");
+  if (pendientes.length < 2) return null;
+  const masReciente = pendientes.reduce((a, b) => ((b.createdAt ?? "") > (a.createdAt ?? "") ? b : a));
+  return { agent: masReciente.agent, n: pendientes.length };
+}
+
 interface AgentMiniPanelProps {
   /**
    * La vista Agente está activa → la pill NO se renderiza (sería redundante: el
@@ -65,14 +82,24 @@ export function AgentMiniPanel({ agentViewActive = false, onOpen }: AgentMiniPan
   const activeTool = useAgentStream((s) => s.activeTool);
   const activeRuns = useAgentStream((s) => s.activeRuns);
   const pendingConfirmation = useAgentStream((s) => s.pendingConfirmation);
+  // Confirmaciones abiertas del chat (11-22/11-25 · D-187): también las de modo `pending`, que no
+  // ocupan `pendingConfirmation` porque no bloquean el turno pero siguen esperando al usuario.
+  const confirmations = useAgentStream((s) => s.confirmations);
+  const t = useT();
 
   const [hover, setHover] = useState(false);
   const [despedida, setDespedida] = useState(false);
   const [activoPrevio, setActivoPrevio] = useState(false);
 
+  const nPendientes = Object.values(confirmations).filter((c) => c.status === "pending").length;
+  const pill = pendingPill(confirmations);
+  // C-14: el título del documento se prefija con «({n}) » mientras haya pendientes. La pill vive en
+  // el navbar, que está montado en todas las vistas: el efecto se mantiene aunque ella no se pinte.
+  usePendingTitle(nPendientes);
+
   // Sólo `pending` cuenta: el store conserva el objeto con status approved/rejected
   // hasta que cierra el turno, y una confirmación YA resuelta no es actividad.
-  const hitlPendiente = pendingConfirmation?.status === "pending";
+  const hitlPendiente = pendingConfirmation?.status === "pending" || nPendientes > 0;
   const corridas = Object.values(activeRuns);
   const hayCorrida = corridas.length > 0;
 
@@ -147,14 +174,23 @@ export function AgentMiniPanel({ agentViewActive = false, onOpen }: AgentMiniPan
   // el primer evento con autor). Atribuir el trabajo a "QUO" por defecto sería el mismo
   // claim falso que 05.1-10 evitó al no colgarle un badge de modelo a los turnos viejos.
   const segmentos: React.ReactNode[] = [];
-  if (activeAgent) {
+  if (pill) {
+    // Dos o más pendientes (D-187): «{agente} · pending: {n}» en --warning; el agente es dato del
+    // evento y va como texto escapado (T-05.1-38).
+    segmentos.push(
+      <span key="pendientes" style={{ color: "var(--warning)" }}>
+        {t("agent.pending.pill", { agent: pill.agent, n: pill.n })}
+      </span>,
+    );
+  } else if (activeAgent) {
     segmentos.push(
       <span key="agente" style={{ color: "var(--ink-muted)" }}>
         {activeAgent}
       </span>,
     );
   }
-  if (hitlPendiente) {
+  // Con la pill de recuento (`pill`), ni tool ni progreso compiten con ella.
+  if (!pill && hitlPendiente) {
     // Una confirmación pendiente JAMÁS es invisible desde otra vista (D-128): desplaza
     // a la tool y al progreso, porque es lo único que requiere al usuario.
     segmentos.push(
@@ -162,7 +198,7 @@ export function AgentMiniPanel({ agentViewActive = false, onOpen }: AgentMiniPan
         {COPY_ESPERANDO}
       </span>,
     );
-  } else {
+  } else if (!pill) {
     if (activeTool) {
       // Tool en --electric: mismo tratamiento que en el stream (lista reservada del
       // accent, UI-SPEC §Color).

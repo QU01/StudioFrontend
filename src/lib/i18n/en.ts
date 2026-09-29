@@ -359,6 +359,19 @@ export const en = {
         "If no provider is configured yet, set one in Settings and try again.",
       emptyText: "Write a description first.",
     },
+    // S4 · review before publishing (11-UI-SPEC §Copywriting `domainModels.publishReview.*`, D-207,
+    // C-19). `keepEditing` is the secondary button (11-32); `retry` and `blocked` complete the states.
+    publishReview: {
+      title: "Review changes before publishing",
+      body: "Compared with {base}, the latest published version. Once published, {ref} never changes.",
+      cta: "Publish {ref}",
+      loading: "Computing the changes…",
+      noChanges: "Nothing changed compared with {base}. Publishing would create an identical version.",
+      error: "The changes could not be computed: {message}. Retry; publishing requires seeing the changes.",
+      keepEditing: "Keep editing",
+      retry: "Retry",
+      blocked: "Cannot publish: fix the findings above first.",
+    },
   },
   designWorkflows: {
     nav: {

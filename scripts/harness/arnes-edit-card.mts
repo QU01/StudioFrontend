@@ -464,6 +464,47 @@ function geometryRow(html: string, label: string): string[] {
   check("C6 nota sin versión anterior", text(html).includes("no previous version"));
 }
 
+// ══ Parte 3 · revisión antes de publicar (S4): cuerpo y pie de `PublishReviewDialog` ════
+// La primitiva base-ui monta en un portal (nada en SSR): se pinta `PublishReviewView`, que es
+// exactamente el cuerpo desplazable y el pie fijo que monta el diálogo.
+{
+  const { PublishReviewView } = await import("@/components/domain-models/PublishReviewDialog");
+  type ViewState = Parameters<typeof PublishReviewView>[0]["state"];
+  const view = (state: ViewState) =>
+    render(createElement(PublishReviewView, { state, refLabel: "toy@1.1.0", onRetry: () => {}, onConfirm: () => {}, onKeepEditing: () => {} }));
+  const diff = (over: Record<string, unknown> = {}) =>
+    Object.assign(
+      { base_ref: "toy@1.0.0", base_version: "1.0.0", next_version: "1.0.1", sections: sections(), numeric_changes: [], findings: emptyFindings(), blocking: false, no_changes: false },
+      over,
+    ) as unknown as Extract<ViewState, { status: "ready" }>["data"];
+
+  const loading = view({ status: "loading" });
+  const lcta = buttonByLabel(loading, "Publish toy@1.1.0");
+  check("S4 cargando", text(loading).includes("Computing the changes…") && !!lcta && /\bdisabled=""/.test(lcta.tag), lcta?.tag);
+  check("S4 seguir editando", !!buttonByLabel(loading, "Keep editing"));
+
+  const ready = view({ status: "ready", data: diff() });
+  const cta = buttonByLabel(ready, "Publish toy@1.1.0");
+  check("S4 cuerpo con base y ref", text(ready).includes("Compared with toy@1.0.0, the latest published version. Once published, toy@1.1.0 never changes."), excerpt(text(ready)));
+  check("S4 CTA electric habilitado", !!cta && cta.tag.includes("var(--electric)") && !/\bdisabled=""/.test(cta.tag), cta?.tag);
+  check("S4 diff sin contenido completo", ready.includes('data-diff-section="forward"') && !text(ready).includes("full new version"));
+  check("S4 foco no en el CTA", !/autofocus/i.test(ready));
+
+  const same = view({ status: "ready", data: diff({ no_changes: true }) });
+  const scta = buttonByLabel(same, "Publish toy@1.1.0");
+  check("S4 sin cambios", text(same).includes("Nothing changed compared with toy@1.0.0. Publishing would create an identical version.") && !!scta && /\bdisabled=""/.test(scta.tag), scta?.tag);
+
+  const err = view({ status: "error", message: "HTTP 500" });
+  check("S4 error con reintentar", text(err).includes("The changes could not be computed: HTTP 500. Retry; publishing requires seeing the changes.") && !!buttonByLabel(err, "Retry"));
+
+  const blocked = view({ status: "ready", data: diff({ blocking: true, findings: Object.assign(emptyFindings(), { pii: [{ path: "/metadatos/descripcion", kind: "phone", masked: "•••42" }] }) }) });
+  const bcta = buttonByLabel(blocked, "Publish toy@1.1.0");
+  check("S4 hallazgos a la vista", text(blocked).includes("/metadatos/descripcion · phone number · •••42"));
+  check("S4 hallazgos bloquean el CTA", !!bcta && /\bdisabled=""/.test(bcta.tag) && bcta.tag.includes(`title="${attr("Cannot publish: fix the findings above first.")}"`), bcta?.tag);
+  const all = loading + ready + same + err + blocked;
+  check("S4 cero hex en estilos", !(all.match(/style="[^"]*"/g) ?? []).some((s) => /#[0-9a-fA-F]{3,8}/.test(s)));
+}
+
 // ── Resultado ───────────────────────────────────────────────────────────────────────────
 if (failures.length > 0) {
   console.error("arnes-edit-card: FAIL");

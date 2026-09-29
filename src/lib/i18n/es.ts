@@ -356,6 +356,17 @@ export const es: Dictionary = {
         "Si todavía no hay proveedor configurado, configúralo en Ajustes y vuelve a intentarlo.",
       emptyText: "Escribe primero una descripción.",
     },
+    publishReview: {
+      title: "Revisa los cambios antes de publicar",
+      body: "Comparado con {base}, la última versión publicada. Una vez publicado, {ref} no cambia nunca.",
+      cta: "Publicar {ref}",
+      loading: "Calculando los cambios…",
+      noChanges: "No hay cambios respecto a {base}. Publicar crearía una versión idéntica.",
+      error: "No se pudieron calcular los cambios: {message}. Reintenta; publicar requiere ver los cambios.",
+      keepEditing: "Seguir editando",
+      retry: "Reintentar",
+      blocked: "No se puede publicar: corrige antes los hallazgos de arriba.",
+    },
   },
   designWorkflows: {
     nav: {

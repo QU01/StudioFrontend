@@ -19,12 +19,19 @@
 // QoIs, restricciones y escalera de fidelidad — se presentan en SÓLO LECTURA
 // (fieldset disabled) con la explicación una vez arriba, no por campo. Lo demás
 // (dominio, descripción, defaults ML, hooks) sigue editable.
+//
+// Revisión antes de publicar (11-32, UI-SPEC §S4, D-207, C-19): si el modelo YA tiene una versión
+// publicada, `Publicar` abre `PublishReviewDialog` con el diff que calcula el backend y sólo el CTA
+// del diálogo publica, y publica la instantánea revisada (no lo que hubiera en el editor después).
+// Un modelo nuevo publica como siempre, sin diálogo. 409/422 cierran el diálogo y usan los paneles
+// de conflicto y validación de siempre.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
   getDomainModelSchema,
+  listDomainModelEntries,
   publishDomainModel,
   skeletonSpec,
   type DomainModelSpec,
@@ -44,6 +51,13 @@ import { ConstraintRow } from "./ConstraintRow";
 import { FidelityLadderForm } from "./FidelityLadderForm";
 import { type ResidualSpecEditable } from "./HooksCodePanel";
 import { HooksCodeLauncher } from "./HooksCodeLauncher";
+import { PublishReviewDialog } from "./PublishReviewDialog";
+
+/** ¿El modelo tiene alguna versión publicada (no retirada)? Decide si `Publicar` pasa por revisión. */
+async function modelHasPublishedVersion(name: string): Promise<boolean> {
+  const entries = await listDomainModelEntries();
+  return entries.some((e) => e.name === name);
+}
 
 interface DomainModelEditorProps {
   name: string;
@@ -163,7 +177,21 @@ export function DomainModelEditor({
   const [errors, setErrors] = useState<ValidationError[]>([]);
   const [conflict, setConflict] = useState<DomainModelFailure | null>(null);
   const [schemaVersion, setSchemaVersion] = useState<string | null>(null);
+  // Revisión antes de publicar (11-32): `null` = aún no se sabe si el modelo tiene versión publicada.
+  const [hasPublished, setHasPublished] = useState<boolean | null>(null);
+  // Instantánea del spec bajo revisión: el diálogo está abierto mientras no es `null`.
+  const [reviewSpec, setReviewSpec] = useState<DomainModelSpec | null>(null);
   const t = useT();
+
+  useEffect(() => {
+    let alive = true;
+    modelHasPublishedVersion(name).then((has) => {
+      if (alive) setHasPublished(has);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [name]);
 
   // Cargar la versión del schema del backend (D-39): confirma que el editor se
   // genera contra el contrato del backend, no un esquema redefinido en el cliente.
@@ -228,15 +256,30 @@ export function DomainModelEditor({
       : phyAdapter;
   const phyDerived = phyAdapter !== null;
 
-  async function handlePublish() {
+  function buildPayload(): DomainModelSpec {
+    return {
+      ...spec,
+      residual_spec: editableToResidual(residual),
+    };
+  }
+
+  // `Publicar`: con versión publicada abre la revisión (C-19); un modelo nuevo publica directamente.
+  async function requestPublish() {
+    const payload = buildPayload();
+    let has = hasPublished;
+    if (has === null) {
+      has = await modelHasPublishedVersion(name);
+      setHasPublished(has);
+    }
+    if (has) setReviewSpec(payload);
+    else void handlePublish(payload);
+  }
+
+  async function handlePublish(payload: DomainModelSpec) {
     setState("validating");
     setErrors([]);
     setConflict(null);
     try {
-      const payload: DomainModelSpec = {
-        ...spec,
-        residual_spec: editableToResidual(residual),
-      };
       const result = await publishDomainModel(name, version, payload);
       if ("validationErrors" in result) {
         setErrors(result.validationErrors);
@@ -249,6 +292,7 @@ export function DomainModelEditor({
         return;
       }
       setState("saved");
+      setHasPublished(true);
       toast.success(
         t("domainModels.editor.published", {
           ref: `${result.data.name}@${result.data.version}`,
@@ -331,7 +375,7 @@ export function DomainModelEditor({
           </span>
           <button
             type="button"
-            onClick={() => void handlePublish()}
+            onClick={() => void requestPublish()}
             disabled={validating}
             className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all disabled:opacity-60"
             style={{ background: "var(--electric)", color: "var(--surface-0)" }}
@@ -394,6 +438,23 @@ export function DomainModelEditor({
 
       {/* Gate de validación compartido (422 del backend) */}
       {errors.length > 0 ? <ValidationPanel errors={errors} /> : null}
+
+      {/* Revisión antes de publicar (11-32, S4): sólo su CTA publica, y publica lo revisado. El
+          cierre es inmediato: 409/422 aparecen en los paneles de arriba como siempre. */}
+      {reviewSpec ? (
+        <PublishReviewDialog
+          open
+          name={name}
+          version={version}
+          spec={reviewSpec}
+          onClose={() => setReviewSpec(null)}
+          onConfirm={() => {
+            const reviewed = reviewSpec;
+            setReviewSpec(null);
+            void handlePublish(reviewed);
+          }}
+        />
+      ) : null}
 
       {/* Dos columnas ≥1280px */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start">

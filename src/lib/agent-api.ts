@@ -2,6 +2,8 @@ import { fetchWithAuth } from "./auth";
 // Sólo tipos (se borra en compilación): el cliente de tareas importa `API_BASE`/`_detail` de
 // aquí, así que un import de valor en sentido contrario sería un ciclo en runtime.
 import type { TaskSnapshot } from "./agentTasks";
+// Ídem (11-25): `attention.ts` importa `getQuasarBridge` de aquí.
+import type { AttentionBridge } from "./attention";
 
 // Exportado para los clientes REST hermanos (`agentTasks.ts`, 11-15): una sola base de API.
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
@@ -49,6 +51,11 @@ export interface QuasarBridge {
     set: (config: { provider: string; model_id: string; api_base?: string | null }) => Promise<{ ok: boolean; reason?: string }>;
     get: () => Promise<{ provider: string; model_id: string; api_base?: string | null } | null>;
   };
+  /**
+   * Notificación del SO + parpadeo de ventana para confirmaciones pendientes (11-25 · D-187).
+   * Opcional: una build de Electron anterior no lo expone y el renderer degrada a no avisar.
+   */
+  attention?: AttentionBridge;
 }
 
 export function getQuasarBridge(): QuasarBridge | undefined {

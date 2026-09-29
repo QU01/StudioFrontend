@@ -20,12 +20,23 @@ import {
 } from "@/lib/agentTasks";
 import {
   applyConfirmationUpdate,
+  formatRemaining,
   isConfirmationStatus,
   listSessionConfirmations,
   reconcileConfirmations,
   type ConfirmationState,
 } from "@/lib/pendingConfirmations";
-import { dispatchAgentEvent } from "@/lib/agent-events";
+import {
+  REMINDER_BEFORE_MS,
+  attentionOrigin,
+  clearAttention,
+  goToCardWhenReady,
+  notifyAttention,
+  onAttentionClick,
+  scheduleAttentionReminder,
+} from "@/lib/attention";
+import { readStoredLocale, translate } from "@/lib/i18n";
+import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
 // en runtime aunque AgentPage importe este store). Es el mismo patrón que ya usan
@@ -52,6 +63,12 @@ let socket: AgentWebSocket | null = null;
  * adjunto quedaría en el workspace de uno mientras el turno sale por el otro.
  */
 let creandoSesion: Promise<string | null> | null = null;
+
+/**
+ * Oyente del clic en la notificación del SO (11-25 · D-187). Se instala UNA vez con el primer
+ * `connect()` y sobrevive a `disconnect()`: el puente de Electron es de la ventana, no del socket.
+ */
+let clicAtencionInstalado = false;
 
 function nanoid(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -283,6 +300,10 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   // el primer consumidor que monte abre el socket; los demás son no-ops.
   connect: () => {
     if (socket) return;
+    if (!clicAtencionInstalado) {
+      clicAtencionInstalado = true;
+      onAttentionClick((id) => abrirConfirmacion(get, id));
+    }
     socket = createAgentWebSocket(
       (event) => reduce(set, get, event),
       // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
@@ -372,6 +393,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
     // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
     socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
+    // Decidida: fuera su notificación del SO y su recordatorio (D-187).
+    clearAttention(id);
     set((s) => ({
       // Aprobado → la tool en primer plano reanuda el turno. Una de modo `pending` (D-187) no
       // tiene turno que reanudar: su resultado llega a QUO en el próximo, y marcar `isStreaming`
@@ -627,6 +650,55 @@ function flushQueue(set: SetState, get: () => AgentStreamState): void {
 // navbar D-88, canvas) se emiten aquí, una vez.
 
 
+// ── Avisos fuera de la app (11-25 · 11-UI-SPEC §S7.4, D-187, C-13, D-162) ───────────────────
+
+/**
+ * Notificación del SO + parpadeo de una confirmación nueva, y su recordatorio ÚNICO cuando quede
+ * una hora. Los textos se localizan AQUÍ, en el renderer, con el locale guardado (el proceso main
+ * no tiene copy), y sólo llevan el nombre de la tool y el tiempo: nunca argumentos, rutas ni
+ * código (T-11-25-01). Sin Electron `notifyAttention` no hace nada (C-14: el título del documento
+ * ya lleva el prefijo «({n}) »).
+ */
+function avisarConfirmacion(
+  get: () => AgentStreamState,
+  meta: ConfirmationState,
+  sessionId: string | null,
+): void {
+  const expira = meta.expiresAt ? Date.parse(meta.expiresAt) : Number.NaN;
+  const cuerpo = (ahora: number) => {
+    const locale = readStoredLocale();
+    return Number.isFinite(expira)
+      ? translate(locale, "agent.pending.notifyBody", { tool: meta.tool, time: formatRemaining(expira - ahora) })
+      : meta.tool;
+  };
+  notifyAttention({
+    title: translate(readStoredLocale(), "agent.pending.notifyTitle"),
+    body: cuerpo(Date.now()),
+    confirmationId: meta.id,
+    sessionId,
+  });
+  if (!Number.isFinite(expira)) return;
+  scheduleAttentionReminder(meta.id, expira - REMINDER_BEFORE_MS, () => {
+    // Sólo si sigue pendiente en el chat abierto: de una decidida o de un chat que ya no está a la
+    // vista no se sabe si sigue esperando, y un recordatorio falso es peor que ninguno.
+    if (get().confirmations[meta.id]?.status !== "pending") return;
+    notifyAttention({
+      title: translate(readStoredLocale(), "agent.pending.notifyReminder"),
+      body: cuerpo(Date.now()),
+      confirmationId: meta.id,
+      sessionId,
+    });
+  });
+}
+
+/** Clic en la notificación: vista Agente, chat de origen y `Ir a la tarjeta` (S7.4). */
+function abrirConfirmacion(get: () => AgentStreamState, id: string): void {
+  const origen = attentionOrigin(id);
+  agentSwitchView("agente");
+  if (origen && origen !== get().sessionId) void get().switchSession(origen);
+  goToCardWhenReady({ confirmId: id });
+}
+
 /** Un elemento del historial es un evento si trae `type` string (contrato D-123). */
 function isAgentEvent(x: unknown): x is AgentEvent {
   return typeof x === "object" && x !== null && typeof (x as { type?: unknown }).type === "string";
@@ -840,7 +912,11 @@ function reduce(
       // el backend la tiene `pending`. La razón del descarte original sigue en pie: el historial
       // se proyecta con `track_calls=False` y nada garantiza que la tool siga esperando, así que
       // pintar botones sin preguntar al registro ofrecería un "Aprobar" que no puede funcionar.
-      if (!replay) dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
+      // 11-25 (riesgo de 11-18): el hub reenvía tal cual la `tool_confirmation` de una tarea
+      // desacoplada, y puede ser de un chat que ya no es el activo. No entra en ESTE stream (sería
+      // una tarjeta en el chat equivocado), pero sí avisa fuera de la app: el clic abre su chat.
+      const otroChat = !replay && !!event.session_id && event.session_id !== get().sessionId;
+      if (!replay && !otroChat) dispatchAgentEvent("activity", { kind: "confirmation" }); // dot del navbar (D-88)
       if (!event.id && !event.tool) break;
       const confirmId = event.id ?? nanoid();
       const planPayload =
@@ -864,6 +940,14 @@ function reduce(
         expiresAt: event.expires_at ?? null,
         status,
       };
+      if (otroChat) {
+        if (event.id) avisarConfirmacion(get, meta, event.session_id ?? null);
+        break;
+      }
+      // Sólo una confirmación NUEVA y en vivo avisa (D-187): ni el replay ni un reenvío del mismo id.
+      const nueva =
+        !replay &&
+        !get().entries.some((e) => (e.kind === "hitl" || e.kind === "plan_confirm") && e.confirmId === confirmId);
       set((s) => {
         // Un mismo id dos veces (historial duplicado, reenvío) no pinta dos tarjetas.
         if (s.entries.some((e) => (e.kind === "hitl" || e.kind === "plan_confirm") && e.confirmId === confirmId)) {
@@ -917,6 +1001,8 @@ function reduce(
           isStreaming: false,
         };
       });
+      // Fuera de la app (S7.4): notificación del SO + parpadeo si la ventana no tiene el foco.
+      if (nueva) avisarConfirmacion(get, meta, get().sessionId);
       break;
     }
 
@@ -928,6 +1014,8 @@ function reduce(
       const id = event.id;
       const nuevo = event.status;
       if (!id || !isConfirmationStatus(nuevo)) break;
+      // Estado terminal (de este chat o de otro): fuera su notificación y su recordatorio (D-187).
+      if (nuevo !== "pending") clearAttention(id);
       if (sid && sid !== get().sessionId) break;
       set((s) => {
         const r = applyConfirmationUpdate(s.entries, s.confirmations, id, nuevo);

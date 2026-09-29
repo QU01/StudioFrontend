@@ -34,8 +34,7 @@ export interface AttentionBridge {
 }
 
 function attentionBridge(): AttentionBridge | undefined {
-  const bridge = getQuasarBridge() as { attention?: AttentionBridge } | undefined;
-  return bridge?.attention;
+  return getQuasarBridge()?.attention;
 }
 
 // ── Tope de avisos (1 por confirmación y minuto) ─────────────────────────────────────────

@@ -54,25 +54,72 @@ export function clearTokens() {
   localStorage.removeItem("quasar_refresh_token");
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+/**
+ * Resultado de renovar el access token:
+ * - `ok`: hay token nuevo.
+ * - `rejected`: el servidor dijo que el refresh no vale (caducado, revocado) → la
+ *   sesión terminó de verdad.
+ * - `unavailable`: no se pudo renovar AHORA (429 por límite, 5xx, red caída). La
+ *   sesión NO se da por perdida: cerrarla aquí echaba al usuario al login por un
+ *   fallo transitorio, y el reintento de login chocaba con el mismo límite.
+ */
+type RefreshResult = { kind: "ok"; access: string } | { kind: "rejected" } | { kind: "unavailable" };
+
+/**
+ * Renovación en vuelo compartida (single-flight). Varias pantallas sondean a la vez;
+ * con un 401 cada petición lanzaba SU propio refresh: la ráfaga agotaba el cupo del
+ * servidor y, como el refresh ROTA, las renovaciones paralelas se invalidaban entre
+ * sí. Ahora todas esperan a la misma.
+ */
+let refreshEnVuelo: Promise<RefreshResult> | null = null;
+
+/**
+ * Enfriamiento tras una renovación correcta. Si un servicio rechaza (401) un token
+ * RECIÉN emitido, el problema no es la caducidad (p. ej. una clave pública distinta
+ * en el backend) y renovar otra vez no lo arregla: sin esto, cada sondeo de 5 s
+ * volvía a renovar y agotaba el cupo del servidor.
+ */
+const ENFRIAMIENTO_MS = 60_000;
+let ultimaRenovacion: { access: string; en: number } | null = null;
+
+function refreshAccessToken(): Promise<RefreshResult> {
+  const actual = getAccessToken();
+  if (ultimaRenovacion && ultimaRenovacion.access === actual && Date.now() - ultimaRenovacion.en < ENFRIAMIENTO_MS) {
+    return Promise.resolve({ kind: "unavailable" });
+  }
+  if (!refreshEnVuelo) {
+    refreshEnVuelo = renovar()
+      .then((r) => {
+        if (r.kind === "ok") ultimaRenovacion = { access: r.access, en: Date.now() };
+        return r;
+      })
+      .finally(() => {
+        refreshEnVuelo = null;
+      });
+  }
+  return refreshEnVuelo;
+}
+
+async function renovar(): Promise<RefreshResult> {
   const refresh = localStorage.getItem("quasar_refresh_token");
-  if (!refresh) return null;
+  if (!refresh) return { kind: "rejected" };
   try {
     const res = await fetch(`${DJANGO_API_BASE}/auth/refresh/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh }),
     });
-    if (!res.ok) return null;
+    if (res.status === 400 || res.status === 401) return { kind: "rejected" };
+    if (!res.ok) return { kind: "unavailable" };
     const data: { access?: string; refresh?: string } = await res.json();
-    if (!data.access) return null;
+    if (!data.access) return { kind: "unavailable" };
     localStorage.setItem("quasar_access_token", data.access);
     // El refresh ROTA en el servidor (el anterior queda en lista negra): si no
     // guardamos el nuevo, el siguiente refresh falla y el usuario cae al login.
     if (data.refresh) localStorage.setItem("quasar_refresh_token", data.refresh);
-    return data.access;
+    return { kind: "ok", access: data.access };
   } catch {
-    return null;
+    return { kind: "unavailable" };
   }
 }
 
@@ -119,10 +166,14 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
   let response = await fetch(url, { ...options, headers: buildHeaders(token) });
 
   if (response.status === 401) {
-    const newToken = await refreshAccessToken();
-    if (newToken) {
-      response = await fetch(url, { ...options, headers: buildHeaders(newToken) });
-    } else {
+    // Otra petición pudo renovar mientras ésta volaba: si el token ya cambió, basta
+    // con reintentar con el nuevo, sin gastar otra renovación.
+    const actual = getAccessToken();
+    const renovado =
+      actual && actual !== token ? ({ kind: "ok", access: actual } as const) : await refreshAccessToken();
+    if (renovado.kind === "ok") {
+      response = await fetch(url, { ...options, headers: buildHeaders(renovado.access) });
+    } else if (renovado.kind === "rejected") {
       clearTokens();
       if (
         typeof window !== "undefined" &&

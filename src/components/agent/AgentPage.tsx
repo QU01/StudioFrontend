@@ -426,8 +426,10 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
       ) : (
         // ── Chat: stream + panel de workspace ──
         <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", padding: "20px 32px 0 56px" }}>
-            <div style={{ width: "100%", maxWidth: 780, flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* La columna del chat se CENTRA en el hueco entre la barra lateral y el panel de
+              Workspace: pegada a la izquierda dejaba un vacío enorme en pantallas anchas. */}
+          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: "20px 32px 0" }}>
+            <div style={{ width: "100%", maxWidth: 960, flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 16 }}>
               {agenteActivo && <FichaAgente agente={agenteActivo} estado={agentStates[agenteActivo.name] ?? "idle"} onCerrar={() => setAgenteFiltro(null)} />}
               <div ref={streamRef} style={{ flex: 1, minHeight: 0 }}>
                 <OperationsStream
@@ -438,7 +440,7 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
                 />
               </div>
             </div>
-            <div style={{ width: "100%", maxWidth: 780, flexShrink: 0, padding: "10px 0 22px", display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ width: "100%", maxWidth: 960, flexShrink: 0, padding: "10px 0 22px", display: "flex", flexDirection: "column", gap: 8 }}>
               {agenteFiltro && (
                 <span style={{ fontSize: 11.5, color: C.dim }}>{t("shell.agentView.messagesGoToQuo")}</span>
               )}

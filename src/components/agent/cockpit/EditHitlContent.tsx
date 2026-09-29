@@ -8,7 +8,10 @@
 //     prueba previa con cada caso, valores numéricos cambiados, paquetes requeridos, hallazgos
 //     (`RegistrationFindings`) y el `DiffView` por sección con las cambiadas expandidas y su
 //     contenido nuevo completo (D-115).
-//   · `cad_script_edit` (11-29): ver la rama CAD más abajo.
+//   · `cad_script_edit` (11-29): intro (borrador, o borrador derivado de un publicado — C-20),
+//     registro de cambios, tabla de sólidos/caja/volumen, miniaturas antes/después, hallazgos,
+//     script propuesto ÍNTEGRO y el diff con `# quasar-params` PRIMERO y `script` después
+//     (`showFullContent=false`: el script completo ya está a la vista una vez, no se duplica).
 //
 // `editHitlBlockedReason` es la ÚNICA fuente del bloqueo de la aprobación: hallazgos que bloquean,
 // prueba fallida, vista previa fallida o diff ilegible. Es pura (no depende de efectos), así que la
@@ -20,9 +23,11 @@
 // Contrato de 11-21/11-26/11-29: `unified_section_diff` emite `fullContentKind: "python"` para el
 // código; el UI-SPEC S1 habla de `code`. El mapeo vive aquí (`readEditSections`).
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Badge, Notice, labelStyle } from "@/components/phy/ui";
+import { API_BASE } from "@/lib/api";
+import { fetchWithAuth } from "@/lib/auth";
 import { useLocale, useT, type Translate } from "@/lib/i18n";
 import { DiffView, type DiffSection } from "./DiffView";
 import { RegistrationFindings, hasBlockingFindings, parseFindings } from "./RegistrationFindings";
@@ -168,7 +173,26 @@ export function editHitlBlockedReason(payload: unknown, t: Translate, tool?: str
     if (p.blocking === true || hasBlockingFindings(parseFindings(p.findings))) return t("agent.edit.blocked");
     return null;
   }
+  if (kind === "cad_script_edit") {
+    if (typeof p.script !== "string" || !p.script.trim()) return t("cad.hitl.scriptMissing");
+    const failed = previewFailure(p.preview);
+    if (failed) return t("agent.edit.previewFailed", failed);
+    if (p.blocking === true || hasBlockingFindings(parseFindings(p.findings))) return t("agent.edit.cadBlocked");
+    return null;
+  }
   return unreadable;
+}
+
+/** `{step, message}` si la vista previa del script propuesto no construyó (o no consta que lo hiciera). */
+function previewFailure(raw: unknown): { step: string; message: string } | null {
+  const pv = asRecord(raw);
+  if (pv && pv.status === "ok") return null;
+  const step = pv ? pv.failed_step : null;
+  const message = pv ? pv.error : null;
+  return {
+    step: typeof step === "string" || typeof step === "number" ? String(step) : "—",
+    message: typeof message === "string" && message ? message : "—",
+  };
 }
 
 // ── Primitivas de presentación (tokens del kit; cero hex) ───────────────────────────────
@@ -381,6 +405,261 @@ function ModelEditBody({ p, t, locale, onUnreadable }: { p: Record<string, unkno
   );
 }
 
+// ── Rama `cad_script_edit` (S3) ─────────────────────────────────────────────────────────
+
+interface Geometry {
+  solids: number | null;
+  bbox: [number, number, number] | null;
+  volume: number | null;
+}
+
+function readGeometry(raw: unknown): Geometry | null {
+  const g = asRecord(raw);
+  if (!g) return null;
+  const b = asRecord(g.bbox);
+  const dx = b ? asNumber(b.dx) : null;
+  const dy = b ? asNumber(b.dy) : null;
+  const dz = b ? asNumber(b.dz) : null;
+  return {
+    solids: asNumber(g.n_solids),
+    bbox: dx !== null && dy !== null && dz !== null ? [dx, dy, dz] : null,
+    volume: asNumber(g.volume_mm3),
+  };
+}
+
+const MINUS = "−";
+
+function signed(delta: number, text: string): string {
+  return `${delta > 0 ? "+" : MINUS}${text}`;
+}
+
+function solidsChange(before: number | null, after: number | null): string {
+  if (before === null || after === null) return "—";
+  const d = after - before;
+  return d === 0 ? "0" : signed(d, String(Math.abs(d)));
+}
+
+function bboxText(b: [number, number, number] | null, locale: string): string {
+  return b ? `${b.map((v) => formatMeasure(v, locale)).join(" × ")} mm` : "—";
+}
+
+function bboxChange(before: [number, number, number] | null, after: [number, number, number] | null, locale: string): string {
+  if (!before || !after) return "—";
+  const parts: string[] = [];
+  ["x", "y", "z"].forEach((axis, i) => {
+    const d = after[i] - before[i];
+    if (Math.abs(d) > 1e-9) parts.push(`Δ${axis} ${signed(d, formatMeasure(Math.abs(d), locale))} mm`);
+  });
+  return parts.length > 0 ? parts.join(" · ") : "Δ 0 mm";
+}
+
+function volumeText(v: number | null, locale: string): string {
+  return v === null ? "—" : `${formatMeasure(v, locale)} mm³`;
+}
+
+function volumeChange(before: number | null, after: number | null, locale: string): string {
+  if (before === null || after === null || before === 0) return "—";
+  const pct = ((after - before) / Math.abs(before)) * 100;
+  const text = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(Math.abs(pct));
+  return Number(Math.abs(pct).toFixed(1)) === 0 ? "Δ 0 %" : `Δ ${signed(pct, text)} %`;
+}
+
+function GeometryTable({ raw, t, locale }: { raw: unknown; t: Translate; locale: string }) {
+  const g = asRecord(raw);
+  const before = readGeometry(g ? g.before : null);
+  const after = readGeometry(g ? g.after : null);
+  const solidsChanged =
+    (g !== null && g.solids_changed === true) ||
+    (before !== null && after !== null && before.solids !== null && after.solids !== null && before.solids !== after.solids);
+  const rows: [string, string, string, string][] = [
+    [t("agent.edit.solids"), before?.solids === null || !before ? "—" : String(before.solids), after?.solids === null || !after ? "—" : String(after.solids), solidsChange(before?.solids ?? null, after?.solids ?? null)],
+    [t("agent.edit.bbox"), bboxText(before?.bbox ?? null, locale), bboxText(after?.bbox ?? null, locale), bboxChange(before?.bbox ?? null, after?.bbox ?? null, locale)],
+    [t("agent.edit.volume"), volumeText(before?.volume ?? null, locale), volumeText(after?.volume ?? null, locale), volumeChange(before?.volume ?? null, after?.volume ?? null, locale)],
+  ];
+  const head: React.CSSProperties = { ...cellStyle, color: "var(--ink-dim)", fontWeight: 400 };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={labelStyle}>{t("agent.edit.geometry")}</span>
+        {solidsChanged ? <Badge tone="warn">{t("agent.edit.solidsChanged")}</Badge> : null}
+      </div>
+      <table data-geometry="" style={{ borderCollapse: "collapse", width: "100%", background: "var(--surface-3)", borderRadius: "var(--radius-sm)" }}>
+        <thead>
+          <tr>
+            <th style={head} />
+            <th style={head}>{t("agent.edit.colBefore")}</th>
+            <th style={head}>{t("agent.edit.colAfter")}</th>
+            <th style={head}>{t("agent.edit.colChange")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([label, b, a, c]) => (
+            <tr key={label}>
+              <td style={{ ...cellStyle, color: "var(--ink-muted)" }}>{label}</td>
+              <td style={cellStyle}>{b}</td>
+              <td style={cellStyle}>{a}</td>
+              <td style={cellStyle}>{c}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {before === null ? (
+        <span style={{ fontFamily: SANS, fontSize: "12px", lineHeight: 1.5, color: "var(--ink-dim)" }}>{t("agent.edit.noBefore")}</span>
+      ) : null}
+    </div>
+  );
+}
+
+// Miniaturas: sólo dos orígenes. `data:image/…;base64` se pinta tal cual; la ruta del preview del
+// backend (`/api/cad-generators/…`, con guard Bearer) se pide con el token y se pinta como blob.
+// Cualquier otra URL (otro host, `javascript:`…) se trata como ausente: una tarjeta de aprobación
+// no hace peticiones a donde diga el payload de un agente.
+const DATA_IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const API_PREVIEW = /^\/api\/cad-generators\/[A-Za-z0-9._~\-/]+$/;
+
+function thumbnailSource(raw: unknown): { kind: "data" | "api"; url: string } | null {
+  if (typeof raw !== "string") return null;
+  if (DATA_IMAGE.test(raw)) return { kind: "data", url: raw };
+  if (API_PREVIEW.test(raw) && !raw.includes("..")) return { kind: "api", url: raw };
+  return null;
+}
+
+/** PNG del backend pedido con el token (el `<img src>` no manda cabeceras). Blob revocado al salir. */
+function useAuthedImage(url: string | null): { src: string | null; failed: boolean } {
+  const [state, setState] = useState<{ url: string; src: string | null; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    let objectUrl: string | null = null;
+    fetchWithAuth(`${API_BASE}${url}`)
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((blob) => {
+        if (!alive) return;
+        if (!blob.type.startsWith("image/")) {
+          setState({ url, src: null, failed: true });
+          return;
+        }
+        objectUrl = URL.createObjectURL(blob);
+        setState({ url, src: objectUrl, failed: false });
+      })
+      .catch(() => {
+        if (alive) setState({ url, src: null, failed: true });
+      });
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url]);
+  if (!url || !state || state.url !== url) return { src: null, failed: false };
+  return { src: state.src, failed: state.failed };
+}
+
+const frameStyle: React.CSSProperties = {
+  width: "100%",
+  maxWidth: 213,
+  aspectRatio: "4 / 3",
+  maxHeight: 160,
+  background: "var(--surface-0)",
+  borderRadius: "var(--radius-sm)",
+  border: "1px solid rgba(255,255,255,0.06)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  overflow: "hidden",
+};
+
+function Thumbnail({ raw, alt, t }: { raw: unknown; alt: string; t: Translate }) {
+  const source = thumbnailSource(raw);
+  const authed = useAuthedImage(source && source.kind === "api" ? source.url : null);
+  const src = source ? (source.kind === "data" ? source.url : authed.src) : null;
+  if (src) {
+    return (
+      <div style={frameStyle}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- PNG en memoria (data:/blob:), sin optimizador */}
+        <img src={src} alt={alt} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+      </div>
+    );
+  }
+  if (source && source.kind === "api" && !authed.failed) {
+    return <div role="img" aria-label={alt} aria-busy="true" style={frameStyle} />;
+  }
+  return (
+    <div style={frameStyle}>
+      <span style={{ fontFamily: SANS, fontSize: "12px", lineHeight: 1.5, color: "var(--ink-dim)", padding: 8, textAlign: "center" }}>
+        {t("agent.edit.previewMissing")}
+      </span>
+    </div>
+  );
+}
+
+/** Script propuesto ÍNTEGRO con números de línea (D-115): scroll interno, envuelve, sin recortes. */
+function ScriptBlock({ content }: { content: string }) {
+  const lines = content.split("\n");
+  const gutter = `${String(lines.length).length}ch`;
+  return (
+    <div data-script-block="" style={{ maxHeight: "45vh", overflowY: "auto", padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)" }}>
+      {lines.map((line, i) => (
+        <div key={i} data-script-line="" style={{ display: "flex", gap: 12, fontFamily: MONO, fontSize: "12px", lineHeight: 1.5 }}>
+          <span aria-hidden="true" style={{ minWidth: gutter, flexShrink: 0, textAlign: "right", color: "var(--ink-dim)", userSelect: "none" }}>
+            {i + 1}
+          </span>
+          <span style={{ flex: 1, minWidth: 0, color: "var(--ink-primary)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{line === "" ? " " : line}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** `# quasar-params` (el contrato de parámetros) SIEMPRE primero, luego `script`, luego el resto. */
+function cadSectionOrder(sections: DiffSection[]): DiffSection[] {
+  const rank = (s: DiffSection) => (s.id === "# quasar-params" ? 0 : s.id === "script" ? 1 : 2);
+  return sections
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i)
+    .map(({ s }) => s);
+}
+
+function CadEditBody({ p, t, locale, onUnreadable }: { p: Record<string, unknown>; t: Translate; locale: string; onUnreadable?: () => void }) {
+  const name = asString(p.name, "—");
+  const derivedFrom = typeof p.derived_from === "string" && p.derived_from ? p.derived_from : null;
+  const sections = readEditSections(p.sections);
+  const script = typeof p.script === "string" && p.script.trim() ? p.script : null;
+  const failed = previewFailure(p.preview);
+  const thumbs = asRecord(p.thumbnails);
+  return (
+    <div data-edit-kind="cad_script_edit" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <Body>{derivedFrom ? t("agent.edit.cadIntroGenerator", { ref: derivedFrom }) : t("agent.edit.cadIntroDraft", { name })}</Body>
+      {p.converts_to_script === true ? <Notice tone="warn">{t("agent.edit.convertsToScript")}</Notice> : null}
+      <Changelog text={asString(p.changelog)} t={t} />
+      <GeometryTable raw={p.geometry} t={t} locale={locale} />
+      <Block label={t("agent.edit.preview")}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Thumbnail raw={thumbs ? thumbs.before : null} alt={t("agent.edit.previewAlt", { name, state: t("agent.edit.colBefore") })} t={t} />
+          <Thumbnail raw={thumbs ? thumbs.after : null} alt={t("agent.edit.previewAlt", { name, state: t("agent.edit.colAfter") })} t={t} />
+        </div>
+        {failed ? <Notice tone="err">{t("agent.edit.previewFailed", failed)}</Notice> : null}
+      </Block>
+      <RegistrationFindings findings={p.findings} />
+      <Block label={t("cad.hitl.scriptLabel", { name })}>
+        {script !== null ? <ScriptBlock content={script} /> : <Notice tone="err">{t("cad.hitl.scriptMissing")}</Notice>}
+      </Block>
+      {sections ? (
+        <DiffView
+          sections={cadSectionOrder(sections)}
+          mode="versions"
+          baseLabel={t("agent.edit.cadBaseLabel")}
+          nextLabel={t("agent.edit.cadNextLabel")}
+          showFullContent={false}
+          onUnreadable={onUnreadable}
+        />
+      ) : (
+        <Notice tone="err">{t("agent.diff.unreadable")}</Notice>
+      )}
+      <span style={{ fontFamily: SANS, fontSize: "12px", lineHeight: 1.5, color: "var(--ink-dim)" }}>{t("cad.hitl.sandboxNote")}</span>
+    </div>
+  );
+}
+
 // ── Componente ──────────────────────────────────────────────────────────────────────────
 
 export interface EditHitlContentProps {
@@ -397,6 +676,7 @@ export function EditHitlContent({ tool, payload, onUnreadable }: EditHitlContent
   const p = asRecord(payload);
   if (!p || (typeof p.kind === "string" && p.kind !== tool)) return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
   if (tool === "domain_model_edit") return <ModelEditBody p={p} t={t} locale={locale} onUnreadable={onUnreadable} />;
+  if (tool === "cad_script_edit") return <CadEditBody p={p} t={t} locale={locale} onUnreadable={onUnreadable} />;
   return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
 }
 

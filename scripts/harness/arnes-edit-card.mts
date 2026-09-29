@@ -280,6 +280,190 @@ function model(over: Record<string, unknown> = {}): Record<string, unknown> {
   check("6 resuelta conserva la ref", done.includes("toy@1.0.1") && text(done).includes("Approved"), excerpt(done));
 }
 
+// ══ Parte 2 · script CAD (S3, contrato de 11-29) ═══════════════════════════════════════
+//   1. 2 → 3 sólidos, caja 128×64×40 → 130×64×40 mm, volumen 1,52·10⁵ → 1,57·10⁵ mm³: tabla de
+//      tres filas con `+1`, `Δx +2 mm`, `Δ +3.2 %`, badge `solid count changes` y unidades.
+//   2. `derived_from` ⇒ intro de generador publicado; sin él ⇒ intro de borrador.
+//   3. Dos miniaturas con `alt` «Preview of {name} (before|after)»; sin miniatura ⇒ aviso.
+//   4. Diff con `# quasar-params` ANTES que `script`; el script íntegro una sola vez.
+//   5. `preview.status == "error"` ⇒ aviso con paso y mensaje, y aprobación bloqueada.
+//   6. `before: null` ⇒ columna «before» con `—` y `no previous version`.
+const MARKER = "result = base.union(tercer_solido)  # MARCADOR_UNICO";
+const SCRIPT = [
+  "# quasar-params",
+  '# {"ancho": {"default": 130, "unidad": "mm"}}',
+  "import cadquery as cq",
+  "base = cq.Workplane('XY').box(ancho, 64, 40)",
+  "tercer_solido = cq.Workplane('XY').box(10, 10, 10)",
+  MARKER,
+].join("\n");
+
+function cadSections(): Record<string, unknown>[] {
+  return [
+    {
+      id: "# quasar-params",
+      status: "changed",
+      diff: '@@ -1,3 +1,3 @@\n {\n-  "ancho": 128\n+  "ancho": 130\n }',
+      added: 1,
+      removed: 1,
+      fullContent: '{\n  "ancho": 130\n}',
+      fullContentKind: "json",
+    },
+    {
+      id: "script",
+      status: "changed",
+      diff: "@@ -2,2 +2,3 @@\n base = cq.Workplane('XY').box(ancho, 64, 40)\n-result = base\n+tercer_solido = cq.Workplane('XY').box(10, 10, 10)",
+      added: 1,
+      removed: 1,
+      fullContent: SCRIPT,
+      fullContentKind: "python",
+    },
+  ];
+}
+
+function cad(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return Object.assign(
+    {
+      kind: "cad_script_edit",
+      proposal_id: "q1",
+      draft_id: "d1",
+      derived_from: null,
+      name: "soporte",
+      changelog: "Añade un tercer sólido de 10 mm.",
+      script: SCRIPT,
+      script_sha256: "s1",
+      sections: cadSections(),
+      geometry: {
+        before: { n_solids: 2, bbox: { dx: 128, dy: 64, dz: 40, min: [0, 0, 0], max: [128, 64, 40] }, volume_mm3: 152000 },
+        after: { n_solids: 3, bbox: { dx: 130, dy: 64, dz: 40, min: [0, 0, 0], max: [130, 64, 40] }, volume_mm3: 156864 },
+        solids_changed: true,
+      },
+      thumbnails: { before: "data:image/png;base64,QUFBQQ==", after: "data:image/png;base64,QkJCQg==" },
+      preview: { status: "ok", failed_step: null, error: null },
+      findings: { pii: [] },
+      blocking: false,
+      converts_to_script: false,
+    },
+    over,
+  );
+}
+
+/** Fila de la tabla de geometría: celdas de texto. */
+function geometryRow(html: string, label: string): string[] {
+  const table = html.slice(html.indexOf("data-geometry"));
+  const rows = table.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+  for (const row of rows) {
+    const cells = (row.match(/<t[dh]\b[\s\S]*?<\/t[dh]>/g) ?? []).map((c) => text(c).trim());
+    if (cells[0] === label) return cells;
+  }
+  return [];
+}
+
+// ── 2 · 1 · tabla de geometría ──────────────────────────────────────────────────────────
+{
+  const html = content("cad_script_edit", cad());
+  const tx = text(html);
+  check("C1 label de geometría", tx.includes("Geometry change"), excerpt(tx, 1500));
+  const solids = geometryRow(html, "solids");
+  check("C1 sólidos 2 → 3 (+1)", solids.join("|") === "solids|2|3|+1", solids.join("|"));
+  const bbox = geometryRow(html, "bounding box");
+  check("C1 caja", bbox.join("|") === "bounding box|128 × 64 × 40 mm|130 × 64 × 40 mm|Δx +2 mm", bbox.join("|"));
+  const volume = geometryRow(html, "volume");
+  check("C1 volumen", volume.join("|") === "volume|1.52·10⁵ mm³|1.57·10⁵ mm³|Δ +3.2 %", volume.join("|"));
+  check("C1 cabeceras", geometryRow(html, "").join("|") === "|before|after|change", geometryRow(html, "").join("|"));
+  check("C1 badge de sólidos", tx.includes("solid count changes"));
+  const same = content("cad_script_edit", cad({ geometry: { before: { n_solids: 3, bbox: { dx: 130, dy: 64, dz: 40 }, volume_mm3: 156864 }, after: { n_solids: 3, bbox: { dx: 130, dy: 64, dz: 40 }, volume_mm3: 156864 }, solids_changed: false } }));
+  check("C1 sin cambio de sólidos no hay badge", !text(same).includes("solid count changes"));
+  check("C1 sin cambios ⇒ 0", geometryRow(same, "solids")[3] === "0" && geometryRow(same, "volume")[3] === "Δ 0 %", geometryRow(same, "volume").join("|"));
+  check("C1 cero hex en estilos", !(html.match(/style="[^"]*"/g) ?? []).some((s) => /#[0-9a-fA-F]{3,8}/.test(s)));
+  check("C1 etiqueta de aprobación", editHitlApproveLabel("cad_script_edit", cad(), tEn) === "Save script");
+  check("C1 sin motivo de bloqueo", editHitlBlockedReason(cad(), tEn) === null, String(editHitlBlockedReason(cad(), tEn)));
+  check("C1 changelog", tx.includes("Añade un tercer sólido de 10 mm."));
+  check("C1 nota del sandbox", tx.includes(tEn("cad.hitl.sandboxNote")));
+}
+
+// ── 2 · 2 · intros ──────────────────────────────────────────────────────────────────────
+{
+  const gen = text(content("cad_script_edit", cad({ derived_from: "gen@1.0.0" })));
+  check("C2 intro de generador", gen.includes("QUO proposes to change the script of gen@1.0.0. The published version does not change"), excerpt(gen));
+  const draft = text(content("cad_script_edit", cad()));
+  check("C2 intro de borrador", draft.includes('QUO proposes to change the script of draft "soporte".'), excerpt(draft));
+}
+
+// ── 2 · 3 · miniaturas ──────────────────────────────────────────────────────────────────
+{
+  const html = content("cad_script_edit", cad());
+  check("C3 miniatura antes", /<img\b[^>]*alt="Preview of soporte \(before\)"/.test(html), excerpt(html.slice(html.indexOf("<img")), 400));
+  check("C3 miniatura después", /<img\b[^>]*alt="Preview of soporte \(after\)"/.test(html));
+  check("C3 object-fit contain", /<img\b[^>]*object-fit:contain/.test(html));
+  const missing = content("cad_script_edit", cad({ thumbnails: { before: null, after: "data:image/png;base64,QkJCQg==" } }));
+  check("C3 sin miniatura ⇒ aviso", text(missing).includes("No preview image available.") && count(missing, "<img") === 1, String(count(missing, "<img")));
+  // Una URL ajena (ni del backend ni data:) no se carga nunca: se trata como ausente.
+  const foreign = content("cad_script_edit", cad({ thumbnails: { before: "https://evil.example/x.png", after: "javascript:alert(1)" } }));
+  check("C3 URL ajena no se carga", !foreign.includes("evil.example") && !foreign.includes("javascript:") && count(text(foreign), "No preview image available.") === 2);
+  // La ruta del backend se pide con el token: en SSR queda el recuadro con su nombre accesible.
+  const api = content("cad_script_edit", cad({ thumbnails: { before: "/api/cad-generators/drafts/d1/preview/n1/thumbnail.png", after: null } }));
+  check("C3 ruta del backend ⇒ recuadro accesible", api.includes('role="img"') && api.includes('aria-label="Preview of soporte (before)"'), excerpt(api.slice(api.indexOf("role=")), 300));
+}
+
+// ── 2 · 4 · orden del diff y script único ───────────────────────────────────────────────
+{
+  const html = content("cad_script_edit", cad());
+  const iParams = html.indexOf('data-diff-section="# quasar-params"');
+  const iScript = html.indexOf('data-diff-section="script"');
+  check("C4 # quasar-params antes que script", iParams >= 0 && iScript > iParams, `${iParams} ${iScript}`);
+  const reversed = content("cad_script_edit", cad({ sections: cadSections().reverse() }));
+  const r1 = reversed.indexOf('data-diff-section="# quasar-params"');
+  const r2 = reversed.indexOf('data-diff-section="script"');
+  check("C4 orden forzado aunque el payload llegue al revés", r1 >= 0 && r2 > r1, `${r1} ${r2}`);
+  check("C4 script íntegro una sola vez", count(html, "MARCADOR_UNICO") === 1, String(count(html, "MARCADOR_UNICO")));
+  check("C4 label del script", text(html).includes("Proposed CadQuery script (complete) — soporte"));
+  check("C4 sin contenido completo en el diff", !text(html).includes("full new version"));
+  check("C4 script en bloque numerado", /data-script-line=""/.test(html) && count(html, "data-script-line") === SCRIPT.split("\n").length);
+  const noScript = cad({ script: 5 });
+  check("C4 sin script ⇒ bloqueado", editHitlBlockedReason(noScript, tEn) !== null && text(content("cad_script_edit", noScript)).includes(tEn("cad.hitl.scriptMissing")));
+  const converts = text(content("cad_script_edit", cad({ converts_to_script: true })));
+  check("C4 conversión a script avisada", converts.includes(tEn("agent.edit.convertsToScript")));
+}
+
+// ── 2 · 5 · vista previa fallida ────────────────────────────────────────────────────────
+{
+  const failed = cad({ preview: { status: "error", failed_step: "s3", error: "BRep_API: command not done" } });
+  const tx = text(content("cad_script_edit", failed));
+  check("C5 aviso de vista previa", tx.includes("The preview failed at step s3: BRep_API: command not done. This script cannot be saved until it builds."), excerpt(tx, 1500));
+  const reason = editHitlBlockedReason(failed, tEn);
+  check("C5 aprobación bloqueada", reason !== null && reason.includes("step s3"), String(reason));
+  const pii = cad({ blocking: true, findings: { pii: [{ path: "script", kind: "email", masked: "a•••@x.com" }] } });
+  check("C5 datos personales en el script", text(content("cad_script_edit", pii)).includes("script · email · a•••@x.com"));
+  check("C5 hallazgos ⇒ motivo CAD", editHitlBlockedReason(pii, tEn) === tEn("agent.edit.cadBlocked"), String(editHitlBlockedReason(pii, tEn)));
+  const card = hitl("cad_script_edit", pii);
+  const save = buttonByLabel(card, "Save script");
+  check("C5 Guardar script NEUTRO y deshabilitado", !!save && save.tag.includes("var(--surface-3)") && !save.tag.includes("var(--electric)") && /\bdisabled=""/.test(save.tag), save?.tag);
+  const okCard = hitl("cad_script_edit", cad());
+  const okSave = buttonByLabel(okCard, "Save script");
+  check("C5 Guardar script habilitado", !!okSave && !/\bdisabled=""/.test(okSave.tag), okSave?.tag);
+}
+
+// ── 2 · 5b · cantidades con el separador del idioma (D-85) ──────────────────────────────
+{
+  const { formatMeasure, formatExact } = await import("@/components/agent/cockpit/EditHitlContent");
+  check("C5b científica es", formatMeasure(152000, "es") === "1,52·10⁵", formatMeasure(152000, "es"));
+  check("C5b científica en", formatMeasure(156864, "en") === "1.57·10⁵", formatMeasure(156864, "en"));
+  check("C5b exacto es", formatExact(0.37, "es") === "0,37", formatExact(0.37, "es"));
+  check("C5b exacto sin redondeo", formatExact(2.000001, "en") === "2.000001", formatExact(2.000001, "en"));
+  check("C5b exacto con exponente", formatExact(1e-9, "en") === "1·10⁻⁹", formatExact(1e-9, "en"));
+}
+
+// ── 2 · 6 · borrador sin «antes» ────────────────────────────────────────────────────────
+{
+  const html = content("cad_script_edit", cad({ geometry: { before: null, after: { n_solids: 1, bbox: { dx: 10, dy: 10, dz: 10 }, volume_mm3: 1000 }, solids_changed: false }, thumbnails: { before: null, after: null } }));
+  const solids = geometryRow(html, "solids");
+  check("C6 antes con —", solids[1] === "—" && solids[2] === "1" && solids[3] === "—", solids.join("|"));
+  check("C6 caja sólo después", geometryRow(html, "bounding box").join("|") === "bounding box|—|10 × 10 × 10 mm|—", geometryRow(html, "bounding box").join("|"));
+  check("C6 volumen con unidad", geometryRow(html, "volume")[2] === "1,000 mm³", geometryRow(html, "volume").join("|"));
+  check("C6 nota sin versión anterior", text(html).includes("no previous version"));
+}
+
 // ── Resultado ───────────────────────────────────────────────────────────────────────────
 if (failures.length > 0) {
   console.error("arnes-edit-card: FAIL");

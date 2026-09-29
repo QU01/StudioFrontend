@@ -412,6 +412,64 @@ function plan(over: Record<string, unknown> = {}): Record<string, unknown> {
   check("9 tamaños de fuente del contrato", !/font-size:(10|13|15|17|18)px/.test(all), (all.match(/font-size:(10|13|15|17|18)px/) ?? [""])[0]);
 }
 
+// ── 10 · despacho en HitlCard y primer render del panel de Ajustes ─────────────────────────
+{
+  const { HitlCard } = await import("@/components/agent/cockpit/HitlCard");
+  const { PythonPackagesPanel } = await import("@/components/settings/PythonPackagesPanel");
+  const hitl = (tool: string, payload: Record<string, unknown>, hint = "") =>
+    render(
+      createElement(HitlCard, {
+        confirmId: "c1",
+        tool,
+        hint,
+        status: "pending",
+        verdicts: {},
+        payload,
+        onRespond: () => {},
+      }),
+    );
+
+  const ok = hitl("install_python_package", plan(), "Instalar paquetes de Python en el sandbox: revisa la lista completa antes de aprobar.");
+  const okText = text(ok);
+  check("10 hitl: cuerpo de la tarjeta", okText.includes("QUO's reason") && okText.includes("Resolved distributions: 3"), excerpt(okText, 800));
+  const approve = buttonByLabel(ok, "Install packages (3)");
+  check("10 hitl: aprobación con el copy de paquetes", !!approve, buttons(ok).map((b) => b.label).join(" | "));
+  check("10 hitl: aprobación NEUTRA", !!approve && approve.tag.includes("var(--surface-3)") && !approve.tag.includes("var(--electric)"), approve?.tag);
+  check("10 hitl: habilitada sin bloqueos", !!approve && !/\bdisabled=""/.test(approve.tag), approve?.tag);
+  check("10 hitl: riskNote antes de los botones", ok.indexOf("Install only what you recognize.") < ok.indexOf("<button"));
+  check("10 hitl: sin foco inicial", !/autofocus/i.test(ok));
+
+  const rej = hitl("install_python_package", plan({ rejected: [{ name: "evil", version: "1", reason_kind: "blocked", module: "os" }] }));
+  const rejBtn = buttonByLabel(rej, "Install packages (3)");
+  check("10 hitl: rechazadas deshabilitan", !!rejBtn && /\bdisabled=""/.test(rejBtn.tag), rejBtn?.tag);
+  check("10 hitl: title con el motivo", !!rejBtn && rejBtn.tag.includes("Nothing can be installed"), rejBtn?.tag);
+
+  const build = hitl("install_python_package", plan({ needs_build: ["typing_extensions"] }));
+  const buildBtn = buttonByLabel(build, "Install packages (3)");
+  check("10 hitl: compilar sin marcar deshabilita", !!buildBtn && /\bdisabled=""/.test(buildBtn.tag), buildBtn?.tag);
+  const box = build.match(/<input[^>]*type="checkbox"[^>]*>/);
+  check("10 hitl: casilla desmarcada", !!box && !/\bchecked=""/.test(box[0]), box?.[0]);
+
+  const un = hitl("uninstall_python_package", { kind: "package_uninstall", name: "pint", version: "0.24.4", dependents: [] }, "Desinstalar pint 0.24.4 del sandbox de Python.");
+  const unBtn = buttonByLabel(un, "Uninstall");
+  check("10 hitl: desinstalar con su copy", text(un).includes("QUO wants to uninstall pint 0.24.4."), excerpt(text(un), 600));
+  check("10 hitl: desinstalar destructive (--error)", !!unBtn && unBtn.tag.includes("var(--error)"), unBtn?.tag);
+
+  const panel = render(createElement(PythonPackagesPanel));
+  const p = text(panel);
+  check("10 panel: sección", p.includes("Python packages"), excerpt(p));
+  check("10 panel: intro", p.includes("PyPI libraries for QUO's Python sandbox and your domain models."));
+  check("10 panel: skeleton al cargar", panel.includes('aria-busy="true"'));
+  check("10 panel: requisitos", p.includes("Requirements (pip format)") && panel.includes('placeholder="pint&gt;=0.24, CoolProp"'));
+  const resolveBtn = buttonByLabel(panel, "Resolve dependencies");
+  check("10 panel: resolver deshabilitado vacío", !!resolveBtn && /\bdisabled=""/.test(resolveBtn.tag), resolveBtn?.tag);
+  check("10 panel: índice", p.includes("Package index") && p.includes("Default: pypi.org. https only and no credentials in the URL."));
+  check("10 panel: sin CAD", !buttons(panel).some((b) => /cad/i.test(b.label)) && !/<select\b/.test(panel));
+  const styles = (ok + un + panel).match(/style="[^"]*"/g) ?? [];
+  const hex = styles.filter((s) => /#[0-9a-fA-F]{3,8}/.test(s) && !s.includes("color:#fff"));
+  check("10 cero hex nuevos", hex.length === 0, hex.slice(0, 3).join(" | "));
+}
+
 // ── Resultado ───────────────────────────────────────────────────────────────────────────
 if (failures.length > 0) {
   console.error("arnes-package-card: FAIL");

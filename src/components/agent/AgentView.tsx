@@ -499,7 +499,8 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
                 // Mismo control en el drawer que en el cockpit: el diálogo de comandos
                 // no puede ser más pobre según por dónde entre el ingeniero (D-115).
                 payload={c.payload}
-                onRespond={(approved) => respondConfirmation(c.confirmId, approved)}
+                // `install_python_package` devuelve el plan con `allow_build` (11-28, C-5).
+                onRespond={(approved, payload) => respondConfirmation(c.confirmId, approved, payload)}
                 compact
               />
             )}

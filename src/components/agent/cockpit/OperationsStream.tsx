@@ -792,7 +792,8 @@ export function OperationsStream({
               // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
               // dentro (D-115): sin este prop la card no tiene material que enseñar.
               payload={entry.payload}
-              onRespond={(approved) => onRespond(entry.confirmId, approved)}
+              // `install_python_package` devuelve el plan con `allow_build` (11-28, C-5).
+              onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
             />
           </PendingConfirmCard>
         );

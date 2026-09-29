@@ -14,6 +14,7 @@ import {
 } from "@/lib/agent-api";
 import { useLocale, useT, type Locale } from "@/lib/i18n";
 import { McpServersPanel } from "./McpServersPanel";
+import { PythonPackagesPanel } from "./PythonPackagesPanel";
 import { ExternalAgentsPanel } from "./ExternalAgentsPanel";
 
 // Model catalogs (RESEARCH, current 2026). NO gemini-2.0-* (discontinued 2026-06-01).
@@ -601,6 +602,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             independientes de él — sus secretos entran por aquí, nunca por el chat. */}
         <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
           <McpServersPanel />
+        </div>
+
+        {/* Paquetes de Python del sandbox (11-28 · UI-SPEC §S5.2, D-197/D-198): lista, alta con la
+            misma tarjeta que el chat, desinstalación en línea e índice de paquetes. */}
+        <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+          <PythonPackagesPanel />
         </div>
 
         {/* Studio como servidor MCP local para agentes externos (ADR 0006). */}

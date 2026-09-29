@@ -45,9 +45,17 @@
 // igualdad exacta sobre 87.780 caracteres). Que el humano lo VEA es cosa de este
 // fichero: a partir de D-117, el render ES el control.
 
+import { useState } from "react";
 import { CheckCircle, XCircle, ShieldAlert, Clock, CircleDashed } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
+import { parsePackagePlan } from "@/lib/pythonPackages";
+import {
+  PACKAGE_HITL_TOOLS,
+  PackageInstallCard,
+  PackageUninstallContent,
+  packageInstallBlocked,
+} from "@/components/packages/PackageInstallCard";
 import { CommandDiff } from "./CommandDiff";
 import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
 import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
@@ -87,7 +95,11 @@ interface HitlCardProps {
    * first_execution}` — el material sobre el que el humano decide (D-115).
    */
   payload?: Record<string, unknown>;
-  onRespond: (approved: boolean) => void;
+  /**
+   * `payload` sólo lo devuelve `install_python_package` (11-28): el plan aprobado con
+   * `allow_build` según la casilla (C-5). El resto de tools responde sólo con la decisión.
+   */
+  onRespond: (approved: boolean, payload?: Record<string, unknown>) => void;
   compact?: boolean;
 }
 
@@ -132,6 +144,10 @@ function classify(tool: string, hint: string): HitlVariant {
   // ADR 0005: toda tool ``mcp_<servidor>_*`` es externa; su clase la decide el backend por
   // el nombre (prefijo de ADK), nunca por el hint.
   if (t.startsWith("mcp_")) return "mcp_call";
+  // Paquetes de Python (11-28 · UI-SPEC §S5.1): desinstalar borra ⇒ `destructive`; instalar es
+  // una propuesta con aprobación NEUTRA. Por el NOMBRE de la tool, nunca por el hint.
+  if (t === "uninstall_python_package") return "destructive";
+  if (t === "install_python_package") return "costly";
   if (t.includes("session_mode") || t.includes("research")) return "research";
   if (t.includes("residual")) return "residual";
   if (t.includes("recommend")) return "recommend";
@@ -493,6 +509,9 @@ export function HitlCard({
   compact = false,
 }: HitlCardProps) {
   const t = useT();
+  // Casilla «Permitir compilar…» de la tarjeta de paquetes: desmarcada de partida (C-5) y SIN
+  // memoria entre tarjetas; viaja en el payload de la aprobación como `allow_build`.
+  const [allowBuild, setAllowBuild] = useState(false);
   const variant = classify(tool, hint);
   const isCommand = variant === "command";
   // Tools CAD de QUO (09-11): el material (árbol / script íntegro / coste) lo pinta CadHitlContent.
@@ -501,6 +520,10 @@ export function HitlCard({
   // Administración (ADR 0005): instalar/crear skills y servidores MCP. El material (SKILL.md
   // íntegro / tools descubiertas) lo pinta SkillHitlContent; el CTA es NEUTRO (D-117).
   const isAdmin = ADMIN_HITL_TOOLS.has(tool);
+  // Paquetes de Python (11-28): el plan íntegro lo pinta PackageInstallCard; la aprobación queda
+  // deshabilitada mientras haya rechazadas o falte marcar la compilación (C-4, C-5).
+  const isPackage = PACKAGE_HITL_TOOLS.has(tool);
+  const isPackageInstall = tool === "install_python_package";
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const resolved = status !== "pending";
 
@@ -567,7 +590,12 @@ export function HitlCard({
   const recommendBlocked = variant === "recommend" && !approvedVerdict;
 
   const budget = variant === "budget" ? extractBudget(hint) : null;
-  const approveLabel = isAdmin
+  const packageBlocked = isPackageInstall ? packageInstallBlocked(payload, allowBuild, t) : null;
+  const approveLabel = isPackage
+    ? isPackageInstall
+      ? t("packages.install", { n: parsePackagePlan(payload)?.distributions.length ?? 0 })
+      : t("packages.uninstallCta")
+    : isAdmin
     ? adminHitlApproveLabel(tool)
     : isCad
     ? cadHitlApproveLabel(tool, t)
@@ -578,9 +606,15 @@ export function HitlCard({
         : "Aprobar";
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
-  const neutral = isCommand || cadNeutral || isAdmin || variant === "mcp_call";
+  const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || variant === "mcp_call";
   // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
-  const approveDisabled = recommendBlocked || disabled;
+  const approveDisabled = recommendBlocked || disabled || packageBlocked !== null;
+  // La aprobación de `install_python_package` devuelve el plan con `allow_build` según la casilla
+  // (11-17: el backend compila sólo si llega `true`); el resto responde sólo con la decisión.
+  const approve = () =>
+    isPackageInstall
+      ? onRespond(true, Object.assign({}, payload, { allow_build: allowBuild }))
+      : onRespond(true);
 
   return (
     <div
@@ -627,7 +661,7 @@ export function HitlCard({
                   {" — "}
                   {MCP_CALL_SUBTITLE}
                 </>
-              ) : isCad || isAdmin ? (
+              ) : isCad || isAdmin || isPackage ? (
                 // Las tools CAD no repiten el hint: CadHitlContent pinta la propuesta entera.
                 <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
               ) : (
@@ -643,6 +677,17 @@ export function HitlCard({
             {/* Tools CAD (09-16): árbol como pasos, script ÍNTEGRO + diff, o coste (D-150/D-115). */}
             {isCad ? <CadHitlContent tool={tool} payload={payload} /> : null}
             {isAdmin ? <SkillHitlContent tool={tool} payload={payload} /> : null}
+            {/* Paquetes de Python (11-28, D-198): la lista COMPLETA antes de instalar nada. */}
+            {isPackageInstall ? (
+              <PackageInstallCard
+                variant="hitl"
+                payload={payload}
+                allowBuild={allowBuild}
+                onAllowBuildChange={setAllowBuild}
+                disabled={disabled}
+              />
+            ) : null}
+            {tool === "uninstall_python_package" ? <PackageUninstallContent payload={payload} /> : null}
 
             {/* Presupuesto HF visible en mono con unidad (D-93). */}
             {budget ? (
@@ -732,8 +777,9 @@ export function HitlCard({
           decisiones: el reflejo de aprobar es lo único que hay que proteger (D-117). */}
       <div style={{ display: "flex", gap: 8 }}>
         <button
-          onClick={() => !approveDisabled && onRespond(true)}
+          onClick={() => !approveDisabled && approve()}
           disabled={approveDisabled}
+          title={packageBlocked ?? undefined}
           className="hitl-focusable"
           style={{
             flex: 1,

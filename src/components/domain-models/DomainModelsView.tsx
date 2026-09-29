@@ -76,7 +76,9 @@ const outlineButtonStyle: React.CSSProperties = {
   border: "1px solid var(--surface-3)",
 };
 
-export function DomainModelsView({ onNavigate, active = true }: DomainModelsViewProps) {
+// `onNavigate` sigue en las props por compatibilidad: su único uso era el botón a la
+// galería de plantillas, retirada.
+export function DomainModelsView({ active = true }: DomainModelsViewProps) {
   const t = useT();
   const [models, setModels] = useState<DomainModelGroup[]>([]);
   const [state, setState] = useState<LoadState>("loading");
@@ -679,17 +681,12 @@ export function DomainModelsView({ onNavigate, active = true }: DomainModelsView
               {t("domainModels.list.empty.body")}
             </p>
             <div className="mt-6 flex items-center gap-3">
-              <button
-                onClick={() => onNavigate?.("templates")}
-                className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
-                style={{ background: "var(--electric)", color: "var(--surface-0)" }}
-              >
-                {t("domainModels.list.empty.templates")}
-              </button>
+              {/* La galería de plantillas se retiró (obsoleta, 2026-09-29): crear desde cero es
+                  ahora la acción principal del estado vacío. */}
               <button
                 onClick={openCreateDialog}
-                className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-                style={outlineButtonStyle}
+                className="px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
+                style={{ background: "var(--electric)", color: "var(--surface-0)" }}
               >
                 {t("domainModels.list.empty.scratch")}
               </button>

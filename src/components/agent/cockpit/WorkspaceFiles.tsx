@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Eye, FolderOpen, RefreshCw } from "lucide-react";
 import { downloadSessionFile, listSessionFiles, type SessionFile, type SessionFileKind } from "@/lib/agent-api";
+import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { FileViewer, isViewable } from "./FileViewer";
@@ -17,14 +18,6 @@ import { FileViewer, isViewable } from "./FileViewer";
 // Se refresca al montar, al cambiar de chat y cuando un turno TERMINA (un turno pudo
 // escribir ficheros). No se sondea: el workspace sólo cambia por turnos o por adjuntos,
 // y los dos pasan por este mismo store.
-
-const ETIQUETA: Record<SessionFileKind, string> = {
-  attachment: "Adjuntos",
-  research: "Investigación",
-  output: "Resultados",
-  skill: "Scripts de skills",
-  other: "Otros",
-};
 
 const ORDEN: SessionFileKind[] = ["attachment", "output", "research", "skill", "other"];
 
@@ -53,6 +46,7 @@ function tamano(bytes: number): string {
 }
 
 export function WorkspaceFiles() {
+  const t = useT();
   const sessionId = useAgentStream((s) => s.sessionId);
   const isStreaming = useAgentStream((s) => s.isStreaming);
   /** `null` = cargando; `[]` = el backend dice que no hay ficheros. */
@@ -104,9 +98,9 @@ export function WorkspaceFiles() {
       setFallo(null);
       const ok = await downloadSessionFile(sessionId, path);
       setBajando(null);
-      if (!ok) setFallo(`No se pudo descargar «${path}»`);
+      if (!ok) setFallo(t("cards.cockpit.workspaceFiles.downloadFailed", { path }));
     },
-    [sessionId],
+    [sessionId, t],
   );
 
   const grupos = ORDEN.map((kind) => ({
@@ -126,16 +120,21 @@ export function WorkspaceFiles() {
           }}
         >
           {ficheros === null
-            ? "cargando…"
+            ? t("cards.cockpit.workspaceFiles.loading")
             : ficheros.length === 0
-              ? "sin ficheros todavía"
-              : `${ficheros.length} ${ficheros.length === 1 ? "fichero" : "ficheros"}`}
+              ? t("cards.cockpit.workspaceFiles.empty")
+              : t(
+                  ficheros.length === 1
+                    ? "cards.cockpit.workspaceFiles.countOne"
+                    : "cards.cockpit.workspaceFiles.countMany",
+                  { n: ficheros.length },
+                )}
         </span>
         <button
           type="button"
           onClick={() => void recargar()}
-          aria-label="Actualizar la lista de ficheros"
-          title="Actualizar"
+          aria-label={t("cards.cockpit.workspaceFiles.refreshAria")}
+          title={t("cards.cockpit.workspaceFiles.refresh")}
           className="hitl-focusable"
           style={{ background: "transparent", border: "none", cursor: "pointer", padding: 4, color: "var(--ink-muted)" }}
         >
@@ -161,7 +160,7 @@ export function WorkspaceFiles() {
           }}
         >
           <FolderOpen size={14} />
-          <span>Los adjuntos y lo que QUO escriba en el workspace aparecerán aquí.</span>
+          <span>{t("cards.cockpit.workspaceFiles.emptyHint")}</span>
         </div>
       )}
 
@@ -176,7 +175,7 @@ export function WorkspaceFiles() {
               color: "var(--ink-dim)",
             }}
           >
-            {ETIQUETA[g.kind]}
+            {t(`cards.cockpit.workspaceFiles.groups.${g.kind}`)}
           </div>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
             {g.items.map((f) => (
@@ -200,7 +199,7 @@ export function WorkspaceFiles() {
                   <button
                     type="button"
                     onClick={() => setAbierto(f)}
-                    title={`Abrir ${f.path}`}
+                    title={t("cards.cockpit.workspaceFiles.openTitle", { path: f.path })}
                     className="hitl-focusable"
                     style={{
                       flex: 1,
@@ -249,8 +248,8 @@ export function WorkspaceFiles() {
                   <button
                     type="button"
                     onClick={() => setAbierto(f)}
-                    aria-label={`Ver ${f.path}`}
-                    title="Ver"
+                    aria-label={t("cards.cockpit.workspaceFiles.viewAria", { path: f.path })}
+                    title={t("cards.cockpit.workspaceFiles.view")}
                     className="hitl-focusable"
                     style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2, color: "var(--ink-muted)", flexShrink: 0 }}
                   >
@@ -261,8 +260,8 @@ export function WorkspaceFiles() {
                   type="button"
                   onClick={() => void descargar(f.path)}
                   disabled={bajando === f.path}
-                  aria-label={`Descargar ${f.path}`}
-                  title="Descargar"
+                  aria-label={t("cards.cockpit.workspaceFiles.downloadAria", { path: f.path })}
+                  title={t("cards.cockpit.workspaceFiles.download")}
                   className="hitl-focusable disabled:opacity-40"
                   style={{
                     background: "transparent",

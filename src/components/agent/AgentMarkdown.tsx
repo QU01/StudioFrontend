@@ -3,6 +3,7 @@
 import { Fragment, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useT } from "@/lib/i18n";
 
 // ── Render de markdown del output del agente (UI-SPEC §Superficie 1) ────────────
 // Extraído del bloque inline de AgentView para que el OperationsStream del cockpit
@@ -68,9 +69,10 @@ const PREFIJO_CITA = "attachment:";
  * reusar. Consolidar los 3 es trabajo del bloque E (registrado en deferred-items).
  */
 export function ArtifactCitation({ id }: { id: string }) {
+  const t = useT();
   return (
     <span
-      title={`Adjunto ${id} — citado por el agente`}
+      title={t("cards.stream.attachmentCited", { id })}
       style={{
         fontFamily: "var(--quasar-font-mono)",
         fontSize: "12px",

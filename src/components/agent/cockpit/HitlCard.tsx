@@ -48,7 +48,7 @@
 import { useCallback, useState } from "react";
 import { CheckCircle, XCircle, ShieldAlert, Clock, CircleDashed } from "lucide-react";
 import type { AgentVerdict } from "@/lib/agent-api";
-import { useT } from "@/lib/i18n";
+import { useT, type Translate } from "@/lib/i18n";
 import { parsePackagePlan } from "@/lib/pythonPackages";
 import {
   PACKAGE_HITL_TOOLS,
@@ -104,17 +104,7 @@ interface HitlCardProps {
   compact?: boolean;
 }
 
-// Copy verbatim del Copywriting Contract (UI-SPEC).
-const RESEARCH_WARNING =
-  "Cambiar a modo research: los overrides quedan auditados y tiñen la procedencia de las corridas. ¿Continuar?";
-const INERT_BADGE = "INERTE hasta gate + verificación";
-const RESIDUAL_HINT = "Propuesta del agente — INERTE hasta pasar quality gate y verificación independiente";
-const COMMAND_SUBTITLE =
-  "El agente quiere ejecutar un comando en el workspace de este chat. Revisa el archivo completo y el diff antes de aprobar.";
-const COMMAND_FILE_LABEL = "Archivo a ejecutar (completo)";
-const COMMAND_INLINE_LABEL = "Código inline (-c)";
-const MCP_CALL_SUBTITLE =
-  "Herramienta externa MCP: revisa el nombre del servidor y los argumentos antes de aprobar. Quasar no controla lo que ese servidor hace con ellos.";
+// El copy del Copywriting Contract (UI-SPEC) vive ahora en el diccionario (`cards.hitl.*`).
 
 /**
  * Sentinela que el backend pone en `files[0].path` cuando el "fichero" es código
@@ -128,10 +118,7 @@ const INLINE_PATH = "-c inline";
 // Estados degradados del payload. NO son controles (la prosa nunca lo es): son la
 // forma honesta de decir que el material sobre el que decidir no está a la vista.
 // La dirección del fallo es la que produce MÁS lectura, nunca menos.
-const PAYLOAD_UNAVAILABLE =
-  "No se pudo leer el contenido de este comando. Sin el archivo a la vista, aprobar sería firmar a ciegas.";
-const NO_FILE_IN_COMMAND =
-  "Este comando no lleva ningún archivo del workspace a revisar: se ejecuta tal cual. Lee la línea de comando completa antes de aprobar.";
+// (Copy en `cards.hitl.payloadUnavailable` / `cards.hitl.noFileInCommand`.)
 
 function classify(tool: string, hint: string): HitlVariant {
   const t = tool.toLowerCase();
@@ -169,9 +156,9 @@ function classify(tool: string, hint: string): HitlVariant {
 }
 
 /** Extrae el número de presupuesto del hint para "{n} evaluaciones". */
-function extractBudget(hint: string): string | null {
+function extractBudget(hint: string, t: Translate): string | null {
   const m = hint.match(/(\d[\d.,]*)/);
-  return m ? `${m[1]} evaluaciones` : null;
+  return m ? t("cards.hitl.budgetUnit", { n: m[1] }) : null;
 }
 
 /** Busca un run_id citado en el hint; si no, cualquier veredicto aprobado. */
@@ -322,6 +309,7 @@ function PayloadNotice({ text, tone }: { text: string; tone: "warning" | "error"
  * su gutter y el contenido envuelve. Nada queda fuera de la vista sin scrollear.
  */
 function FileBlock({ file }: { file: CommandFile }) {
+  const t = useT();
   const isInline = file.path === INLINE_PATH;
   const lines = file.content.split("\n");
   const gutter = `${String(lines.length).length}ch`;
@@ -329,7 +317,7 @@ function FileBlock({ file }: { file: CommandFile }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <MonoLabel text={isInline ? COMMAND_INLINE_LABEL : COMMAND_FILE_LABEL} />
+        <MonoLabel text={isInline ? t("cards.hitl.commandInlineLabel") : t("cards.hitl.commandFileLabel")} />
         {/* El path NO se pasa por textTransform: uppercase: `helper.py` y `HELPER.PY`
             no son el mismo fichero, y este diálogo no puede desfigurar lo que enseña. */}
         {isInline ? null : (
@@ -389,10 +377,11 @@ function FileBlock({ file }: { file: CommandFile }) {
 
 /** Comando resuelto + directorio + fichero(s) íntegros (UI-SPEC §5, puntos 3-4). */
 function CommandDetails({ data }: { data: CommandPayload }) {
+  const t = useT();
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <MonoLabel text="Comando" />
+        <MonoLabel text={t("cards.hitl.commandLabel")} />
         {/* `command` (argv resuelto), NUNCA el hint: el binario va en ruta ABSOLUTA
             porque es la que se ejecuta. `python` puede no ser el intérprete del venv
             —`shutil.which` resuelve el primero del PATH— y el humano tiene derecho a
@@ -416,7 +405,7 @@ function CommandDetails({ data }: { data: CommandPayload }) {
 
       {data.cwd ? (
         <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-          <MonoLabel text="Directorio" />
+          <MonoLabel text={t("cards.hitl.directoryLabel")} />
           <span
             style={{
               fontFamily: "var(--quasar-font-mono)",
@@ -435,7 +424,7 @@ function CommandDetails({ data }: { data: CommandPayload }) {
           fichero que leer, y se DICE — un hueco mudo se lee como "no hay nada que
           revisar" justo donde el riesgo vive en la propia línea de comando. */}
       {data.files.length === 0 ? (
-        <PayloadNotice text={NO_FILE_IN_COMMAND} tone="warning" />
+        <PayloadNotice text={t("cards.hitl.noFileInCommand")} tone="warning" />
       ) : (
         data.files.map((file) => <FileBlock key={file.path} file={file} />)
       )}
@@ -614,7 +603,7 @@ export function HitlCard({
   const approvedVerdict = variant === "recommend" ? findApprovedVerdict(hint, verdicts) : null;
   const recommendBlocked = variant === "recommend" && !approvedVerdict;
 
-  const budget = variant === "budget" ? extractBudget(hint) : null;
+  const budget = variant === "budget" ? extractBudget(hint, t) : null;
   const packageBlocked = isPackageInstall ? packageInstallBlocked(payload, allowBuild, t) : null;
   // Edición con diff (11-32): hallazgos que bloquean, prueba o vista previa fallida, o diff ilegible.
   const editBlocked = isEdit
@@ -627,14 +616,14 @@ export function HitlCard({
       ? t("packages.install", { n: parsePackagePlan(payload)?.distributions.length ?? 0 })
       : t("packages.uninstallCta")
     : isAdmin
-    ? adminHitlApproveLabel(tool)
+    ? adminHitlApproveLabel(tool, t)
     : isCad
     ? cadHitlApproveLabel(tool, t)
     : isCommand
-      ? "Ejecutar comando"
+      ? t("cards.hitl.runCommand")
       : variant === "recommend"
-        ? "Recomendar candidato"
-        : "Aprobar";
+        ? t("cards.hitl.recommendCandidate")
+        : t("cards.hitl.approve");
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
   const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || variant === "mcp_call";
@@ -671,7 +660,7 @@ export function HitlCard({
               color: "var(--ink-primary)",
             }}
           >
-            Confirmación requerida
+            {t("cards.hitl.title")}
           </div>
           <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 8 }}>
             <div
@@ -685,12 +674,12 @@ export function HitlCard({
               {/* La variante `command` NO enseña el hint: su hint es la línea de comando
                   y el punto 3 del UI-SPEC ya la pinta entera, resuelta y en mono. */}
               {isCommand ? (
-                COMMAND_SUBTITLE
+                t("cards.hitl.commandSubtitle")
               ) : variant === "mcp_call" ? (
                 <>
                   <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--cyan)" }}>{tool}</span>
                   {" — "}
-                  {MCP_CALL_SUBTITLE}
+                  {t("cards.hitl.mcpCallSubtitle")}
                 </>
               ) : isCad || isAdmin || isPackage || isEdit ? (
                 // Las tools CAD no repiten el hint: CadHitlContent pinta la propuesta entera.
@@ -700,7 +689,7 @@ export function HitlCard({
                   <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
                   {" — "}
                   {/* Cambio a research: advertencia verbatim del tinte (D-92). */}
-                  {variant === "research" ? RESEARCH_WARNING : hint}
+                  {variant === "research" ? t("cards.hitl.researchWarning") : hint}
                 </>
               )}
             </div>
@@ -734,7 +723,7 @@ export function HitlCard({
                     color: "var(--ink-dim)",
                   }}
                 >
-                  Presupuesto
+                  {t("cards.hitl.budgetLabel")}
                 </span>
                 <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "14px", color: "var(--ink-primary)" }}>
                   {budget}
@@ -749,14 +738,14 @@ export function HitlCard({
               commandData ? (
                 <CommandDetails data={commandData} />
               ) : (
-                <PayloadNotice text={PAYLOAD_UNAVAILABLE} tone="error" />
+                <PayloadNotice text={t("cards.hitl.payloadUnavailable")} tone="error" />
               )
             ) : null}
 
             {/* ResidualSpec/código INERTE en bloque mono sobre --surface-3 (D-91). */}
             {variant === "residual" ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <WarningBadge text={INERT_BADGE} />
+                <WarningBadge text={t("cards.hitl.inertBadge")} />
                 <pre
                   style={{
                     margin: 0,
@@ -773,7 +762,7 @@ export function HitlCard({
                   {hint}
                 </pre>
                 <span style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "12px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
-                  {RESIDUAL_HINT}
+                  {t("cards.hitl.residualHint")}
                 </span>
               </div>
             ) : null}
@@ -782,7 +771,7 @@ export function HitlCard({
             {variant === "recommend" ? (
               approvedVerdict ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <SuccessBadge text="veredicto aprobado" />
+                  <SuccessBadge text={t("cards.hitl.verdictApprovedBadge")} />
                   <span
                     title={approvedVerdict.run_id}
                     style={{
@@ -797,7 +786,7 @@ export function HitlCard({
                 </div>
               ) : (
                 <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "12px", color: "var(--warning)", lineHeight: 1.5 }}>
-                  Requiere un veredicto aprobado del verificador antes de recomendar el candidato.
+                  {t("cards.hitl.requiresApprovedVerdict")}
                 </div>
               )
             ) : null}
@@ -863,7 +852,7 @@ export function HitlCard({
         >
           {/* El rechazo del comando lleva sustantivo: en el diálogo de seguridad
               crítico, un verbo suelto es ambiguo justo donde no puede serlo. */}
-          <XCircle size={15} /> {isCommand ? "Rechazar comando" : isEdit ? t("agent.edit.reject") : "Rechazar"}
+          <XCircle size={15} /> {isCommand ? t("cards.hitl.rejectCommand") : isEdit ? t("agent.edit.reject") : t("cards.hitl.reject")}
         </button>
       </div>
     </div>

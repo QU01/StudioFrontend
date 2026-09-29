@@ -1384,3 +1384,59 @@ html.demo-mode ::-webkit-scrollbar { display: none; }
 .qa-slash-title { font-size: 13px; font-weight: 600; color: var(--ink-primary); }
 .qa-slash-desc { font-size: 11px; color: var(--ink-dim); }
 .qa-slash-empty { padding: 10px 12px; font-size: 12px; color: var(--ink-dim); }
+
+/* ── Barras de desplazamiento de la casa (rediseño Agente, 2026-09-29) ──────────
+   Finas, sin carril y con el pulgar en el gris de las superficies; al pasar el
+   cursor se encienden en --electric. Firefox usa `scrollbar-color`; el resto, los
+   pseudo-elementos webkit. El borde transparente con `background-clip` deja el
+   pulgar más estrecho que su hueco sin necesitar un carril pintado. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2A3441 transparent;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #232C38;
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--electric);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* Latido de los agentes que trabajan (diamante de la pestaña) y barra indeterminada. */
+@keyframes quo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@keyframes quo-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+.animate-quo-pulse { animation: quo-pulse 1.4s ease-in-out infinite; }
+.animate-quo-bar { animation: quo-bar 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-quo-pulse, .animate-quo-bar { animation: none; }
+}
+
+/* Elementos de la barra lateral: el aspecto de siempre (tokens de la casa), con el
+   hover en CSS en vez de manejadores JS. Activo = tinta primaria + barra de acento. */
+.sb-item {
+  color: var(--ink-muted);
+  background: transparent;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.sb-item:hover { color: var(--ink-primary); background: var(--surface-3); }
+.sb-item[data-active="true"] { color: var(--ink-primary); font-weight: 500; }
+.sb-item[data-active="true"]:hover { background: transparent; }
+.sb-item .sb-more { opacity: 0; }
+.sb-item:hover .sb-more,
+.sb-item[data-active="true"] .sb-more,
+.sb-item .sb-more[aria-expanded="true"] { opacity: 1; }
+.sb-item:hover .sb-time { display: none; }
+.sb-menu-item { color: var(--ink-muted); transition: color 0.15s ease, background-color 0.15s ease; }
+.sb-menu-item:hover { color: var(--ink-primary); background: var(--surface-3); }
+.sb-menu-item[data-danger="true"] { color: var(--error); }
+.quo-chip-btn { transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
+.quo-chip-btn:hover { background-color: #161D27; color: var(--ink-primary); }
+.quo-sat { transition: opacity 0.15s ease; }
+.quo-sat:hover .quo-sat-value { color: var(--electric-bright); }

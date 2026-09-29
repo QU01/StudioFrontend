@@ -8,6 +8,7 @@ import {
   uploadAttachment,
 } from "@/lib/agent-api";
 import { useAgentStream, type PendingAttachment } from "@/stores/agentStream";
+import { useT, type Translate } from "@/lib/i18n";
 
 // ── Adjuntos multimodales (UI-SPEC §6 · D-118/D-119/D-121) ──────────────────────
 // La superficie donde el usuario suelta el fichero. El backend (05.1-06) ya ingiere,
@@ -25,20 +26,16 @@ import { useAgentStream, type PendingAttachment } from "@/stores/agentStream";
 // fichero son dato NO confiable: se renderizan como texto React escapado, nunca como
 // markdown ni HTML (T-05.1-11).
 
-/** Copy VERBATIM del UI-SPEC — en constantes de una línea para que el gate lo halle entero. */
-const COPY_ADJUNTAR = "Adjuntar archivo";
-const COPY_SIN_VISION = "El modelo activo no soporta imágenes — elige un modelo con visión para adjuntar";
-const COPY_PDF_COMO_TEXTO = "El modelo activo no ve PDF: QUO lo leerá como texto extraído";
-const COPY_VISION_DESCONOCIDA = "Capacidad de visión desconocida para este modelo";
-const COPY_REINTENTAR = "Reintentar";
-
+// El copy vive en el diccionario (`cards.composer.attachments.*`); estas funciones
+// reciben `t` porque no son componentes.
 // Los límites se interpolan del MISMO módulo que traduce los códigos del backend
 // (`agent-api.ts`), que a su vez espeja los caps reales de 05.1-06 (10 MB / 20). Si el
 // backend cambia el cap, el copy lo refleja sin tocar esta prosa — que es justo lo que
-// el plan pide. Rinden verbatim: "supera el límite de 10 MB por archivo".
-const copyDemasiadoGrande = (nombre: string) =>
-  `«${nombre}» supera el límite de ${ATTACHMENT_MAX_MB} MB por archivo`;
-const copyLimiteAdjuntos = () => `Límite de ${ATTACHMENT_MAX_PER_SESSION} adjuntos por chat alcanzado`;
+// el plan pide.
+const copyDemasiadoGrande = (t: Translate, nombre: string) =>
+  t("cards.composer.attachments.tooLarge", { name: nombre, max: ATTACHMENT_MAX_MB });
+const copyLimiteAdjuntos = (t: Translate) =>
+  t("cards.composer.attachments.limitReached", { max: ATTACHMENT_MAX_PER_SESSION });
 // El copy de fallo de subida ("No se pudo subir «{nombre}». Reintentar") NO se duplica
 // aquí: lo construye `uploadAttachment` al traducir el código real del backend, y el
 // chip lo muestra tal cual. Dos copias del mismo texto divergen.
@@ -100,12 +97,12 @@ function tamano(bytes: number): string {
  * Colapsar `null` a `false` convertiría "no lo sé" en "no puede": exactamente el claim
  * deshonesto que RQ-G-3 prohíbe y que 05.1-05 blindó con tests. Son frases distintas.
  */
-function motivoBloqueo(mime: string, vision: boolean | null): string | null {
+function motivoBloqueo(t: Translate, mime: string, vision: boolean | null): string | null {
   if (vision === true) return null;
   if (vision === null) return null; // rama propia: degradación honesta, espeja /physics-capabilities
   // vision === false — el modelo activo NO ve. Sólo las imágenes se bloquean: el PDF
   // tiene camino de texto (ADR 0005) y se AVISA en vez de bloquear.
-  if (mime.startsWith("image/")) return COPY_SIN_VISION;
+  if (mime.startsWith("image/")) return t("cards.composer.attachments.noVision");
   return null; // markdown, CSV, DOCX y PDF pasan siempre (D-121 / ADR 0005)
 }
 
@@ -137,9 +134,15 @@ interface AttachmentBarProps {
   children: ReactNode;
   /** Estilo del contenedor del input, que cada superficie ya tenía definido. */
   style?: CSSProperties;
+  /**
+   * Contenido ENCIMA de la fila del botón de adjuntar (rediseño 2026-09-29): la vista
+   * Agente pone ahí la cola y el textarea, y deja en la fila sólo los controles.
+   */
+  above?: ReactNode;
 }
 
-export function AttachmentBar({ children, style }: AttachmentBarProps) {
+export function AttachmentBar({ children, style, above }: AttachmentBarProps) {
+  const t = useT();
   // Una sola fuente para la capacidad: el catálogo del proxy, vía el store.
   const vision = useAgentStream((s) => s.activeVision);
   const ensureSession = useAgentStream((s) => s.ensureSession);
@@ -165,7 +168,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
       if (!sessionId) {
         updatePendingAttachment(localId, {
           status: "error",
-          error: `No se pudo subir «${file.name}». Reintentar`,
+          error: t("cards.composer.attachments.uploadFailed", { name: file.name }),
         });
         return;
       }
@@ -178,7 +181,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
       }
       updatePendingAttachment(localId, { status: "ready", ref: res, error: null, mime: res.mime });
     },
-    [ensureSession, updatePendingAttachment],
+    [ensureSession, updatePendingAttachment, t],
   );
 
   const aceptar = useCallback(
@@ -190,7 +193,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
 
         // (1) Capacidad ANTES de subir (D-119): un MIME que el modelo no puede leer
         //     reventaría al ENVIAR el turno — el peor momento para enterarse.
-        const bloqueo = motivoBloqueo(mime, vision);
+        const bloqueo = motivoBloqueo(t, mime, vision);
         if (bloqueo) {
           motivo = bloqueo;
           continue;
@@ -199,7 +202,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
         // (2) Tamaño con el valor REAL, antes de subir: rechazar después de aterrizar
         //     el fichero sería el DoS que el límite dice evitar (T-05.1-04).
         if (file.size > MAX_BYTES) {
-          motivo = copyDemasiadoGrande(file.name);
+          motivo = copyDemasiadoGrande(t, file.name);
           continue;
         }
 
@@ -209,7 +212,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
         //     cap del backend cuenta el workspace ENTERO de la sesión. Por eso el 409
         //     traducido sigue siendo la verdad vinculante — esto es ergonomía.
         if (useAgentStream.getState().pendingAttachments.length >= ATTACHMENT_MAX_PER_SESSION) {
-          motivo = copyLimiteAdjuntos();
+          motivo = copyLimiteAdjuntos(t);
           break;
         }
 
@@ -228,7 +231,7 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
       }
       setAviso(motivo);
     },
-    [vision, addPendingAttachment, subir],
+    [vision, addPendingAttachment, subir, t],
   );
 
   const reintentar = useCallback(
@@ -262,21 +265,28 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
     aceptar(Array.from(e.dataTransfer.files));
   };
 
+  const copyAdjuntar = t("cards.composer.attachments.attach");
+  const copyVisionDesconocida = t("cards.composer.attachments.visionUnknown");
+  const copyReintentar = t("cards.composer.attachments.retry");
+
   const tooltipBoton =
     vision === false
-      ? COPY_SIN_VISION
+      ? t("cards.composer.attachments.noVision")
       : vision === null
-        ? `${COPY_ADJUNTAR} — ${COPY_VISION_DESCONOCIDA}`
-        : COPY_ADJUNTAR;
+        ? t("cards.composer.attachments.attachTooltipUnknown", {
+            attach: copyAdjuntar,
+            unknown: copyVisionDesconocida,
+          })
+        : copyAdjuntar;
 
   // El aviso de capacidad desconocida se muestra cuando de verdad importa: hay un
   // fichero que depende de la visión y el catálogo no sabe si el modelo la tiene.
   // Sin visión y con un PDF adjunto se avisa del camino de texto (ADR 0005).
   const avisoCapacidad =
     vision === null && adjuntos.some((a) => dependeDeVision(a.mime))
-      ? COPY_VISION_DESCONOCIDA
+      ? copyVisionDesconocida
       : vision === false && adjuntos.some((a) => a.mime === MIME_PDF)
-        ? COPY_PDF_COMO_TEXTO
+        ? t("cards.composer.attachments.pdfAsText")
         : null;
 
   return (
@@ -348,8 +358,8 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
                   <button
                     type="button"
                     onClick={() => reintentar(a)}
-                    title={a.error ?? COPY_REINTENTAR}
-                    aria-label={`${COPY_REINTENTAR} la subida de ${a.filename}`}
+                    title={a.error ?? copyReintentar}
+                    aria-label={t("cards.composer.attachments.retryUpload", { name: a.filename })}
                     className="hitl-focusable"
                     style={{
                       ...MONO_11,
@@ -362,15 +372,15 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
                       flexShrink: 0,
                     }}
                   >
-                    {COPY_REINTENTAR}
+                    {copyReintentar}
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={() => removePendingAttachment(a.localId)}
-                  aria-label={`Quitar ${a.filename}`}
-                  title={`Quitar ${a.filename}`}
+                  aria-label={t("cards.composer.attachments.remove", { name: a.filename })}
+                  title={t("cards.composer.attachments.remove", { name: a.filename })}
                   className="hitl-focusable"
                   style={{
                     display: "flex",
@@ -407,12 +417,14 @@ export function AttachmentBar({ children, style }: AttachmentBarProps) {
         </p>
       )}
 
+      {above}
+
       {/* ── Fila del input: adjuntar + lo que ponga cada superficie ── */}
-      <div style={{ display: "flex", alignItems: "flex-end", gap: "8px" }}>
+      <div style={{ display: "flex", alignItems: above ? "center" : "flex-end", gap: above ? "6px" : "8px" }}>
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          aria-label={COPY_ADJUNTAR}
+          aria-label={copyAdjuntar}
           title={tooltipBoton}
           className="hitl-focusable"
           style={{

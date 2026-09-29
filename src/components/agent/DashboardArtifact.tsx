@@ -13,6 +13,7 @@ import { toast } from "sonner";
 
 import { CustomJsWidget } from "@/components/dashboard-builder/customjs/CustomJsWidget";
 import { customJsConfigOf, type ParamSpec } from "@/components/dashboard-builder/types";
+import { useT, type Translate } from "@/lib/i18n";
 import { resolveBinding } from "@/lib/dashboardSources";
 import {
   agentDashboardAddWidget,
@@ -60,9 +61,12 @@ export function parseDashboardArtifact(
 }
 
 // ── Helpers de presentación ──────────────────────────────────────────────────
-function bindingLabel(b: AgentDashboardWidget["binding"]): string | null {
+function bindingLabel(b: AgentDashboardWidget["binding"], t: Translate): string | null {
   if (!b?.node_id) return null;
-  const run = b.run_id == null ? "última corrida" : `run #${b.run_id}`;
+  const run =
+    b.run_id == null
+      ? t("cards.artifacts.dashboard.latestRun")
+      : t("cards.artifacts.dashboard.runId", { id: b.run_id });
   return `${run} · ${b.node_id}${b.field_path ? "." + b.field_path : ""}`;
 }
 
@@ -107,6 +111,7 @@ function PrimaryButton({ onClick, icon, children }: { onClick: () => void; icon:
 
 // ── Widget propuesto: preview viva + Añadir ──────────────────────────────────
 function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
+  const t = useT();
   const cfg = useMemo(() => customJsConfigOf(widget.config), [widget.config]);
   const [data, setData] = useState<unknown>(undefined);
   const [showCode, setShowCode] = useState(false);
@@ -125,10 +130,10 @@ function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
   const add = () => {
     agentDashboardAddWidget(widget);
     agentSwitchView("dashboard-builder");
-    toast.success(`Widget "${cfg.title ?? widget.type}" añadido al Dashboard Builder`);
+    toast.success(t("cards.artifacts.dashboard.widgetAdded", { title: cfg.title ?? widget.type }));
   };
 
-  const binding = bindingLabel(widget.binding);
+  const binding = bindingLabel(widget.binding, t);
 
   return (
     <div className="flex flex-col gap-2">
@@ -138,7 +143,7 @@ function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
           {cfg.title || widget.type}
         </span>
         <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: "var(--ink-dim)" }}>
-          {widget.type} · propuesta inerte
+          {t("cards.artifacts.dashboard.widgetProposal", { type: widget.type })}
         </span>
       </div>
       {cfg.description && (
@@ -146,7 +151,7 @@ function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
       )}
       {binding && (
         <div className="text-[11px] font-mono" style={{ color: "var(--ink-dim)" }}>
-          datos: {binding}
+          {t("cards.artifacts.dashboard.data", { binding })}
         </div>
       )}
       <ParamChips params={cfg.params} />
@@ -167,7 +172,7 @@ function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
           style={{ color: "var(--ink-dim)" }}
         >
           {showCode ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-          código ({cfg.code.split("\n").length} líneas)
+          {t("cards.artifacts.dashboard.codeLines", { n: cfg.code.split("\n").length })}
         </button>
       )}
       {showCode && (
@@ -180,9 +185,9 @@ function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
       )}
 
       <div className="flex items-center gap-2">
-        <PrimaryButton onClick={add} icon={<Plus size={13} />}>Añadir al Dashboard</PrimaryButton>
+        <PrimaryButton onClick={add} icon={<Plus size={13} />}>{t("cards.artifacts.dashboard.addToDashboard")}</PrimaryButton>
         <span className="text-[10px]" style={{ color: "var(--ink-dim)" }}>
-          Se abre el builder con el widget seleccionado; guárdalo allí.
+          {t("cards.artifacts.dashboard.addHint")}
         </span>
       </div>
     </div>
@@ -191,10 +196,11 @@ function WidgetProposal({ widget }: { widget: AgentDashboardWidget }) {
 
 // ── Dashboard propuesto: lista + Abrir ───────────────────────────────────────
 function DashboardProposal({ dashboard }: { dashboard: AgentDashboardDef }) {
+  const t = useT();
   const open = () => {
     agentDashboardLoad(dashboard);
     agentSwitchView("dashboard-builder");
-    toast.success(`Dashboard "${dashboard.name}" cargado en el builder (sin guardar)`);
+    toast.success(t("cards.artifacts.dashboard.dashboardLoaded", { name: dashboard.name }));
   };
 
   return (
@@ -203,13 +209,13 @@ function DashboardProposal({ dashboard }: { dashboard: AgentDashboardDef }) {
         <LayoutDashboard size={13} style={{ color: "var(--electric)" }} />
         <span className="text-[12px] font-semibold" style={{ color: "var(--ink-primary)" }}>{dashboard.name}</span>
         <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: "var(--ink-dim)" }}>
-          {dashboard.widgets.length} widgets · propuesta inerte
+          {t("cards.artifacts.dashboard.dashboardProposal", { n: dashboard.widgets.length })}
         </span>
       </div>
       <ul className="flex flex-col gap-1">
         {dashboard.widgets.map((w, i) => {
           const title = typeof w.config.title === "string" ? w.config.title : w.type;
-          const binding = bindingLabel(w.binding);
+          const binding = bindingLabel(w.binding, t);
           const nParams = Array.isArray(w.config.params) ? (w.config.params as unknown[]).length : 0;
           return (
             <li
@@ -230,9 +236,9 @@ function DashboardProposal({ dashboard }: { dashboard: AgentDashboardDef }) {
         })}
       </ul>
       <div className="flex items-center gap-2">
-        <PrimaryButton onClick={open} icon={<LayoutDashboard size={13} />}>Abrir en Dashboard Builder</PrimaryButton>
+        <PrimaryButton onClick={open} icon={<LayoutDashboard size={13} />}>{t("cards.artifacts.dashboard.openInBuilder")}</PrimaryButton>
         <span className="text-[10px]" style={{ color: "var(--ink-dim)" }}>
-          Sustituye el lienzo actual; nada se guarda hasta que pulses Save.
+          {t("cards.artifacts.dashboard.openHint")}
         </span>
       </div>
     </div>

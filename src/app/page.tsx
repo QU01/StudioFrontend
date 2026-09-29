@@ -4,11 +4,9 @@ import { useCallback, useEffect, useState, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Navbar } from "@/components/layout/navbar";
-import { Dashboard } from "@/components/dashboard/dashboard";
 import { DataView } from "@/components/data/DataView";
 import { PipelineView } from "@/components/pipeline/PipelineView";
 import { DashboardBuilderView } from "@/components/dashboard-builder/DashboardBuilderView";
-import { TemplateGallery } from "@/components/templates/TemplateGallery";
 import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
 import {
   DesignWorkflowsView,
@@ -34,7 +32,9 @@ import { DemoAutoplay } from "@/components/demo/DemoAutoplay";
 import { useDemoStore } from "@/store/demoStore";
 
 export default function Home() {
-  const [activeView, setActiveView] = useState("dashboard");
+  // El Agente es la entrada de la app (rediseño 2026-09-29): el antiguo Dashboard vive
+  // ahora en órbita alrededor de la mascota, en el inicio del chat.
+  const [activeView, setActiveView] = useState("agente");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
   const { isDemoMode } = useDemoStore();
@@ -44,6 +44,12 @@ export default function Home() {
   // "design-workflows". Cualquier navegación que aún llegue con "designers"
   // (switchView del agente, vistas antiguas) aterriza allí, en esa pestaña.
   const navigateTo = useCallback((view: string) => {
+    // El Dashboard y Plantillas dejaron de ser vistas (Plantillas está obsoleta): quien aún
+    // navegue a ellas —p. ej. un `switchView` del agente— aterriza en el Agente.
+    if (view === "dashboard" || view === "templates") {
+      setActiveView("agente");
+      return;
+    }
     if (view === "designers") {
       requestDesignTab("artefactos");
       setActiveView("design-workflows");
@@ -84,6 +90,10 @@ export default function Home() {
   }, []);
 
   const drawerWidth = 420;
+  const sidebarWidth = sidebarOpen ? 240 : 70;
+  // La barra superior (con la hamburguesa de siempre) está en TODAS las vistas, también
+  // en el Agente; sólo el modo demo la oculta.
+  const showNavbar = !isDemoMode;
 
   return (
     <div className="h-screen overflow-hidden bg-[#181d23]">
@@ -92,14 +102,16 @@ export default function Home() {
         activeView={activeView}
         onViewChange={navigateTo}
         isOpen={sidebarOpen}
+        onToggle={() => setSidebarOpen((v) => !v)}
       />
 
       {/* Top Navbar — alberga el botón QUO que abre/cierra el chat (D-88) */}
       <div
         className={`fixed top-0 h-[62px] z-40 transition-all duration-300`}
         style={{
-          left: sidebarOpen ? 240 : 70,
+          left: sidebarWidth,
           right: chatOpen ? drawerWidth : 0,
+          display: showNavbar ? undefined : "none",
         }}
       >
         <Navbar
@@ -125,20 +137,16 @@ export default function Home() {
       <main
         className="relative overflow-hidden bg-[#181d23] transition-all duration-300"
         style={{
-          height: isDemoMode ? '100vh' : 'calc(100vh - 62px)',
-          marginTop: isDemoMode ? 0 : 62,
-          marginLeft: isDemoMode ? 0 : (sidebarOpen ? 240 : 70),
+          height: showNavbar ? 'calc(100vh - 62px)' : '100vh',
+          marginTop: showNavbar ? 62 : 0,
+          marginLeft: isDemoMode ? 0 : sidebarWidth,
           marginRight: isDemoMode ? 0 : (chatOpen ? drawerWidth : 0),
         }}
       >
-        <div style={{ display: activeView === "dashboard" ? "block" : "none", height: "100%", overflowY: "auto" }}><Dashboard /></div>
         <div style={{ display: activeView === "data"      ? "block" : "none", height: "100%", overflowY: "auto" }}><DataView /></div>
         <div style={{ display: activeView === "pipeline"  ? "flex" : "none", height: "100%", flexDirection: "column" }}><PipelineView activeView={activeView} /></div>
         <div style={{ display: activeView === "neural"    ? "flex" : "none", height: "100%", flexDirection: "column" }}><NeuralNetView activeView={activeView} /></div>
         <div style={{ display: activeView === "dashboard-builder" ? "flex" : "none", height: "100%", flexDirection: "column" }}><DashboardBuilderView /></div>
-        <div style={{ display: activeView === "templates" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <TemplateGallery onNavigate={navigateTo} />
-        </div>
         <div style={{ display: activeView === "domain-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <DomainModelsView onNavigate={navigateTo} active={activeView === "domain-models"} />
         </div>
@@ -146,7 +154,7 @@ export default function Home() {
           <DesignWorkflowsView onNavigate={navigateTo} active={activeView === "design-workflows"} />
         </div>
         <div style={{ display: activeView === "agente" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
-          <AgentPage active={activeView === "agente"} />
+          <AgentPage active={activeView === "agente"} onNavigate={navigateTo} />
         </div>
         <div style={{ display: activeView === "phy-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <PhyModelsView active={activeView === "phy-models"} />

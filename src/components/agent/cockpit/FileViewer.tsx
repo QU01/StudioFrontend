@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Download, Loader2, X } from "lucide-react";
 import { downloadSessionFile, readSessionFileText, type SessionFile } from "@/lib/agent-api";
+import { useT } from "@/lib/i18n";
 import { AgentMarkdown } from "../AgentMarkdown";
 
 // ── Visor de ficheros del workspace (D-171) ─────────────────────────────────────
@@ -46,6 +47,7 @@ export function FileViewer({
   file: SessionFile;
   onClose: () => void;
 }) {
+  const t = useT();
   /** `null` = cargando. */
   const [contenido, setContenido] = useState<{ text: string } | { error: string } | null>(null);
   const [bajando, setBajando] = useState(false);
@@ -79,7 +81,7 @@ export function FileViewer({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Visor: ${file.path}`}
+      aria-label={t("cards.cockpit.fileViewer.ariaLabel", { path: file.path })}
       onClick={onClose}
       style={{
         position: "fixed",
@@ -139,8 +141,8 @@ export function FileViewer({
             type="button"
             onClick={() => void descargar()}
             disabled={bajando}
-            aria-label="Descargar"
-            title="Descargar"
+            aria-label={t("cards.cockpit.fileViewer.download")}
+            title={t("cards.cockpit.fileViewer.download")}
             className="hitl-focusable disabled:opacity-40"
             style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: 4 }}
           >
@@ -149,8 +151,8 @@ export function FileViewer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar el visor"
-            title="Cerrar (Esc)"
+            aria-label={t("cards.cockpit.fileViewer.closeAria")}
+            title={t("cards.cockpit.fileViewer.closeTitle")}
             className="hitl-focusable"
             style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: 4 }}
           >
@@ -162,7 +164,7 @@ export function FileViewer({
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: esMarkdown ? "18px 22px" : "12px 14px" }}>
           {contenido === null ? (
             <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--ink-muted)", fontSize: "12px" }}>
-              <Loader2 size={13} className="animate-spin" /> cargando…
+              <Loader2 size={13} className="animate-spin" /> {t("cards.cockpit.fileViewer.loading")}
             </div>
           ) : "error" in contenido ? (
             <div role="alert" style={{ color: "var(--error)", fontSize: "13px" }}>

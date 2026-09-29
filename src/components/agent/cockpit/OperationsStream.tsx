@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight, X, PlugZap } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
 import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 // La MISMA lista de estados terminales que usa el reductor del store: con la
@@ -11,7 +11,6 @@ import { TERMINAL_RUN_STATUSES, useAgentStream } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
 import { VisualizationArtifact, parseVisualizationSpec } from "../VisualizationArtifact";
 import { PipelineArtifact, parseAgentPipelineGraph } from "../PipelineArtifact";
-import { DashboardArtifact, parseDashboardArtifact } from "../DashboardArtifact";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
@@ -22,12 +21,15 @@ import { TaskNotice } from "./TaskNotice";
 import { RequestDocsCard } from "./RequestDocsCard";
 import { useStickToBottom } from "@/lib/useStickToBottom";
 import { Badge } from "@/components/phy/ui";
-import { useT } from "@/lib/i18n";
+import { useT, type Translate } from "@/lib/i18n";
+import { SpecArtifact, parsearSpecResult } from "./SpecArtifact";
+import { DashboardArtifact, parseDashboardArtifact } from "../DashboardArtifact";
+import { parsearResultado } from "./StructuredValue";
+import { AgentTag, Diamond, agentMeta, isUserAgent } from "../agentMeta";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
-function transferCopy(from: string, to: string): string {
-  if (to === "design_copilot") return "QUO delegó al copiloto de diseño";
-  return `${from} delegó a ${to}`;
+function transferCopy(from: string, to: string, t: Translate): string {
+  return t("shell.stream.delegated", { from: agentMeta(from, t).label, to: agentMeta(to, t).label });
 }
 
 function ts(t: number): string {
@@ -35,21 +37,49 @@ function ts(t: number): string {
   return d.toLocaleTimeString("es", { hour12: false });
 }
 
+// Rediseño 2026-09-29: cada agente con su diamante y su color (agentMeta); el nombre
+// siempre acompaña al color (E8). El id técnico queda en el title para auditoría.
 function AgentLabel({ agent }: { agent: string }) {
-  const isUser = agent === "usuario";
   return (
-    <span
-      style={{
-        fontFamily: "var(--quasar-font-mono)",
-        fontSize: "12px",
-        textTransform: "uppercase",
-        letterSpacing: "0.08em",
-        color: isUser ? "var(--ink-muted)" : "var(--electric)",
-      }}
-    >
-      {agent}
+    <span title={agent}>
+      <AgentTag agent={agent} />
     </span>
   );
+}
+
+/**
+ * JSON legible para los paneles de auditoría.
+ *
+ * Los args de una tool traen a menudo un JSON ya SERIALIZADO dentro de un string
+ * (`plan_json`, `objectives_json`, `thetas_json`): volcarlos con un solo `JSON.stringify`
+ * dejaba una línea de miles de caracteres con `\"` escapados —el plan de diseño entero
+ * ilegible en el sitio donde se audita qué se le pasó a la tool—. Aquí ese string se
+ * re-parsea para que se indente como lo que es. Lo que no sea JSON se deja intacto.
+ */
+function formatearJson(valor: unknown): string {
+  const normalizar = (v: unknown): unknown => {
+    if (typeof v === "string") {
+      const t = v.trim();
+      if (t.startsWith("{") || t.startsWith("[")) {
+        try {
+          return JSON.parse(t);
+        } catch {
+          return v;
+        }
+      }
+      return v;
+    }
+    if (Array.isArray(v)) return v.map(normalizar);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, normalizar(x)]));
+    }
+    return v;
+  };
+  try {
+    return JSON.stringify(normalizar(valor), null, 2);
+  } catch {
+    return String(valor);
+  }
 }
 
 // ── Fila de tool-call: dot de estado, tool mono electric, agente, timestamp;
@@ -68,28 +98,46 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
     entry.tool === "run_pipeline_graph" && entry.status === "done"
       ? parseAgentPipelineGraph(entry.input)
       : null;
+  // `compile_spec`/`propose_domain_model` devuelven el spec candidato INERTE que el humano
+  // tiene que leer antes de confirmar nada. Volcado en el <pre> era una línea de miles de
+  // caracteres: se pinta como artefacto, igual que el gráfico y el pipeline.
+  const specResult = entry.status === "done" ? parsearSpecResult(entry.tool, entry.output) : null;
   // 260913-dqw: `propose_dashboard_widget`/`propose_dashboard` devuelven un widget o un
   // dashboard INERTE — se pinta con vista previa viva y el botón que lo aplica (el humano
   // decide, como con el pipeline).
   const dashboardArtifact = entry.status === "done" ? parseDashboardArtifact(entry.tool, entry.output) : null;
-  const dot =
-    entry.status === "running" ? (
-      <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
-    ) : entry.status === "error" ? (
-      <XCircle size={13} style={{ color: "var(--error)" }} />
-    ) : (
-      <CheckCircle size={13} style={{ color: "var(--success)" }} />
-    );
+  // El resto de resultados estructurados (JSON) se indentan en el panel de auditoría en
+  // vez de salir en una sola línea.
+  const resultadoJson = entry.output ? parsearResultado(entry.output) : null;
+  // Una tool "en curso" con el socket caído NO está en curso: nadie sabe si sigue viva al
+  // otro lado. El spinner decía lo contrario y era el modo de fallo que más confundía —
+  // una `confirm_design_plan` esperando una decisión que ya no puede llegar se veía
+  // exactamente igual que una que está trabajando. Sin dato, no se finge progreso (RQ-G-3).
+  const conectado = useAgentStream((s) => s.connected);
+  const interrumpida = entry.status === "running" && !conectado;
+  const dot = interrumpida ? (
+    <PlugZap size={13} style={{ color: "var(--warning)" }} />
+  ) : entry.status === "running" ? (
+    <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
+  ) : entry.status === "error" ? (
+    <XCircle size={13} style={{ color: "var(--error)" }} />
+  ) : (
+    <CheckCircle size={13} style={{ color: "var(--success)" }} />
+  );
 
   const hasDetail = Object.keys(entry.input).length > 0 || Boolean(entry.output);
+  const enCurso = entry.status === "running" && !interrumpida;
 
   return (
     <div
       style={{
-        padding: "12px",
-        borderRadius: "var(--radius-md)",
-        background: "var(--surface-2)",
-        border: "1px solid rgba(255,255,255,0.06)",
+        // Rediseño 2026-09-29: la tool call es una LÍNEA (estilo ZCode); sólo al
+        // desplegarla, o mientras corre, gana la tarjeta de auditoría.
+        padding: open || enCurso ? "8px 12px 10px" : "2px 0",
+        margin: open || enCurso ? "0 0 0 -12px" : 0,
+        borderRadius: 10,
+        background: open || enCurso ? "#11171F" : "transparent",
+        border: `1px solid ${open || enCurso ? "#1A222C" : "transparent"}`,
       }}
     >
       {/* E8 — foco visible: este colapsable de auditoría (args/resultado de la tool)
@@ -110,16 +158,22 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
           padding: 0,
         }}
       >
-        {hasDetail ? (
-          open ? <ChevronDown size={12} style={{ color: "var(--ink-dim)" }} /> : <ChevronRight size={12} style={{ color: "var(--ink-dim)" }} />
-        ) : (
-          <span style={{ width: 12 }} />
-        )}
         {dot}
+        <AgentLabel agent={entry.agent} />
         {/* Nombre de tool: mono 12 electric. Estaba en 13px — fuera del contrato
             tipográfico (12/14/16/20 + la excepción de 11 en metadatos mono), y el
             UI-SPEC §Typography mapea los ids/tools a Label 12. E2. */}
-        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)", fontWeight: 600 }}>
+        <span
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "11.5px",
+            color: "var(--ink-primary)",
+            background: "#1A222C",
+            padding: "1px 6px",
+            borderRadius: 5,
+            whiteSpace: "nowrap",
+          }}
+        >
           {entry.tool}
         </span>
         {/* S9.3 (11-34 · D-203): el MODELO sólo vio el preview de esta salida; la de aquí es la
@@ -130,17 +184,38 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
             <Badge tone="dim">{t("agent.output.truncated")}</Badge>
           </span>
         )}
+        {interrumpida && (
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11px",
+              lineHeight: 1.5,
+              color: "var(--warning)",
+            }}
+          >
+            {t("cards.stream.connectionLost")}
+          </span>
+        )}
         <span style={{ flex: 1 }} />
-        <AgentLabel agent={entry.agent} />
+        {enCurso && (
+          <span style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "12px", color: "var(--electric-bright)" }}>{t("shell.stream.running")}</span>
+        )}
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)" }}>{ts(entry.ts)}</span>
+        {hasDetail &&
+          (open ? <ChevronDown size={12} style={{ color: "var(--ink-dim)" }} /> : <ChevronRight size={12} style={{ color: "var(--ink-dim)" }} />)}
       </button>
+      {enCurso && (
+        <div style={{ height: 2, borderRadius: 2, background: "#1E2631", overflow: "hidden", margin: "8px 0 0 21px" }}>
+          <div className="animate-quo-bar" style={{ width: "30%", height: 2, background: "var(--electric)" }} />
+        </div>
+      )}
 
       {open && hasDetail && (
         <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
           {Object.keys(entry.input).length > 0 && (
             <div>
               <div style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--ink-dim)", marginBottom: 4 }}>
-                Args
+                {t("cards.stream.argsLabel")}
               </div>
               <pre
                 style={{
@@ -152,17 +227,18 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
                   fontSize: "12px",
                   color: "var(--ink-muted)",
                   whiteSpace: "pre-wrap",
-                  wordBreak: "break-all",
+                  wordBreak: "break-word",
+                  overflowX: "auto",
                 }}
               >
-                {JSON.stringify(entry.input, null, 2)}
+                {formatearJson(entry.input)}
               </pre>
             </div>
           )}
           {entry.output && (
             <div>
               <div style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--ink-dim)", marginBottom: 4 }}>
-                Resultado
+                {t("cards.stream.resultLabel")}
               </div>
               <pre
                 style={{
@@ -174,20 +250,26 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
                   fontSize: "12px",
                   color: "var(--ink-muted)",
                   whiteSpace: "pre-wrap",
-                  wordBreak: "break-all",
+                  wordBreak: "break-word",
+                  overflowX: "auto",
                 }}
               >
-                {vizSpec ? "(gráfico renderizado abajo)" : entry.output}
+                {vizSpec
+                  ? t("cards.stream.chartRenderedBelow")
+                  : resultadoJson
+                    ? formatearJson(resultadoJson)
+                    : entry.output}
               </pre>
             </div>
           )}
         </div>
       )}
 
-      {/* Gráfico y pipeline van FUERA del colapsable: son el resultado que el ingeniero
-          pidió ver, no un detalle de auditoría que haya que desplegar. */}
+      {/* Gráfico, pipeline y spec van FUERA del colapsable: son el resultado que el
+          ingeniero pidió ver, no un detalle de auditoría que haya que desplegar. */}
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
       {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
+      {specResult && <SpecArtifact result={specResult} />}
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
     </div>
   );
@@ -263,10 +345,11 @@ function SentAttachments({ attachments }: { attachments: AttachmentRef[] }) {
 // va a averiguar de dónde salió un número), así que TODO chat reabierto cae por aquí.
 // RQ-G-3: sin dato, sin badge.
 function ModelBadge({ modelId }: { modelId?: string }) {
+  const t = useT();
   if (!modelId) return null;
   return (
     <span
-      title={`Generado con ${modelId}`}
+      title={t("cards.stream.generatedWith", { model: modelId })}
       style={{
         fontFamily: "var(--quasar-font-mono)",
         fontSize: "11px",
@@ -284,6 +367,30 @@ function ModelBadge({ modelId }: { modelId?: string }) {
 }
 
 function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> }) {
+  // Rediseño 2026-09-29: el turno del usuario va en burbuja a la derecha (ZCode/Codex).
+  // Texto React escapado, nunca markdown: es lo que el usuario escribió, tal cual.
+  if (isUserAgent(entry.agent)) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8, marginLeft: "auto", maxWidth: "78%" }}>
+        {entry.attachments && entry.attachments.length > 0 && <SentAttachments attachments={entry.attachments} />}
+        <div
+          style={{
+            padding: "10px 14px",
+            borderRadius: 12,
+            background: "#1A212B",
+            color: "var(--ink-primary)",
+            wordBreak: "break-word",
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: "14px",
+            lineHeight: 1.6,
+            whiteSpace: "pre-wrap",
+          }}
+        >
+          {entry.content}
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       {/* El badge acompaña al AgentLabel: quién habló y con qué se generó, juntos. */}
@@ -312,17 +419,25 @@ function TextEntry({ entry }: { entry: Extract<StreamEntry, { kind: "text" }> })
 // markdown). Se pinta como texto crudo (pre-wrap, mono, --ink-muted): el razonamiento
 // no es markdown limpio, y mostrarlo tal cual es honesto ("esto es lo que pensó").
 function ThinkingEntry({ entry }: { entry: Extract<StreamEntry, { kind: "thinking" }> }) {
+  const t = useT();
+  const meta = agentMeta(entry.agent, t);
   return (
     <details style={{ opacity: 0.9 }}>
       <summary
         style={{
           cursor: "pointer",
-          fontFamily: "var(--quasar-font-mono)",
-          fontSize: "12px",
-          color: "var(--ink-muted)",
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          fontFamily: "var(--quasar-font-sans)",
+          fontSize: "12.5px",
+          color: "#7A8797",
+          listStyle: "none",
         }}
       >
-        razonamiento del modelo
+        <Diamond color="#7A8797" size={8} outline />
+        <span style={{ color: meta.ink, fontWeight: 500 }}>{meta.label}</span>
+        {t("shell.stream.thought")}
       </summary>
       <div
         style={{
@@ -355,9 +470,10 @@ function ThinkingEntry({ entry }: { entry: Extract<StreamEntry, { kind: "thinkin
 // para que el bloque E tenga un ancla sobre la que consolidar las 3 copias, en vez de
 // dejar una cuarta suelta y anónima.
 export function RunCitation({ runId }: { runId: string }) {
+  const t = useT();
   return (
     <span
-      title={`Corrida ${runId}`}
+      title={t("cards.stream.runTitle", { id: runId })}
       style={{
         fontFamily: "var(--quasar-font-mono)",
         fontSize: "12px",
@@ -380,14 +496,8 @@ function comoTexto(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
-// Copy VERBATIM de la tabla de Copywriting del UI-SPEC. En constantes de una línea y
-// no incrustado en el JSX: los gates que lo comparan son greps literales y un salto de
-// línea del JSX los parte (lección 05.1-07, deviación 7).
-// Ojo: "Corrida detenida" NO lleva `run {id}` — la tabla es así y verbatim es verbatim.
-const COPY_RUN_DONE = "Corrida completada · run";
-const COPY_RUN_FAILED = "Corrida falló · run";
-const COPY_RUN_STOPPED = "Corrida detenida";
-const COPY_EVALUACIONES = "evaluaciones";
+// Copy en el diccionario (`cards.stream.*`).
+// Ojo: "Corrida detenida" NO lleva `run {id}` — la tabla del UI-SPEC es así.
 
 // done → --success · failed → --error · stopped → --ink-dim · en curso → --electric
 // (el fill de la barra en curso está en la lista reservada del accent, UI-SPEC §Color).
@@ -411,6 +521,7 @@ function colorDeCorrida(status: string): string {
  * cortesía, sino porque no hay campo por el que casarlo.
  */
 function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_progress" }> }) {
+  const t = useT();
   const terminal = TERMINAL_RUN_STATUSES.has(entry.status);
   const fase = comoTexto(entry.progress.phase);
   const hechas = comoNumero(entry.progress.evals_done);
@@ -452,10 +563,10 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
             }}
           >
             {entry.status === "done"
-              ? COPY_RUN_DONE
+              ? t("cards.stream.runDone")
               : entry.status === "failed"
-                ? COPY_RUN_FAILED
-                : COPY_RUN_STOPPED}
+                ? t("cards.stream.runFailed")
+                : t("cards.stream.runStopped")}
           </span>
         ) : (
           <span
@@ -468,7 +579,7 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
               color: "var(--ink-dim)",
             }}
           >
-            Corrida
+            {t("cards.stream.runLabel")}
           </span>
         )}
         {/* "Corrida detenida" es el único terminal sin `run {id}` en la tabla. */}
@@ -505,7 +616,7 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
                 color: "var(--ink-primary)",
               }}
             >
-              {hechas}/{total} {COPY_EVALUACIONES}
+              {hechas}/{total} {t("cards.stream.evaluations")}
             </span>
           )}
         </div>
@@ -527,7 +638,7 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={hechas}
-          aria-label={`Corrida ${entry.runId}`}
+          aria-label={t("cards.stream.runTitle", { id: entry.runId })}
           style={{
             height: "4px",
             borderRadius: "9999px",
@@ -551,17 +662,33 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
 }
 
 function TransferEntry({ entry }: { entry: Extract<StreamEntry, { kind: "transfer" }> }) {
+  const t = useT();
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}>
-      <span>{entry.from}</span>
+    <div
+      title={transferCopy(entry.from, entry.to, t)}
+      style={{
+        display: "inline-flex",
+        alignSelf: "flex-start",
+        alignItems: "center",
+        gap: 8,
+        padding: "6px 12px",
+        borderRadius: 10,
+        border: "1px dashed #243040",
+        background: "#0F151C",
+        fontFamily: "var(--quasar-font-sans)",
+        fontSize: "12.5px",
+        color: "var(--ink-muted)",
+      }}
+    >
+      <AgentTag agent={entry.from} />
       <ArrowRight size={12} style={{ color: "var(--ink-dim)" }} />
-      <span>{entry.to}</span>
-      <span style={{ color: "var(--ink-dim)", letterSpacing: "0.02em" }}>· {transferCopy(entry.from, entry.to)}</span>
+      <AgentTag agent={entry.to} />
     </div>
   );
 }
 
 function ErrorEntry({ entry }: { entry: Extract<StreamEntry, { kind: "error" }> }) {
+  const t = useT();
   return (
     <div
       style={{
@@ -577,17 +704,17 @@ function ErrorEntry({ entry }: { entry: Extract<StreamEntry, { kind: "error" }> 
     >
       {entry.tool ? (
         <>
-          La tool{" "}
+          {t("cards.stream.toolErrorPrefix")}{" "}
           <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--error)" }}>
             {entry.tool}
           </span>{" "}
-          falló: {entry.message}. El agente propondrá cómo continuar.
+          {t("cards.stream.toolErrorSuffix", { message: entry.message })}
         </>
       ) : (
         // Sin tool no es un fallo de tool: es un error de agente/modelo (p.ej. auth o
         // proveedor). No se inventa una "tool desconocida" ni se promete que el agente
         // "propondrá cómo continuar" — ante un error duro de proveedor el agente está mudo.
-        <>El agente encontró un error: {entry.message}</>
+        <>{t("cards.stream.agentError", { message: entry.message })}</>
       )}
     </div>
   );
@@ -638,13 +765,9 @@ function tieneAgente(entry: StreamEntry): entry is Extract<StreamEntry, { agent:
   return "agent" in entry;
 }
 
-// Copy VERBATIM del UI-SPEC (tabla de Copywriting: "Viendo: {agente}"). En constante
-// y compuesto en UNA sola cadena: partido en dos nodos de texto, el render inserta
-// separadores entre ellos y la cadena deja de existir tal cual en el DOM.
-const COPY_VIENDO = "Viendo:";
-
 /** Chip del filtro activo — dice qué se está viendo y es la vía para dejar de verlo. */
 function ChipDeFiltro({ agente, onLimpiar }: { agente: string; onLimpiar: () => void }) {
+  const t = useT();
   return (
     <span
       style={{
@@ -663,13 +786,13 @@ function ChipDeFiltro({ agente, onLimpiar }: { agente: string; onLimpiar: () => 
       }}
     >
       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {`${COPY_VIENDO} ${agente}`}
+        {t("cards.stream.filterViewing", { agent: agente })}
       </span>
       <span style={{ color: "var(--ink-dim)" }}>·</span>
       <button
         type="button"
         onClick={onLimpiar}
-        aria-label="Quitar filtro"
+        aria-label={t("cards.stream.filterClear")}
         className="hitl-focusable"
         style={{
           display: "inline-flex",
@@ -716,6 +839,7 @@ export function OperationsStream({
   // Sigue el final sólo si el usuario ya estaba abajo: con QUO trabajando, cada
   // actualización del stream devolvía abajo a quien subía a releer. Enviar un mensaje
   // o cambiar la lente vuelve a anclar (intención explícita de ver lo último).
+  const t = useT();
   const userTurns = useAgentStream((s) => s.messages.filter((m) => m.role === "user").length);
   const { ref: scrollRef, onScroll: onStreamScroll } = useStickToBottom<HTMLDivElement>(
     entries,
@@ -860,10 +984,10 @@ export function OperationsStream({
         }}
       >
         <div style={{ fontFamily: "var(--quasar-font-display)", fontSize: "16px", fontWeight: 600, color: "var(--ink-primary)" }}>
-          Ningún agente activo
+          {t("cards.stream.emptyTitle")}
         </div>
         <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "14px", maxWidth: 380, lineHeight: 1.5, color: "var(--ink-muted)" }}>
-          Describe tu objetivo y QUO armará un plan con el copiloto de diseño. Verás aquí cada tool call, el plan a confirmar y el veredicto del verificador.
+          {t("cards.stream.emptyBody")}
         </div>
       </div>
     );
@@ -893,7 +1017,7 @@ export function OperationsStream({
             padding: "0 24px",
           }}
         >
-          {`Este chat no tiene actividad de ${filtroAgente} todavía. Quita el filtro para ver el stream completo.`}
+          {t("shell.stream.noActivityFor", { agent: agentMeta(filtroAgente ?? "", t).label })}
         </div>
       ) : (
         <div
@@ -923,7 +1047,7 @@ export function OperationsStream({
               aplicado (fill-mode `both`) crea containing block, y habría desanclado
               un overlay fijo en silencio. */}
           {visibles.map((entry) => (
-            <div key={entry.id} className="animate-fade-in-up">
+            <div key={entry.id} data-entry-id={entry.id} className="animate-fade-in-up">
               {renderEntry(entry)}
             </div>
           ))}

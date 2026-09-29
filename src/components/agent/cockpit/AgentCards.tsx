@@ -4,10 +4,11 @@ import { useState } from "react";
 import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import {
   AGENT_STATE_COLOR,
-  AGENT_STATE_LABEL,
   type AgentStates,
   type AgentDisplayState,
 } from "../AgentPage";
+import { agentMeta } from "../agentMeta";
+import { useT } from "@/lib/i18n";
 import type { AgentKind, AgentTopology } from "@/lib/agent-api";
 
 // Agentes conocidos de la topología (fallback cuando el endpoint 04-04 aún no
@@ -19,14 +20,8 @@ const FALLBACK_AGENTS: Array<{ name: string; role: string; kind: AgentKind }> = 
   { name: "verification_agent", role: "servicio · verificador", kind: "service" },
 ];
 
-/** Copy del estado apagado por configuración (ADR 0005): la card no desaparece, lo dice. */
-const COPY_DESACTIVADO = "desactivado por configuración";
-
-// Copy VERBATIM — el MISMO que lleva la caja punteada del grafo (TopologyGraph,
-// GroupBoxNode). Colapsada la topología, esta card es donde sobrevive el mensaje.
-const COPY_SERVICIO_INDEPENDIENTE = "servicio independiente";
-
 function StateDot({ state }: { state: AgentDisplayState }) {
+  const t = useT();
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
       {/* E6 — el dot activo lleva `animate-status-pulse`, que es la utilidad de la casa
@@ -52,7 +47,7 @@ function StateDot({ state }: { state: AgentDisplayState }) {
           letterSpacing: "0.04em",
         }}
       >
-        {AGENT_STATE_LABEL[state]}
+        {t(`shell.states.${state}`)}
       </span>
     </span>
   );
@@ -66,7 +61,6 @@ function StateDot({ state }: { state: AgentDisplayState }) {
  */
 function AgentCard({
   name,
-  role,
   state,
   tools,
   dynamicTools,
@@ -77,7 +71,6 @@ function AgentCard({
   onSeleccionar,
 }: {
   name: string;
-  role: string;
   state: AgentDisplayState;
   tools: string[] | null;
   dynamicTools: string[];
@@ -87,7 +80,10 @@ function AgentCard({
   seleccionada: boolean;
   onSeleccionar: () => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
+  // El rol sale del diccionario (`shell.agents.<id>.role`); el id técnico no se traduce.
+  const role = agentMeta(name, t).role;
 
   // Borde de SELECCIÓN vs borde de ESTADO: son cosas distintas y no pueden confundirse.
   // `ejecutando` ya se lee en el dot con pulse + su label; la selección es electric al
@@ -116,7 +112,7 @@ function AgentCard({
         type="button"
         onClick={onSeleccionar}
         aria-pressed={seleccionada}
-        aria-label={`Ver el stream de ${name}`}
+        aria-label={t("cards.cockpit.agentCards.viewStreamAria", { name })}
         className="hitl-focusable"
         style={{
           display: "flex",
@@ -182,16 +178,16 @@ function AgentCard({
             letterSpacing: "0.08em",
           }}
         >
-          {COPY_DESACTIVADO}
+          {t("shell.agentView.disabledByConfig")}
         </div>
       )}
       {/* ADR 0005 (D-165): tools MCP externas registradas — con badge para distinguirlas
           de las de plataforma (cada llamada pide aprobación salvo servidores read-only). */}
       {dynamicTools.length > 0 && (
         <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 4 }}>
-          {dynamicTools.map((t) => (
+          {dynamicTools.map((tool) => (
             <span
-              key={t}
+              key={tool}
               style={{
                 fontFamily: "var(--quasar-font-mono)",
                 fontSize: "10px",
@@ -201,7 +197,7 @@ function AgentCard({
                 color: "var(--cyan)",
               }}
             >
-              MCP · {t}
+              MCP · {tool}
             </span>
           ))}
         </div>
@@ -217,7 +213,7 @@ function AgentCard({
             letterSpacing: "0.08em",
           }}
         >
-          {COPY_SERVICIO_INDEPENDIENTE}
+          {t("cards.cockpit.agentCards.independentService")}
         </div>
       )}
 
@@ -245,13 +241,13 @@ function AgentCard({
             }}
           >
             {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            {tools.length} tools permitidas
+            {t("shell.agentView.toolsAllowed", { n: tools.length })}
           </button>
           {open && (
             <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
-              {tools.map((t) => (
+              {tools.map((tool) => (
                 <li
-                  key={t}
+                  key={tool}
                   style={{
                     fontFamily: "var(--quasar-font-mono)",
                     fontSize: "12px",
@@ -259,7 +255,7 @@ function AgentCard({
                     paddingLeft: 16,
                   }}
                 >
-                  {t}
+                  {tool}
                 </li>
               ))}
             </ul>
@@ -274,7 +270,7 @@ function AgentCard({
             color: "var(--ink-dim)",
           }}
         >
-          tools no disponibles
+          {t("shell.agentView.toolsUnavailable")}
         </div>
       )}
     </div>
@@ -354,7 +350,6 @@ export function AgentCards({
           <AgentCard
             key={a.name}
             name={a.name}
-            role={a.role}
             state={state}
             tools={a.tools}
             dynamicTools={a.dynamicTools}

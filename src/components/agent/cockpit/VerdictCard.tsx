@@ -9,6 +9,7 @@
 // (RejectionBlock). Copys exactos del Copywriting Contract de la UI-SPEC.
 
 import type { AgentVerdict } from "@/lib/agent-api";
+import { useT } from "@/lib/i18n";
 import { RejectionBlock, type RejectionCitation } from "./RejectionBlock";
 
 interface VerdictCardProps {
@@ -52,6 +53,7 @@ function extractRejection(reasons: Array<Record<string, unknown>>, runId: string
 }
 
 export function VerdictCard({ verdict, compact = false }: VerdictCardProps) {
+  const t = useT();
   const { run_id, approved, reasons } = verdict;
   const color = approved ? "var(--success)" : "var(--error)";
   const rejection = approved ? null : extractRejection(reasons ?? [], run_id);
@@ -90,7 +92,7 @@ export function VerdictCard({ verdict, compact = false }: VerdictCardProps) {
               color: "var(--ink-dim)",
             }}
           >
-            Veredicto — verification_agent
+            {t("cards.hitl.verdict.label")}
           </span>
           <span
             style={{
@@ -101,7 +103,7 @@ export function VerdictCard({ verdict, compact = false }: VerdictCardProps) {
               color,
             }}
           >
-            {approved ? "APROBADO" : "BLOQUEADO"}
+            {approved ? t("cards.hitl.verdict.approved") : t("cards.hitl.verdict.blocked")}
           </span>
         </div>
 
@@ -118,7 +120,7 @@ export function VerdictCard({ verdict, compact = false }: VerdictCardProps) {
             color: "var(--ink-primary)",
           }}
         >
-          <span>{approved ? "Aprobado — verification_agent · run" : "Bloqueado · run"}</span>
+          <span>{approved ? t("cards.hitl.verdict.approvedLine") : t("cards.hitl.verdict.blockedLine")}</span>
           <span
             title={run_id}
             style={{
@@ -163,7 +165,7 @@ export function VerdictCard({ verdict, compact = false }: VerdictCardProps) {
             }}
           >
             <RejectionBlock
-              motivo={rejection.motivo ?? "verificación bloqueada"}
+              motivo={rejection.motivo ?? t("cards.hitl.verdict.blockedMotivo")}
               noSeReason={rejection.noSeReason}
               explanation={rejection.explanation}
               citations={rejection.citations}

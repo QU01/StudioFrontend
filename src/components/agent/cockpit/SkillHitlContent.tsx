@@ -15,24 +15,19 @@
 //
 // Seguridad: todo se renderiza como texto React escapado (jamás markdown/HTML) y el botón
 // de aprobación es NEUTRO (regla D-117/E10: un CTA brillante en un control de seguridad
-// entrena el reflejo de aprobar).
+// entrena el reflejo de aprobar). Copy por `t` bajo `cards.confirm.*`.
+
+import { useT, type Translate } from "@/lib/i18n";
 
 /** Tools de administración con diálogo propio (`_SELF_CONFIRMING_TOOLS`, ADR 0005). */
 export const ADMIN_HITL_TOOLS = new Set(["install_skill", "create_skill", "install_mcp_server"]);
 
-export function adminHitlApproveLabel(tool: string): string {
-  if (tool === "install_skill") return "Instalar skill";
-  if (tool === "create_skill") return "Crear skill";
-  if (tool === "install_mcp_server") return "Instalar servidor MCP";
-  return "Aprobar";
+export function adminHitlApproveLabel(tool: string, t: Translate): string {
+  if (tool === "install_skill") return t("cards.confirm.skillInstallCta");
+  if (tool === "create_skill") return t("cards.confirm.skillCreateCta");
+  if (tool === "install_mcp_server") return t("cards.confirm.mcpInstallCta");
+  return t("cards.confirm.approve");
 }
-
-const SKILL_SUBTITLE =
-  "El agente quiere añadir una skill: instrucciones que seguirá en los próximos turnos. Lee el SKILL.md completo antes de aprobar. Nada se ejecuta al instalar.";
-const MCP_SUBTITLE =
-  "El agente quiere conectar un servidor MCP externo. Sus herramientas quedarán disponibles para QUO en los próximos turnos; revisa el comando y la lista de herramientas.";
-const PAYLOAD_UNAVAILABLE =
-  "No se pudo leer el detalle de esta instalación. Sin el material a la vista, aprobar sería firmar a ciegas.";
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -112,6 +107,7 @@ function Row({ k, v }: { k: string; v: string }) {
 }
 
 function SkillBody({ p }: { p: Record<string, unknown> }) {
+  const t = useT();
   const name = typeof p.name === "string" ? p.name : "?";
   const description = typeof p.description === "string" ? p.description : "";
   const source = typeof p.source === "string" ? p.source : "";
@@ -126,18 +122,18 @@ function SkillBody({ p }: { p: Record<string, unknown> }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", color: "var(--ink-muted)", lineHeight: 1.5 }}>{SKILL_SUBTITLE}</div>
-      <Row k="Skill" v={name} />
-      {description ? <Row k="Descripción" v={description} /> : null}
-      {source ? <Row k="Origen" v={source} /> : null}
-      {files.length > 0 ? <Row k={`Ficheros (${files.length})`} v={files.join("  ·  ")} /> : null}
-      {skillMd ? <CodeBlock title="SKILL.md (completo)" content={skillMd} /> : <Notice text={PAYLOAD_UNAVAILABLE} />}
+      <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", color: "var(--ink-muted)", lineHeight: 1.5 }}>{t("cards.confirm.skillSubtitle")}</div>
+      <Row k={t("cards.confirm.rowSkill")} v={name} />
+      {description ? <Row k={t("cards.confirm.rowDescription")} v={description} /> : null}
+      {source ? <Row k={t("cards.confirm.rowSource")} v={source} /> : null}
+      {files.length > 0 ? <Row k={t("cards.confirm.rowFiles", { n: files.length })} v={files.join("  ·  ")} /> : null}
+      {skillMd ? <CodeBlock title={t("cards.confirm.skillMdTitle")} content={skillMd} /> : <Notice text={t("cards.confirm.payloadUnavailable")} />}
       {scripts.map((s) => (
-        <CodeBlock key={s.path} title="Script incluido (completo)" path={s.path} content={s.content} />
+        <CodeBlock key={s.path} title={t("cards.confirm.scriptTitle")} path={s.path} content={s.content} />
       ))}
       {scripts.length > 0 ? (
         <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "12px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
-          Los scripts NO se ejecutan al instalar: cada ejecución pedirá su propia aprobación con el código a la vista.
+          {t("cards.confirm.scriptsNotRun")}
         </div>
       ) : null}
     </div>
@@ -145,6 +141,7 @@ function SkillBody({ p }: { p: Record<string, unknown> }) {
 }
 
 function McpBody({ p }: { p: Record<string, unknown> }) {
+  const t = useT();
   const name = typeof p.name === "string" ? p.name : "?";
   const transport = typeof p.transport === "string" ? p.transport : "?";
   const command = typeof p.command === "string" ? p.command : "";
@@ -162,20 +159,20 @@ function McpBody({ p }: { p: Record<string, unknown> }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", color: "var(--ink-muted)", lineHeight: 1.5 }}>{MCP_SUBTITLE}</div>
-      <Row k="Servidor" v={`${name} (${transport})`} />
-      {command ? <Row k="Comando" v={[command, ...args].join(" ")} /> : null}
-      {url ? <Row k="URL" v={url} /> : null}
-      {envKeys.length > 0 ? <Row k="Variables de entorno" v={envKeys.join(", ") + "  (valores ocultos)"} /> : null}
-      {headerKeys.length > 0 ? <Row k="Cabeceras" v={headerKeys.join(", ") + "  (valores ocultos)"} /> : null}
+      <div style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", color: "var(--ink-muted)", lineHeight: 1.5 }}>{t("cards.confirm.mcpSubtitle")}</div>
+      <Row k={t("cards.confirm.rowServer")} v={`${name} (${transport})`} />
+      {command ? <Row k={t("cards.confirm.rowCommand")} v={[command, ...args].join(" ")} /> : null}
+      {url ? <Row k={t("cards.confirm.rowUrl")} v={url} /> : null}
+      {envKeys.length > 0 ? <Row k={t("cards.confirm.rowEnv")} v={envKeys.join(", ") + "  " + t("cards.confirm.valuesHidden")} /> : null}
+      {headerKeys.length > 0 ? <Row k={t("cards.confirm.rowHeaders")} v={headerKeys.join(", ") + "  " + t("cards.confirm.valuesHidden")} /> : null}
       <Row
-        k="Clase"
-        v={readOnly ? "sólo lectura — sin aprobación por llamada" : "consecuente — cada llamada pedirá aprobación"}
+        k={t("cards.confirm.rowClass")}
+        v={readOnly ? t("cards.confirm.classReadOnly") : t("cards.confirm.classConsequential")}
       />
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <Label text={`Herramientas descubiertas (${tools.length})`} />
+        <Label text={t("cards.confirm.toolsDiscovered", { n: tools.length })} />
         {tools.length === 0 ? (
-          <Notice text="El servidor no declaró ninguna herramienta en el handshake." />
+          <Notice text={t("cards.confirm.noTools")} />
         ) : (
           <ul style={{ margin: 0, padding: "8px 12px", listStyle: "none", background: "var(--surface-3)", borderRadius: "var(--radius-sm)", maxHeight: "35vh", overflowY: "auto" }}>
             {tools.map((t) => (
@@ -192,10 +189,11 @@ function McpBody({ p }: { p: Record<string, unknown> }) {
 }
 
 export function SkillHitlContent({ payload }: { tool: string; payload?: Record<string, unknown> }) {
+  const t = useT();
   const p = asRecord(payload);
-  if (!p) return <Notice text={PAYLOAD_UNAVAILABLE} />;
+  if (!p) return <Notice text={t("cards.confirm.payloadUnavailable")} />;
   const kind = typeof p.kind === "string" ? p.kind : "";
   if (kind === "skill_install" || kind === "skill_create") return <SkillBody p={p} />;
   if (kind === "mcp_install") return <McpBody p={p} />;
-  return <Notice text={PAYLOAD_UNAVAILABLE} />;
+  return <Notice text={t("cards.confirm.payloadUnavailable")} />;
 }

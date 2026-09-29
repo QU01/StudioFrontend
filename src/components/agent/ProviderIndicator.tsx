@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Settings2 } from "lucide-react";
+import { ChevronDown, Settings2 } from "lucide-react";
 import {
   fetchModelCatalog,
   fetchProviderStatus,
@@ -14,6 +14,7 @@ import {
 import { useAgentStream } from "@/stores/agentStream";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useT } from "@/lib/i18n";
 
 // ── Indicador de proveedor/modelo (UI-SPEC §8 · D-119/D-125) ────────────────────
 // Hoy el ingeniero no sabe con qué modelo habla y no puede cambiarlo sin salir de la
@@ -23,11 +24,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 // `configured: true/false` del GET /provider y el catálogo YA proxificado por el
 // backend. No hay ni un campo de clave, ni nada que persistir en el navegador.
 
-/** Copy VERBATIM del UI-SPEC — en constante para que el gate lo encuentre entero. */
-const COPY_CATALOGO_CAIDO = "Catálogo no disponible — escribe el id del modelo manualmente";
-const COPY_CONECTADO = "Conectado";
-const COPY_SIN_CONEXION = "Sin conexión con el proveedor";
-const COPY_VISION_DESCONOCIDA = "Capacidad de visión desconocida para este modelo";
+// El copy vive en el diccionario (`cards.composer.provider.*` y, para la visión
+// desconocida, `cards.composer.attachments.visionUnknown`).
 /**
  * Estado que el UI-SPEC no previó y que el backend hace real: `POST /provider`
  * REESCRIBE la config entera (`system.set_provider` → `apply_provider` →
@@ -35,9 +33,8 @@ const COPY_VISION_DESCONOCIDA = "Capacidad de visión desconocida para este mode
  * Como la clave no viaja al navegador (D-124), sólo el bridge de Electron puede
  * reponerla; en modo web con QUASAR_PROVIDER_API_KEY no hay nada que reponer y
  * aplicar el modelo dejaría al agente sin credencial. Se dice, no se rompe en silencio.
+ * (Copy: `cards.composer.provider.keyNotRestorable`.)
  */
-const COPY_CLAVE_NO_REPONIBLE =
-  "Para aplicar otro modelo hay que reintroducir la clave — hazlo en Ajustes";
 
 const MONO_12: React.CSSProperties = {
   fontFamily: "var(--quasar-font-mono)",
@@ -45,7 +42,18 @@ const MONO_12: React.CSSProperties = {
   lineHeight: 1.5,
 };
 
-export function ProviderIndicator() {
+interface ProviderIndicatorProps {
+  /**
+   * `header` (por defecto): el indicador de la cabecera del cockpit/drawer.
+   * `composer` (rediseño 2026-09-29): compacto, dentro de la caja de texto, con el
+   * catálogo abriéndose HACIA ARRIBA porque la caja vive al pie de la pantalla.
+   */
+  variant?: "header" | "composer";
+}
+
+export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps = {}) {
+  const t = useT();
+  const compacto = variant === "composer";
   const setActiveModel = useAgentStream((s) => s.setActiveModel);
 
   const [estado, setEstado] = useState<ProviderStatus | null>(null);
@@ -86,7 +94,12 @@ export function ProviderIndicator() {
   const cargando = catalogo === undefined;
 
   const idCompleto =
-    estado?.provider && estado?.model_id ? `${estado.provider} · ${estado.model_id}` : "sin configurar";
+    estado?.provider && estado?.model_id
+      ? `${estado.provider} · ${estado.model_id}`
+      : t("cards.composer.provider.notConfigured");
+  const estadoConexion = conectado
+    ? t("cards.composer.provider.connected")
+    : t("cards.composer.provider.noConnection");
 
   const filtrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
@@ -100,7 +113,7 @@ export function ProviderIndicator() {
       if (!id) return;
       const proveedor = estado?.provider;
       if (!proveedor) {
-        setAviso(COPY_CLAVE_NO_REPONIBLE);
+        setAviso(t("cards.composer.provider.keyNotRestorable"));
         return;
       }
       // La clave sólo puede venir del bridge de Electron, su dueño (D-25). Aquí NO se
@@ -133,10 +146,10 @@ export function ProviderIndicator() {
         setManual("");
         setRefresco((n) => n + 1); // releer proveedor + catálogo: la verdad es del backend
       } catch {
-        setAviso("No se pudo aplicar el modelo. Reintentar");
+        setAviso(t("cards.composer.provider.applyFailed"));
       }
     },
-    [estado],
+    [estado, t],
   );
 
   return (
@@ -147,29 +160,30 @@ export function ProviderIndicator() {
         onClick={() => setAbierto((v) => !v)}
         aria-expanded={abierto}
         aria-haspopup="menu"
-        aria-label={`Modelo activo: ${idCompleto}. ${conectado ? COPY_CONECTADO : COPY_SIN_CONEXION}. Cambiar de modelo`}
+        aria-label={t("cards.composer.provider.activeModelAria", { id: idCompleto, status: estadoConexion })}
         title={idCompleto}
         className="hitl-focusable"
         style={{
           display: "flex",
           alignItems: "center",
           gap: "8px",
-          padding: "4px 8px",
-          borderRadius: "var(--radius-md)",
+          padding: compacto ? "0 10px" : "4px 8px",
+          height: compacto ? 28 : undefined,
+          borderRadius: compacto ? 7 : "var(--radius-md)",
           background: abierto ? "var(--surface-3)" : "transparent",
           border: "none",
           cursor: "pointer",
-          maxWidth: "260px",
+          maxWidth: compacto ? "300px" : "260px",
         }}
       >
         {/* El estado NUNCA se comunica sólo por color (E8): el dot lleva su label
             textual en el tooltip y en el aria-label del control. */}
         <span
-          title={conectado ? COPY_CONECTADO : COPY_SIN_CONEXION}
-          aria-label={conectado ? COPY_CONECTADO : COPY_SIN_CONEXION}
+          title={estadoConexion}
+          aria-label={estadoConexion}
           style={{
-            width: "8px",
-            height: "8px",
+            width: compacto ? "6px" : "8px",
+            height: compacto ? "6px" : "8px",
             borderRadius: "50%",
             flexShrink: 0,
             background: conectado ? "var(--success)" : "var(--error)",
@@ -177,8 +191,10 @@ export function ProviderIndicator() {
         />
         <span
           style={{
-            ...MONO_12,
-            color: "var(--ink-muted)",
+            ...(compacto
+              ? { fontFamily: "var(--quasar-font-sans)", fontSize: "12.5px", lineHeight: 1.5, color: "#C9D2DC" }
+              : MONO_12),
+            ...(compacto ? {} : { color: "var(--ink-muted)" }),
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
@@ -186,26 +202,27 @@ export function ProviderIndicator() {
         >
           {idCompleto}
         </span>
+        {compacto && <ChevronDown size={12} style={{ color: "#9AA6B4", flexShrink: 0 }} />}
       </button>
 
       {/* ── Ajustes: abre el SettingsPanel EXISTENTE (reuso, no reimplementación) ── */}
       <button
         type="button"
         onClick={() => setAjustes(true)}
-        aria-label="Ajustes del proveedor de IA"
-        title="Proveedor / modelo / clave"
+        aria-label={t("cards.composer.provider.settingsAria")}
+        title={t("cards.composer.provider.settingsTitle")}
         className="hitl-focusable"
         style={{
           // 36×36: múltiplo de 4 y misma medida que los icon-buttons del navbar.
-          width: "36px",
-          height: "36px",
+          width: compacto ? "28px" : "36px",
+          height: compacto ? "28px" : "36px",
           flexShrink: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          borderRadius: "var(--radius-md)",
+          borderRadius: compacto ? 7 : "var(--radius-md)",
           background: "transparent",
-          border: "1px solid rgba(255,255,255,0.06)",
+          border: compacto ? "none" : "1px solid rgba(255,255,255,0.06)",
           cursor: "pointer",
           color: "var(--ink-dim)",
         }}
@@ -218,14 +235,18 @@ export function ProviderIndicator() {
         <div
           className="icon-menu-dropdown animate-fade-in-up"
           role="menu"
-          style={{ width: "320px", marginTop: "4px", left: "auto", right: 0 }}
+          style={
+            compacto
+              ? { width: "320px", top: "auto", bottom: "calc(100% + 6px)", left: "auto", right: 0 }
+              : { width: "320px", marginTop: "4px", left: "auto", right: 0 }
+          }
         >
           <div style={{ padding: "8px", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
             <input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar modelo…"
-              aria-label="Buscar modelo en el catálogo"
+              placeholder={t("cards.composer.provider.searchPlaceholder")}
+              aria-label={t("cards.composer.provider.searchAria")}
               className="hitl-focusable"
               style={{
                 ...MONO_12,
@@ -260,7 +281,7 @@ export function ProviderIndicator() {
                     color: "var(--warning)",
                   }}
                 >
-                  {COPY_CATALOGO_CAIDO}
+                  {t("cards.composer.provider.catalogDown")}
                 </p>
                 <input
                   value={manual}
@@ -270,8 +291,8 @@ export function ProviderIndicator() {
                     e.preventDefault();
                     void aplicarModelo(manual);
                   }}
-                  placeholder="id del modelo"
-                  aria-label="Escribir el id del modelo manualmente"
+                  placeholder={t("cards.composer.provider.manualPlaceholder")}
+                  aria-label={t("cards.composer.provider.manualAria")}
                   className="hitl-focusable"
                   style={{
                     ...MONO_12,
@@ -294,7 +315,7 @@ export function ProviderIndicator() {
                   color: "var(--ink-muted)",
                 }}
               >
-                Ningún modelo coincide con «{busqueda.trim()}»
+                {t("cards.composer.provider.noMatch", { query: busqueda.trim() })}
               </div>
             ) : (
               filtrados.map((m) => {
@@ -307,7 +328,7 @@ export function ProviderIndicator() {
                     onClick={() => void aplicarModelo(m.id)}
                     aria-current={activo ? "true" : undefined}
                     // `vision: null` = metadata desconocida, NO "no soporta": se dice.
-                    title={m.vision === null ? COPY_VISION_DESCONOCIDA : m.id}
+                    title={m.vision === null ? t("cards.composer.attachments.visionUnknown") : m.id}
                     className="hitl-focusable"
                     style={{
                       display: "flex",
@@ -347,7 +368,7 @@ export function ProviderIndicator() {
                           flexShrink: 0,
                         }}
                       >
-                        visión
+                        {t("cards.composer.provider.vision")}
                       </span>
                     )}
                   </button>
@@ -380,7 +401,7 @@ export function ProviderIndicator() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Ajustes del proveedor de IA"
+          aria-label={t("cards.composer.provider.settingsAria")}
           onClick={() => setAjustes(false)}
           style={{
             position: "fixed",

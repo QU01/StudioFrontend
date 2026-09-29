@@ -17,17 +17,19 @@ import {
   type AgentDisplayState,
 } from "../AgentPage";
 import type { AgentTopology } from "@/lib/agent-api";
+import { useT } from "@/lib/i18n";
+import { agentMeta } from "../agentMeta";
 
 // ── Nodo de agente (reusa el lenguaje visual de PipelineNode: caja --surface-2,
 // borde por token, dot de estado). El agente activo (running) lleva borde --electric. ──
 
 interface AgentNodeData extends Record<string, unknown> {
   name: string;
-  role: string;
   state: AgentDisplayState;
 }
 
 function AgentNode({ data }: NodeProps<Node<AgentNodeData>>) {
+  const t = useT();
   const running = data.state === "running";
   return (
     <div
@@ -73,7 +75,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>) {
           letterSpacing: "0.08em",
         }}
       >
-        {data.role}
+        {agentMeta(data.name, t).role}
       </div>
       <Handle type="source" position={Position.Bottom} style={{ opacity: 0, pointerEvents: "none" }} />
     </div>
@@ -81,8 +83,9 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>) {
 }
 
 // ── Caja de grupo punteada: hace LEER la independencia estructural del verificador
-// (D-78) — no es cosmética. Label mono "servicio independiente". ──
-function GroupBoxNode({ data }: NodeProps<Node<{ label: string }>>) {
+// (D-78) — no es cosmética. Label mono «servicio independiente». ──
+function GroupBoxNode() {
+  const t = useT();
   return (
     <div
       style={{
@@ -106,7 +109,7 @@ function GroupBoxNode({ data }: NodeProps<Node<{ label: string }>>) {
           letterSpacing: "0.08em",
         }}
       >
-        {data.label}
+        {t("cards.cockpit.agentCards.independentService")}
       </div>
     </div>
   );
@@ -155,7 +158,7 @@ export function TopologyGraph({
         id: "quo",
         type: "agent",
         position: { x: 150, y: 12 },
-        data: { name: "quo", role: "coordinador", state: st("quo") },
+        data: { name: "quo", state: st("quo") },
         draggable: false,
         selectable: false,
       },
@@ -163,7 +166,7 @@ export function TopologyGraph({
         id: "design_copilot",
         type: "agent",
         position: { x: 20, y: 108 },
-        data: { name: "design_copilot", role: "sub-agente", state: st("design_copilot") },
+        data: { name: "design_copilot", state: st("design_copilot") },
         draggable: false,
         selectable: false,
       },
@@ -171,7 +174,7 @@ export function TopologyGraph({
         id: "researcher",
         type: "agent",
         position: { x: 280, y: 108 },
-        data: { name: "researcher", role: "sub-agente · investigación", state: st("researcher") },
+        data: { name: "researcher", state: st("researcher") },
         draggable: false,
         selectable: false,
       },
@@ -180,7 +183,7 @@ export function TopologyGraph({
         id: "verifier-group",
         type: "groupbox",
         position: { x: 98, y: 214 },
-        data: { label: "servicio independiente" },
+        data: {},
         style: { width: 260, height: 108 },
         draggable: false,
         selectable: false,
@@ -189,7 +192,7 @@ export function TopologyGraph({
         id: "verification_agent",
         type: "agent",
         position: { x: 120, y: 250 },
-        data: { name: "verification_agent", role: "servicio · verificador", state: st("verification_agent") },
+        data: { name: "verification_agent", state: st("verification_agent") },
         draggable: false,
         selectable: false,
       },

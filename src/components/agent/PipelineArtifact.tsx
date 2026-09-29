@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { NODE_META, type NodeKind } from "@/components/pipeline/nodeTypes";
 import { DJANGO_API_BASE, fetchWithAuth, getAccessToken } from "@/lib/auth";
 import { agentSwitchView, loadPipeline } from "@/lib/agent-events";
+import { useLocale, useT, type Translate } from "@/lib/i18n";
 
 // ── Modelo del artefacto ──────────────────────────────────────────────────────
 
@@ -72,14 +73,14 @@ function withPositions(nodes: AgentPipelineNode[]): AgentPipelineNode[] {
 }
 
 /** Resumen de una línea de los params — lo que distingue dos nodos del mismo tipo. */
-function paramSummary(params: Record<string, unknown> | undefined): string {
+function paramSummary(params: Record<string, unknown> | undefined, t: Translate): string {
   if (!params) return "";
   const partes: string[] = [];
   for (const [k, v] of Object.entries(params)) {
     if (v === null || v === undefined || v === "") continue;
     if (k === "code") {
       // El código de customPython puede ser un fichero entero: sólo su tamaño.
-      partes.push(`code: ${String(v).length} car.`);
+      partes.push(t("cards.artifacts.pipeline.codeChars", { n: String(v).length }));
       continue;
     }
     const texto = Array.isArray(v)
@@ -105,12 +106,14 @@ function paramSummary(params: Record<string, unknown> | undefined): string {
  * canvas. Ninguna de las dos cosas ocurre sola.
  */
 export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
-  const horaInicial = new Date().toLocaleTimeString("es", {
+  const t = useT();
+  const { locale } = useLocale();
+  const horaInicial = new Date().toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
   });
-  const [nombre, setNombre] = useState(`Pipeline del agente — ${horaInicial}`);
+  const [nombre, setNombre] = useState(t("cards.artifacts.pipeline.defaultName", { time: horaInicial }));
   const [guardando, setGuardando] = useState(false);
   const [savedId, setSavedId] = useState<number | null>(null);
 
@@ -118,7 +121,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
 
   async function guardar() {
     if (!getAccessToken()) {
-      toast.error("Inicia sesión para guardar en la biblioteca de pipelines");
+      toast.error(t("cards.artifacts.pipeline.loginRequired"));
       return;
     }
     setGuardando(true);
@@ -131,7 +134,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
           method: savedId ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name: nombre.trim() || "Pipeline del agente",
+            name: nombre.trim() || t("cards.artifacts.pipeline.fallbackName"),
             description: "Construido por el agente",
             nodes: nodos,
             edges: graph.edges,
@@ -139,14 +142,16 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
         },
       );
       if (!res.ok) {
-        toast.error("No se pudo guardar el pipeline");
+        toast.error(t("cards.artifacts.pipeline.saveFailed"));
         return;
       }
       const body = await res.json().catch(() => ({}));
       if (typeof body?.id === "number") setSavedId(body.id);
-      toast.success(savedId ? "Pipeline actualizado" : "Pipeline guardado en la biblioteca");
+      toast.success(
+        savedId ? t("cards.artifacts.pipeline.updated") : t("cards.artifacts.pipeline.saved"),
+      );
     } catch {
-      toast.error("Error al guardar el pipeline");
+      toast.error(t("cards.artifacts.pipeline.saveError"));
     } finally {
       setGuardando(false);
     }
@@ -156,7 +161,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
     // Con id guardado, el canvas actualiza ESE registro en vez de crear otro.
     loadPipeline({
       id: savedId ?? 0,
-      name: nombre.trim() || "Pipeline del agente",
+      name: nombre.trim() || t("cards.artifacts.pipeline.fallbackName"),
       nodes: nodos,
       edges: graph.edges,
     });
@@ -191,11 +196,17 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
             color: "var(--ink-dim)",
           }}
         >
-          Pipeline construido
+          {t("cards.artifacts.pipeline.built")}
         </span>
         <span style={{ fontSize: "12px", color: "var(--ink-muted)" }}>
-          {nodos.length} {nodos.length === 1 ? "nodo" : "nodos"} · {graph.edges.length}{" "}
-          {graph.edges.length === 1 ? "conexión" : "conexiones"}
+          {nodos.length}{" "}
+          {nodos.length === 1
+            ? t("cards.artifacts.pipeline.nodeOne")
+            : t("cards.artifacts.pipeline.nodeMany")}{" "}
+          · {graph.edges.length}{" "}
+          {graph.edges.length === 1
+            ? t("cards.artifacts.pipeline.edgeOne")
+            : t("cards.artifacts.pipeline.edgeMany")}
         </span>
       </div>
 
@@ -204,7 +215,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
       <div style={{ padding: "12px", display: "flex", flexDirection: "column", gap: 4 }}>
         {nodos.map((n, i) => {
           const meta = NODE_META[n.kind as NodeKind];
-          const resumen = paramSummary(n.params);
+          const resumen = paramSummary(n.params, t);
           return (
             <div key={n.id}>
               <div
@@ -268,7 +279,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
         <input
           value={nombre}
           onChange={(e) => setNombre(e.target.value)}
-          aria-label="Nombre del pipeline"
+          aria-label={t("cards.artifacts.pipeline.nameAria")}
           style={{
             flex: 1,
             minWidth: 160,
@@ -305,7 +316,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
           ) : (
             <Save size={12} />
           )}
-          {savedId ? "Guardado" : "Guardar"}
+          {savedId ? t("cards.artifacts.pipeline.savedButton") : t("cards.artifacts.pipeline.save")}
         </button>
         <button
           onClick={abrirEnCanvas}
@@ -324,7 +335,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
           }}
         >
           <ExternalLink size={12} />
-          Abrir en el canvas
+          {t("cards.artifacts.pipeline.openInCanvas")}
         </button>
       </div>
     </div>

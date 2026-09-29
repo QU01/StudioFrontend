@@ -15,6 +15,7 @@
 // las citaciones se construyen de identificadores saneados, no de HTML del agente.
 
 import { ConfidenceBadge, type ConfidenceKind } from "@/components/designers/ConfidenceBadge";
+import { useT } from "@/lib/i18n";
 
 export interface RejectionCitation {
   /** etiqueta corta: "run", "gate", "coverage". */
@@ -97,6 +98,7 @@ export function RejectionBlock({
   nextStep,
   compact = false,
 }: RejectionBlockProps) {
+  const t = useT();
   const kind = motivo ? motivoToKind(motivo) : null;
 
   return (
@@ -162,7 +164,7 @@ export function RejectionBlock({
               flexShrink: 0,
             }}
           >
-            Siguiente paso
+            {t("cards.hitl.rejection.nextStep")}
           </span>
           <span>{nextStep}</span>
         </div>

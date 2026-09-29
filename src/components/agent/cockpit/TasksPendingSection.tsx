@@ -423,7 +423,7 @@ export function TasksPendingSection({
                         flexShrink: 0,
                       }}
                     >
-                      {`task ${shortTaskId(task.task_id)}`}
+                      {t("cards.cockpit.tasksPending.taskRow", { id: shortTaskId(task.task_id) })}
                     </span>
                     <span style={{ ...ELLIPSIS, color: "var(--ink-muted)" }}>{task.agent}</span>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>

@@ -10,8 +10,8 @@
 // D-192: el estado recibido/pendiente de cada fila viene del BACKEND (la respuesta de la subida,
 // el evento `documents_update` o la reconstrucción al reabrir el chat); lo único local es
 // «subiendo…» y el error de la última subida. `Subir PDF` es NEUTRO (D-117: aprobar o completar
-// trabajo de un agente nunca es electric). Sin `Omitir`: D-192 no lo define y el researcher sigue
-// trabajando sin esperar. Con la tarea de origen terminada la tarjeta lo dice y la subida sigue.
+// trabajo de un agente nunca es electric). No hay acción para saltar un documento: D-192 no la
+// define y el researcher sigue trabajando sin esperar. Con la tarea de origen terminada la tarjeta lo dice y la subida sigue.
 //
 // SEGURIDAD (T-11-39-01/02): títulos, autores, motivos y nombres de archivo son texto React
 // escapado; el DOI abre `https://doi.org/{doi}` con `target="_blank"`, que en Electron va al

@@ -1819,6 +1819,33 @@ export const en = {
       truncated: "trimmed for the model",
       truncatedHelp: "The agent received the first part and can read the rest with read_result ({handle}).",
     },
+    // S8 · RequestDocsCard — documents the researcher asks the user for (11-39 · UI-SPEC §Copywriting
+    // `agent.docs.*`, D-192). 11-39 adds `fromTask`, `replaceAria` and `retry`.
+    docs: {
+      title: "Documents requested",
+      intro:
+        "The researcher could not get these papers in open access. If you have access, upload them and the task will pick them up.",
+      counter: "received: {r} of {n}",
+      fromTask: "from {agent} · task {id}",
+      priorityHigh: "high",
+      priorityMedium: "medium",
+      priorityLow: "low",
+      reasonLabel: "Needed for",
+      noDoi: "no DOI",
+      openDoi: "Open DOI {doi} in the browser",
+      upload: "Upload PDF",
+      uploadAria: 'Upload PDF for "{title}"',
+      replace: "Replace file",
+      replaceAria: 'Replace the file for "{title}"',
+      pending: "pending",
+      uploading: "uploading…",
+      received: "received",
+      uploadError: 'Could not upload "{file}": {message}. Retry.',
+      notPdf: 'PDF files only: "{file}" is not a PDF.',
+      retry: "Retry",
+      allReceived: "All documents received. The task continues with them.",
+      taskGone: "The task that asked for them has ended; the files stay in this chat as attachments.",
+    },
   },
   // Python packages of the sandbox (11-28 · UI-SPEC §S5, D-197, D-198, D-201, D-211).
   packages: {

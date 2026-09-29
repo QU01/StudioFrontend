@@ -19,9 +19,19 @@
 //   6. Reconstrucción al reabrir: el historial trae todo `pendiente` y `GET …/document-requests`
 //      dice `recibido` en la entrada 0 ⇒ manda el backend. `listDocumentRequests` nunca lanza.
 //   7. `taskEnded` se deriva del estado de la tarea de origen (11-15).
+//   8. `RequestDocsView` (vista pura, en español) y `runDocUpload` (motor de subida): cabecera,
+//      contador, cita de la tarea, filas por prioridad, «sin DOI», `aria-label` del DOI, borde
+//      `--warning`, `Subir PDF` NEUTRO; «subiendo…» durante la subida y `recibido` con
+//      `attachment:{id}` al resolver; no-PDF sin llamar al backend; error con `Reintentar`; estado
+//      reconstruido del backend; todas recibidas ⇒ pie ok y borde neutro; tarea terminada ⇒ aviso
+//      y la subida sigue; sin acción para saltar; títulos escapados; copy en/es; contrato visual.
+//   9. El cockpit (`OperationsStream`) pinta la tarjeta para la entrada `documents_request`.
 //
 // Se ejecuta desde `frontend/` con `npx --yes tsx@4.23.13 --tsconfig tsconfig.json
 // scripts/harness/arnes-request-docs.mts` (lo lanza `scripts/check-harness-ui.sh`). Sin JSX.
+
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 // ── Stubs (ANTES de importar los módulos del proyecto) ──────────────────────────────────
 const g = globalThis as unknown as Record<string, unknown>;
@@ -327,6 +337,241 @@ const TOOL = "request_documents_from_user";
   const lMixed = await listDocumentRequests("sess_x");
   check("6 descarta solicitudes ilegibles", lMixed.length === 1);
   check("6 URL del REST", calls.some((c) => c.url.endsWith("/api/agent/sessions/sess_x/document-requests")));
+}
+
+// ── 8 · RequestDocsCard (vista pura por estado + motor de subida) ────────────────────────
+{
+  const { RequestDocsView, runDocUpload } = await import("@/components/agent/cockpit/RequestDocsCard");
+  type DocRowState = import("@/components/agent/cockpit/RequestDocsCard").DocRowState;
+  type DocumentRequest = import("@/lib/documentRequests").DocumentRequest;
+  const { translate } = await import("@/lib/i18n");
+  const tEs = (path: string, vars?: Record<string, string | number>) => translate("es", path, vars);
+  const tEn = (path: string, vars?: Record<string, string | number>) => translate("en", path, vars);
+
+  /** Texto visible (entidades decodificadas) para comparar contra el copy. */
+  const text = (html: string) =>
+    html
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&#x27;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ");
+  const buttons = (html: string) => {
+    const out: { tag: string; label: string }[] = [];
+    const re = /(<button\b[^>]*>)([\s\S]*?)<\/button>/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html)) !== null) out.push({ tag: m[1], label: text(m[2]).trim() });
+    return out;
+  };
+  const row = (html: string, index: number) => {
+    const start = html.indexOf(`data-doc-row="${index}"`);
+    if (start < 0) return "";
+    const next = html.indexOf("data-doc-row=", start + 14);
+    return html.slice(start, next < 0 ? html.indexOf("data-docs-footer") : next);
+  };
+
+  const base = parseDocumentRequest(
+    TOOL,
+    JSON.stringify(
+      request({ task_id: "task_origin01" }, [
+        item(0, { prioridad: "baja", titulo: "Degradación de <b>PLA</b>" }),
+        item(1, { prioridad: "alta", doi: null }),
+        item(2),
+      ]),
+    ),
+  )!;
+  const view = (
+    req: DocumentRequest,
+    over: { rows?: Record<number, DocRowState>; taskEnded?: boolean; dragOver?: number | null; t?: typeof tEs } = {},
+  ) =>
+    renderToStaticMarkup(
+      createElement(RequestDocsView, {
+        request: req,
+        rows: over.rows ?? {},
+        dragOver: over.dragOver ?? null,
+        taskEnded: over.taskEnded ?? false,
+        canUpload: true,
+        t: over.t ?? tEs,
+        onFile: () => {},
+        onRetry: () => {},
+        onDragState: () => {},
+      }),
+    );
+
+  // 8.1 · tres pendientes
+  const pend = view(base);
+  const tp = text(pend);
+  check("8.1 cabecera", tp.includes("Documentos solicitados"), tp.slice(0, 300));
+  check("8.1 contador 0 de 3", tp.includes("recibidos: 0 de 3"));
+  check("8.1 intro", tp.includes("El researcher no pudo conseguir estos artículos en acceso abierto."));
+  check("8.1 cita de la tarea", tp.includes("de researcher · tarea origin01"), tp.slice(0, 400));
+  const rowsOrder = [...pend.matchAll(/data-doc-row="(\d+)"/g)].map((m) => m[1]).join(",");
+  check("8.1 tres filas ordenadas por prioridad", rowsOrder === "1,2,0", rowsOrder);
+  check("8.1 alta como Badge warn", row(pend, 1).includes("var(--warning)") && text(row(pend, 1)).includes("alta"));
+  check("8.1 fila sin DOI", text(row(pend, 1)).includes("sin DOI"));
+  check(
+    "8.1 aria-label del DOI",
+    pend.includes('aria-label="Abrir el DOI 10.1016/j.polymer.2019.02 en el navegador"'),
+  );
+  check(
+    "8.1 DOI al navegador del sistema",
+    pend.includes('href="https://doi.org/10.1016/j.polymer.2019.02"') && pend.includes('target="_blank"') && pend.includes('rel="noopener noreferrer"'),
+  );
+  check("8.1 motivo con «Para»", text(row(pend, 2)).includes("Para") && text(row(pend, 2)).includes("Motivo 2"));
+  check("8.1 autores · año", text(row(pend, 2)).includes("Pérez, A.; Gómez, B. · 2019"));
+  const cardStyle = (pend.match(/data-docs-card="[^"]*"[^>]*style="([^"]*)"/) ?? pend.match(/style="([^"]*)"[^>]*data-docs-card/) ?? [])[1] ?? "";
+  check("8.1 borde --warning", cardStyle.includes("var(--warning) 45%"), cardStyle);
+  check("8.1 cascarón --surface-2", cardStyle.includes("var(--surface-2)"), cardStyle);
+  const up = buttons(pend).filter((b) => b.label === "Subir PDF");
+  check("8.1 un Subir PDF por fila", up.length === 3, String(up.length));
+  check("8.1 aria-label de Subir PDF", pend.includes('aria-label="Subir PDF para «Artículo 2»"'));
+  check("8.1 Subir PDF NEUTRO", up.every((b) => b.tag.includes("var(--surface-3)") && !b.tag.includes("var(--electric)")), up[0]?.tag);
+  check("8.1 input de archivo PDF", (pend.match(/accept="\.pdf,application\/pdf"/g) ?? []).length === 3);
+  check("8.1 pendiente por fila", (tp.match(/pendiente/g) ?? []).length >= 3);
+  check("8.1 sin acción para saltar", !buttons(pend).some((b) => /omit|skip|saltar|ignorar/i.test(b.label)));
+  check("8.1 título escapado", pend.includes("Degradación de &lt;b&gt;PLA&lt;/b&gt;") && !pend.includes("<b>PLA"));
+  check("8.1 sin aviso de tarea terminada", !tp.includes("ya terminó"));
+
+  // 8.2 · arrastrando sobre una fila: borde electric al 35 %.
+  const drag = view(base, { dragOver: 2 });
+  check("8.2 borde de arrastre", row(drag, 2).includes("var(--electric) 35%") && !row(drag, 1).includes("var(--electric) 35%"));
+
+  // 8.3 · motor de subida: PDF ⇒ uploadAttachment enlazado, «subiendo…», y luego `recibido`.
+  const received = request({ task_id: "task_origin01", status: "partial" }, [
+    item(0, { prioridad: "baja", titulo: "Degradación de <b>PLA</b>" }),
+    item(1, { prioridad: "alta", doi: null }),
+    item(2, { status: "recibido", attachment_id: "att_1", filename: "paper.pdf" }),
+  ]);
+  calls.length = 0;
+  let releaseUpload: () => void = () => {};
+  const gate = new Promise<void>((r) => (releaseUpload = r));
+  fetchImpl = async (url) => {
+    if (url.endsWith("/attachments")) {
+      await gate;
+      return json({ id: "att_1", filename: "paper.pdf", mime: "application/pdf", size: 4, sha256: "x", document_request: received });
+    }
+    return json({ detail: "no stub" }, 404);
+  };
+  const rows: Record<number, DocRowState> = {};
+  const seen: string[] = [];
+  let applied: DocumentRequest | null = null;
+  const setRow = (i: number, st: DocRowState | null) => {
+    if (st) rows[i] = st;
+    else delete rows[i];
+    seen.push(st ? st.phase : "clear");
+  };
+  const pdf = new File([new Uint8Array([37, 80, 68, 70])], "paper.pdf", { type: "application/pdf" });
+  const pending = runDocUpload("sess_live", base, 2, pdf, setRow, (r) => (applied = r));
+  await tick();
+  const during = view(base, { rows: { ...rows } });
+  check("8.3 durante la subida «subiendo…»", text(row(during, 2)).includes("subiendo…"), text(row(during, 2)));
+  check("8.3 botón deshabilitado subiendo", buttons(row(during, 2)).every((b) => b.label !== "Subir PDF" || b.tag.includes("disabled")));
+  releaseUpload();
+  await pending;
+  const body = calls.find((c) => c.url.endsWith("/attachments"))?.body as FormData | undefined;
+  check("8.3 request_id enviado", body instanceof FormData && body.get("request_id") === base.request_id);
+  check("8.3 item_index enviado", body instanceof FormData && body.get("item_index") === "2");
+  check("8.3 estados uploading → clear", seen.join(",") === "uploading,clear", seen.join(","));
+  check("8.3 solicitud del backend aplicada", (applied as DocumentRequest | null)?.items[2].status === "recibido");
+  const after = view((applied as DocumentRequest | null) ?? base, { rows: { ...rows } });
+  const ta = text(after);
+  check("8.3 contador 1 de 3", ta.includes("recibidos: 1 de 3"), ta.slice(0, 300));
+  check("8.3 chip attachment", text(row(after, 2)).includes("attachment:att_1") && text(row(after, 2)).includes("paper.pdf"));
+  check("8.3 recibido Badge ok", row(after, 2).includes("var(--success)") && text(row(after, 2)).includes("recibido"));
+  check("8.3 Cambiar archivo", buttons(row(after, 2)).some((b) => b.label === "Cambiar archivo"));
+  check("8.3 borde sigue --warning con pendientes", after.includes("var(--warning) 45%"));
+
+  // 8.4 · no-PDF: copy exacto y ninguna llamada al backend.
+  calls.length = 0;
+  seen.length = 0;
+  const png = new File([new Uint8Array([1])], "foto.png", { type: "image/png" });
+  await runDocUpload("sess_live", base, 0, png, setRow, () => {});
+  check("8.4 no-PDF sin backend", calls.length === 0, String(calls.length));
+  const np = view(base, { rows: { ...rows } });
+  check("8.4 copy no-PDF", text(row(np, 0)).includes("Sólo archivos PDF: «foto.png» no es un PDF."), text(row(np, 0)));
+  check("8.4 no-PDF sin Reintentar", !buttons(row(np, 0)).some((b) => b.label === "Reintentar"));
+
+  // 8.5 · error del backend: uploadError + Reintentar.
+  fetchImpl = async () => json({ detail: "item_index 9 fuera de rango" }, 422);
+  await runDocUpload("sess_live", base, 1, pdf, setRow, () => {});
+  const er = view(base, { rows: { ...rows } });
+  check(
+    "8.5 copy de error",
+    text(row(er, 1)).includes("No se pudo subir «paper.pdf»: item_index 9 fuera de rango. Reintenta."),
+    text(row(er, 1)),
+  );
+  check("8.5 Reintentar", buttons(row(er, 1)).some((b) => b.label === "Reintentar"));
+  check("8.5 error en --error", row(er, 1).includes("var(--error)"));
+
+  // 8.6 · reconstrucción (Task 1): la entrada 0 viene `recibido` del backend ⇒ la tarjeta lo pinta.
+  const { useAgentStream } = await import("@/stores/agentStream");
+  const recon = useAgentStream.getState().entries.find((e): e is DocsEntry => e.kind === "documents_request");
+  if (recon) {
+    const backendView = view(recon.request);
+    check("8.6 estado del backend en la tarjeta", text(backendView).includes("recibidos:"), text(backendView).slice(0, 200));
+  }
+  const reopened = parseDocumentRequest(
+    TOOL,
+    JSON.stringify(request({}, [item(0, { status: "recibido", attachment_id: "att_r0", filename: "r0.pdf" }), item(1), item(2)])),
+  )!;
+  const rv = view(reopened);
+  check("8.6 recibido al reabrir", text(row(rv, 0)).includes("attachment:att_r0") && text(rv).includes("recibidos: 1 de 3"));
+
+  // 8.7 · todas recibidas ⇒ pie ok y borde neutro; tarea terminada ⇒ aviso y subida permitida.
+  const all = parseDocumentRequest(
+    TOOL,
+    JSON.stringify(
+      request({}, [
+        item(0, { status: "recibido", attachment_id: "a0", filename: "a0.pdf" }),
+        item(1, { status: "recibido", attachment_id: "a1", filename: "a1.pdf" }),
+      ]),
+    ),
+  )!;
+  const done = view(all);
+  const allStyle = (done.match(/data-docs-card="[^"]*"[^>]*style="([^"]*)"/) ?? [])[1] ?? "";
+  check("8.7 todos recibidos", text(done).includes("Todos los documentos recibidos. La tarea sigue con ellos."));
+  check("8.7 borde neutro", allStyle.includes("rgba(255,255,255,0.06)") && !allStyle.includes("var(--warning)"), allStyle);
+  const gone = view(base, { taskEnded: true });
+  check(
+    "8.7 tarea terminada",
+    text(gone).includes("La tarea que los pidió ya terminó; los archivos quedan en este chat como adjuntos."),
+  );
+  check("8.7 subida sigue permitida", buttons(gone).filter((b) => b.label === "Subir PDF" && !b.tag.includes("disabled")).length === 3);
+
+  // 8.8 · inglés (fuente) y paridad de claves.
+  const en = text(view(base, { t: tEn }));
+  check("8.8 en title", en.includes("Documents requested") && en.includes("received: 0 of 3"));
+  check("8.8 en upload", en.includes("Upload PDF") && en.includes("no DOI") && en.includes("Needed for"));
+  for (const k of [
+    "title", "intro", "counter", "fromTask", "priorityHigh", "priorityMedium", "priorityLow", "reasonLabel",
+    "noDoi", "openDoi", "upload", "uploadAria", "replace", "replaceAria", "pending", "uploading", "received",
+    "uploadError", "notPdf", "retry", "allReceived", "taskGone",
+  ]) {
+    check(`8.8 clave en ${k}`, tEn(`agent.docs.${k}`) !== `agent.docs.${k}`);
+    // `es.ts` tiene la misma forma que `en.ts` (tipo `Dictionary`); aquí se fija que está traducida.
+    check(`8.8 clave es ${k}`, tEs(`agent.docs.${k}`) !== tEn(`agent.docs.${k}`));
+  }
+
+  // 8.9 · contrato visual: cero hex, tamaños y pesos del contrato.
+  const every = [pend, drag, during, after, np, er, done, gone].join("\n");
+  const styles = every.match(/style="[^"]*"/g) ?? [];
+  check("8.9 cero hex", !styles.some((s) => /#[0-9a-fA-F]{3,8}/.test(s)));
+  check("8.9 tamaños", !/font-size:(10|13|15|17|18)px/.test(every), (every.match(/font-size:(10|13|15|17|18)px/) ?? [""])[0]);
+  check("8.9 pesos", !/font-weight:(?!400|600)\d+/.test(every));
+}
+
+// ── 9 · render en el cockpit (OperationsStream) ──────────────────────────────────────────
+{
+  const { OperationsStream } = await import("@/components/agent/cockpit/OperationsStream");
+  const { LocaleProvider } = await import("@/lib/i18n");
+  const req = parseDocumentRequest(TOOL, JSON.stringify(request()))!;
+  const entries: StreamEntry[] = [{ kind: "documents_request", id: "docs-x", request: req, ts: 1 }];
+  const html = renderToStaticMarkup(
+    createElement(LocaleProvider, null, createElement(OperationsStream, { entries, verdicts: {}, onRespond: () => {} })),
+  );
+  check("9 el cockpit pinta la tarjeta", html.includes("data-docs-card") && html.includes("Documents requested"), html.slice(0, 300));
 }
 
 // ── Resultado ───────────────────────────────────────────────────────────────────────────

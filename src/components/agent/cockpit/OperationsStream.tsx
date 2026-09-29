@@ -19,6 +19,7 @@ import { HitlCard } from "./HitlCard";
 import { PendingConfirmCard } from "./PendingConfirmCard";
 import { TaskCard } from "./TaskCard";
 import { TaskNotice } from "./TaskNotice";
+import { RequestDocsCard } from "./RequestDocsCard";
 import { useStickToBottom } from "@/lib/useStickToBottom";
 import { Badge } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
@@ -726,6 +727,9 @@ export function OperationsStream({
   const tasks = useAgentStream((s) => s.tasks);
   const sessionId = useAgentStream((s) => s.sessionId);
   const upsertTask = useAgentStream((s) => s.upsertTask);
+  // Documentos pedidos (11-39 · D-192): la respuesta de una subida enlazada trae la solicitud
+  // actualizada del backend y se aplica en sitio sin esperar al `documents_update` del WS.
+  const applyDocumentRequest = useAgentStream((s) => s.applyDocumentRequest);
   // Confirmaciones persistentes (11-22 · D-187): metadatos del marco por id y el estado del WS —
   // sin conexión los botones se deshabilitan y la tarjeta sigue abierta (C-15).
   const confirmations = useAgentStream((s) => s.confirmations);
@@ -817,6 +821,15 @@ export function OperationsStream({
             agent={entry.taskAgent}
             status={entry.status}
             autoResume={entry.autoResume}
+          />
+        );
+      case "documents_request":
+        return (
+          <RequestDocsCard
+            request={entry.request}
+            sessionId={sessionId}
+            taskEnded={entry.taskEnded}
+            onUpdate={applyDocumentRequest}
           />
         );
       case "placeholder":

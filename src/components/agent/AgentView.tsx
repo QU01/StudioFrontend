@@ -21,6 +21,7 @@ import { PlanConfirmCard } from "@/components/agent/cockpit/PlanConfirmCard";
 import { PendingConfirmCard } from "@/components/agent/cockpit/PendingConfirmCard";
 import { TaskCard } from "@/components/agent/cockpit/TaskCard";
 import { TaskNotice } from "@/components/agent/cockpit/TaskNotice";
+import { RequestDocsCard } from "@/components/agent/cockpit/RequestDocsCard";
 import { TasksPendingStrip } from "@/components/agent/cockpit/TasksPendingSection";
 import { goToCard, type CardTarget } from "@/lib/attention";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
@@ -258,6 +259,7 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const sessionId = useAgentStream((s) => s.sessionId);
   const tasksMap = useAgentStream((s) => s.tasks);
   const upsertTask = useAgentStream((s) => s.upsertTask);
+  const applyDocumentRequest = useAgentStream((s) => s.applyDocumentRequest);
   const entries = useAgentStream((s) => s.entries);
   // Confirmaciones persistentes (11-22 · D-187): metadatos del marco y estado del WS (C-15).
   const confirmationsMap = useAgentStream((s) => s.confirmations);
@@ -318,6 +320,11 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
     .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
   const taskNotices = entries.filter(
     (e): e is Extract<typeof e, { kind: "task_notice" }> => e.kind === "task_notice",
+  );
+  // Documentos pedidos al usuario (11-39 · D-192): la MISMA tarjeta que el cockpit, con el estado
+  // que manda el backend; la subida se completa también desde el drawer.
+  const docsRequests = entries.filter(
+    (e): e is Extract<typeof e, { kind: "documents_request" }> => e.kind === "documents_request",
   );
   // Confirmaciones del drawer (D-187): TODAS las abiertas —puede haber varias, de primer plano y
   // de modo `pending`— y, hasta que el turno cierre, la de primer plano ya resuelta (su badge,
@@ -448,6 +455,16 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         {taskNotices.map((n) => (
           <div key={n.id} className="animate-fade-in-up">
             <TaskNotice taskId={n.taskId} agent={n.taskAgent} status={n.status} autoResume={n.autoResume} />
+          </div>
+        ))}
+        {docsRequests.map((d) => (
+          <div key={d.id} className="animate-fade-in-up">
+            <RequestDocsCard
+              request={d.request}
+              sessionId={sessionId}
+              taskEnded={d.taskEnded}
+              onUpdate={applyDocumentRequest}
+            />
           </div>
         ))}
 

@@ -1900,6 +1900,41 @@ export const en = {
     loadError: "Could not load the installed packages: {message}.",
     retry: "Retry",
   },
+  // Settings → Platform diagnostics (11-34 · UI-SPEC §S9, D-189, D-211). `agoNow`/`agoSeconds`/
+  // `agoMinutes`/`agoHours` fill `{ago}` of `lastRun`; `goToPackages` links the reinstall list to the
+  // Python packages section; `retry` completes the error state.
+  health: {
+    section: "Platform diagnostics",
+    intro:
+      "Checks versions, interpreters, campaign engines, Studio's MCP server and a full evaluation with a toy model. Use it when something fails, even if QUO does not respond.",
+    run: "Run diagnostics",
+    running: "Running diagnostics…",
+    lastRun: "last run {ago}",
+    agoNow: "a moment ago",
+    agoSeconds: "{n} s ago",
+    agoMinutes: "{n} min ago",
+    agoHours: "{n} h ago",
+    copy: "Copy report",
+    groupVersions: "Versions",
+    groupRuntime: "Agent runtime",
+    groupInterpreters: "Interpreters",
+    groupModules: "Critical modules",
+    groupPackages: "Installed packages",
+    groupEngines: "Campaign engines",
+    groupServices: "Services",
+    groupOpenWork: "Open tasks and confirmations",
+    groupE2e: "End-to-end evaluation",
+    statusOk: "ok",
+    statusWarn: "check",
+    statusErr: "failing",
+    statusMissing: "unavailable",
+    e2eOk: "toy model evaluated in {ms} ms",
+    e2eFail: "The toy evaluation failed: {message}. Campaigns and evaluations will fail the same way.",
+    reinstall: "Packages to reinstall after the interpreter change: {list}",
+    goToPackages: "Go to Python packages",
+    failed: "Diagnostics could not run: {message}. The backend may be down; restart Studio.",
+    retry: "Retry",
+  },
 } as const;
 
 /**

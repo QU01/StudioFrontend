@@ -16,6 +16,7 @@ import { useLocale, useT, type Locale } from "@/lib/i18n";
 import { McpServersPanel } from "./McpServersPanel";
 import { PythonPackagesPanel } from "./PythonPackagesPanel";
 import { ExternalAgentsPanel } from "./ExternalAgentsPanel";
+import { PlatformHealthPanel, PYTHON_PACKAGES_ANCHOR } from "./PlatformHealthPanel";
 
 // Model catalogs (RESEARCH, current 2026). NO gemini-2.0-* (discontinued 2026-06-01).
 const GEMINI_MODELS = [
@@ -606,13 +607,19 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 
         {/* Paquetes de Python del sandbox (11-28 · UI-SPEC §S5.2, D-197/D-198): lista, alta con la
             misma tarjeta que el chat, desinstalación en línea e índice de paquetes. */}
-        <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+        <div id={PYTHON_PACKAGES_ANCHOR} className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
           <PythonPackagesPanel />
         </div>
 
         {/* Studio como servidor MCP local para agentes externos (ADR 0006). */}
         <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
           <ExternalAgentsPanel />
+        </div>
+
+        {/* Diagnóstico de la plataforma (11-34 · UI-SPEC §S9.2, D-189): al final del cuerpo, sólo
+            bajo demanda; funciona aunque QUO no responda. */}
+        <div className="pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+          <PlatformHealthPanel />
         </div>
       </div>
 

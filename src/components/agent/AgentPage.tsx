@@ -142,6 +142,10 @@ export type StreamEntry =
       output: string;
       status: "running" | "done" | "error";
       ts: number;
+      // Salida recortada PARA EL MODELO (11-09 · D-203): sólo presentes si el `tool_end` las trae;
+      // el `output` de la entrada sigue siendo el íntegro.
+      truncated?: boolean;
+      resultHandle?: string;
     }
   // Razonamiento del modelo (thought parts de ADK, 05.1). Es una entrada SEPARADA del
   // `text`: 04-10 probó que mezclarlo con la respuesta rompe el markdown. Se acumula por

@@ -335,6 +335,76 @@ const GROUP_LABELS_EN = [
   check("5 es e2eOk", tEs("health.e2eOk", { ms: 812 }) === "modelo de juguete evaluado en 812 ms");
   check("5 es reinstall", tEs("health.reinstall", { list: "pint==0.24.4" }) === "Paquetes a reinstalar tras el cambio de intérprete: pint==0.24.4");
   check("5 es groupE2e", tEs("health.groupE2e") === "Evaluación de extremo a extremo");
+  check("5 es truncated", tEs("agent.output.truncated") === "recortado para el modelo");
+  check(
+    "5 es truncatedHelp",
+    tEs("agent.output.truncatedHelp", { handle: "res_1" }) ===
+      "El agente recibió la primera parte y puede leer el resto con read_result (res_1).",
+  );
+}
+
+// ── 6 · marcador de salida recortada (D-203) ─────────────────────────────────────────────
+{
+  const { useAgentStream } = await import("@/stores/agentStream");
+  const { ToolEntry } = await import("@/components/agent/cockpit/OperationsStream");
+  type StreamEntry = import("@/components/agent/AgentPage").StreamEntry;
+  type ToolE = Extract<StreamEntry, { kind: "tool" }>;
+
+  useAgentStream.getState().connect();
+  const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+  check("6 socket simulado", !!ws);
+  ws.onopen?.();
+  const emit = (ev: Record<string, unknown>) => ws.onmessage?.({ data: JSON.stringify(ev) });
+  const tools = () => useAgentStream.getState().entries.filter((e): e is ToolE => e.kind === "tool");
+
+  emit({ type: "tool_start", tool: "read_workspace_file", input: { path: "big.csv" }, agent: "quo" });
+  emit({ type: "tool_end", tool: "read_workspace_file", output: "x".repeat(30_000), truncated: true, result_handle: "res_0123456789ab", agent: "quo" });
+  emit({ type: "tool_start", tool: "ping", input: {}, agent: "quo" });
+  emit({ type: "tool_end", tool: "ping", output: "{\"ok\": true}", agent: "quo" });
+  const [big, small] = tools();
+  check("6 en vivo: truncated", big?.truncated === true, JSON.stringify(big && { ...big, output: "…" }));
+  check("6 en vivo: resultHandle", big?.resultHandle === "res_0123456789ab");
+  check("6 en vivo: salida íntegra", big?.output.length === 30_000);
+  check(
+    "6 sin marcas la entrada es la de hoy",
+    !!small && Object.keys(small).sort().join(",") === "agent,id,input,kind,output,status,tool,ts",
+    small ? Object.keys(small).sort().join(",") : "sin entrada",
+  );
+
+  // Replay del historial: el mismo par de eventos reproducido desde la sesión persistida.
+  fetchImpl = async (url) =>
+    url.includes("/api/agent/sessions/sess_replay")
+      ? json({
+          id: "sess_replay",
+          entries: [
+            { type: "tool_start", tool: "read_workspace_file", input: { path: "big.csv" }, agent: "quo" },
+            { type: "tool_end", tool: "read_workspace_file", output: "preview", truncated: true, result_handle: "res_0123456789ab", agent: "quo" },
+          ],
+        })
+      : json([], 200);
+  await useAgentStream.getState().switchSession("sess_replay");
+  const replayed = tools();
+  check("6 replay: una entrada", replayed.length === 1, String(replayed.length));
+  check("6 replay: truncated", replayed[0]?.truncated === true);
+  check("6 replay: resultHandle", replayed[0]?.resultHandle === "res_0123456789ab");
+
+  // ToolEntry: badge dim «trimmed for the model» con el title que cita el handle.
+  const row = (entry: ToolE) => render(createElement(ToolEntry, { entry }));
+  const withBadge = row(big!);
+  const sb = text(withBadge);
+  check("6 badge", sb.includes("trimmed for the model"), excerpt(sb));
+  check(
+    "6 title con el handle",
+    withBadge.includes(
+      'title="The agent received the first part and can read the rest with read_result (res_0123456789ab)."',
+    ),
+    excerpt(withBadge, 1500),
+  );
+  check("6 badge dim", withBadge.includes("var(--ink-muted)") && withBadge.includes("var(--surface-2)"));
+  const plain = text(row(small!));
+  check("6 sin marca no hay badge", !plain.includes("trimmed for the model"), excerpt(plain));
+  const evil = row({ ...big!, resultHandle: "<img src=x onerror=alert(1)>" });
+  check("6 handle escapado", !evil.includes("<img src=x"), excerpt(evil, 1500));
 }
 
 // ── 7 · cero hex, cero HTML crudo, tamaños del contrato ──────────────────────────────────

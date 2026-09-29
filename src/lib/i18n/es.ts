@@ -1784,6 +1784,10 @@ export const es: Dictionary = {
       metadataTitle: "Metadatos no válidos ({n}) — registro bloqueado",
       metadataBody: "El esquema de metadatos es cerrado: quita o corrige estas claves y vuelve a proponer.",
     },
+    output: {
+      truncated: "recortado para el modelo",
+      truncatedHelp: "El agente recibió la primera parte y puede leer el resto con read_result ({handle}).",
+    },
   },
   packages: {
     section: "Paquetes de Python",

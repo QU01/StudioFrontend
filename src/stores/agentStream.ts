@@ -877,10 +877,19 @@ function reduce(
       set((s) => {
         // entries: cerrar la última tool-call running que coincida por nombre
         const entries = [...s.entries];
+        // Salida recortada para el modelo (11-09 · D-203): las marcas se copian SÓLO si vienen;
+        // sin ellas la entrada es la de siempre. Igual en vivo que en replay.
+        const recorte =
+          event.truncated === true
+            ? {
+                truncated: true,
+                ...(typeof event.result_handle === "string" ? { resultHandle: event.result_handle } : {}),
+              }
+            : {};
         for (let i = entries.length - 1; i >= 0; i--) {
           const e = entries[i];
           if (e.kind === "tool" && e.tool === event.tool && e.status === "running") {
-            entries[i] = { ...e, output: event.output ?? "", status: "done" };
+            entries[i] = { ...e, output: event.output ?? "", status: "done", ...recorte };
             break;
           }
         }

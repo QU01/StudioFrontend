@@ -1814,6 +1814,11 @@ export const en = {
       metadataTitle: "Invalid metadata ({n}) — registration blocked",
       metadataBody: "The metadatos schema is closed: remove or fix these keys and propose again.",
     },
+    // S9.3 · Tool output trimmed for the model (11-34 · UI-SPEC §Copywriting `agent.output.*`, D-203).
+    output: {
+      truncated: "trimmed for the model",
+      truncatedHelp: "The agent received the first part and can read the rest with read_result ({handle}).",
+    },
   },
   // Python packages of the sandbox (11-28 · UI-SPEC §S5, D-197, D-198, D-201, D-211).
   packages: {

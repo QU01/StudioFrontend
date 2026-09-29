@@ -275,6 +275,12 @@ export interface AgentEvent {
   // ── Additive 11-13/11-22 (tool_confirmation; opcionales — consumidores viejos los ignoran) ──
   created_at?: string; // ISO-8601 UTC: cuándo se pidió la confirmación
   expires_at?: string; // ISO-8601 UTC: cuándo caduca sin respuesta (D-187)
+  // ── Additive 11-09 (tool_end; opcionales — consumidores viejos los ignoran) ──
+  // El `output` del stream llega ÍNTEGRO; estas marcas dicen que el MODELO sólo vio el preview
+  // y puede leer el resto con `read_result(result_handle)` (D-203). `result_handle` puede ser
+  // `null` si el almacén de resultados no pudo escribirse.
+  truncated?: boolean;
+  result_handle?: string | null;
 }
 
 export interface ToolCallDisplay {

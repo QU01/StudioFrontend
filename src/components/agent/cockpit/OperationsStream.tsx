@@ -20,6 +20,8 @@ import { PendingConfirmCard } from "./PendingConfirmCard";
 import { TaskCard } from "./TaskCard";
 import { TaskNotice } from "./TaskNotice";
 import { useStickToBottom } from "@/lib/useStickToBottom";
+import { Badge } from "@/components/phy/ui";
+import { useT } from "@/lib/i18n";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string): string {
@@ -51,7 +53,8 @@ function AgentLabel({ agent }: { agent: string }) {
 
 // ── Fila de tool-call: dot de estado, tool mono electric, agente, timestamp;
 // args/resultado colapsados por defecto (auditoría visible sin ruido — D-87). ──
-function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> }) {
+export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   // `create_visualization` devuelve el spec Plotly como texto (VISUALIZATION_SPEC:{...}).
   // Volcarlo en el <pre> del resultado enseñaba kilobytes de base64 en vez del gráfico:
@@ -118,6 +121,14 @@ function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool" }> })
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--electric)", fontWeight: 600 }}>
           {entry.tool}
         </span>
+        {/* S9.3 (11-34 · D-203): el MODELO sólo vio el preview de esta salida; la de aquí es la
+            íntegra. Nada más cambia en la fila, y el payload de una tarjeta de confirmación
+            nunca se recorta (D-115). */}
+        {entry.truncated && (
+          <span title={t("agent.output.truncatedHelp", { handle: entry.resultHandle ?? "—" })}>
+            <Badge tone="dim">{t("agent.output.truncated")}</Badge>
+          </span>
+        )}
         <span style={{ flex: 1 }} />
         <AgentLabel agent={entry.agent} />
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)" }}>{ts(entry.ts)}</span>

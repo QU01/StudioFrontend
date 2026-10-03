@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, Settings2 } from "lucide-react";
 import {
-  fetchModelCatalog,
+  fetchProvidersCatalog,
   fetchProviderStatus,
   getQuasarBridge,
   setProvider,
-  type ModelCatalog,
+  type ProviderCatalogGroup,
   type ProviderId,
   type ProviderStatus,
 } from "@/lib/agent-api";
 import { useAgentStream } from "@/stores/agentStream";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
+import { GroupedModelPicker } from "./GroupedModelPicker";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "@/lib/i18n";
 
@@ -58,7 +59,7 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
 
   const [estado, setEstado] = useState<ProviderStatus | null>(null);
   /** `undefined` = aún cargando · `null` = el catálogo no respondió · objeto = catálogo real. */
-  const [catalogo, setCatalogo] = useState<ModelCatalog | null | undefined>(undefined);
+  const [catalogo, setCatalogo] = useState<ProviderCatalogGroup[] | null | undefined>(undefined);
   const [abierto, setAbierto] = useState(false);
   const [ajustes, setAjustes] = useState(false);
   const [busqueda, setBusqueda] = useState("");
@@ -71,16 +72,16 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
   // hay una segunda fuente que pueda contradecir a la primera (D-119).
   useEffect(() => {
     let cancelado = false;
-    void Promise.all([fetchProviderStatus(), fetchModelCatalog()]).then(([st, cat]) => {
+    void Promise.all([fetchProviderStatus(), fetchProvidersCatalog()]).then(([st, cat]) => {
       if (cancelado) return;
       setEstado(st);
       setCatalogo(cat);
       const modelo = st?.model_id ?? null;
-      const entrada = cat?.models.find((m) => m.id === modelo);
+      const entrada = cat?.find(g => g.provider === st?.provider)?.models.find((m) => m.id === modelo);
       // `entrada.vision` se propaga TAL CUAL: si el catálogo dice `null`, el store dice
       // `null`. Un `?? false` aquí convertiría "no lo sé" en "no puede" (RQ-G-3).
       setActiveModel(st?.provider ?? null, modelo, entrada ? entrada.vision : null);
-    });
+    }).catch(() => { if (!cancelado) setCatalogo(null); });
     return () => {
       cancelado = true;
     };
@@ -89,8 +90,8 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
   // Conexión REAL con el proveedor: que el catálogo del proxy traiga modelos prueba que
   // el backend habló de verdad con él. Sin proveedor activo el backend responde 200 con
   // `models: []` (contrato de 05.1-05) — no es un error, pero tampoco es una conexión.
-  const conectado = Boolean(catalogo && catalogo.models.length > 0);
-  const sinCatalogo = catalogo === null || (catalogo !== undefined && catalogo.models.length === 0);
+  const conectado = Boolean(catalogo && catalogo.some(g => g.provider === estado?.provider && g.status === 'ok'));
+  const sinCatalogo = catalogo === null || (catalogo !== undefined && catalogo.length === 0);
   const cargando = catalogo === undefined;
 
   const idCompleto =
@@ -103,15 +104,15 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
 
   const filtrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    const modelos = catalogo?.models ?? [];
-    return q ? modelos.filter((m) => m.id.toLowerCase().includes(q)) : modelos;
+    const modelos = catalogo?.flatMap(g => g.models.map(m => ({...m, provider: g.provider, groupLabel: g.label}))) ?? [];
+    return q ? modelos.filter((m) => (m.groupLabel + " " + m.provider + " " + m.id + " " + m.label).toLowerCase().includes(q)) : modelos;
   }, [catalogo, busqueda]);
 
   const aplicarModelo = useCallback(
-    async (modelId: string) => {
+    async (modelId: string, selectedProvider?: ProviderId) => {
       const id = modelId.trim();
       if (!id) return;
-      const proveedor = estado?.provider;
+      const proveedor = selectedProvider ?? estado?.provider;
       if (!proveedor) {
         setAviso(t("cards.composer.provider.keyNotRestorable"));
         return;
@@ -137,16 +138,17 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
         await setProvider({
           provider: proveedor as ProviderId,
           model_id: id,
-          api_base: estado?.api_base ?? undefined,
+          api_base: proveedor === estado?.provider ? estado?.api_base ?? undefined : undefined,
           api_key: clave ?? undefined,
         });
+        await bridge?.provider.set({ provider: proveedor, model_id: id });
         setAviso(null);
         setAbierto(false);
         setBusqueda("");
         setManual("");
         setRefresco((n) => n + 1); // releer proveedor + catálogo: la verdad es del backend
-      } catch {
-        setAviso(t("cards.composer.provider.applyFailed"));
+      } catch (error) {
+        setAviso(error instanceof Error ? error.message : t("cards.composer.provider.applyFailed"));
       }
     },
     [estado, t],
@@ -306,7 +308,7 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
                   }}
                 />
               </div>
-            ) : filtrados.length === 0 ? (
+            ) : busqueda.trim() && filtrados.length === 0 && !catalogo?.some(g => g.label.toLowerCase().includes(busqueda.toLowerCase())) ? (
               <div
                 style={{
                   padding: "12px",
@@ -318,62 +320,9 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
                 {t("cards.composer.provider.noMatch", { query: busqueda.trim() })}
               </div>
             ) : (
-              filtrados.map((m) => {
-                const activo = m.id === estado?.model_id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void aplicarModelo(m.id)}
-                    aria-current={activo ? "true" : undefined}
-                    // `vision: null` = metadata desconocida, NO "no soporta": se dice.
-                    title={m.vision === null ? t("cards.composer.attachments.visionUnknown") : m.id}
-                    className="hitl-focusable"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      width: "100%",
-                      padding: "8px 12px",
-                      background: activo ? "var(--surface-3)" : "transparent",
-                      border: "none",
-                      cursor: "pointer",
-                      textAlign: "left",
-                    }}
-                  >
-                    <span
-                      style={{
-                        ...MONO_12,
-                        flex: 1,
-                        minWidth: 0,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        color: "var(--ink-primary)",
-                        fontWeight: activo ? 600 : 400,
-                      }}
-                    >
-                      {m.id}
-                    </span>
-                    {m.vision === true && (
-                      <span
-                        style={{
-                          fontFamily: "var(--quasar-font-mono)",
-                          fontSize: "11px",
-                          padding: "0 4px",
-                          borderRadius: "var(--radius-sm)",
-                          border: "1px solid rgba(255,255,255,0.10)",
-                          color: "var(--ink-muted)",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {t("cards.composer.provider.vision")}
-                      </span>
-                    )}
-                  </button>
-                );
-              })
+              <GroupedModelPicker groups={catalogo ?? []} query={busqueda}
+                provider={estado?.provider} model={estado?.model_id}
+                onSelect={(provider, model) => void aplicarModelo(model, provider)} />
             )}
           </div>
 
@@ -392,6 +341,8 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
               {aviso}
             </p>
           )}
+          <button type="button" onClick={() => {setAbierto(false); setAjustes(true);}}
+            className="hitl-focusable w-full p-3 text-left text-xs">Configurar proveedores</button>
         </div>
       )}
 

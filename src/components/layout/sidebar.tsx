@@ -48,6 +48,7 @@ interface SidebarProps {
 }
 
 const TOOLS: NavItem[] = [
+  { icon: Brain, label: "Prime Radiant", id: "prime-radiant" },
   { icon: Database,       label: "Data",              id: "data" },
   { icon: GitBranch,      label: "Pipeline",          id: "pipeline" },
   { icon: Brain,          label: "Neural Net",        id: "neural" },

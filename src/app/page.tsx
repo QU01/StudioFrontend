@@ -16,6 +16,7 @@ import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
 import { ExternalApprovalHost } from "@/components/agent/external/ExternalApprovalHost";
 import { PhyModelsView } from "@/components/phy/PhyModelsView";
+import { PrimeRadiantView } from "@/components/prime-radiant/PrimeRadiantView";
 import { usePhyNavigation } from "@/stores/phyNavigation";
 import { CadStudioView } from "@/components/cad/CadStudioView";
 import { useCadNavigation } from "@/stores/cadNavigation";
@@ -160,6 +161,9 @@ export default function Home() {
           <PhyModelsView active={activeView === "phy-models"} />
         </div>
         {/* Vista CAD (09-14, D-161/H-7): montada oculta con `active` — el visor no crea WebGL a ciegas. */}
+        <div style={{ display: activeView === "prime-radiant" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <PrimeRadiantView active={activeView === "prime-radiant"} />
+        </div>
         <div style={{ display: activeView === "cad" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
           <CadStudioView active={activeView === "cad"} />
         </div>

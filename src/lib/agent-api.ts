@@ -7,6 +7,15 @@ import type { AttentionBridge } from "./attention";
 
 // Exportado para los clientes REST hermanos (`agentTasks.ts`, 11-15): una sola base de API.
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+export interface ProviderCatalogGroup {
+  provider: ProviderId; label: string; status: "ok" | "unavailable" | "error";
+  error?: string; fetched_at?: string; models: {id: string; label: string; vision: boolean | null}[];
+}
+export async function fetchProvidersCatalog(): Promise<ProviderCatalogGroup[]> {
+  const response = await fetchWithAuth(`${API_BASE}/api/system/providers/catalog`);
+  if (!response.ok) throw new Error("No se pudo obtener el catálogo de proveedores");
+  return response.json();
+}
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 // ── Provider / model / key wiring (D-24, RQ-X-1) ────────────────────────────────

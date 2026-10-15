@@ -35,14 +35,15 @@ import { openInCad } from "@/stores/cadNavigation";
 import { CommandDiff } from "./CommandDiff";
 
 /** Tools `cad_*` con diálogo propio (09-11 `_SELF_CONFIRMING_TOOLS`; 09-19 añade `cad_optree_edit`). */
-export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit"]);
+export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit", "mesh_cfd"]);
 
-const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run"]);
+const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run", "mesh_cfd"]);
 
 /** Etiqueta del botón de aprobación por tool (UI-SPEC §S6 / Copywriting «CTA — diálogos HITL»). */
 export function cadHitlApproveLabel(tool: string, t: Translate): string {
   if (tool === "cad_script_propose") return t("cad.hitl.saveScript");
   if (tool === "cad_optree_edit") return t("cad.diff.accept");
+  if (tool === "mesh_cfd") return t("cad.mesh.hitl.confirm");
   if (COSTLY_TOOLS.has(tool)) return t("cad.hitl.confirmGenerate");
   return t("cad.hitl.approve");
 }
@@ -351,6 +352,44 @@ function OpTreeEditContent({ p, t }: { p: Record<string, unknown>; t: Translate 
   );
 }
 
+// ── `mesh_cfd`: qué se va a mallar, cómo y en qué formatos (antes de gastar cómputo) ──
+
+function MeshContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const sm = asRecord(p.summary) ?? {};
+  const infl = asRecord(sm.inflation);
+  const outputs = Array.isArray(sm.outputs) ? sm.outputs.filter((o): o is string => typeof o === "string") : [];
+  const selections = Array.isArray(sm.named_selections) ? sm.named_selections.filter((o): o is string => typeof o === "string") : [];
+  const rows: [string, string][] = [
+    [t("cad.mesh.hitl.geometry"), asString(sm.geometry, "—")],
+    [t("cad.mesh.hitl.domain"), asString(sm.mode, "—") === "internal" ? t("cad.mesh.setup.internal") : t("cad.mesh.setup.external")],
+    [
+      t("cad.mesh.hitl.inflation"),
+      infl
+        ? t("cad.mesh.hitl.inflationLine", {
+            n: String(infl.layers ?? "—"),
+            g: String(infl.growth_rate ?? "—"),
+            first: String(infl.first_layer ?? "—"),
+          })
+        : t("cad.mesh.setup.off"),
+    ],
+    [t("cad.mesh.hitl.selections"), selections.length ? selections.join(", ") : t("cad.mesh.hitl.autoSelections")],
+    [t("cad.hitl.outputs"), outputs.map((o) => t(`cad.mesh.format.${o}`)).join(", ") || "—"],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <Body>{t("cad.mesh.hitl.body")}</Body>
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 3 }}>
+        {rows.map(([k, v]) => (
+          <span key={k} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", wordBreak: "break-all" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{k}: </span>
+            {v}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export interface CadHitlContentProps {
   tool: string;
   payload: unknown;
@@ -366,6 +405,7 @@ export function CadHitlContent({ tool, payload }: CadHitlContentProps): ReactNod
   if (kind === "script") return <ScriptContent p={p} t={t} />;
   if (kind === "cad_run" || kind === "cad_from_run") return <CostContent kind={kind} p={p} t={t} />;
   if (kind === "optree_edit") return <OpTreeEditContent p={p} t={t} />;
+  if (kind === "mesh_cfd") return <MeshContent p={p} t={t} />;
   return <WarningNotice text={t("cad.hitl.unknownPayload", { kind })} />;
 }
 

@@ -29,6 +29,7 @@ import { SessionPicker } from "@/components/agent/SessionPicker";
 import { AttachmentBar } from "@/components/agent/AttachmentBar";
 import { agentSwitchView } from "@/lib/agent-events";
 import { useStickToBottom } from "@/lib/useStickToBottom";
+import { MeshRunChip, meshRunIdFrom } from "@/components/cad/mesh/MeshRunChip";
 
 // El puente tool_end → canvases se movió VERBATIM a `lib/agent-canvas-bridge.ts`:
 // con el WS único (05.1-03) el store es el único consumidor de eventos y lo emite
@@ -50,6 +51,8 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
       : null;
   // 260913-dqw: widget/dashboard propuesto (inerte) — se pinta con preview y botón.
   const dashboardArtifact = tc.status === "done" ? parseDashboardArtifact(tc.tool, tc.output) : null;
+  // Mallado CFD: la corrida que lanzó o consultó QUO, con su estado real y «Abrir en CAD».
+  const meshRunId = tc.status === "done" ? meshRunIdFrom(tc.tool, tc.output) : null;
 
   const statusIcon =
     tc.status === "running" ? (
@@ -113,6 +116,7 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
       {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
+      {meshRunId && <MeshRunChip runId={meshRunId} />}
     </div>
   );
 }

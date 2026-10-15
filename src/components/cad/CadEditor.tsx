@@ -156,6 +156,8 @@ export interface CadEditorProps {
   backend: CadBackendState;
   openedFrom?: CadEditorOpenedFrom | null;
   onBack: () => void;
+  /** «Mallar CFD»: abre el mallado del borrador (se exporta su STEP antes de mallar). */
+  onMesh?: (draftId: string, draftName: string) => void;
 }
 
 const SAVE_DEBOUNCE_MS = 1000;
@@ -408,6 +410,7 @@ export function CadEditor({
   backend,
   openedFrom = null,
   onBack,
+  onMesh,
 }: CadEditorProps) {
   const t = useT();
 
@@ -1945,6 +1948,25 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
           >
             {t("cad.editor.export")}
           </button>
+          {onMesh ? (
+            <button
+              type="button"
+              onClick={() => onMesh(draftId, draft?.name ?? draftId)}
+              disabled={actionsDisabled}
+              title={disabledTitle ?? t("cad.mesh.editorButtonTitle")}
+              className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "13px",
+                background: "var(--surface-3)",
+                color: "var(--ink-primary)",
+                border: "1px solid rgba(58,160,255,0.45)",
+              }}
+            >
+              <Layers size={14} aria-hidden="true" />
+              {t("cad.mesh.editorButton")}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setPublishOpen(true)}

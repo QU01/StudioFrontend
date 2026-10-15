@@ -18,6 +18,10 @@
 //   · from_node ⇒ análogo con `origin.kind = "from_node"` («nodo {id} (exploratorio)»).
 // La resolución es asíncrona: el estado React se escribe sólo tras cada `await` (nunca en
 // el cuerpo de un efecto). Todo copy por `t` bajo `cad.studio.*` (D-162).
+//
+// Tercera vista `mesh` (mallado CFD con Gmsh, `MeshStudio`): `mesh` abre una corrida (la de la
+// pestaña «Mallado» o la que lanzó QUO con `mesh_cfd`); `mesh_new` malla un borrador (exporta su
+// STEP primero) o una geometría del workspace. «Volver» regresa a donde se vino (editor o inicio).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CadDraft, CadParamSpec, CreateCadDraftBody } from "@/lib/cadGenerators";
@@ -34,12 +38,20 @@ import { useT } from "@/lib/i18n";
 import { useCadBackend } from "./BackendStatusBadge";
 import { CadEditor, type CadEditorOpenedFrom } from "./CadEditor";
 import { CadHome, type CadHomeTab } from "./CadHome";
+import { MeshStudio, type MeshStudioTarget } from "./mesh/MeshStudio";
 
 export interface CadStudioViewProps {
   active: boolean;
 }
 
-type View = "home" | "editor";
+type View = "home" | "editor" | "mesh";
+
+interface MeshState {
+  target: MeshStudioTarget;
+  /** Remonta `MeshStudio` en cada apertura (cada destino arranca con su propio formulario). */
+  key: number;
+  returnTo: "home" | "editor";
+}
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera del editor. */
 type OpenedFrom = CadEditorOpenedFrom | null;
@@ -77,6 +89,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   const [homeTab, setHomeTab] = useState<CadHomeTab | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [mesh, setMesh] = useState<MeshState | null>(null);
   /** Apertura en curso (`pendingOpen` o «Nuevo diseño») y su error, si lo hubo. */
   const [opening, setOpening] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -98,6 +111,13 @@ export function CadStudioView({ active }: CadStudioViewProps) {
       const stale = () => seq !== openSeq.current;
       if (target.kind === "home") {
         setView("home");
+        setOpening({ busy: false, error: null });
+        return;
+      }
+      if (target.kind === "mesh" || target.kind === "mesh_new") {
+        setMesh((m) => ({ target, key: (m?.key ?? 0) + 1, returnTo: "home" }));
+        setHomeTab("meshes");
+        setView("mesh");
         setOpening({ busy: false, error: null });
         return;
       }
@@ -202,6 +222,25 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     setRefreshKey((k) => k + 1);
   }, []);
 
+  const openMeshFromEditor = useCallback((draftId: string, draftName: string) => {
+    setMesh((m) => ({ target: { kind: "mesh_new", draftId, draftName }, key: (m?.key ?? 0) + 1, returnTo: "editor" }));
+    setView("mesh");
+  }, []);
+
+  if (view === "mesh" && mesh) {
+    return (
+      <MeshStudio
+        key={mesh.key}
+        active={active}
+        target={mesh.target}
+        onBack={() => {
+          if (mesh.returnTo === "editor" && editor) setView("editor");
+          else backHome();
+        }}
+      />
+    );
+  }
+
   if (view === "editor" && editor) {
     return (
       <CadEditor
@@ -212,6 +251,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         backend={backend}
         openedFrom={editor.openedFrom}
         onBack={backHome}
+        onMesh={openMeshFromEditor}
       />
     );
   }
@@ -237,6 +277,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         onOpenDraft={(draftId) => void openTarget({ kind: "draft", draftId })}
         onNewDraft={() => void newDraft()}
         onOpenGenerator={(ref) => void openTarget({ kind: "generator", ref })}
+        onOpenMeshRun={(runId) => void openTarget({ kind: "mesh", runId })}
+        onNewMesh={(geometryPath) => void openTarget({ kind: "mesh_new", geometryPath })}
         refreshKey={refreshKey}
       />
     </div>

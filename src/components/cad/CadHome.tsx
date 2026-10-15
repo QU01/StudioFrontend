@@ -49,9 +49,10 @@ import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/p
 import { GenerateGeometryDialog } from "@/components/geometry/GenerateGeometryDialog";
 import { useT, type Translate } from "@/lib/i18n";
 import { BackendStatusBadge, type CadBackendState } from "./BackendStatusBadge";
+import { MeshRunsTab } from "./mesh/MeshRunsTab";
 import { CadDownloadButton } from "./CadArtifactDownload";
 
-export type CadHomeTab = "drafts" | "generators";
+export type CadHomeTab = "drafts" | "generators" | "meshes";
 
 export interface CadHomeProps {
   active: boolean;
@@ -63,6 +64,9 @@ export interface CadHomeProps {
   onNewDraft: () => void;
   /** «Abrir en CAD» de un publicado: borrador NUEVO derivado de `name@version`. */
   onOpenGenerator: (ref: string) => void;
+  /** Pestaña «Mallado»: abrir una corrida de mallado CFD / mallar una geometría subida. */
+  onOpenMeshRun?: (runId: string) => void;
+  onNewMesh?: (geometryPath: string) => void;
   /** Súbelo para forzar una relectura (p. ej. al volver del editor). */
   refreshKey?: number;
 }
@@ -204,6 +208,8 @@ export function CadHome({
   onOpenDraft,
   onNewDraft,
   onOpenGenerator,
+  onOpenMeshRun,
+  onNewMesh,
   refreshKey = 0,
 }: CadHomeProps) {
   const t = useT();
@@ -370,6 +376,7 @@ export function CadHome({
       <div className="flex items-center gap-2 flex-wrap">
         {tabButton("drafts", t("cad.home.tabDrafts"))}
         {tabButton("generators", t("cad.home.tabGenerators"))}
+        {onOpenMeshRun && onNewMesh ? tabButton("meshes", t("cad.mesh.runs.tab")) : null}
         <span className="flex-1" />
         {effectiveTab === "drafts" && !draftsLoading && draftItems.length > 0 ? (
           <button type="button" onClick={onNewDraft} className={BUTTON_CLASS} style={electricStyle}>
@@ -379,7 +386,9 @@ export function CadHome({
         ) : null}
       </div>
 
-      {effectiveTab === "drafts" ? (
+      {effectiveTab === "meshes" && onOpenMeshRun && onNewMesh ? (
+        <MeshRunsTab active={active} onOpenRun={onOpenMeshRun} onNewMesh={onNewMesh} />
+      ) : effectiveTab === "drafts" ? (
         draftsLoading ? (
           <SkeletonGrid />
         ) : drafts.error ? (

@@ -1,8 +1,8 @@
-// Cliente del mallado CFD (`/api/meshing`, Gmsh en proceso aparte en el backend).
+// Cliente del mallado CFD y estructural FEM (`/api/meshing`, Gmsh en proceso aparte en el backend).
 //
 // Mismo patrón que `cadGenerators.ts`: todo por `fetchWithAuth`, lecturas tolerantes (null / [])
-// para estados y sondeo, y los tipos son ESPEJO del contrato `cfd-mesh/1.0` del backend
-// (`services/meshing/contract.py`) y de su `report.json` — el frontend no los redefine.
+// para estados y sondeo, y los tipos son ESPEJO de los contratos `cfd-mesh/1.0` y `fem-mesh/1.0`
+// del backend (`services/meshing/contract.py`) y de su `report.json` — el frontend no los redefine.
 
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
@@ -15,9 +15,12 @@ export type MeshMode = "internal" | "external";
 export type FlowDirection = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
 export type PatchType = "wall" | "inlet" | "outlet" | "farfield" | "symmetry" | "patch";
 export type PlaneSelector = "xmin" | "xmax" | "ymin" | "ymax" | "zmin" | "zmax";
-export type MeshOutput = "fluent" | "openfoam" | "su2" | "cgns" | "msh" | "unv" | "vtk";
+export type CfdOutput = "fluent" | "openfoam" | "su2" | "cgns" | "msh" | "unv" | "vtk";
+export type FemOutput = "abaqus" | "nastran" | "med" | "msh" | "unv" | "vtk";
+export type MeshOutput = CfdOutput | FemOutput;
 
-export const MESH_OUTPUTS: MeshOutput[] = ["fluent", "openfoam", "su2", "cgns", "msh", "unv", "vtk"];
+export const MESH_OUTPUTS: CfdOutput[] = ["fluent", "openfoam", "su2", "cgns", "msh", "unv", "vtk"];
+export const FEM_OUTPUTS: FemOutput[] = ["abaqus", "nastran", "med", "msh", "unv", "vtk"];
 export const PATCH_TYPES: PatchType[] = ["wall", "inlet", "outlet", "farfield", "symmetry", "patch"];
 export const PLANES: PlaneSelector[] = ["xmin", "xmax", "ymin", "ymax", "zmin", "zmax"];
 
@@ -70,7 +73,7 @@ export interface CfdMeshRequest {
     growth_rate: number;
   };
   algorithm_3d: "delaunay" | "hxt" | "frontal";
-  outputs: MeshOutput[];
+  outputs: CfdOutput[];
 }
 
 /** Petición por defecto (los mismos defaults que el contrato del backend). */
@@ -102,18 +105,86 @@ export function defaultMeshRequest(path = ""): CfdMeshRequest {
   };
 }
 
+// ── Contrato `fem-mesh/1.0` ───────────────────────────────────────────────────
+
+export type FaceGroupType = "fixed" | "load" | "contact" | "symmetry" | "group";
+export const FACE_GROUP_TYPES: FaceGroupType[] = ["fixed", "load", "contact", "symmetry", "group"];
+
+export interface FaceGroup {
+  name: string;
+  type: FaceGroupType;
+  selector: MeshSelector;
+}
+
+export interface BodyGroup {
+  name: string;
+  selector: { bodies?: number[] | null; bbox?: number[] | null };
+}
+
+export interface FemMeshRequest {
+  contract: "fem-mesh/1.0";
+  geometry: CfdMeshRequest["geometry"];
+  /** Cuerpos en contacto comparten nodos en la interfaz (false ⇒ malla por cuerpo, para contacto). */
+  conformal: boolean;
+  face_groups: FaceGroup[];
+  body_groups: BodyGroup[];
+  sizing: CfdMeshRequest["sizing"];
+  element: { order: 1 | 2; curved: boolean; optimize_high_order: boolean };
+  algorithm_3d: CfdMeshRequest["algorithm_3d"];
+  output_units: "m" | "mm";
+  outputs: FemOutput[];
+}
+
+export type MeshRequest = CfdMeshRequest | FemMeshRequest;
+export type MeshAnalysis = "cfd" | "fem";
+
+export function isFemRequest(r: Partial<MeshRequest> | null | undefined): r is FemMeshRequest {
+  return r?.contract === "fem-mesh/1.0";
+}
+
+/** Petición FEM por defecto (los mismos defaults que el contrato del backend). */
+export function defaultFemRequest(path = ""): FemMeshRequest {
+  return {
+    contract: "fem-mesh/1.0",
+    geometry: { path, stl_units: "mm" },
+    conformal: true,
+    face_groups: [],
+    body_groups: [],
+    sizing: {
+      max_size: null,
+      min_size: null,
+      body_size: null,
+      curvature_normal_angle_deg: 18,
+      growth_rate: 1.2,
+      local: [],
+      refinement_boxes: [],
+    },
+    element: { order: 2, curved: true, optimize_high_order: true },
+    algorithm_3d: "delaunay",
+    output_units: "m",
+    outputs: ["abaqus", "msh"],
+  };
+}
+
 // ── Estado, informe y vista previa ────────────────────────────────────────────
 
 export type MeshVerdict = "pass" | "warn" | "fail";
 
 export interface MeshRunSummary {
+  kind?: MeshAnalysis;
   elements?: { by_type: Record<string, number>; total: number } | null;
   verdict?: MeshVerdict | null;
   verdict_reason?: string | null;
   skewness_max?: number | null;
   orthogonal_quality_min?: number | null;
-  selections?: { name: string; type: PatchType; mesh_faces: number }[];
+  selections?: { name: string; type: PatchType | FaceGroupType | "free" | "interface"; mesh_faces: number }[];
   first_layer_height?: number | null;
+  /** FEM */
+  element_type?: string | null;
+  sicn_min?: number | null;
+  min_scaled_jacobian?: number | null;
+  body_groups?: { name: string; elements: number; volume_error: number | null }[];
+  output_units?: "m" | "mm";
   files?: string[];
   warnings?: string[];
 }
@@ -121,10 +192,12 @@ export interface MeshRunSummary {
 export interface MeshRunStatus {
   run_id: string;
   status: "running" | "ok" | "error";
+  /** Ausente en corridas anteriores al mallado FEM ⇒ CFD. */
+  kind?: MeshAnalysis;
   origin?: string;
   geometry?: string;
   cad_invocation_id?: string | null;
-  mode?: MeshMode;
+  mode?: MeshMode | "solid";
   outputs?: MeshOutput[];
   started_at?: string;
   finished_at?: string;
@@ -171,20 +244,53 @@ export interface MeshQuality {
   verdict_reason: string;
 }
 
+export interface FemWorstElement {
+  element: number;
+  body: string;
+  centroid: [number, number, number];
+  sicn: number;
+  min_scaled_jacobian: number;
+  gamma: number;
+}
+
+/** Calidad FEM: SICN, jacobiano escalado mínimo y gamma por elemento (métricas de Gmsh). */
+export interface FemQuality {
+  elements: number;
+  order: 1 | 2;
+  sicn: MetricStats & { spectrum: SpectrumBin[] };
+  min_scaled_jacobian: MetricStats;
+  gamma: MetricStats;
+  invalid_elements: number;
+  poor_elements: number;
+  reoriented_elements?: number;
+  worst_elements: { sicn: FemWorstElement[]; min_scaled_jacobian: FemWorstElement[] };
+  verdict: MeshVerdict;
+  verdict_reason: string;
+}
+
 export interface MeshFace {
   id: number;
   selection: string;
   kind: string;
   area: number | null;
   bbox: number[];
+  /** FEM: cuerpos que comparten la cara (2 ⇒ interfaz de una malla conforme). */
+  bodies?: number[];
+  interface?: boolean;
 }
 
 export interface MeshReport {
   status: "ok" | "error";
+  kind?: MeshAnalysis;
   gmsh_version?: string;
-  domain?: { mode: MeshMode; body_box: number[]; domain_box: number[]; body_length: number; units: string };
+  domain?: { mode: MeshMode | "solid"; body_box: number[]; domain_box: number[]; body_length: number; units: string };
   faces?: MeshFace[];
-  selections?: { name: string; type: PatchType; faces: number[]; mesh_faces: number }[];
+  selections?: { name: string; type: PatchType | FaceGroupType | "free" | "interface"; faces: number[]; mesh_faces: number; nodes?: number }[];
+  /** FEM */
+  element?: { order: 1 | 2; nodes_per_element: number; abaqus: string; nastran: string; invalid_before_optimization?: number };
+  bodies?: { id: number; group: string; cad_volume: number | null; bbox: number[]; elements?: number }[];
+  body_groups?: { name: string; bodies: number[]; elements: number; mesh_volume: number; cad_volume: number | null; volume_error: number | null }[];
+  output_units?: "m" | "mm";
   sizing?: Record<string, number>;
   inflation?: {
     first_layer_height: number;
@@ -195,10 +301,11 @@ export interface MeshReport {
     compressed_nodes?: number;
     smoothing_iterations?: number;
   } | null;
-  elements?: { by_type: Record<string, number>; total: number };
-  quality?: MeshQuality;
+  elements?: { by_type: Record<string, number>; total: number; nodes?: number };
+  /** `FemQuality` cuando `kind === "fem"`. */
+  quality?: MeshQuality | FemQuality;
   section?: { axis: "x" | "y" | "z"; value: number; faces: number } | null;
-  files?: { format: MeshOutput; path: string; bytes: number; unassigned_boundary_faces?: number }[];
+  files?: { format: MeshOutput; path: string; bytes: number; unassigned_boundary_faces?: number; units?: string }[];
   timings_s?: Record<string, number>;
   warnings?: string[];
   error?: { code: string; message: string };
@@ -206,7 +313,7 @@ export interface MeshReport {
 
 export interface MeshPreview {
   points: [number, number, number][];
-  groups: { name: string; type: PatchType; triangles: [number, number, number][] }[];
+  groups: { name: string; type: string; triangles: [number, number, number][] }[];
   decimated: boolean;
 }
 
@@ -307,6 +414,16 @@ export async function startCfdMesh(req: CfdMeshRequest): Promise<{ run: MeshRunS
   }
 }
 
+export async function startFemMesh(req: FemMeshRequest): Promise<{ run: MeshRunStatus } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${BASE}/fem`, { method: "POST", body: JSON.stringify(req) });
+    const data = await res.json().catch(() => null);
+    return res.ok ? { run: data as MeshRunStatus } : { error: errorText(data, `HTTP ${res.status}`) };
+  } catch (e) {
+    return { error: String(e) };
+  }
+}
+
 export function getMeshRun(runId: string): Promise<MeshRunStatus | null> {
   return getJson<MeshRunStatus>(`${BASE}/runs/${encodeURIComponent(runId)}`);
 }
@@ -315,8 +432,8 @@ export function getMeshReport(runId: string): Promise<MeshReport | null> {
   return getJson<MeshReport>(`${BASE}/runs/${encodeURIComponent(runId)}/report`);
 }
 
-export function getMeshRequest(runId: string): Promise<CfdMeshRequest | null> {
-  return getJson<CfdMeshRequest>(`${BASE}/runs/${encodeURIComponent(runId)}/request`);
+export function getMeshRequest(runId: string): Promise<MeshRequest | null> {
+  return getJson<MeshRequest>(`${BASE}/runs/${encodeURIComponent(runId)}/request`);
 }
 
 export function getMeshPreview(runId: string): Promise<MeshPreview | null> {

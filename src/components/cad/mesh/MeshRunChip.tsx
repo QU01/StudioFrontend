@@ -1,6 +1,6 @@
 "use client";
 
-// MeshRunChip — artefacto de las tools `mesh_cfd` / `mesh_status` en el chat de QUO.
+// MeshRunChip — artefacto de las tools `mesh_cfd` / `mesh_fem` / `mesh_status` en el chat de QUO.
 //
 // El resultado de la tool trae `run_id` (`m-` + 12 hex): la ficha sondea el estado REAL de la
 // corrida (no el texto de la tool, que se quedó en «running») y ofrece «Abrir en CAD», que salta a
@@ -17,7 +17,7 @@ const RUN_ID = /\bm-[0-9a-f]{12}\b/;
 
 /** `run_id` del resultado de una tool de mallado, o null. */
 export function meshRunIdFrom(tool: string, output: string | undefined | null): string | null {
-  if ((tool !== "mesh_cfd" && tool !== "mesh_status") || !output) return null;
+  if (!["mesh_cfd", "mesh_fem", "mesh_status"].includes(tool) || !output) return null;
   try {
     const parsed = JSON.parse(output) as { run_id?: unknown };
     if (typeof parsed.run_id === "string" && RUN_ID.test(parsed.run_id)) return parsed.run_id;
@@ -54,7 +54,7 @@ export function MeshRunChip({ runId }: { runId: string }) {
       style={{ background: "var(--surface-1)", border: "1px solid rgba(58,160,255,0.25)" }}
     >
       <Layers size={14} color="var(--electric)" aria-hidden="true" />
-      <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-primary)" }}>{t("cad.mesh.chip.title")}</span>
+      <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-primary)" }}>{run?.kind === "fem" ? t("cad.mesh.fem.chipTitle") : t("cad.mesh.chip.title")}</span>
       <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{runId}</span>
       {run === null ? null : run.status === "running" ? (
         <span className="inline-flex items-center gap-1" style={{ ...monoStyle, fontSize: "11px" }}>
@@ -68,7 +68,7 @@ export function MeshRunChip({ runId }: { runId: string }) {
       ) : null}
       {run?.summary?.elements ? (
         <span style={{ ...monoStyle, fontSize: "11px" }}>
-          {t("cad.mesh.runs.cells", { n: run.summary.elements.total.toLocaleString() })}
+          {t(run.kind === "fem" ? "cad.mesh.fem.elementsN" : "cad.mesh.runs.cells", { n: run.summary.elements.total.toLocaleString() })}
         </span>
       ) : null}
       <span className="flex-1" />

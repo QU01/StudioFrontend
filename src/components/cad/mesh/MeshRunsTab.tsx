@@ -58,7 +58,9 @@ function RunCard({ run, t, onOpen }: { run: MeshRunStatus; t: Translate; onOpen:
       </div>
       <span style={{ ...monoStyle, fontSize: "11.5px" }}>
         {t(`cad.mesh.setup.${run.mode ?? "external"}`)}
-        {s?.elements ? ` · ${t("cad.mesh.runs.cells", { n: s.elements.total.toLocaleString() })}` : ""}
+        {s?.elements
+          ? ` · ${t(run.kind === "fem" ? "cad.mesh.fem.elementsN" : "cad.mesh.runs.cells", { n: s.elements.total.toLocaleString() })}`
+          : ""}
         {run.outputs?.length ? ` · ${run.outputs.join(", ")}` : ""}
       </span>
       <div className="flex items-center gap-2">

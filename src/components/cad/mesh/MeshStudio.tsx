@@ -1,6 +1,10 @@
 "use client";
 
-// MeshStudio — vista «Mallado CFD» dentro del CAD.
+// MeshStudio — vista «Mallado» dentro del CAD: CFD (`cfd-mesh/1.0`) o estructural FEM (`fem-mesh/1.0`).
+//
+// El conmutador CFD/FEM de la cabecera elige formulario (`MeshSetupForm` / `FemSetupForm`); cada
+// análisis guarda su propia petición, así cambiar de uno a otro no pierde la configuración. Al
+// abrir una corrida existente el análisis sale del `contract` de su petición.
 //
 // Tres entradas (`CadStudioView` resuelve el destino de `useCadNavigation`):
 //   · `mesh_new` con `draftId`  ⇒ desde el editor: al mallar se EXPORTA primero el STEP del
@@ -9,19 +13,21 @@
 //   · `mesh` con `runId` ⇒ corrida existente (la lanzara la UI o QUO con `mesh_cfd`): se recarga
 //     su petición en el formulario y se muestran resultados, visor y descargas.
 //
-// Columna izquierda: formulario (`MeshSetupForm`) + CTA «Mallar» + panel de QUO. Derecha: visor
+// Columna izquierda: formulario + CTA «Mallar» + panel de QUO. Derecha: visor
 // (`MeshPreview`: contorno por selección, corte con las capas, peores celdas) y resultados
 // (`MeshResults`). El sondeo de estado escribe el estado React sólo tras cada await.
 //
 // QUO: el composer envía la petición por el WS único del agente con el CONTEXTO del panel
-// (geometría y configuración JSON). Si QUO lanza `mesh_cfd`, la confirmación aparece en su chat
+// (geometría y configuración JSON). Si QUO lanza `mesh_cfd`/`mesh_fem`, la confirmación aparece en su chat
 // y, en cuanto la corrida existe, este panel la detecta (sondeo de `GET /meshing/runs`) y la abre.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowLeft, Layers, Loader2, Send, Sparkles, Target } from "lucide-react";
 import {
+  defaultFemRequest,
   defaultMeshRequest,
   geometryLabel,
+  isFemRequest,
   getMeshAvailability,
   getMeshPreview,
   getMeshReport,
@@ -30,24 +36,31 @@ import {
   getMeshSection,
   listMeshRuns,
   startCfdMesh,
+  startFemMesh,
   type CfdMeshRequest,
+  type FemMeshRequest,
+  type FemQuality,
+  type MeshAnalysis,
   type MeshAvailability,
+  type MeshQuality,
   type MeshPreview as MeshPreviewData,
   type MeshReport,
   type MeshRunStatus,
   type MeshSection,
+  type WorstCell,
 } from "@/lib/meshing";
 import { exportCadDraft, getCadRun } from "@/lib/cadGenerators";
 import { Badge, Notice, ProgressBar, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
+import { FemSetupForm } from "./FemSetupForm";
 import { MeshPreview } from "./MeshPreview";
 import { MeshResults } from "./MeshResults";
 import { MeshSetupForm } from "./MeshSetupForm";
 
 export type MeshStudioTarget =
   | { kind: "mesh"; runId: string }
-  | { kind: "mesh_new"; draftId?: string; draftName?: string; geometryPath?: string };
+  | { kind: "mesh_new"; draftId?: string; draftName?: string; geometryPath?: string; analysis?: MeshAnalysis };
 
 export interface MeshStudioProps {
   active: boolean;
@@ -73,6 +86,13 @@ const PATCH_COLORS: Record<string, string[]> = {
   farfield: ["#22C55E", "#4ADE80"],
   symmetry: ["#A78BFA", "#C4B5FD"],
   patch: ["#14B8A6", "#5EEAD4", "#0D9488"],
+  // FEM: apoyos, cargas, contacto, grupos genéricos, caras libres e interfaces entre cuerpos.
+  fixed: ["#3AA0FF", "#7CC0FF"],
+  load: ["#F59E0B", "#FBBF24"],
+  contact: ["#22C55E", "#4ADE80"],
+  group: ["#14B8A6", "#5EEAD4", "#0D9488"],
+  free: ["#8FA3B8"],
+  interface: ["#6F8499"],
 };
 
 const ctaStyle: CSSProperties = {
@@ -102,9 +122,12 @@ function sleep(ms: number) {
 
 export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
   const t = useT();
-  const [req, setReq] = useState<CfdMeshRequest>(() =>
-    defaultMeshRequest(target.kind === "mesh_new" ? target.geometryPath ?? "" : ""),
-  );
+  const initialPath = target.kind === "mesh_new" ? target.geometryPath ?? "" : "";
+  const [analysis, setAnalysis] = useState<MeshAnalysis>(target.kind === "mesh_new" ? target.analysis ?? "cfd" : "cfd");
+  const [cfdReq, setCfdReq] = useState<CfdMeshRequest>(() => defaultMeshRequest(initialPath));
+  const [femReq, setFemReq] = useState<FemMeshRequest>(() => defaultFemRequest(initialPath));
+  const req = analysis === "fem" ? femReq : cfdReq;
+  const isFem = analysis === "fem";
   const [phase, setPhase] = useState<Phase>({ kind: "setup" });
   const [avail, setAvail] = useState<MeshAvailability | null>(null);
   const [runId, setRunId] = useState<string | null>(target.kind === "mesh" ? target.runId : null);
@@ -132,6 +155,18 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     };
   }, [active]);
 
+  /** Petición guardada de una corrida → formulario y análisis que le corresponden. */
+  const applyRequest = useCallback((r: Awaited<ReturnType<typeof getMeshRequest>>) => {
+    if (!r) return;
+    if (isFemRequest(r)) {
+      setFemReq({ ...defaultFemRequest(), ...r });
+      setAnalysis("fem");
+    } else {
+      setCfdReq({ ...defaultMeshRequest(), ...r });
+      setAnalysis("cfd");
+    }
+  }, []);
+
   /** Carga estado + informe + vista previa + corte de una corrida; sondea mientras corre. */
   const loadRun = useCallback(async (id: string, reloadRequest: boolean) => {
     const seq = ++loadSeq.current;
@@ -139,7 +174,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     if (reloadRequest) {
       const r = await getMeshRequest(id);
       if (stale()) return;
-      if (r) setReq({ ...defaultMeshRequest(), ...r });
+      applyRequest(r);
     }
     for (;;) {
       const status = await getMeshRun(id);
@@ -162,15 +197,17 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
       setReport(rep);
       setPreview(prev);
       setSection(sec);
-      // Externo: el recinto taparía el cuerpo — se ocultan entrada, salida y campo lejano.
+      // Externo: el recinto taparía el cuerpo — se ocultan entrada, salida y campo lejano. FEM:
+      // las interfaces entre cuerpos quedan dentro del sólido.
       const hide: Record<string, boolean> = {};
       for (const s of rep?.selections ?? []) {
         if (rep?.domain?.mode === "external" && ["farfield", "inlet", "outlet"].includes(s.type)) hide[s.name] = true;
+        if (s.type === "interface") hide[s.name] = true;
       }
       setHidden(hide);
       return;
     }
-  }, [t]);
+  }, [t, applyRequest]);
 
   useEffect(() => {
     if (!active || !runId) return;
@@ -192,7 +229,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
   }, [busy]);
 
   const startMesh = useCallback(async () => {
-    let request = req;
+    let geometryPath = req.geometry.path;
     if (draftId) {
       // Desde el editor: exportar el STEP del borrador y usar ese artefacto.
       setPhase({ kind: "exporting", since: Date.now() });
@@ -218,10 +255,11 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
         setPhase({ kind: "error", message: t("cad.mesh.studio.exportFailed", { error: why }) });
         return;
       }
-      request = { ...req, geometry: { ...req.geometry, path: step.path } };
-      setReq(request);
+      geometryPath = step.path;
+      if (isFem) setFemReq((r) => ({ ...r, geometry: { ...r.geometry, path: step.path } }));
+      else setCfdReq((r) => ({ ...r, geometry: { ...r.geometry, path: step.path } }));
     }
-    if (!request.geometry.path) {
+    if (!geometryPath) {
       setPhase({ kind: "error", message: t("cad.mesh.studio.noGeometry") });
       return;
     }
@@ -229,13 +267,15 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     setReport(null);
     setPreview(null);
     setSection(null);
-    const res = await startCfdMesh(request);
+    const res = isFem
+      ? await startFemMesh({ ...femReq, geometry: { ...femReq.geometry, path: geometryPath } })
+      : await startCfdMesh({ ...cfdReq, geometry: { ...cfdReq.geometry, path: geometryPath } });
     if ("error" in res) {
       setPhase({ kind: "error", message: res.error });
       return;
     }
     setRunId(res.run.run_id);
-  }, [req, draftId, t]);
+  }, [req, cfdReq, femReq, isFem, draftId, t]);
 
   // ── QUO ────────────────────────────────────────────────────────────────────
   const [ask, setAsk] = useState("");
@@ -262,7 +302,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
       const geometry = draftId
         ? t("cad.mesh.quo.geometryDraft", { id: draftId, name: draftName ?? draftId })
         : req.geometry.path || "—";
-      const context = t("cad.mesh.quo.contextPrefix", {
+      const context = t(isFem ? "cad.mesh.fem.contextPrefix" : "cad.mesh.quo.contextPrefix", {
         geometry,
         run: runId ?? "—",
         setup: JSON.stringify({ ...req, geometry: { ...req.geometry, path: req.geometry.path || geometry } }),
@@ -272,10 +312,10 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
       await sendMessage(`${context}\n\n${body}`);
       setAsk("");
     },
-    [connected, connect, draftId, draftName, req, runId, sendMessage, t],
+    [connected, connect, draftId, draftName, req, isFem, runId, sendMessage, t],
   );
 
-  // Tras pedir algo a QUO: si lanza `mesh_cfd`, la corrida nueva se abre aquí sola.
+  // Tras pedir algo a QUO: si lanza `mesh_cfd`/`mesh_fem`, la corrida nueva se abre aquí sola.
   useEffect(() => {
     if (!active || sentAt === null) return;
     let cancelled = false;
@@ -292,7 +332,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
         setRunId(fresh.run_id);
         setPhase({ kind: "running", since: Date.now() });
         const r = await getMeshRequest(fresh.run_id);
-        if (!cancelled && r) setReq({ ...defaultMeshRequest(), ...r });
+        if (!cancelled) applyRequest(r);
       }
     };
     const id = setInterval(() => void tick(), QUO_WATCH_MS);
@@ -302,7 +342,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
       clearInterval(id);
       clearTimeout(stop);
     };
-  }, [active, sentAt, runId, t]);
+  }, [active, sentAt, runId, t, applyRequest]);
 
   // ── Derivados ──────────────────────────────────────────────────────────────
   const colors = useMemo(() => {
@@ -316,8 +356,19 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     }
     return out;
   }, [report]);
-  const worst = useMemo(() => {
-    const w = report?.quality?.worst_cells;
+  const worst = useMemo((): WorstCell[] => {
+    if (report?.kind === "fem") {
+      const w = (report.quality as FemQuality | undefined)?.worst_elements;
+      if (!w) return [];
+      return [...w.sicn.slice(0, 5), ...w.min_scaled_jacobian.slice(0, 5)].map((e) => ({
+        cell: e.element,
+        type: "tetra",
+        centroid: e.centroid,
+        orthogonal_quality: e.sicn,
+        skewness: 1 - e.min_scaled_jacobian,
+      }));
+    }
+    const w = (report?.quality as MeshQuality | undefined)?.worst_cells;
     return w ? [...w.orthogonal_quality.slice(0, 5), ...w.skewness.slice(0, 5)] : [];
   }, [report]);
   const geometryText = draftId ? t("cad.mesh.studio.fromDraft", { name: draftName ?? draftId }) : geometryLabel(req.geometry.path);
@@ -334,8 +385,30 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
         </button>
         <Layers size={16} color="var(--electric)" aria-hidden="true" />
         <span style={{ fontFamily: "var(--quasar-font-display)", fontSize: "16px", fontWeight: 600, color: "var(--ink-primary)" }}>
-          {t("cad.mesh.studio.title")}
+          {isFem ? t("cad.mesh.fem.title") : t("cad.mesh.studio.title")}
         </span>
+        <div className="flex gap-1" role="group" aria-label={t("cad.mesh.fem.analysis")}>
+          {(["cfd", "fem"] as const).map((a) => (
+            <button
+              key={a}
+              type="button"
+              aria-pressed={analysis === a}
+              disabled={busy}
+              onClick={() => setAnalysis(a)}
+              className="rounded-full px-3 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:opacity-50"
+              style={{
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "12px",
+                color: analysis === a ? "var(--ink-primary)" : "var(--ink-muted)",
+                background: analysis === a ? "rgba(58,160,255,0.10)" : "var(--surface-2)",
+                border: `1px solid ${analysis === a ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+                cursor: busy ? "not-allowed" : "pointer",
+              }}
+            >
+              {t(`cad.mesh.fem.analysis_${a}`)}
+            </button>
+          ))}
+        </div>
         <span className="truncate" style={{ ...monoStyle, fontSize: "12px" }} title={req.geometry.path}>
           {geometryText}
         </span>
@@ -353,7 +426,11 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
               {avail?.remedy ? `\n${avail.remedy}` : ""}
             </Notice>
           ) : null}
-          <MeshSetupForm value={req} onChange={setReq} disabled={busy} bodyLength={report?.domain?.body_length ?? null} />
+          {isFem ? (
+            <FemSetupForm value={femReq} onChange={setFemReq} disabled={busy} />
+          ) : (
+            <MeshSetupForm value={cfdReq} onChange={setCfdReq} disabled={busy} bodyLength={report?.domain?.body_length ?? null} />
+          )}
           <button
             type="button"
             onClick={() => void startMesh()}
@@ -376,7 +453,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
                 <button
                   key={k}
                   type="button"
-                  onClick={() => void sendToQuo(t(`cad.mesh.quo.quick.${k}.prompt`))}
+                  onClick={() => void sendToQuo(t(isFem ? `cad.mesh.fem.quick.${k}.prompt` : `cad.mesh.quo.quick.${k}.prompt`))}
                   disabled={k !== "setup" && !report}
                   className="rounded-full px-2.5 py-1 disabled:opacity-40"
                   style={{ ...ghostStyle, fontSize: "11px" }}
@@ -461,7 +538,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
                   </Notice>
                 ) : (
                   <span className="max-w-md" style={{ ...monoStyle, fontSize: "12.5px", lineHeight: 1.6 }}>
-                    {t("cad.mesh.studio.emptyViewer")}
+                    {isFem ? t("cad.mesh.fem.emptyViewer") : t("cad.mesh.studio.emptyViewer")}
                   </span>
                 )}
               </div>
@@ -494,9 +571,11 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
             ) : null}
             {preview && showSection ? (
               <div className="absolute bottom-3 left-3 flex gap-3 rounded-md px-3 py-1.5" style={{ background: "rgba(11,15,20,0.8)" }}>
-                <span style={{ ...monoStyle, fontSize: "11px" }}>
-                  <span style={{ color: "#22D3EE" }}>■</span> {t("cad.mesh.cell.wedge")}
-                </span>
+                {report?.kind === "fem" ? null : (
+                  <span style={{ ...monoStyle, fontSize: "11px" }}>
+                    <span style={{ color: "#22D3EE" }}>■</span> {t("cad.mesh.cell.wedge")}
+                  </span>
+                )}
                 <span style={{ ...monoStyle, fontSize: "11px" }}>
                   <span style={{ color: "#7A8797" }}>■</span> {t("cad.mesh.cell.tetra")}
                 </span>

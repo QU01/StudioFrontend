@@ -7,6 +7,8 @@
 // inflación (primera altura explícita o derivada de un y+ objetivo, con la estimación en vivo
 // de `POST /meshing/yplus`) y formatos de salida. Los números vacíos viajan como `null` (el
 // backend aplica sus defaults medidos sobre la geometría). Copy por `t` bajo `cad.mesh.*`.
+// Las piezas pequeñas (Section, Field, NumberInput, Toggle, SelectionRow) las reutiliza
+// `FemSetupForm`.
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -17,8 +19,8 @@ import {
   estimateYPlus,
   type CfdMeshRequest,
   type FlowDirection,
-  type MeshOutput,
-  type NamedSelection,
+  type CfdOutput,
+  type MeshSelector,
   type PatchType,
   type PlaneSelector,
   type YPlusEstimate,
@@ -46,9 +48,9 @@ const sectionStyle: CSSProperties = {
   border: "1px solid rgba(255,255,255,0.06)",
 };
 
-const smallInput: CSSProperties = { ...inputStyle, padding: "6px 8px", fontSize: "12px" };
+export const smallInput: CSSProperties = { ...inputStyle, padding: "6px 8px", fontSize: "12px" };
 
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section style={sectionStyle}>
       <div className="flex items-center gap-2">
@@ -61,7 +63,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="flex min-w-0 flex-col gap-1" title={hint}>
       <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{label}</span>
@@ -71,7 +73,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 /** Entrada numérica que admite vacío (⇒ null) sin pelearse con el cursor mientras se escribe. */
-function NumberInput({
+export function NumberInput({
   value,
   onChange,
   disabled,
@@ -118,7 +120,7 @@ function NumberInput({
   );
 }
 
-function Toggle({ on, onClick, children, disabled }: { on: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
+export function Toggle({ on, onClick, children, disabled }: { on: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -140,31 +142,42 @@ function Toggle({ on, onClick, children, disabled }: { on: boolean; onClick: () 
   );
 }
 
-function fmtLen(m: number | null | undefined): string {
+export function fmtLen(m: number | null | undefined): string {
   if (m === null || m === undefined || !Number.isFinite(m)) return "—";
   if (m < 1e-3) return `${(m * 1e6).toPrecision(3)} µm`;
   if (m < 1) return `${(m * 1e3).toPrecision(3)} mm`;
   return `${m.toPrecision(3)} m`;
 }
 
-function selectorKind(ns: NamedSelection): "plane" | "bbox" | "faces" {
+interface SelectionLike {
+  name: string;
+  type: string;
+  selector: MeshSelector;
+}
+
+function selectorKind(ns: SelectionLike): "plane" | "bbox" | "faces" {
   if (ns.selector.faces) return "faces";
   if (ns.selector.bbox) return "bbox";
   return "plane";
 }
 
-function SelectionRow({
+/** Fila de una selección por ubicación; `types` y `typeLabel` dan el vocabulario (patches CFD o grupos FEM). */
+export function SelectionRow<S extends SelectionLike>({
   ns,
   onChange,
   onRemove,
   disabled,
   t,
+  types,
+  typeLabel,
 }: {
-  ns: NamedSelection;
-  onChange: (n: NamedSelection) => void;
+  ns: S;
+  onChange: (n: S) => void;
   onRemove: () => void;
   disabled?: boolean;
   t: Translate;
+  types: readonly S["type"][];
+  typeLabel: (type: S["type"]) => string;
 }) {
   const kind = selectorKind(ns);
   const [listText, setListText] = useState(
@@ -189,12 +202,12 @@ function SelectionRow({
           aria-label={t("cad.mesh.setup.selType")}
           value={ns.type}
           disabled={disabled}
-          onChange={(e) => onChange({ ...ns, type: e.target.value as PatchType })}
+          onChange={(e) => onChange({ ...ns, type: e.target.value as S["type"] })}
           style={smallInput}
         >
-          {PATCH_TYPES.map((p) => (
+          {types.map((p) => (
             <option key={p} value={p}>
-              {t(`cad.mesh.patch.${p}`)}
+              {typeLabel(p)}
             </option>
           ))}
         </select>
@@ -302,7 +315,7 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength }: MeshSet
   const reserved = req.domain.mode === "external" ? ["wall", "inlet", "outlet", "farfield"] : ["wall"];
   const selectionNames = Array.from(new Set([...reserved, ...req.named_selections.map((n) => n.name)]));
 
-  const toggleOutput = (o: MeshOutput) => {
+  const toggleOutput = (o: CfdOutput) => {
     const has = req.outputs.includes(o);
     const next = has ? req.outputs.filter((x) => x !== o) : [...req.outputs, o];
     if (next.length) set({ outputs: next });
@@ -397,6 +410,8 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength }: MeshSet
             key={i}
             ns={ns}
             t={t}
+            types={PATCH_TYPES}
+            typeLabel={(p: PatchType) => t(`cad.mesh.patch.${p}`)}
             disabled={disabled}
             onChange={(n) => set({ named_selections: req.named_selections.map((x, j) => (j === i ? n : x)) })}
             onRemove={() => set({ named_selections: req.named_selections.filter((_, j) => j !== i) })}

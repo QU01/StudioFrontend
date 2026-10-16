@@ -8,10 +8,12 @@
 //   · Selecciones con su color (leyenda del visor, con su casilla de visibilidad) y nº de caras.
 //   · Inflación aplicada (primera altura, espesor total, compresión) y avisos del worker LITERALES.
 //   · Descargas por formato (Fluent .msh, OpenFOAM zip, SU2…), autenticadas.
+//   · FEM (`report.kind === "fem"`): SICN, jacobiano escalado y gamma por elemento con su
+//     espectro, volumen mallado frente al del CAD por grupo de cuerpos y nodos por grupo de caras.
 
 import { useState, type CSSProperties } from "react";
 import { Download, Eye, EyeOff } from "lucide-react";
-import { downloadMesh, type MeshReport, type SpectrumBin } from "@/lib/meshing";
+import { downloadMesh, type FemQuality, type MeshQuality, type MeshReport, type SpectrumBin } from "@/lib/meshing";
 import { Badge, Notice, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
 
@@ -34,6 +36,7 @@ const card: CSSProperties = {
 };
 
 const SPECTRUM_COLORS: Record<string, string> = {
+  invertido: "#B91C1C",
   excelente: "#22C55E",
   "muy buena": "#4ADE80",
   buena: "#3AA0FF",
@@ -92,11 +95,61 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
   const t = useT();
   const [downloading, setDownloading] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const q = report.quality;
-  const verdictTone = q?.verdict === "pass" ? "ok" : q?.verdict === "warn" ? "warn" : "err";
+  const fem = report.kind === "fem";
+  const q = fem ? undefined : (report.quality as MeshQuality | undefined);
+  const fq = fem ? (report.quality as FemQuality | undefined) : undefined;
+  const verdict = report.quality?.verdict;
+  const verdictTone = verdict === "pass" ? "ok" : verdict === "warn" ? "warn" : "err";
+  const primary = fem ? "abaqus" : "fluent";
+  const typeLabel = (type: string) => (fem ? t(`cad.mesh.fem.groupType.${type}`) : t(`cad.mesh.patch.${type}`));
 
   return (
     <div className="flex flex-col gap-3">
+      {fq ? (
+        <div style={card}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span style={{ ...labelStyle, color: "var(--ink-muted)" }}>{t("cad.mesh.results.quality")}</span>
+            {report.element ? <Badge tone="dim">{`${report.element.abaqus} · ${report.element.nastran}`}</Badge> : null}
+            <span className="flex-1" />
+            <Badge tone={verdictTone}>{t(`cad.mesh.verdict.${fq.verdict}`)}</Badge>
+          </div>
+          <span style={{ ...monoStyle, fontSize: "11.5px" }}>{fq.verdict_reason}</span>
+          <div className="grid grid-cols-4 gap-2">
+            <Stat label={t("cad.mesh.fem.elements")} value={fq.elements.toLocaleString()} />
+            <Stat label={t("cad.mesh.fem.nodes")} value={(report.elements?.nodes ?? 0).toLocaleString()} />
+            <Stat label={t("cad.mesh.fem.sicnMin")} value={fmt(fq.sicn.min)} warn={(fq.sicn.min ?? 1) < 0.1} />
+            <Stat label={t("cad.mesh.fem.sjMin")} value={fmt(fq.min_scaled_jacobian.min)} warn={(fq.min_scaled_jacobian.min ?? 1) < 0.2} />
+          </div>
+          <Spectrum title={t("cad.mesh.fem.sicn")} bins={fq.sicn.spectrum} t={t} />
+          {report.element?.invalid_before_optimization ? (
+            <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+              {t("cad.mesh.fem.untangled", { n: report.element.invalid_before_optimization })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {fem && report.body_groups?.length ? (
+        <div style={card}>
+          <span style={{ ...labelStyle, color: "var(--ink-muted)" }}>{t("cad.mesh.fem.bodies")}</span>
+          {report.body_groups.map((g) => (
+            <div key={g.name} className="flex flex-wrap items-center gap-2 px-2">
+              <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-primary)" }}>{g.name}</span>
+              <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+                {t("cad.mesh.fem.bodyIds", { ids: g.bodies.join(", ") })}
+              </span>
+              <span className="flex-1" />
+              <span style={{ ...monoStyle, fontSize: "11px" }}>{t("cad.mesh.fem.elementsN", { n: g.elements.toLocaleString() })}</span>
+              {g.volume_error !== null ? (
+                <Badge tone={Math.abs(g.volume_error) > 0.01 ? "warn" : "dim"}>
+                  {t("cad.mesh.fem.volumeError", { e: `${(g.volume_error * 100).toFixed(2)}%` })}
+                </Badge>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {q ? (
         <div style={card}>
           <div className="flex flex-wrap items-center gap-2">
@@ -154,10 +207,11 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
           >
             <span style={{ width: 10, height: 10, borderRadius: 3, background: colors[s.name] ?? "var(--ink-dim)", flexShrink: 0 }} />
             <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-primary)" }}>{s.name}</span>
-            <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t(`cad.mesh.patch.${s.type}`)}</span>
+            <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{typeLabel(s.type)}</span>
             <span className="flex-1" />
             <span style={{ ...monoStyle, fontSize: "11px" }}>
               {t("cad.mesh.results.faces", { n: s.mesh_faces.toLocaleString(), ids: s.faces.join(", ") })}
+              {fem && s.nodes ? ` · ${t("cad.mesh.fem.nodesN", { n: s.nodes.toLocaleString() })}` : ""}
             </span>
             {hidden[s.name] ? <EyeOff size={13} color="var(--ink-dim)" /> : <Eye size={13} color="var(--ink-muted)" />}
           </button>
@@ -187,10 +241,10 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
               style={{
                 fontFamily: "var(--quasar-font-mono)",
                 fontSize: "12px",
-                background: f.format === "fluent" ? "var(--electric)" : "var(--surface-3)",
-                color: f.format === "fluent" ? "var(--surface-0)" : "var(--ink-primary)",
+                background: f.format === primary ? "var(--electric)" : "var(--surface-3)",
+                color: f.format === primary ? "var(--surface-0)" : "var(--ink-primary)",
                 border: "1px solid rgba(255,255,255,0.10)",
-                fontWeight: f.format === "fluent" ? 600 : 400,
+                fontWeight: f.format === primary ? 600 : 400,
                 cursor: "pointer",
               }}
             >
@@ -201,7 +255,7 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
           ))}
         </div>
         {failed ? <span style={{ ...monoStyle, fontSize: "11px", color: "var(--error)" }}>{t("cad.mesh.results.downloadFailed", { f: failed })}</span> : null}
-        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>{t("cad.mesh.results.fluentHowTo")}</span>
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>{fem ? t("cad.mesh.fem.howTo", { units: report.output_units ?? "m" }) : t("cad.mesh.results.fluentHowTo")}</span>
       </div>
 
       {report.timings_s ? (

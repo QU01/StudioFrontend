@@ -1016,6 +1016,21 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     return () => {
       alive = false;
       clearInterval(id);
+  // Al abrir un borrador en modo script libre se genera la geometría sin pulsar «Ejecutar script»
+  // (en modo árbol ya se regenera sola). Una vez por borrador; el temporizador evita el setState
+  // síncrono en el efecto.
+  const autoRanDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !draft || draft.mode !== "script" || degraded || backend.loading) return;
+    if (autoRanDraft.current === draftId) return;
+    if (!(freeScript ?? draft.script).trim()) return;
+    const timer = setTimeout(() => {
+      autoRanDraft.current = draftId;
+      runScript();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [active, draft, draftId, degraded, backend.loading, freeScript, runScript]);
+
     };
   }, [canPollProposals, draftId, proposalTick]);
 

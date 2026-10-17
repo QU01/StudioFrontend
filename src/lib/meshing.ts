@@ -280,6 +280,7 @@ export interface MeshFace {
 }
 
 export interface MeshReport {
+  selectable_faces?: { name: string; type: string; face_id: number; selection: string }[];
   status: "ok" | "error";
   kind?: MeshAnalysis;
   gmsh_version?: string;
@@ -287,7 +288,7 @@ export interface MeshReport {
   faces?: MeshFace[];
   selections?: { name: string; type: PatchType | FaceGroupType | "free" | "interface"; faces: number[]; mesh_faces: number; nodes?: number }[];
   /** FEM */
-  element?: { order: 1 | 2; nodes_per_element: number; abaqus: string; nastran: string; invalid_before_optimization?: number };
+  element?: { order: 1 | 2; nodes_per_element: number; abaqus: string; nastran: string; invalid_before_optimization?: number; invalid_after_optimization?: number; straightened?: boolean };
   bodies?: { id: number; group: string; cad_volume: number | null; bbox: number[]; elements?: number }[];
   body_groups?: { name: string; bodies: number[]; elements: number; mesh_volume: number; cad_volume: number | null; volume_error: number | null }[];
   output_units?: "m" | "mm";
@@ -313,7 +314,7 @@ export interface MeshReport {
 
 export interface MeshPreview {
   points: [number, number, number][];
-  groups: { name: string; type: string; triangles: [number, number, number][] }[];
+  groups: { name: string; type: string; triangles: [number, number, number][]; selection?: string; face_id?: number }[];
   decimated: boolean;
 }
 

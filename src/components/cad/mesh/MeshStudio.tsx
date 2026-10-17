@@ -1,6 +1,11 @@
 "use client";
 
-// MeshStudio — vista «Mallado» dentro del CAD: CFD (`cfd-mesh/1.0`) o estructural FEM (`fem-mesh/1.0`).
+// MeshStudio — mallado CFD (`cfd-mesh/1.0`) o estructural FEM (`fem-mesh/1.0`) y simulación FEM.
+//
+// Dos montajes: dentro del editor CAD (`embedded`), como etapas «Mallado» (`focus="mesh"`) y
+// «Simulación» (`focus="solve"`) del borrador abierto — una sola instancia para las dos, así la
+// malla recién hecha es la que se simula —, o suelto en `CadStudioView` (`focus="all"`, con
+// «Volver») para las corridas que no nacen de un borrador (pestaña «Mallado», QUO, workspace).
 //
 // El conmutador CFD/FEM de la cabecera elige formulario (`MeshSetupForm` / `FemSetupForm`); cada
 // análisis guarda su propia petición, así cambiar de uno a otro no pierde la configuración. Al
@@ -17,12 +22,18 @@
 // (`MeshPreview`: contorno por selección, corte con las capas, peores celdas) y resultados
 // (`MeshResults`). El sondeo de estado escribe el estado React sólo tras cada await.
 //
+// Simulación estructural (malla FEM ya hecha): `useFemSolve` propone el caso desde los grupos de
+// caras, `FemSolvePanel` lo edita en la columna izquierda y «Resolver» lanza `fem-solve/1.0`. El
+// visor alterna entre la malla y los resultados (`FemResultViewer` + `FemResultsSummary`).
+//
 // QUO: el composer envía la petición por el WS único del agente con el CONTEXTO del panel
 // (geometría y configuración JSON). Si QUO lanza `mesh_cfd`/`mesh_fem`, la confirmación aparece en su chat
 // y, en cuanto la corrida existe, este panel la detecta (sondeo de `GET /meshing/runs`) y la abre.
+// En la etapa Simulación el contexto es la malla y el caso abiertos: si QUO lanza `fem_solve`, la
+// corrida `f-…` nueva se detecta igual (sondeo de `GET /fem/runs` de esa malla) y abre sus resultados.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowLeft, Layers, Loader2, Send, Sparkles, Target } from "lucide-react";
+import { Activity, ArrowLeft, Layers, Loader2, Move3d, Send, Sparkles, Target } from "lucide-react";
 import {
   defaultFemRequest,
   defaultMeshRequest,
@@ -53,19 +64,46 @@ import { exportCadDraft, getCadRun } from "@/lib/cadGenerators";
 import { Badge, Notice, ProgressBar, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
+import { FemResultViewer, COLORMAP_CSS } from "./FemResultViewer";
+import { FemWorkspacePanel } from "./FemWorkspacePanel";
+import { FemInspectionPanel } from "./FemInspectionPanel";
+import { useFemPostprocess } from "./useFemPostprocess";
+import { FemResultsSummary } from "./FemResultsSummary";
 import { FemSetupForm } from "./FemSetupForm";
+import { FemSolvePanel } from "./FemSolvePanel";
+import { FemNamingPanel } from "./FemNamingPanel";
+import { FemCriteriaPanel } from "./FemCriteriaPanel";
+import { GLYPH_TOKENS, type ConditionSet, type GlyphKind } from "./femConditionGlyphs";
+import { criteriaKey, saveCriteria, useFemCriteria } from "@/lib/femCriteria";
+import { groupsOf, targetPatch, toggleFace, useFemSelections, useSectionAliases } from "@/lib/femSelections";
 import { MeshPreview } from "./MeshPreview";
 import { MeshResults } from "./MeshResults";
 import { MeshSetupForm } from "./MeshSetupForm";
+import { blockingIssue, useFemSolve, type FemFaceGroup } from "./useFemSolve";
+import { listFemRuns, type FemField } from "@/lib/fem";
 
 export type MeshStudioTarget =
   | { kind: "mesh"; runId: string }
   | { kind: "mesh_new"; draftId?: string; draftName?: string; geometryPath?: string; analysis?: MeshAnalysis };
 
+/** Qué parte del estudio se enseña: todo (vista suelta) o una etapa del editor CAD. */
+export type MeshStudioFocus = "all" | "mesh" | "solve";
+
 export interface MeshStudioProps {
   active: boolean;
   target: MeshStudioTarget;
-  onBack: () => void;
+  /** Vista suelta: botón «Volver». Embebido en el editor no hay a dónde volver. */
+  onBack?: () => void;
+  /** Dentro del editor CAD: sin «Volver» ni título propio (la etapa ya lo dice). */
+  embedded?: boolean;
+  /** `mesh` = etapa Mallado (sin el panel del solver); `solve` = etapa Simulación (FEM). */
+  focus?: MeshStudioFocus;
+  /** Motivo por el que el borrador no se puede exportar ahora (sin guardar, paso en error…). */
+  exportBlockedReason?: string | null;
+  /** Etapa Mallado → Simulación con la malla FEM recién hecha. */
+  onFocusSolve?: () => void;
+  /** Etapa Simulación → Mallado cuando aún no hay malla FEM. */
+  onFocusMesh?: () => void;
 }
 
 type Phase =
@@ -116,14 +154,36 @@ const ghostStyle: CSSProperties = {
 
 const BUTTON = "inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
+const FEM_FIELDS: FemField[] = ["von_mises", "displacement_magnitude", "sigma1", "sigma3", "safety_factor"];
+const fieldSelect: CSSProperties = {
+  fontFamily: "var(--quasar-font-mono)",
+  fontSize: "12px",
+  background: "var(--surface-0)",
+  border: "1px solid var(--surface-3)",
+  borderRadius: 6,
+  padding: "3px 6px",
+};
+
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
+export function MeshStudio({
+  active,
+  target,
+  onBack,
+  embedded = false,
+  focus = "all",
+  exportBlockedReason = null,
+  onFocusSolve,
+  onFocusMesh,
+}: MeshStudioProps) {
   const t = useT();
   const initialPath = target.kind === "mesh_new" ? target.geometryPath ?? "" : "";
-  const [analysis, setAnalysis] = useState<MeshAnalysis>(target.kind === "mesh_new" ? target.analysis ?? "cfd" : "cfd");
+  const [chosenAnalysis, setAnalysis] = useState<MeshAnalysis>(target.kind === "mesh_new" ? target.analysis ?? "cfd" : "cfd");
+  // La etapa Simulación sólo tiene sentido sobre una malla FEM: fuerza el formulario FEM sin
+  // perder la configuración CFD (cada análisis guarda su propia petición).
+  const analysis: MeshAnalysis = focus === "solve" ? "fem" : chosenAnalysis;
   const [cfdReq, setCfdReq] = useState<CfdMeshRequest>(() => defaultMeshRequest(initialPath));
   const [femReq, setFemReq] = useState<FemMeshRequest>(() => defaultFemRequest(initialPath));
   const req = analysis === "fem" ? femReq : cfdReq;
@@ -277,6 +337,19 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     setRunId(res.run.run_id);
   }, [req, cfdReq, femReq, isFem, draftId, t]);
 
+  // Malla FEM abierta y su simulación (antes de QUO: el contexto y la vigilancia de `fem_solve` la usan).
+  const femFaceGroups = useMemo((): FemFaceGroup[] | null => {
+    if (report?.kind !== "fem") return null;
+    return [...(report.selections ?? [])
+      .filter((s) => s.type !== "free" && s.type !== "interface")
+      .map((s) => ({ name: s.name, type: s.type })),
+      ...(report.selectable_faces ?? []).map((s) => ({ name: s.name, type: "group", face_id: s.face_id }))];
+  }, [report]);
+  const femBodies = useMemo(() => (report?.body_groups ?? []).map((g) => g.name), [report]);
+  const solveMeshId = report?.kind === "fem" && run?.status === "ok" ? runId : null;
+  const fem = useFemSolve(active, solveMeshId, femFaceGroups);
+  const [view, setView] = useState<"mesh" | "results">("results");
+
   // ── QUO ────────────────────────────────────────────────────────────────────
   const [ask, setAsk] = useState("");
   const [sentAt, setSentAt] = useState<number | null>(null);
@@ -302,17 +375,21 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
       const geometry = draftId
         ? t("cad.mesh.quo.geometryDraft", { id: draftId, name: draftName ?? draftId })
         : req.geometry.path || "—";
-      const context = t(isFem ? "cad.mesh.fem.contextPrefix" : "cad.mesh.quo.contextPrefix", {
-        geometry,
-        run: runId ?? "—",
-        setup: JSON.stringify({ ...req, geometry: { ...req.geometry, path: req.geometry.path || geometry } }),
-      });
+      // Etapa Simulación con malla lista: QUO recibe la malla y el caso que se está editando.
+      const context =
+        focus === "solve" && solveMeshId && fem.req
+          ? t("cad.solve.contextPrefix", { run: solveMeshId, setup: JSON.stringify(fem.req) })
+          : t(isFem ? "cad.mesh.fem.contextPrefix" : "cad.mesh.quo.contextPrefix", {
+              geometry,
+              run: runId ?? "—",
+              setup: JSON.stringify({ ...req, geometry: { ...req.geometry, path: req.geometry.path || geometry } }),
+            });
       setSentAt(Date.now());
       setQuoNotice(null);
       await sendMessage(`${context}\n\n${body}`);
       setAsk("");
     },
-    [connected, connect, draftId, draftName, req, isFem, runId, sendMessage, t],
+    [connected, connect, draftId, draftName, req, isFem, runId, focus, solveMeshId, fem.req, sendMessage, t],
   );
 
   // Tras pedir algo a QUO: si lanza `mesh_cfd`/`mesh_fem`, la corrida nueva se abre aquí sola.
@@ -344,6 +421,35 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     };
   }, [active, sentAt, runId, t, applyRequest]);
 
+  // Ídem para `fem_solve` sobre la malla abierta: la corrida `f-…` nueva de QUO abre sus
+  // resultados aquí (sondeo de `GET /fem/runs` filtrado por esta malla).
+  const femSelectRun = fem.selectRun;
+  const femRunId = fem.runId;
+  useEffect(() => {
+    if (!active || sentAt === null || focus === "mesh" || !solveMeshId) return;
+    let cancelled = false;
+    const known = new Set<string>();
+    const tick = async () => {
+      const runs = await listFemRuns(10, solveMeshId);
+      if (cancelled || !runs) return;
+      // La lista viene de más reciente a más antigua: sólo cuenta la última corrida de QUO.
+      const fresh = runs.find((r) => r.origin === "quo" && r.started_at && Date.parse(r.started_at) >= sentAt - 2000);
+      if (fresh && fresh.run_id !== femRunId && !known.has(fresh.run_id)) {
+        known.add(fresh.run_id);
+        setQuoNotice(t("cad.solve.quoRunDetected", { id: fresh.run_id }));
+        setView("results");
+        void femSelectRun(fresh.run_id);
+      }
+    };
+    const id = setInterval(() => void tick(), QUO_WATCH_MS);
+    const stop = setTimeout(() => clearInterval(id), QUO_WATCH_LIMIT_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      clearTimeout(stop);
+    };
+  }, [active, sentAt, focus, solveMeshId, femRunId, femSelectRun, t]);
+
   // ── Derivados ──────────────────────────────────────────────────────────────
   const colors = useMemo(() => {
     const out: Record<string, string> = {};
@@ -371,22 +477,153 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
     const w = (report?.quality as MeshQuality | undefined)?.worst_cells;
     return w ? [...w.orthogonal_quality.slice(0, 5), ...w.skewness.slice(0, 5)] : [];
   }, [report]);
+  // ── Simulación estructural ─────────────────────────────────────────────────
+  const [selection, setSelection] = useState<{ meshId: string | null; group: string | null;
+    pick?: { kind: "supports" | "loads"; index: number } | "origin" }>({ meshId: null, group: null });
+  const currentSelection = selection.meshId === solveMeshId ? selection : null;
+  // Nombrar caras (etapa Mallado): caras que se están marcando para la selección nueva.
+  const [naming, setNaming] = useState<{ meshId: string | null; faces: string[] } | null>(null);
+  const currentNaming = naming && naming.meshId === solveMeshId && focus === "mesh" ? naming : null;
+  const [namedSelections, setNamedSelections] = useFemSelections(solveMeshId);
+  const [sectionAliases, setSectionAliases] = useSectionAliases(solveMeshId);
+  const selectGroup = (group: string) => {
+    setSelection({ meshId: solveMeshId, group });
+    setView("mesh");
+    setShowSection(false);
+    setHidden((h) => {
+      const parents = group.split("+").map((g) => preview?.groups.find((x) => x.name === g)?.selection);
+      return { ...h, ...Object.fromEntries(group.split("+").map((g) => [g, false])),
+        ...Object.fromEntries(parents.filter((p): p is string => !!p).map((p) => [p, false])) };
+    });
+  };
+  const pickTarget = (pick: { kind: "supports" | "loads"; index: number } | "origin") => {
+    setView("mesh");
+    setShowSection(false);
+    setSelection({ meshId: solveMeshId, group: null, pick });
+  };
+  const pickFace = (group: string, point: [number, number, number]) => {
+    if (currentNaming) {
+      // Nombrar: sólo caras individuales de la CAD; clic suma o quita.
+      if (!femFaceGroups?.some((g) => g.name === group && g.face_id !== undefined)) return;
+      setNaming({ meshId: solveMeshId, faces: toggleFace(currentNaming.faces, group) });
+      return;
+    }
+    if (!fem.req || fem.running) return;
+    const pick = currentSelection?.pick;
+    if (pick === "origin") {
+      if (fem.req.rotation) fem.setReq({ ...fem.req, rotation: { ...fem.req.rotation, axis_origin: point } });
+      setSelection({ meshId: solveMeshId, group });
+    } else if (pick) {
+      if (!femFaceGroups?.some((g) => g.name === group)) return;
+      // Selección múltiple: cada clic suma o quita la cara de la condición; sigue eligiendo hasta «Listo».
+      const cond = fem.req[pick.kind][pick.index];
+      if (!cond) return;
+      const patch = targetPatch(toggleFace(groupsOf(cond), group));
+      if (pick.kind === "supports") fem.setReq({ ...fem.req,
+        supports: fem.req.supports.map((s, i) => i === pick.index ? { ...s, ...patch } : s) });
+      else fem.setReq({ ...fem.req, loads: fem.req.loads.map((l, i) => i === pick.index ? { ...l, ...patch } : l) });
+    } else setSelection({ meshId: solveMeshId, group });
+  };
+  const pickedCondition = currentSelection?.pick && currentSelection.pick !== "origin" ? fem.req?.[currentSelection.pick.kind][currentSelection.pick.index] : undefined;
+  const pickedFaces = useMemo(() => (pickedCondition ? groupsOf(pickedCondition) : []), [pickedCondition]);
+  const [highlight, setHighlight] = useState<string[]>([]);
+  const namingFaces = currentNaming?.faces;
+  const litGroups = useMemo(
+    () => namingFaces ?? (currentSelection?.pick ? pickedFaces : currentSelection?.group ? currentSelection.group.split("+") : highlight),
+    [namingFaces, currentSelection?.pick, currentSelection?.group, pickedFaces, highlight],
+  );
+  const [field, setField] = useState<FemField>("von_mises");
+  const [modeIdx, setModeIdx] = useState(0);
+  const [scaleMult, setScaleMult] = useState(1);
+  const [animate, setAnimate] = useState(true);
+  const [ghost, setGhost] = useState(true);
+  const [showConditions, setShowConditions] = useState(true);
+  // Criterios de aceptación: sólo en el navegador, ligados al caso guardado o a la malla (borrador).
+  const criteriaStoreKey = criteriaKey(fem.selectedCase?.case_id, solveMeshId);
+  const [criteria, setCriteria] = useFemCriteria(criteriaStoreKey);
+  const femReqSupports = fem.req?.supports;
+  const femReqLoads = fem.req?.loads;
+  const femReqGravity = fem.req?.gravity;
+  const femReqModal = fem.req?.analysis.type === "modal";
+  const conditionSet = useMemo((): ConditionSet | null => femReqSupports && femReqLoads
+    ? { supports: femReqSupports, loads: femReqModal ? [] : femReqLoads, gravity: femReqModal ? null : femReqGravity ?? null } : null,
+  [femReqSupports, femReqLoads, femReqGravity, femReqModal]);
+  const glyphKinds = useMemo((): GlyphKind[] => {
+    if (!conditionSet) return [];
+    const kinds = new Set<GlyphKind>(conditionSet.supports.map((s) => s.type));
+    conditionSet.loads.forEach((l) => kinds.add(l.type === "normal_force" ? "pressure" : l.type));
+    if (conditionSet.gravity) kinds.add("gravity");
+    return (Object.keys(GLYPH_TOKENS) as GlyphKind[]).filter((k) => kinds.has(k));
+  }, [conditionSet]);
+  const inspection = useFemPostprocess(fem.runId, fem.preview, fem.report?.kind === "modal");
+  const resultPreview = inspection.preview;
+  // La etapa Mallado enseña siempre la malla; los resultados viven en la etapa Simulación.
+  const showResults = focus !== "mesh" && view === "results" && resultPreview !== null && fem.report !== null && fem.runId !== null;
+  const femMeshReady = report?.kind === "fem" && solveMeshId !== null;
+  const femIsModal = fem.report?.kind === "modal";
+  const femVectors = useMemo(() => {
+    const p = resultPreview;
+    if (!p) return null;
+    if (femIsModal) return p.modes?.[Math.min(modeIdx, (p.modes?.length ?? 1) - 1)]?.shape ?? null;
+    return p.fields.displacement ?? null;
+  }, [resultPreview, femIsModal, modeIdx]);
+  const femActiveField: FemField = resultPreview?.fields[field] ? field : "von_mises";
+  const femValues = useMemo(() => {
+    if (!resultPreview) return null;
+    if (femIsModal) return femVectors ? femVectors.map((v) => Math.hypot(v[0], v[1], v[2])) : null;
+    return resultPreview.fields[femActiveField] ?? null;
+  }, [resultPreview, femIsModal, femVectors, femActiveField]);
+  const femRange = useMemo((): [number, number] => {
+    if (!femValues?.length) return [0, 1];
+    if (!femIsModal && femActiveField === "safety_factor") return [15, 0];
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const v of femValues) {
+      if (v === null || !Number.isFinite(v)) continue;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [0, 1];
+    // Factor de seguridad: lo bajo es lo peligroso ⇒ escala invertida (rojo = mínimo).
+    return !femIsModal && femActiveField === "safety_factor" ? [hi, lo] : [lo, hi];
+  }, [femValues, femIsModal, femActiveField]);
+  const femAutoScale = useMemo(() => {
+    if (!resultPreview || !femVectors?.length) return 0;
+    let m = 0;
+    for (const v of femVectors) m = Math.max(m, Math.hypot(v[0], v[1], v[2]));
+    return m > 0 ? ((femIsModal ? 0.08 : 0.05) * resultPreview.length) / m : 0;
+  }, [resultPreview, femVectors, femIsModal]);
+  const femBlock = fem.req ? blockingIssue(fem.req) : null;
+  const legendFmt = (v: number) => {
+    if (femIsModal || femActiveField === "safety_factor") return v.toFixed(2);
+    if (femActiveField === "displacement_magnitude") return `${(v * 1e3).toPrecision(3)} mm`;
+    return `${(v / 1e6).toPrecision(3)} MPa`;
+  };
+
   const geometryText = draftId ? t("cad.mesh.studio.fromDraft", { name: draftName ?? draftId }) : geometryLabel(req.geometry.path);
   const unavailable = avail !== null && !avail.available;
+  const exportBlocked = exportBlockedReason !== null;
   const since = phase.kind === "exporting" || phase.kind === "running" ? phase.since : null;
   const elapsed = since !== null ? Math.max(0, Math.round((now - since) / 1000)) : 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-3 px-4 py-2.5" style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-        <button type="button" onClick={onBack} className={BUTTON} style={ghostStyle}>
-          <ArrowLeft size={14} aria-hidden="true" />
-          {t("cad.mesh.studio.back")}
-        </button>
-        <Layers size={16} color="var(--electric)" aria-hidden="true" />
-        <span style={{ fontFamily: "var(--quasar-font-display)", fontSize: "16px", fontWeight: 600, color: "var(--ink-primary)" }}>
-          {isFem ? t("cad.mesh.fem.title") : t("cad.mesh.studio.title")}
+        {!embedded && onBack ? (
+          <button type="button" onClick={onBack} className={BUTTON} style={ghostStyle}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            {t("cad.mesh.studio.back")}
+          </button>
+        ) : null}
+        {focus === "solve" ? (
+          <Activity size={16} color="#F59E0B" aria-hidden="true" />
+        ) : (
+          <Layers size={16} color="var(--electric)" aria-hidden="true" />
+        )}
+        <span style={{ fontFamily: "var(--quasar-font-display)", fontSize: embedded ? "14px" : "16px", fontWeight: 600, color: "var(--ink-primary)" }}>
+          {focus === "solve" ? t("cad.solve.title") : isFem ? t("cad.mesh.fem.title") : t("cad.mesh.studio.title")}
         </span>
+        {focus === "solve" ? null : (
         <div className="flex gap-1" role="group" aria-label={t("cad.mesh.fem.analysis")}>
           {(["cfd", "fem"] as const).map((a) => (
             <button
@@ -409,6 +646,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
             </button>
           ))}
         </div>
+        )}
         <span className="truncate" style={{ ...monoStyle, fontSize: "12px" }} title={req.geometry.path}>
           {geometryText}
         </span>
@@ -426,21 +664,143 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
               {avail?.remedy ? `\n${avail.remedy}` : ""}
             </Notice>
           ) : null}
-          {isFem ? (
-            <FemSetupForm value={femReq} onChange={setFemReq} disabled={busy} />
-          ) : (
-            <MeshSetupForm value={cfdReq} onChange={setCfdReq} disabled={busy} bodyLength={report?.domain?.body_length ?? null} />
+          {focus === "solve" ? null : (
+            <>
+              {isFem ? (
+                <FemSetupForm value={femReq} onChange={setFemReq} disabled={busy} />
+              ) : (
+                <MeshSetupForm value={cfdReq} onChange={setCfdReq} disabled={busy} bodyLength={report?.domain?.body_length ?? null} />
+              )}
+              <button
+                type="button"
+                onClick={() => void startMesh()}
+                disabled={busy || unavailable || (!draftId && !req.geometry.path) || (draftId !== undefined && exportBlocked)}
+                title={draftId && exportBlockedReason ? exportBlockedReason : undefined}
+                className={`${BUTTON} justify-center`}
+                style={{ ...ctaStyle, height: 36 }}
+              >
+                {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
+                {draftId ? t("cad.mesh.studio.exportAndMesh") : t("cad.mesh.studio.mesh")}
+              </button>
+              {draftId && exportBlockedReason ? (
+                <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{exportBlockedReason}</span>
+              ) : null}
+              {focus === "mesh" && isFem && femMeshReady ? (
+                <FemNamingPanel
+                  selections={namedSelections}
+                  onChange={setNamedSelections}
+                  draftFaces={currentNaming?.faces ?? []}
+                  marking={currentNaming !== null}
+                  onToggleMarking={() => {
+                    setHighlight([]);
+                    setShowSection(false);
+                    setNaming(currentNaming ? null : { meshId: solveMeshId, faces: [] });
+                  }}
+                  onHighlight={(faces) => {
+                    setNaming(null);
+                    setHighlight(faces);
+                    setHidden((h) => ({ ...h, ...Object.fromEntries(faces.map((f) => [f, false])) }));
+                  }}
+                  bodies={femBodies}
+                  aliases={sectionAliases}
+                  onAliases={setSectionAliases}
+                />
+              ) : null}
+              {focus === "mesh" && isFem && femMeshReady && onFocusSolve ? (
+                <button
+                  type="button"
+                  onClick={onFocusSolve}
+                  className={`${BUTTON} justify-center`}
+                  style={{ ...ghostStyle, height: 34, color: "var(--ink-primary)", borderColor: "rgba(245,158,11,0.55)" }}
+                >
+                  <Activity size={14} color="#F59E0B" aria-hidden="true" />
+                  {t("cad.solve.simulateMesh")}
+                </button>
+              ) : null}
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => void startMesh()}
-            disabled={busy || unavailable || (!draftId && !req.geometry.path)}
-            className={`${BUTTON} justify-center`}
-            style={{ ...ctaStyle, height: 36 }}
-          >
-            {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
-            {draftId ? t("cad.mesh.studio.exportAndMesh") : t("cad.mesh.studio.mesh")}
-          </button>
+
+          {focus === "solve" && !femMeshReady ? (
+            <section className="flex flex-col gap-3 rounded-xl p-3" style={{ background: "var(--surface-1)", border: "1px solid rgba(245,158,11,0.30)" }}>
+              <span style={{ ...monoStyle, fontSize: "12px", lineHeight: 1.55 }}>
+                {busy ? t("cad.solve.meshInProgress") : t("cad.solve.needsMesh")}
+              </span>
+              {onFocusMesh ? (
+                <button type="button" onClick={onFocusMesh} className={`${BUTTON} justify-center`} style={{ ...ghostStyle, height: 34, color: "var(--ink-primary)" }}>
+                  <Layers size={14} aria-hidden="true" />
+                  {t("cad.solve.goToMesh")}
+                </button>
+              ) : null}
+            </section>
+          ) : null}
+
+          {focus !== "mesh" && isFem && fem.req && femMeshReady ? (
+            <section className="flex flex-col gap-3 rounded-xl p-3" style={{ background: "var(--surface-1)", border: "1px solid rgba(245,158,11,0.30)" }}>
+              <div className="flex items-center gap-2">
+                <Activity size={14} color="#F59E0B" aria-hidden="true" />
+                <span style={{ ...labelStyle, color: "var(--ink-muted)" }}>{t("cad.solve.title")}</span>
+              </div>
+              <FemWorkspacePanel fem={fem} onResults={() => setView("results")} onDraft={() => setView("mesh")}
+                onCaseSaved={(saved) => {
+                  // Un caso nuevo (borrador guardado o copia) hereda los criterios que se están viendo.
+                  const key = criteriaKey(saved.case_id, solveMeshId);
+                  if (key && key !== criteriaStoreKey) saveCriteria(key, criteria);
+                }} />
+              {fem.report?.kind === "static" ? <FemInspectionPanel inspection={inspection} onResults={() => setView("results")} /> : null}
+              <FemSolvePanel
+                value={fem.req}
+                onChange={(next) => {
+                  fem.setReq(next);
+                  setView("mesh");
+                  setSelection({ meshId: solveMeshId, group: currentSelection?.group ?? null });
+                }}
+                bodyGroups={femBodies}
+                faceGroups={femFaceGroups ?? []}
+                library={fem.library}
+                disabled={fem.running}
+                onSelectGroup={selectGroup}
+                onPickCondition={(kind, index) => pickTarget({ kind, index })}
+                picking={currentSelection?.pick && currentSelection.pick !== "origin" ? currentSelection.pick : null}
+                onStopPick={() => setSelection({ meshId: solveMeshId, group: null })}
+                selections={namedSelections}
+                sectionAliases={sectionAliases}
+                onPickOrigin={() => pickTarget("origin")}
+                onEditFaces={onFocusMesh}
+                hasIndividualFaces={!!report?.selectable_faces?.length}
+              />
+              <FemCriteriaPanel criteria={criteria} onChange={setCriteria} analysis={fem.req.analysis.type} disabled={fem.running} />
+              {fem.modified ? <Notice tone="warn">{t("cad.solve.modified")}
+                <button type="button" className={BUTTON} style={ghostStyle} onClick={() => fem.setReq(fem.solvedRequest)}>
+                  {t("cad.solve.restoreCase")}
+                </button>
+              </Notice> : null}
+              {femBlock ? <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t(femBlock)}</span> : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setView("results");
+                  void fem.solve();
+                }}
+                disabled={fem.running || femBlock !== null}
+                className={`${BUTTON} justify-center`}
+                style={{ ...ctaStyle, height: 36, background: "#F59E0B", borderColor: "#F59E0B" }}
+              >
+                {fem.running ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Activity size={14} aria-hidden="true" />}
+                {t("cad.solve.solve")}
+              </button>
+              {fem.running ? (
+                <div className="flex flex-col gap-1">
+                  <span style={{ ...monoStyle, fontSize: "11px" }}>{t("cad.solve.running", { stage: fem.run?.stage ?? "—" })}</span>
+                  <ProgressBar value={fem.run?.progress ?? 0} />
+                  <button type="button" className={BUTTON} style={ghostStyle} onClick={() => void fem.cancel()}>{t("cad.solve.cancel")}</button>
+                </div>
+              ) : null}
+              {fem.error ? <Notice tone="err">{fem.error}</Notice> : null}
+              {fem.run && ["error", "interrupted", "cancelled"].includes(fem.run.status) ? (
+                <Notice tone="err">{t("cad.solve.failed", { code: fem.run.error?.code ?? "—", message: fem.run.error?.message ?? "—" })}</Notice>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="flex flex-col gap-2 rounded-xl p-3" style={{ background: "var(--surface-1)", border: "1px solid rgba(58,160,255,0.25)" }}>
             <div className="flex items-center gap-2">
@@ -489,7 +849,7 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
               </button>
             </div>
             {sentAt !== null ? (
-              <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t("cad.mesh.quo.confirmHint")}</span>
+              <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t(focus === "solve" ? "cad.solve.quoConfirmHint" : "cad.mesh.quo.confirmHint")}</span>
             ) : null}
             {quoNotice ? <Badge tone="ok">{quoNotice}</Badge> : null}
             {reply ? (
@@ -506,16 +866,34 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
         {/* Visor + resultados */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative min-h-0" style={{ flex: "3 1 0" }}>
-            {preview ? (
+            {showResults && resultPreview ? (
+              <FemResultViewer
+                active={active}
+                preview={resultPreview}
+                values={femValues}
+                range={femRange}
+                vectors={femVectors}
+                scale={femAutoScale * scaleMult}
+                animate={femIsModal && animate}
+                showUndeformed={ghost}
+                onProbe={inspection.picking && !femIsModal ? (point, reference) => void inspection.inspect(point, undefined, reference) : undefined}
+              />
+            ) : preview ? (
               <MeshPreview
                 active={active}
                 preview={preview}
                 section={section}
-                showSection={showSection}
+                showSection={currentSelection?.pick || currentNaming ? false : showSection}
                 hidden={hidden}
                 colors={colors}
                 worst={worst}
                 showWorst={showWorst}
+                selectedGroups={litGroups}
+                onPick={solveMeshId && (focus !== "mesh" || currentNaming) && !fem.running ? pickFace : undefined}
+                rotation={focus !== "mesh" && fem.req?.analysis.type === "static" ? fem.req.rotation : null}
+                diagnosticBounds={!fem.modified ? fem.run?.error?.components?.map((c) => c.bounds_m) : undefined}
+                conditions={focus !== "mesh" && femMeshReady ? conditionSet : null}
+                showConditions={showConditions}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
@@ -543,7 +921,74 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
                 )}
               </div>
             )}
-            {preview ? (
+            {!showResults && (currentSelection?.pick || currentNaming) ? (
+              <div role="status" className="absolute bottom-3 left-3 right-3 flex items-center gap-2 rounded-md px-3 py-2"
+                style={{ ...monoStyle, fontSize: "12px", background: "var(--surface-1)", border: "1px solid var(--electric)" }}>
+                <span className="flex-1">{currentNaming
+                  ? t("cad.solve.nameSelected", { n: currentNaming.faces.length })
+                  : currentSelection?.pick === "origin" ? t("cad.solve.pickOriginHint")
+                  : t("cad.solve.pickMultiBar", { n: pickedFaces.length })}</span>
+                <button type="button" style={ghostStyle}
+                  onClick={() => (currentNaming ? setNaming(null) : setSelection({ meshId: solveMeshId, group: null }))}>
+                  {t(currentNaming || currentSelection?.pick === "origin" ? "cad.solve.cancelPick" : "cad.solve.pickDone")}
+                </button>
+              </div>
+            ) : null}
+            {showResults && resultPreview ? (
+              <>
+                <div className="absolute left-3 top-3 flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5" style={{ background: "rgba(11,15,20,0.8)" }}>
+                  {femIsModal ? (
+                    <select aria-label={t("cad.solve.mode")} value={modeIdx} onChange={(e) => setModeIdx(Number(e.target.value))} style={fieldSelect}>
+                      {(resultPreview.modes ?? []).map((m, i) => (
+                        <option key={m.mode} value={i}>
+                          {t("cad.solve.modeOption", { n: m.mode, f: m.frequency_hz.toPrecision(4) })}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select aria-label={t("cad.solve.field")} value={femActiveField} onChange={(e) => setField(e.target.value as FemField)} style={fieldSelect}>
+                      {FEM_FIELDS.filter((f) => resultPreview?.fields[f]).map((f) => (
+                        <option key={f} value={f}>{t(`cad.solve.field_${f}`)}</option>
+                      ))}
+                    </select>
+                  )}
+                  <label className="flex items-center gap-1.5" style={{ ...monoStyle, fontSize: "11px" }}>
+                    {t("cad.solve.scale", { k: (femAutoScale * scaleMult).toPrecision(3) })}
+                    <input
+                      type="range"
+                      min={0}
+                      max={3}
+                      step={0.1}
+                      value={scaleMult}
+                      onChange={(e) => setScaleMult(Number(e.target.value))}
+                      aria-label={t("cad.solve.scaleLabel")}
+                    />
+                  </label>
+                  {femIsModal ? (
+                    <button type="button" aria-pressed={animate} onClick={() => setAnimate((v) => !v)} className={BUTTON} style={{ ...ghostStyle, height: 26 }}>
+                      {t("cad.solve.animate")}
+                    </button>
+                  ) : null}
+                  <button type="button" aria-pressed={ghost} onClick={() => setGhost((v) => !v)} className={BUTTON} style={{ ...ghostStyle, height: 26 }}>
+                    {t("cad.solve.undeformed")}
+                  </button>
+                  <button type="button" onClick={() => setView("mesh")} className={BUTTON} style={{ ...ghostStyle, height: 26 }}>
+                    <Layers size={12} aria-hidden="true" />
+                    {t("cad.solve.showMesh")}
+                  </button>
+                  {resultPreview.decimated ? <Badge tone="dim">{t("cad.mesh.studio.decimated")}</Badge> : null}
+                  {!femIsModal && femActiveField === "safety_factor" ? <Badge tone="dim">{t("cad.solve.safetyLegend")}</Badge> : null}
+                </div>
+                <div className="absolute right-3 top-3 flex items-stretch gap-2 rounded-md px-2 py-2" style={{ background: "rgba(11,15,20,0.8)" }}>
+                  <div style={{ width: 12, height: 180, borderRadius: 3, background: COLORMAP_CSS }} aria-hidden="true" />
+                  <div className="flex flex-col justify-between" style={{ ...monoStyle, fontSize: "11px" }}>
+                    <span>{legendFmt(femRange[1])}</span>
+                    <span>{legendFmt((femRange[0] + femRange[1]) / 2)}</span>
+                    <span>{legendFmt(femRange[0])}</span>
+                  </div>
+                </div>
+              </>
+            ) : preview ? (
               <div className="absolute left-3 top-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -566,10 +1011,47 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
                   <Target size={13} aria-hidden="true" />
                   {t("cad.mesh.studio.worst")}
                 </button>
+                {focus !== "mesh" && femMeshReady && conditionSet ? (
+                  <button
+                    type="button"
+                    aria-pressed={showConditions}
+                    onClick={() => setShowConditions((v) => !v)}
+                    className={BUTTON}
+                    style={{ ...ghostStyle, background: showConditions ? "rgba(58,160,255,0.14)" : "rgba(11,15,20,0.75)", color: "var(--ink-primary)" }}
+                    title={t("cad.solve.glyphsTitle")}
+                  >
+                    <Move3d size={13} aria-hidden="true" />
+                    {t("cad.solve.glyphs")}
+                  </button>
+                ) : null}
                 {preview.decimated ? <Badge tone="dim">{t("cad.mesh.studio.decimated")}</Badge> : null}
+                {resultPreview && fem.report && (focus !== "mesh" || onFocusSolve) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView("results");
+                      if (focus === "mesh") onFocusSolve?.();
+                    }}
+                    className={BUTTON}
+                    style={{ ...ghostStyle, background: "rgba(245,158,11,0.14)", color: "var(--ink-primary)" }}
+                  >
+                    <Activity size={13} aria-hidden="true" />
+                    {t("cad.solve.showResults")}{fem.modified ? ` · ${t("cad.solve.modifiedShort")}` : ""}
+                  </button>
+                ) : null}
               </div>
             ) : null}
-            {preview && showSection ? (
+            {!showResults && preview && focus !== "mesh" && femMeshReady && showConditions && glyphKinds.length ? (
+              <div className="absolute bottom-3 right-3 flex flex-col gap-1 rounded-md px-3 py-1.5" style={{ background: "rgba(11,15,20,0.8)" }}
+                role="group" aria-label={t("cad.solve.glyphLegend")}>
+                {glyphKinds.map((k) => (
+                  <span key={k} style={{ ...monoStyle, fontSize: "11px" }}>
+                    <span style={{ color: `var(${GLYPH_TOKENS[k][0]})` }}>■</span> {t(`cad.solve.glyph_${k}`)}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {!showResults && preview && showSection ? (
               <div className="absolute bottom-3 left-3 flex gap-3 rounded-md px-3 py-1.5" style={{ background: "rgba(11,15,20,0.8)" }}>
                 {report?.kind === "fem" ? null : (
                   <span style={{ ...monoStyle, fontSize: "11px" }}>
@@ -582,7 +1064,11 @@ export function MeshStudio({ active, target, onBack }: MeshStudioProps) {
               </div>
             ) : null}
           </div>
-          {report && runId ? (
+          {showResults && fem.report && fem.runId ? (
+            <div className="min-h-0 overflow-y-auto p-3" style={{ flex: "2 1 0", borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+              <FemResultsSummary runId={fem.runId} report={fem.report} criteria={criteria} />
+            </div>
+          ) : report && runId ? (
             <div className="min-h-0 overflow-y-auto p-3" style={{ flex: "2 1 0", borderTop: "1px solid rgba(255,255,255,0.08)" }}>
               <MeshResults
                 runId={runId}

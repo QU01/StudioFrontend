@@ -123,7 +123,7 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
           <Spectrum title={t("cad.mesh.fem.sicn")} bins={fq.sicn.spectrum} t={t} />
           {report.element?.invalid_before_optimization ? (
             <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
-              {t("cad.mesh.fem.untangled", { n: report.element.invalid_before_optimization })}
+              {t(report.element.straightened ? "cad.mesh.fem.straightened" : "cad.mesh.fem.untangled", { n: report.element.invalid_before_optimization })}
             </span>
           ) : null}
         </div>

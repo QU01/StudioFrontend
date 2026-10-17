@@ -17,6 +17,8 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { MeshPreview as MeshPreviewData, MeshSection, WorstCell } from "@/lib/meshing";
+import type { FemSolveRequest } from "@/lib/fem";
+import { buildConditionGlyphs, type ConditionSet } from "./femConditionGlyphs";
 
 export interface MeshPreviewProps {
   active: boolean;
@@ -27,6 +29,15 @@ export interface MeshPreviewProps {
   colors: Record<string, string>;
   worst: WorstCell[];
   showWorst: boolean;
+  selectedGroup?: string | null;
+  /** Varias caras resaltadas a la vez (selección múltiple); se suma a `selectedGroup`. */
+  selectedGroups?: string[];
+  onPick?: (group: string, point: [number, number, number]) => void;
+  rotation?: FemSolveRequest["rotation"];
+  diagnosticBounds?: [number, number, number, number, number, number][];
+  /** Apoyos, cargas y gravedad del caso: se pintan todos a la vez cuando `showConditions`. */
+  conditions?: ConditionSet | null;
+  showConditions?: boolean;
 }
 
 interface GroupObj {
@@ -44,6 +55,9 @@ interface SceneState {
   groups: Map<string, GroupObj>;
   section: THREE.Group | null;
   worst: THREE.Group | null;
+  axis: THREE.Group | null;
+  diagnostics: THREE.Group | null;
+  glyphs: THREE.Group | null;
   framed: boolean;
   /** Datos con los que se construyó lo que hay en escena (reactivar la vista no lo rehace). */
   builtFor: { preview: MeshPreviewData | null; colors: Record<string, string> | null };
@@ -54,7 +68,7 @@ const SECTION_COLORS = ["#7A8797", "#22D3EE", "#F59E0B"]; // tetra · prisma · 
 function emptyState(): SceneState {
   return {
     renderer: null, scene: null, camera: null, controls: null, observer: null, raf: 0,
-    groups: new Map(), section: null, worst: null, framed: false,
+    groups: new Map(), section: null, worst: null, axis: null, diagnostics: null, glyphs: null, framed: false,
     builtFor: { preview: null, colors: null },
   };
 }
@@ -113,7 +127,8 @@ function frame(st: SceneState, box: THREE.Box3) {
   st.controls.update();
 }
 
-export function MeshPreview({ active, preview, section, showSection, hidden, colors, worst, showWorst }: MeshPreviewProps) {
+export function MeshPreview({ active, preview, section, showSection, hidden, colors, worst, showWorst,
+  selectedGroup, selectedGroups, onPick, rotation, diagnosticBounds, conditions, showConditions }: MeshPreviewProps) {
   const ref = useRef<HTMLDivElement>(null);
   const stRef = useRef<SceneState>(emptyState());
 
@@ -178,6 +193,9 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
       });
       disposeObject(st.section);
       disposeObject(st.worst);
+      disposeObject(st.axis);
+      disposeObject(st.diagnostics);
+      disposeObject(st.glyphs);
       if (st.renderer) {
         st.renderer.dispose();
         if (el && st.renderer.domElement.parentNode === el) el.removeChild(st.renderer.domElement);
@@ -222,7 +240,7 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
       geom.setIndex(idx);
       geom.computeVertexNormals();
       const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(colors[grp.name] ?? "#8FA3B8"),
+        color: new THREE.Color(colors[grp.selection ?? grp.name] ?? "#8FA3B8"),
         side: THREE.DoubleSide,
         flatShading: true,
         metalness: 0.1,
@@ -234,6 +252,8 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
         opacity: 1,
       });
       const mesh = new THREE.Mesh(geom, mat);
+      mesh.userData.group = grp.name;
+      mesh.userData.selection = grp.selection ?? grp.name;
       const lines = new THREE.LineSegments(
         new THREE.WireframeGeometry(geom),
         new THREE.LineBasicMaterial({ color: 0x0b0f14, transparent: true, opacity: 0.45 }),
@@ -248,19 +268,123 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
     const st = stRef.current;
     const box = new THREE.Box3();
     st.groups.forEach((g, name) => {
-      const visible = !hidden[name];
+      const visible = !hidden[name] && !hidden[g.mesh.userData.selection];
       g.mesh.visible = visible;
       g.lines.visible = visible && !showSection;
       const mat = g.mesh.material as THREE.MeshStandardMaterial;
       mat.opacity = showSection ? 0.18 : 1;
       mat.depthWrite = !showSection;
+      const lit = (n: string | null | undefined) => !!n && (selectedGroup === n || !!selectedGroups?.includes(n));
+      mat.emissive.set(lit(name) || lit(g.mesh.userData.selection) ? 0x145c8f : 0x000000);
       if (visible) box.expandByObject(g.mesh);
     });
     if (!st.framed && !box.isEmpty()) {
       frame(st, box);
       st.framed = true;
     }
-  }, [active, hidden, showSection, preview, colors]);
+  }, [active, hidden, showSection, preview, colors, selectedGroup, selectedGroups]);
+
+  // Click only: orbiting and panning must not change a condition's target.
+  useEffect(() => {
+    const st = stRef.current;
+    const canvas = st.renderer?.domElement;
+    if (!active || !canvas || !onPick) return;
+    const ray = new THREE.Raycaster();
+    let start: { x: number; y: number } | null = null;
+    const down = (e: PointerEvent) => { start = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
+    const up = (e: PointerEvent) => {
+      const previous = start;
+      start = null;
+      if (!previous || e.button !== 0 || Math.hypot(e.clientX - previous.x, e.clientY - previous.y) > 5 || !st.camera) return;
+      const rect = canvas.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) / rect.width * 2 - 1,
+        -(e.clientY - rect.top) / rect.height * 2 + 1), st.camera);
+      const hit = ray.intersectObjects([...st.groups.values()].map((g) => g.mesh).filter((m) => m.visible), false)[0];
+      if (hit) onPick(hit.object.userData.group, hit.point.toArray() as [number, number, number]);
+    };
+    canvas.style.cursor = "crosshair";
+    canvas.addEventListener("pointerdown", down);
+    canvas.addEventListener("pointerup", up);
+    return () => {
+      canvas.style.cursor = "";
+      canvas.removeEventListener("pointerdown", down);
+      canvas.removeEventListener("pointerup", up);
+    };
+  }, [active, onPick]);
+
+  useEffect(() => {
+    const st = stRef.current;
+    if (!st.scene) return;
+    if (st.axis) {
+      st.scene.remove(st.axis);
+      disposeObject(st.axis);
+      st.axis = null;
+    }
+    if (!rotation || !preview) return;
+    const dir = new THREE.Vector3(...rotation.axis_direction);
+    if (dir.lengthSq() < 1e-24) return;
+    dir.normalize();
+    const origin = new THREE.Vector3(...rotation.axis_origin);
+    const box = bodyBox(preview);
+    const length = Math.max(box.getSize(new THREE.Vector3()).length(), 1e-6);
+    const center = box.getCenter(new THREE.Vector3());
+    const extent = Math.abs(center.clone().sub(origin).dot(dir)) + length;
+    const geometry = new THREE.BufferGeometry().setFromPoints([
+      origin.clone().addScaledVector(dir, -extent), origin.clone().addScaledVector(dir, extent),
+    ]);
+    const axis = new THREE.Group();
+    const line = new THREE.Line(geometry, new THREE.LineDashedMaterial({ color: 0xf59e0b,
+      dashSize: length * 0.04, gapSize: length * 0.02, depthTest: false, depthWrite: false, transparent: true }));
+    line.computeLineDistances();
+    axis.add(line);
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(length * 0.012, 12, 8),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false, depthWrite: false, transparent: true }));
+    marker.position.copy(origin);
+    axis.add(marker);
+    axis.renderOrder = 20;
+    st.scene.add(axis);
+    st.axis = axis;
+  }, [active, preview, rotation]);
+
+  // Símbolos de las condiciones del caso (todos a la vez, con interruptor).
+  useEffect(() => {
+    const st = stRef.current;
+    if (!st.scene) return;
+    if (st.glyphs) {
+      st.scene.remove(st.glyphs);
+      disposeObject(st.glyphs);
+      st.glyphs = null;
+    }
+    if (!showConditions || !conditions || !preview) return;
+    const glyphs = buildConditionGlyphs(preview, conditions);
+    st.scene.add(glyphs);
+    st.glyphs = glyphs;
+  }, [active, preview, conditions, showConditions]);
+
+  // Free components found by the solver preflight, in the mesh SI coordinates.
+  useEffect(() => {
+    const st = stRef.current;
+    if (!st.scene) return;
+    if (st.diagnostics) {
+      st.scene.remove(st.diagnostics);
+      disposeObject(st.diagnostics);
+      st.diagnostics = null;
+    }
+    if (!diagnosticBounds?.length) return;
+    const group = new THREE.Group();
+    for (const b of diagnosticBounds) {
+      const box = new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5]));
+      const helper = new THREE.Box3Helper(box, 0xef4444);
+      for (const mat of Array.isArray(helper.material) ? helper.material : [helper.material]) {
+        mat.depthTest = false;
+        mat.transparent = true;
+      }
+      helper.renderOrder = 30;
+      group.add(helper);
+    }
+    st.scene.add(group);
+    st.diagnostics = group;
+  }, [active, diagnosticBounds]);
 
   // Corte del volumen.
   useEffect(() => {

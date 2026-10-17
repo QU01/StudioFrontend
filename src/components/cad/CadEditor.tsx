@@ -63,7 +63,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ArrowLeft, Box, Code2, Columns2, Layers, Redo2, Undo2 } from "lucide-react";
+import { Activity, ArrowLeft, Box, Code2, Columns2, Layers, PenLine, Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CadDeviation,
@@ -141,6 +141,7 @@ import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
 import { ExportCadDialog } from "./ExportCadDialog";
 import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
+import { MeshStudio } from "./mesh/MeshStudio";
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera. */
 export type CadEditorOpenedFrom =
@@ -156,9 +157,15 @@ export interface CadEditorProps {
   backend: CadBackendState;
   openedFrom?: CadEditorOpenedFrom | null;
   onBack: () => void;
-  /** «Mallar CFD»: abre el mallado del borrador (se exporta su STEP antes de mallar). */
-  onMesh?: (draftId: string, draftName: string) => void;
+  /** Etapa con la que abre el editor (p. ej. `mesh` cuando se pide mallar un borrador). */
+  initialStage?: CadEditorStage;
 }
+
+/**
+ * Etapas del editor: diseñar la pieza, mallarla (CFD o FEM) y simularla (FEM). Mallado y
+ * Simulación son el `MeshStudio` embebido sobre ESTE borrador (se exporta su STEP al mallar).
+ */
+export type CadEditorStage = "design" | "mesh" | "solve";
 
 const SAVE_DEBOUNCE_MS = 1000;
 const REGEN_DEBOUNCE_MS = 300;
@@ -410,7 +417,7 @@ export function CadEditor({
   backend,
   openedFrom = null,
   onBack,
-  onMesh,
+  initialStage = "design",
 }: CadEditorProps) {
   const t = useT();
 
@@ -492,6 +499,14 @@ export function CadEditor({
   );
   // 09-28: pestaña de la barra y paneles flotantes (en pantallas estrechas nacen plegados).
   const [view, setView] = useState<EditorView>("viewer");
+  const [stage, setStageState] = useState<CadEditorStage>(initialStage);
+  // `MeshStudio` se monta la primera vez que se entra en Mallado/Simulación y sigue montado
+  // (oculto) al volver a Diseño: la configuración, la malla y los resultados no se pierden.
+  const [meshMounted, setMeshMounted] = useState(initialStage !== "design");
+  const setStage = useCallback((next: CadEditorStage) => {
+    setStageState(next);
+    if (next !== "design") setMeshMounted(true);
+  }, []);
   const [treeOpen, setTreeOpen] = useState<boolean>(() => !narrowInitial());
   const [paramsOpen, setParamsOpen] = useState<boolean>(() => !narrowInitial());
   const [quoOpen, setQuoOpen] = useState(false);
@@ -1001,21 +1016,6 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     });
   }, [draft, degraded, freeScript, draftId, sessionId, headerParams, t]);
 
-  // ── Propuestas de QUO (09-19, D-153, CAD-25) ────────────────────────────────
-  const canPollProposals = active && !!draft && draft.mode === "optree" && !draftMissing;
-  useEffect(() => {
-    if (!canPollProposals) return;
-    let alive = true;
-    const tick = () => {
-      void getDraftProposal(draftId).then((p) => {
-        if (alive) setProposal(p);
-      });
-    };
-    tick();
-    const id = setInterval(tick, PROPOSAL_POLL_MS);
-    return () => {
-      alive = false;
-      clearInterval(id);
   // Al abrir un borrador en modo script libre se genera la geometría sin pulsar «Ejecutar script»
   // (en modo árbol ya se regenera sola). Una vez por borrador; el temporizador evita el setState
   // síncrono en el efecto.
@@ -1031,6 +1031,21 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     return () => clearTimeout(timer);
   }, [active, draft, draftId, degraded, backend.loading, freeScript, runScript]);
 
+  // ── Propuestas de QUO (09-19, D-153, CAD-25) ────────────────────────────────
+  const canPollProposals = active && !!draft && draft.mode === "optree" && !draftMissing;
+  useEffect(() => {
+    if (!canPollProposals) return;
+    let alive = true;
+    const tick = () => {
+      void getDraftProposal(draftId).then((p) => {
+        if (alive) setProposal(p);
+      });
+    };
+    tick();
+    const id = setInterval(tick, PROPOSAL_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(id);
     };
   }, [canPollProposals, draftId, proposalTick]);
 
@@ -1183,7 +1198,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   const doUndo = useCallback(() => edit(null, undo), [edit]);
   const doRedo = useCallback(() => edit(null, redo), [edit]);
   useEffect(() => {
-    if (!active || readOnly) return;
+    if (!active || readOnly || stage !== "design") return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
@@ -1200,7 +1215,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, readOnly, doUndo, doRedo]);
+  }, [active, readOnly, stage, doUndo, doRedo]);
 
   // ── Estados por paso (dot del árbol) ────────────────────────────────────────
   const staleIds = useMemo(() => {
@@ -1697,7 +1712,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
         meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
         workplanes={pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
-        active={active && view !== "code"}
+        active={active && stage === "design" && view !== "code"}
         height="100%"
         highlight={highlight}
         pickMode={pickReady && !pick.loading}
@@ -1834,6 +1849,33 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     );
   };
 
+  /** Etapas Diseño · Mallado · Simulación (mismo estilo que las pestañas de vista). */
+  const stageTab = (key: CadEditorStage, label: string, Icon: typeof Box) => {
+    const on = stage === key;
+    return (
+      <button
+        key={key}
+        type="button"
+        role="tab"
+        aria-selected={on}
+        onClick={() => setStage(key)}
+        className="inline-flex h-[30px] items-center gap-2 rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+        style={{
+          fontFamily: "var(--quasar-font-sans)",
+          fontSize: "12.5px",
+          fontWeight: 600,
+          cursor: "pointer",
+          background: on ? "var(--surface-3)" : "transparent",
+          color: on ? (key === "solve" ? "#F59E0B" : "var(--electric-bright)") : "var(--ink-muted)",
+          border: `1px solid ${on ? "rgba(255,255,255,0.12)" : "transparent"}`,
+        }}
+      >
+        <Icon size={15} aria-hidden="true" />
+        {label}
+      </button>
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Barra de herramientas única (09-28): lo que antes era la cabecera + las pestañas de vista. */}
@@ -1898,18 +1940,34 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
           </span>
         </div>
 
-        <div
-          role="tablist"
-          aria-label={t("cad.editor.viewTabs")}
-          className="flex shrink-0 items-center gap-0.5 rounded-[10px] p-[3px]"
-          style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.08)" }}
-        >
-          {viewTab("viewer", t("cad.editor.viewViewer"), Box)}
-          {viewTab("code", t("cad.editor.viewCode"), Code2)}
-          {viewTab("split", t("cad.editor.viewSplit"), Columns2)}
+        <div className="flex shrink-0 items-center gap-2">
+          <div
+            role="tablist"
+            aria-label={t("cad.editor.stageTabs")}
+            className="flex shrink-0 items-center gap-0.5 rounded-[10px] p-[3px]"
+            style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.08)" }}
+          >
+            {stageTab("design", t("cad.editor.stageDesign"), PenLine)}
+            {stageTab("mesh", t("cad.editor.stageMesh"), Layers)}
+            {stageTab("solve", t("cad.editor.stageSolve"), Activity)}
+          </div>
+          {stage === "design" ? (
+            <div
+              role="tablist"
+              aria-label={t("cad.editor.viewTabs")}
+              className="flex shrink-0 items-center gap-0.5 rounded-[10px] p-[3px]"
+              style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.08)" }}
+            >
+              {viewTab("viewer", t("cad.editor.viewViewer"), Box)}
+              {viewTab("code", t("cad.editor.viewCode"), Code2)}
+              {viewTab("split", t("cad.editor.viewSplit"), Columns2)}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {stage === "design" ? (
+          <>
           <button
             type="button"
             onClick={doUndo}
@@ -1946,6 +2004,8 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
               onAddFillet={schema ? onAddFillet : undefined}
             />
           ) : null}
+          </>
+          ) : null}
           <button
             type="button"
             onClick={() => setExportOpen(true)}
@@ -1963,25 +2023,6 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
           >
             {t("cad.editor.export")}
           </button>
-          {onMesh ? (
-            <button
-              type="button"
-              onClick={() => onMesh(draftId, draft?.name ?? draftId)}
-              disabled={actionsDisabled}
-              title={disabledTitle ?? t("cad.mesh.editorButtonTitle")}
-              className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-              style={{
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "13px",
-                background: "var(--surface-3)",
-                color: "var(--ink-primary)",
-                border: "1px solid rgba(58,160,255,0.45)",
-              }}
-            >
-              <Layers size={14} aria-hidden="true" />
-              {t("cad.mesh.editorButton")}
-            </button>
-          ) : null}
           <button
             type="button"
             onClick={() => setPublishOpen(true)}
@@ -2001,8 +2042,24 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         </div>
       </header>
 
+      {/* Mallado / Simulación: el estudio de malla embebido sobre este borrador. Oculto (no
+          desmontado) en Diseño para conservar configuración, malla y resultados. */}
+      {meshMounted ? (
+        <div className="min-h-0 flex-1" style={{ display: stage === "design" ? "none" : "flex", flexDirection: "column" }}>
+          <MeshStudio
+            active={active && stage !== "design"}
+            target={{ kind: "mesh_new", draftId, draftName: draft.name || draftId }}
+            embedded
+            focus={stage === "solve" ? "solve" : "mesh"}
+            exportBlockedReason={actionsDisabled ? (disabledTitle ?? t("cad.editor.loading")) : null}
+            onFocusSolve={() => setStage("solve")}
+            onFocusMesh={() => setStage("mesh")}
+          />
+        </div>
+      ) : null}
+
       {/* Cuerpo: visor a pantalla completa · código · mixta (visor + código). */}
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" style={stage === "design" ? undefined : { display: "none" }}>
         {view === "viewer" ? viewerBlock : null}
         {view === "code" ? (
           <div className="flex h-full min-h-0 flex-col">

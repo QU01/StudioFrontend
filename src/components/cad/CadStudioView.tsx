@@ -19,9 +19,11 @@
 // La resolución es asíncrona: el estado React se escribe sólo tras cada `await` (nunca en
 // el cuerpo de un efecto). Todo copy por `t` bajo `cad.studio.*` (D-162).
 //
-// Tercera vista `mesh` (mallado CFD con Gmsh, `MeshStudio`): `mesh` abre una corrida (la de la
-// pestaña «Mallado» o la que lanzó QUO con `mesh_cfd`); `mesh_new` malla un borrador (exporta su
-// STEP primero) o una geometría del workspace. «Volver» regresa a donde se vino (editor o inicio).
+// Mallar y simular un borrador son etapas del propio editor («Diseño · Mallado · Simulación»,
+// `MeshStudio` embebido): `mesh_new` con `draftId` abre el editor en Mallado. La tercera vista
+// `mesh` (`MeshStudio` suelto) queda para lo que no nace de un borrador: `mesh` abre una corrida
+// (pestaña «Mallado» o la que lanzó QUO con `mesh_cfd`/`mesh_fem`) y `mesh_new` con
+// `geometryPath` malla una geometría del workspace. «Volver» regresa al inicio.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CadDraft, CadParamSpec, CreateCadDraftBody } from "@/lib/cadGenerators";
@@ -36,7 +38,7 @@ import { useCadNavigation, type CadOpenTarget } from "@/stores/cadNavigation";
 import { Notice, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { useCadBackend } from "./BackendStatusBadge";
-import { CadEditor, type CadEditorOpenedFrom } from "./CadEditor";
+import { CadEditor, type CadEditorOpenedFrom, type CadEditorStage } from "./CadEditor";
 import { CadHome, type CadHomeTab } from "./CadHome";
 import { MeshStudio, type MeshStudioTarget } from "./mesh/MeshStudio";
 
@@ -50,7 +52,6 @@ interface MeshState {
   target: MeshStudioTarget;
   /** Remonta `MeshStudio` en cada apertura (cada destino arranca con su propio formulario). */
   key: number;
-  returnTo: "home" | "editor";
 }
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera del editor. */
@@ -59,6 +60,7 @@ type OpenedFrom = CadEditorOpenedFrom | null;
 interface EditorState {
   draft: CadDraft;
   openedFrom: OpenedFrom;
+  stage: CadEditorStage;
 }
 
 /** Sobrescribe los `default` de la spec con los valores del candidato (θ resuelto). */
@@ -97,8 +99,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   });
   const openSeq = useRef(0);
 
-  const openEditor = useCallback((draft: CadDraft, openedFrom: OpenedFrom) => {
-    setEditor({ draft, openedFrom });
+  const openEditor = useCallback((draft: CadDraft, openedFrom: OpenedFrom, stage: CadEditorStage = "design") => {
+    setEditor({ draft, openedFrom, stage });
     setView("editor");
     setOpening({ busy: false, error: null });
     setRefreshKey((k) => k + 1);
@@ -114,8 +116,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         setOpening({ busy: false, error: null });
         return;
       }
-      if (target.kind === "mesh" || target.kind === "mesh_new") {
-        setMesh((m) => ({ target, key: (m?.key ?? 0) + 1, returnTo: "home" }));
+      if (target.kind === "mesh" || (target.kind === "mesh_new" && !target.draftId)) {
+        setMesh((m) => ({ target, key: (m?.key ?? 0) + 1 }));
         setHomeTab("meshes");
         setView("mesh");
         setOpening({ busy: false, error: null });
@@ -127,11 +129,12 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         setOpening({ busy: false, error: message });
       };
       try {
-        if (target.kind === "draft") {
-          const draft = await getCadDraft(target.draftId);
+        if (target.kind === "draft" || target.kind === "mesh_new") {
+          const id = target.draftId ?? "";
+          const draft = await getCadDraft(id);
           if (stale()) return;
-          if (!draft) return fail(t("cad.studio.draftNotFound", { id: target.draftId }));
-          return openEditor(draft, null);
+          if (!draft) return fail(t("cad.studio.draftNotFound", { id }));
+          return openEditor(draft, null, target.kind === "mesh_new" ? "mesh" : "design");
         }
         if (target.kind === "generator") {
           const out = await openGeneratorAsDraft(target.ref);
@@ -222,21 +225,13 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     setRefreshKey((k) => k + 1);
   }, []);
 
-  const openMeshFromEditor = useCallback((draftId: string, draftName: string) => {
-    setMesh((m) => ({ target: { kind: "mesh_new", draftId, draftName }, key: (m?.key ?? 0) + 1, returnTo: "editor" }));
-    setView("mesh");
-  }, []);
-
   if (view === "mesh" && mesh) {
     return (
       <MeshStudio
         key={mesh.key}
         active={active}
         target={mesh.target}
-        onBack={() => {
-          if (mesh.returnTo === "editor" && editor) setView("editor");
-          else backHome();
-        }}
+        onBack={backHome}
       />
     );
   }
@@ -251,7 +246,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         backend={backend}
         openedFrom={editor.openedFrom}
         onBack={backHome}
-        onMesh={openMeshFromEditor}
+        initialStage={editor.stage}
       />
     );
   }

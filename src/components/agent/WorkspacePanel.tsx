@@ -56,6 +56,7 @@ const TOOL_ARTEFACTO: Record<string, { key: string; icon: ReactNode }> = {
   cad_draft_publish: { key: "artifactCadPublished", icon: <Cuboid size={14} /> },
   mesh_cfd: { key: "artifactMesh", icon: <Cuboid size={14} /> },
   mesh_fem: { key: "artifactMesh", icon: <Cuboid size={14} /> },
+  fem_solve: { key: "artifactFemRun", icon: <Cuboid size={14} /> },
   generate_report: { key: "artifactReport", icon: <FileText size={14} /> },
   make_report: { key: "artifactReport", icon: <FileText size={14} /> },
   train_ml_model: { key: "artifactModel", icon: <Brain size={14} /> },

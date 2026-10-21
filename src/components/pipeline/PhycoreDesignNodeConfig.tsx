@@ -1,5 +1,7 @@
 "use client";
 
+// @pipeline-ui-gate
+
 // Config del nodo "Diseño phycore" (phycoreDesign, D-138 #3 / PHYF-9, plan 08-32).
 //
 // Panel inline del inspector (mismo mecanismo que DomainModelNodeConfig): picker
@@ -21,11 +23,13 @@
 // el helper EXACTO que devuelve el backend al rechazarla:
 // «Instala torch para habilitar la búsqueda PSL».
 //
-// Convención de texto: el directorio pipeline/ hardcodea español (no usa useT);
-// se sigue esa convención (ver DomainModelNodeConfig / PhysicsNodeConfig).
+// D-230 (11.5-36): todo el copy sale de `useT` bajo `pipeline.nodeConfig.phycore.*`;
+// los identificadores (nsga2, psl, n_init, seed) no se traducen.
 
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { labelStyle } from "@/components/phy/ui";
+import { useT } from "@/lib/i18n";
 import {
   listDomainModels,
   getDomainModelVersion,
@@ -41,26 +45,19 @@ interface Props {
 
 type PhycoreSearch = "nsga2" | "psl";
 
-/** Helper literal del backend (pipeline_service, 08-27) y de S4.1 (08-28). */
-const PSL_NEEDS_TORCH = "Instala torch para habilitar la búsqueda PSL";
-/** Copy del nodo sin modelo (desviación declarada en 08-27 del UI-SPEC §S5). */
-const NO_REF_HINT = "Selecciona un Modelo de Dominio en el panel del nodo";
-
 /** Topes del backend (_PHYCORE_NODE_CAPS, T-08-90): el panel los espeja como `max`. */
 const CAPS = { n_init: 512, rounds: 20, batch_size: 64, pop: 256, generations: 200 } as const;
 /** Defaults del backend (_PHYCORE_NODE_DEFAULTS) + los del plan para pop/generations/seed. */
 const DEFAULTS = { n_init: 24, rounds: 2, batch_size: 8, pop: 32, generations: 12, seed: 71 } as const;
 
-const SEARCH_OPTIONS: Array<{ id: PhycoreSearch; label: string; helper: string; research?: boolean }> = [
-  { id: "nsga2", label: "NSGA-II", helper: "motor de la familia Phy" },
-  { id: "psl", label: "PSL", helper: "Pareto Set Learning (exige torch)", research: true },
+const SEARCH_OPTIONS: Array<{ id: PhycoreSearch; helperKey: string; research?: boolean }> = [
+  { id: "nsga2", helperKey: "pipeline.nodeConfig.phycore.searchNsga2Helper" },
+  { id: "psl", helperKey: "pipeline.nodeConfig.phycore.searchPslHelper", research: true },
 ];
 
-const fieldLabel = "text-[11px] text-white/40 uppercase tracking-wider font-bold";
-// Cero hex (RQ-G-5): alias Tailwind del @theme (bg-surface-2, border-magenta) en vez
-// de los literales que aún arrastra DomainModelNodeConfig.
+// Alias Tailwind del @theme (bg-surface-2, border-*) y tokens de color: cero hex.
 const controlClass =
-  "w-full bg-surface-2 border border-white/10 rounded-md px-2.5 py-1.5 text-[13px] text-white/80 focus:outline-none focus:border-magenta transition-colors";
+  "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 
 /** Parsea "nombre@versión" → { name, version }; tolerante a ref vacío. */
 function parseRef(ref: string): { name: string; version: string } {
@@ -78,6 +75,7 @@ function clampInt(raw: string, cap: number, fallback: number | null): number | n
 }
 
 export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
+  const t = useT();
   const ref = String(params.ref ?? "");
   const { name: selName, version: selVersion } = useMemo(() => parseRef(ref), [ref]);
   const search: PhycoreSearch = params.search === "psl" ? "psl" : "nsga2";
@@ -154,7 +152,7 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
     const fallback = key === "pop" || key === "generations" ? null : DEFAULTS[key];
     return (
       <div className="flex flex-col gap-1" key={key}>
-        <label className={fieldLabel}>{key}</label>
+        <label style={labelStyle}>{key}</label>
         <input
           type="number"
           min={1}
@@ -173,46 +171,45 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
     <div className="space-y-4">
       {/* Estado del ref: preview {nombre}@{versión} mono, o aviso warning sin modelo. */}
       <div
-        className="rounded-lg px-3 py-2.5"
+        className="rounded-lg px-3 py-2"
         style={
           ref
-            ? { background: "rgba(226,62,192,0.08)", border: "1px solid rgba(226,62,192,0.25)" }
-            : { background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.30)" }
+            ? { background: "color-mix(in oklch, var(--electric) 8%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 25%, transparent)" }
+            : { background: "color-mix(in oklch, var(--warning) 8%, transparent)", border: "1px solid color-mix(in oklch, var(--warning) 30%, transparent)" }
         }
       >
         {ref ? (
           <div className="flex flex-col gap-0.5">
-            <span className="text-[13px]" style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--magenta)" }}>
+            <span className="text-[12px]" style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>
               {ref}
             </span>
             {selectedEntry?.phy_adapter && (
-              <span className="text-[11px] text-white/40">
-                Modelo Phy · {selectedEntry.phy_model_name ?? selectedEntry.phy_adapter} — su física vive en el CLI portado
+              <span className="text-[12px] text-[var(--ink-dim)]">
+                {t("pipeline.nodeConfig.phycore.phyModelNote", { name: selectedEntry.phy_model_name ?? selectedEntry.phy_adapter })}
               </span>
             )}
           </div>
         ) : (
           <span className="text-[12px]" style={{ color: "var(--warning)" }}>
-            {NO_REF_HINT}
+            {t("pipeline.nodeConfig.phycore.noRef")}
           </span>
         )}
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2 text-[12px] text-white/40 py-2">
-          <Loader2 size={14} className="animate-spin" /> Cargando registro…
+        <div className="flex items-center gap-2 text-[12px] text-[var(--ink-dim)] py-2">
+          <Loader2 size={14} className="animate-spin" /> {t("pipeline.nodeConfig.phycore.loading")}
         </div>
       ) : groups.length === 0 ? (
-        <p className="text-[12px] text-yellow-400/70 py-2">
-          No hay Modelos de Dominio en el registro. Instancia la plantilla de turbomáquinas
-          desde Plantillas o crea uno en Modelos de Dominio.
+        <p className="text-[12px] py-2" style={{ color: "var(--warning)" }}>
+          {t("pipeline.nodeConfig.phycore.empty")}
         </p>
       ) : (
         <>
           <div className="flex flex-col gap-1">
-            <label className={fieldLabel}>Modelo de Dominio</label>
+            <label style={labelStyle}>{t("pipeline.nodeConfig.phycore.model")}</label>
             <select className={controlClass} value={selName} onChange={(e) => handleNameChange(e.target.value)}>
-              <option value="">— selecciona un modelo —</option>
+              <option value="">{t("pipeline.nodeConfig.phycore.selectModel")}</option>
               {groups.map((g) => (
                 <option key={g.name} value={g.name}>{g.name} · {g.dominio}</option>
               ))}
@@ -220,14 +217,14 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
           </div>
 
           <div className="flex flex-col gap-1">
-            <label className={fieldLabel}>Versión</label>
+            <label style={labelStyle}>{t("pipeline.nodeConfig.phycore.version")}</label>
             <select
               className={controlClass}
               value={selVersion}
               onChange={(e) => handleVersionChange(e.target.value)}
               disabled={!selName}
             >
-              <option value="">— selecciona versión —</option>
+              <option value="">{t("pipeline.nodeConfig.phycore.selectVersion")}</option>
               {versions.map((v) => (
                 <option key={v.version} value={v.version}>{v.version}</option>
               ))}
@@ -237,9 +234,9 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
       )}
 
       {/* Búsqueda: dos chips; psl con badge «investigación» y deshabilitada sin torch. */}
-      <div className="flex flex-col gap-1.5">
-        <label className={fieldLabel}>Búsqueda</label>
-        <div role="radiogroup" aria-label="Búsqueda de phycore" className="grid grid-cols-2 gap-2">
+      <div className="flex flex-col gap-1">
+        <label style={labelStyle}>{t("pipeline.nodeConfig.phycore.search")}</label>
+        <div role="radiogroup" aria-label={t("pipeline.nodeConfig.phycore.searchAria")} className="grid grid-cols-2 gap-2">
           {SEARCH_OPTIONS.map((opt) => {
             const disabled = opt.id === "psl" && !pslAvailable;
             const active = search === opt.id;
@@ -257,48 +254,48 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
                 }`}
                 style={
                   active
-                    ? { background: "rgba(226,62,192,0.10)", borderColor: "rgba(226,62,192,0.45)" }
+                    ? { background: "color-mix(in oklch, var(--electric) 10%, transparent)", borderColor: "color-mix(in oklch, var(--electric) 45%, transparent)" }
                     : { background: "rgba(255,255,255,0.03)", borderColor: "rgba(255,255,255,0.10)" }
                 }
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="text-[13px] text-white/85" style={{ fontFamily: "var(--quasar-font-mono)" }}>
+                  <span className="text-[12px] text-[var(--ink-primary)]" style={{ fontFamily: "var(--quasar-font-mono)" }}>
                     {opt.id}
                   </span>
                   {opt.research && (
                     <span
-                      className="text-[10px] uppercase tracking-wider rounded px-1 py-px"
+                      className="text-[12px] uppercase tracking-wider rounded px-1 py-px"
                       style={{ color: "var(--warning)", border: "1px solid var(--warning)" }}
                     >
-                      investigación
+                      {t("pipeline.nodeConfig.phycore.research")}
                     </span>
                   )}
                 </span>
-                <span className="text-[11px] text-white/45">{opt.label} · {opt.helper}</span>
+                <span className="text-[12px] text-[var(--ink-muted)]">{t(opt.helperKey)}</span>
               </button>
             );
           })}
         </div>
         {!pslAvailable && (
           <div
-            className="text-[11px] rounded px-2 py-1.5"
-            style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.30)", color: "var(--warning)" }}
+            className="text-[12px] rounded px-2 py-2"
+            style={{ background: "color-mix(in oklch, var(--warning) 8%, transparent)", border: "1px solid color-mix(in oklch, var(--warning) 30%, transparent)", color: "var(--warning)" }}
           >
-            {PSL_NEEDS_TORCH}
+            {t("pipeline.nodeConfig.phycore.pslNeedsTorch")}
           </div>
         )}
       </div>
 
       {/* Fidelidad: niveles de la escalera del spec elegido (nombre; el backend lo resuelve a índice). */}
       <div className="flex flex-col gap-1">
-        <label className={fieldLabel}>Fidelidad</label>
+        <label style={labelStyle}>{t("pipeline.nodeConfig.phycore.fidelity")}</label>
         <select
           className={controlClass}
           value={String(params.fidelity ?? "")}
           onChange={(e) => set("fidelity", e.target.value || null)}
           disabled={!ref}
         >
-          <option value="">Nivel 0 (más barato)</option>
+          <option value="">{t("pipeline.nodeConfig.phycore.level0")}</option>
           {ladder.map((lvl, idx) => (
             <option key={lvl.nombre} value={lvl.nombre}>
               {idx} · {lvl.nombre} · {lvl.costo}
@@ -308,18 +305,18 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
       </div>
 
       {/* Presupuesto: topes del backend como max; pop/generations vacíos → derivados. */}
-      <div className="flex flex-col gap-1.5">
-        <label className={fieldLabel}>Presupuesto</label>
+      <div className="flex flex-col gap-1">
+        <label style={labelStyle}>{t("pipeline.nodeConfig.phycore.budget")}</label>
         <div className="grid grid-cols-3 gap-2">
           {budgetField("n_init")}
           {budgetField("rounds")}
           {budgetField("batch_size")}
         </div>
         <div className="grid grid-cols-3 gap-2">
-          {budgetField("pop", "derivado")}
-          {budgetField("generations", "derivado")}
+          {budgetField("pop", t("pipeline.nodeConfig.phycore.derived"))}
+          {budgetField("generations", t("pipeline.nodeConfig.phycore.derived"))}
           <div className="flex flex-col gap-1">
-            <label className={fieldLabel}>seed</label>
+            <label style={labelStyle}>{t("pipeline.nodeConfig.phycore.seed")}</label>
             <input
               type="number"
               step={1}
@@ -329,9 +326,14 @@ export function PhycoreDesignNodeConfig({ params, onChange }: Props) {
             />
           </div>
         </div>
-        <p className="text-[11px] text-white/35">
-          Topes del backend: n_init ≤ {CAPS.n_init} · rounds ≤ {CAPS.rounds} · batch_size ≤ {CAPS.batch_size} · pop ≤ {CAPS.pop} · generations ≤ {CAPS.generations}.
-          pop/generations vacíos se derivan del presupuesto. Resultado: «candidato preliminar».
+        <p className="text-[12px] text-[var(--ink-dim)]">
+          {t("pipeline.nodeConfig.phycore.budgetCaps", {
+            nInit: CAPS.n_init,
+            rounds: CAPS.rounds,
+            batchSize: CAPS.batch_size,
+            pop: CAPS.pop,
+            generations: CAPS.generations,
+          })}
         </p>
       </div>
     </div>

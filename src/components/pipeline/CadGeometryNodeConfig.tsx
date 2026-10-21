@@ -1,5 +1,7 @@
 "use client";
 
+// @pipeline-ui-gate
+
 // CadGeometryNodeConfig (09-13, 09-UI-SPEC §S5; D-156, D-160, D-55, CAD-14) — panel inline del
 // inspector para el nodo «CAD Geometry» (kind `cadGeometry`), patrón `PhysicsNodeConfig` /
 // `PhycoreDesignNodeConfig`:
@@ -41,9 +43,9 @@ const CADQUERY = "cadquery";
 const FIXED_OUTPUTS = ["step", "stl"] as const;
 const OPTIONAL_OUTPUTS = ["dxf", "svg"] as const;
 
-// Alias Tailwind del @theme (bg-surface-2, border-magenta): cero hex.
+// Tokens del @theme (surface, ink, border, electric): cero hex.
 const controlClass =
-  "w-full bg-surface-2 border border-white/10 rounded-md px-2.5 py-1.5 text-[13px] text-white/80 focus:outline-none focus:border-magenta transition-colors";
+  "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 
 function readBindings(raw: unknown): CadBinding[] {
   if (!Array.isArray(raw)) return [];
@@ -170,7 +172,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
         }
       >
         {ref ? (
-          <span className="text-[13px]" style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--magenta)" }}>
+          <span className="text-[12px]" style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>
             {ref}
           </span>
         ) : (
@@ -211,7 +213,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
 
       {/* Picker del registry CAD. */}
       {generators === null ? (
-        <div className="text-[12px] text-white/40 py-2">{t("cad.node.loadingRegistry")}</div>
+        <div className="text-[12px] text-[var(--ink-dim)] py-2">{t("cad.node.loadingRegistry")}</div>
       ) : groups.length === 0 ? (
         <p className="text-[12px] py-2" style={{ color: "var(--warning)" }}>
           {t("cad.node.noPublished")}
@@ -219,7 +221,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
       ) : (
         <>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">{t("cad.node.generator")}</label>
+            <label style={labelStyle}>{t("cad.node.generator")}</label>
             <select className={controlClass} value={selName} onChange={(e) => handleNameChange(e.target.value)}>
               <option value="">{t("cad.node.selectGenerator")}</option>
               {groups.map((g) => (
@@ -230,7 +232,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
             </select>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">{t("cad.node.version")}</label>
+            <label style={labelStyle}>{t("cad.node.version")}</label>
             <select
               className={controlClass}
               value={selVersion}
@@ -251,7 +253,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
       {/* θ del nodo previo: nombres del grafo o tecleados (los valores llegan por el puerto). */}
       {ref ? (
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">{t("cad.node.thetaNames")}</label>
+          <label style={labelStyle}>{t("cad.node.thetaNames")}</label>
           {upstreamThetaNames ? (
             <span className="text-[12px] text-white/60" style={{ fontFamily: "var(--quasar-font-mono)" }}>
               {upstreamThetaNames.join(", ") || "—"}
@@ -268,14 +270,14 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
               onChange={(e) => setThetaText(e.target.value)}
             />
           )}
-          <p className="text-[11px] text-white/35">{t("cad.node.thetaNamesHelp")}</p>
+          <p className="text-[12px] text-[var(--ink-dim)]">{t("cad.node.thetaNamesHelp")}</p>
         </div>
       ) : null}
 
       {/* Bindings (S3.3 reusada) → params.bindings. */}
       {ref && spec ? (
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">{t("cad.node.bindings")}</label>
+          <label style={labelStyle}>{t("cad.node.bindings")}</label>
           <BindingsTable
             params={specParams}
             theta={theta}
@@ -292,7 +294,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
       {/* Formatos de salida: STEP/STL fijos + declarados por el generador. */}
       {ref ? (
         <div className="flex flex-col gap-1.5">
-          <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">{t("cad.node.outputs")}</label>
+          <label style={labelStyle}>{t("cad.node.outputs")}</label>
           <div className="flex items-center gap-2 flex-wrap">
             {FIXED_OUTPUTS.map((kind) => (
               <label
@@ -327,7 +329,7 @@ export function CadGeometryNodeConfig({ params, onChange, upstreamThetaNames }: 
               );
             })}
           </div>
-          <p className="text-[11px] text-white/35">{t("cad.node.fixedOutputs")}</p>
+          <p className="text-[12px] text-[var(--ink-dim)]">{t("cad.node.fixedOutputs")}</p>
         </div>
       ) : null}
     </div>

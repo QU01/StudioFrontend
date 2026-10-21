@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { X, Play, Square, ChevronDown, ChevronRight, Plus, Trash2, RefreshCw } from "lucide-react";
 import { IO_PORT_COLORS, type IOContract, type IOPort, type IOPortType } from "./nodeTypes";
+import { pipelineWsUrl } from "@/lib/pipeline/ws";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
 
@@ -95,7 +96,7 @@ export function CustomPythonEditorModal({
     setLogs([]);
     setIsRunning(true);
 
-    const ws = new WebSocket(`${WS_BASE}/api/pipeline/run-node/ws`);
+    const ws = new WebSocket(pipelineWsUrl("/api/pipeline/run-node/ws"));
     wsRef.current = ws;
 
     ws.onopen = () => {

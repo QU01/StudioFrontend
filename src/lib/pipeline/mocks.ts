@@ -50,7 +50,16 @@ export const mockCatalog: CatalogResponse = {
         "before": [],
         "commonErrors": []
       },
-      "suggestedNext": [],
+      "suggestedNext": [
+        {
+          "kind": "tokenize",
+          "viaOutput": "df",
+          "why": {
+            "es": "Continúa con Dividir texto en tokens.",
+            "en": "Continue with Tokenize text."
+          }
+        }
+      ],
       "compat": [],
       "cacheable": true,
       "handlerVersion": "1"
@@ -174,16 +183,8 @@ export const mockCatalog: CatalogResponse = {
           "kind": "padSequences",
           "viaOutput": "vocab",
           "why": {
-            "es": "Usa el mismo vocabulario.",
-            "en": "Use the same vocabulary."
-          }
-        },
-        {
-          "kind": "trainNeuralNetwork",
-          "viaOutput": "vocab",
-          "why": {
-            "es": "Usa el mismo vocabulario.",
-            "en": "Use the same vocabulary."
+            "es": "Continúa con Ajustar longitud de secuencias.",
+            "en": "Continue with Pad sequences."
           }
         }
       ],
@@ -380,23 +381,23 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -452,23 +453,23 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -495,7 +496,16 @@ export const mockCatalog: CatalogResponse = {
         "before": [],
         "commonErrors": []
       },
-      "suggestedNext": [],
+      "suggestedNext": [
+        {
+          "kind": "buildVocab",
+          "viaOutput": "df",
+          "why": {
+            "es": "Continúa con Construir vocabulario.",
+            "en": "Continue with Build vocabulary."
+          }
+        }
+      ],
       "compat": [],
       "cacheable": true,
       "handlerVersion": "1.0.0"
@@ -524,23 +534,32 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
+          }
+        },
+        {
+          "name": "vocab",
+          "type": "Vocab",
+          "required": true,
+          "description": {
+            "es": "Puerto vocab",
+            "en": "vocab port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
-          "type": "NumpyArray",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -567,7 +586,16 @@ export const mockCatalog: CatalogResponse = {
         "before": [],
         "commonErrors": []
       },
-      "suggestedNext": [],
+      "suggestedNext": [
+        {
+          "kind": "trainNeuralNetwork",
+          "viaOutput": "df",
+          "why": {
+            "es": "Continúa con Entrenar red neuronal.",
+            "en": "Continue with Train neural network."
+          }
+        }
+      ],
       "compat": [],
       "cacheable": true,
       "handlerVersion": "1.0.0"
@@ -597,22 +625,31 @@ export const mockCatalog: CatalogResponse = {
       "inputs": [
         {
           "name": "data",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto data",
+            "en": "data port"
+          }
+        },
+        {
+          "name": "vocab",
           "type": "Vocab",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto vocab",
+            "en": "vocab port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
-          "type": "NumpyArray",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -668,36 +705,55 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
-          "type": "NumpyArray",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
+          }
+        },
+        {
+          "name": "vocab",
+          "type": "Vocab",
+          "required": false,
+          "description": {
+            "es": "Puerto vocab",
+            "en": "vocab port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
+          "name": "model",
           "type": "TorchModel",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto model",
+            "en": "model port"
+          }
+        },
+        {
+          "name": "df",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "params": [
         {
-          "name": "target",
+          "name": "epochs",
           "label": {
-            "es": "Parámetro target",
-            "en": "Parameter target"
+            "es": "Épocas",
+            "en": "Epochs"
           },
-          "type": "string",
+          "type": "integer",
           "required": true,
-          "default": null
+          "default": 3,
+          "min": 1
         }
       ],
       "howTo": {
@@ -711,7 +767,16 @@ export const mockCatalog: CatalogResponse = {
         "before": [],
         "commonErrors": []
       },
-      "suggestedNext": [],
+      "suggestedNext": [
+        {
+          "kind": "predictModel",
+          "viaOutput": "model",
+          "why": {
+            "es": "Continúa con Predecir con el modelo.",
+            "en": "Continue with Predict with model."
+          }
+        }
+      ],
       "compat": [],
       "cacheable": true,
       "handlerVersion": "1.0.0"
@@ -740,23 +805,32 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "model",
           "type": "TorchModel",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto model",
+            "en": "model port"
           }
-        }
-      ],
-      "outputs": [
+        },
         {
           "name": "data",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto data",
+            "en": "data port"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "df",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -801,23 +875,32 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
+          "name": "model",
           "type": "TorchModel",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto model",
+            "en": "model port"
+          }
+        },
+        {
+          "name": "df",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -873,23 +956,23 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "df",
           "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
+          "name": "profile",
           "type": "Dict",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto profile",
+            "en": "profile port"
           }
         }
       ],
@@ -905,7 +988,16 @@ export const mockCatalog: CatalogResponse = {
         "before": [],
         "commonErrors": []
       },
-      "suggestedNext": [],
+      "suggestedNext": [
+        {
+          "kind": "exportPDF",
+          "viaOutput": "profile",
+          "why": {
+            "es": "Continúa con Exportar informe PDF.",
+            "en": "Continue with Export PDF report."
+          }
+        }
+      ],
       "compat": [],
       "cacheable": true,
       "handlerVersion": "1.0.0"
@@ -934,23 +1026,23 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
+          "name": "report",
           "type": "Dict",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto report",
+            "en": "report port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
+          "name": "file",
           "type": "Scalar",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto file",
+            "en": "file port"
           }
         }
       ],
@@ -996,12 +1088,21 @@ export const mockCatalog: CatalogResponse = {
       "inputs": [],
       "outputs": [
         {
-          "name": "data",
-          "type": "DomainModel",
+          "name": "records",
+          "type": "Dict",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto records",
+            "en": "records port"
+          }
+        },
+        {
+          "name": "dataset",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto dataset",
+            "en": "dataset port"
           }
         }
       ],
@@ -1057,23 +1158,23 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
-          "type": "Any",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "data",
-          "type": "Any",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Datos de la etapa.",
-            "en": "Stage data."
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -2293,6 +2394,550 @@ export const mockManifests: Record<string, RunManifest> = {
         "node_id": "independent",
         "kind": "filterRows",
         "status": "success",
+        "duration_ms": 8.0
+      }
+    ],
+    "effective_params": {
+      "source": {},
+      "train": {
+        "epochs": 3
+      }
+    },
+    "candidate_only": false,
+    "version": null,
+    "committed_revision": null
+  },
+  "queued": {
+    "run_id": "run_0123456789ab",
+    "run_number": 1,
+    "started_by": "usuario",
+    "pipeline_id": "pl_0123456789ab",
+    "draft": true,
+    "base_version": 0,
+    "graph_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "queued",
+    "started_at": "2026-10-20T18:00:00Z",
+    "seed": 71,
+    "app_version": "2.1.0",
+    "engine_version": "11.5.1",
+    "torch_version": "2.13.0",
+    "con_nodos_demo": false,
+    "demo_nodes": [],
+    "beta_nodes": [],
+    "dataset": {
+      "path": "/synthetic/workspace/session.parquet",
+      "filename": "frases.csv",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size": 2048,
+      "copied": true,
+      "copy_path": "inputs/session.parquet",
+      "reproducible": "yes"
+    },
+    "nodes": [
+      {
+        "node_id": "source",
+        "kind": "dataSource",
+        "label": "Datos",
+        "status": "queued",
+        "duration_ms": 15.0,
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "cached_source",
+        "kind": "dataSource",
+        "status": "queued",
+        "duration_ms": 1.0,
+        "cached_from": {
+          "run_id": "run_abcdef012345",
+          "node_id": "source"
+        },
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "independent",
+        "kind": "filterRows",
+        "status": "queued",
+        "duration_ms": 8.0
+      }
+    ],
+    "effective_params": {
+      "source": {},
+      "train": {
+        "epochs": 3
+      }
+    },
+    "candidate_only": false,
+    "version": null,
+    "committed_revision": null
+  },
+  "running": {
+    "run_id": "run_0123456789ab",
+    "run_number": 1,
+    "started_by": "usuario",
+    "pipeline_id": "pl_0123456789ab",
+    "draft": true,
+    "base_version": 0,
+    "graph_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "running",
+    "started_at": "2026-10-20T18:00:00Z",
+    "seed": 71,
+    "app_version": "2.1.0",
+    "engine_version": "11.5.1",
+    "torch_version": "2.13.0",
+    "con_nodos_demo": false,
+    "demo_nodes": [],
+    "beta_nodes": [],
+    "dataset": {
+      "path": "/synthetic/workspace/session.parquet",
+      "filename": "frases.csv",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size": 2048,
+      "copied": true,
+      "copy_path": "inputs/session.parquet",
+      "reproducible": "yes"
+    },
+    "nodes": [
+      {
+        "node_id": "source",
+        "kind": "dataSource",
+        "label": "Datos",
+        "status": "running",
+        "duration_ms": 15.0,
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "cached_source",
+        "kind": "dataSource",
+        "status": "running",
+        "duration_ms": 1.0,
+        "cached_from": {
+          "run_id": "run_abcdef012345",
+          "node_id": "source"
+        },
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "independent",
+        "kind": "filterRows",
+        "status": "running",
+        "duration_ms": 8.0
+      }
+    ],
+    "effective_params": {
+      "source": {},
+      "train": {
+        "epochs": 3
+      }
+    },
+    "candidate_only": false,
+    "version": null,
+    "committed_revision": null
+  },
+  "stopped": {
+    "run_id": "run_0123456789ab",
+    "run_number": 1,
+    "started_by": "usuario",
+    "pipeline_id": "pl_0123456789ab",
+    "draft": true,
+    "base_version": 0,
+    "graph_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "stopped",
+    "started_at": "2026-10-20T18:00:00Z",
+    "finished_at": "2026-10-20T18:00:01Z",
+    "duration_ms": 36.0,
+    "seed": 71,
+    "app_version": "2.1.0",
+    "engine_version": "11.5.1",
+    "torch_version": "2.13.0",
+    "con_nodos_demo": false,
+    "demo_nodes": [],
+    "beta_nodes": [],
+    "dataset": {
+      "path": "/synthetic/workspace/session.parquet",
+      "filename": "frases.csv",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size": 2048,
+      "copied": true,
+      "copy_path": "inputs/session.parquet",
+      "reproducible": "yes"
+    },
+    "nodes": [
+      {
+        "node_id": "source",
+        "kind": "dataSource",
+        "label": "Datos",
+        "status": "stopped",
+        "duration_ms": 15.0,
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "cached_source",
+        "kind": "dataSource",
+        "status": "stopped",
+        "duration_ms": 1.0,
+        "cached_from": {
+          "run_id": "run_abcdef012345",
+          "node_id": "source"
+        },
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "independent",
+        "kind": "filterRows",
+        "status": "stopped",
+        "duration_ms": 8.0
+      }
+    ],
+    "effective_params": {
+      "source": {},
+      "train": {
+        "epochs": 3
+      }
+    },
+    "candidate_only": false,
+    "version": null,
+    "committed_revision": null
+  },
+  "interrupted": {
+    "run_id": "run_0123456789ab",
+    "run_number": 1,
+    "started_by": "usuario",
+    "pipeline_id": "pl_0123456789ab",
+    "draft": true,
+    "base_version": 0,
+    "graph_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "interrupted",
+    "started_at": "2026-10-20T18:00:00Z",
+    "finished_at": "2026-10-20T18:00:01Z",
+    "duration_ms": 36.0,
+    "seed": 71,
+    "app_version": "2.1.0",
+    "engine_version": "11.5.1",
+    "torch_version": "2.13.0",
+    "con_nodos_demo": false,
+    "demo_nodes": [],
+    "beta_nodes": [],
+    "dataset": {
+      "path": "/synthetic/workspace/session.parquet",
+      "filename": "frases.csv",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size": 2048,
+      "copied": true,
+      "copy_path": "inputs/session.parquet",
+      "reproducible": "yes"
+    },
+    "nodes": [
+      {
+        "node_id": "source",
+        "kind": "dataSource",
+        "label": "Datos",
+        "status": "stopped",
+        "duration_ms": 15.0,
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "cached_source",
+        "kind": "dataSource",
+        "status": "stopped",
+        "duration_ms": 1.0,
+        "cached_from": {
+          "run_id": "run_abcdef012345",
+          "node_id": "source"
+        },
+        "refs": {
+          "table": {
+            "path": "nodes/source/output.parquet",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 2048,
+            "kind": "dataframe",
+            "port": "df"
+          }
+        },
+        "output_preview": {
+          "columns": [
+            "texto",
+            "clase"
+          ],
+          "rows": [
+            [
+              "Una turbina eficiente",
+              1
+            ],
+            [
+              "Datos incompletos",
+              0
+            ],
+            [
+              "El modelo converge",
+              1
+            ],
+            [
+              "Falta el archivo",
+              0
+            ],
+            [
+              "Buen resultado",
+              1
+            ]
+          ]
+        }
+      },
+      {
+        "node_id": "independent",
+        "kind": "filterRows",
+        "status": "stopped",
         "duration_ms": 8.0
       }
     ],

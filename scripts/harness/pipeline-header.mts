@@ -9,7 +9,7 @@ import { resolveShortcut, type ShortcutEvent } from "../../src/lib/pipeline/shor
 import { mergeIssues } from "../../src/lib/pipeline/validation";
 import { ConfirmDialogContent } from "../../src/components/pipeline/dialogs/ConfirmDialog";
 import { ProblemsListView, gotoProblem, problemRows } from "../../src/components/pipeline/problems/ProblemsPopover";
-import { PipelinesHeaderView, SaveStatusLine, type PipelinesHeaderModel } from "../../src/components/pipeline/header/PipelinesHeader";
+import { PipelinesHeader, PipelinesHeaderView, SaveStatusLine, type PipelinesHeaderModel } from "../../src/components/pipeline/header/PipelinesHeader";
 import { PipelineMenuView, RenameDialogContent, SaveCopyDialogContent, pipelineMenuEntries } from "../../src/components/pipeline/header/PipelineMenu";
 import type { ProjectRef } from "../../src/lib/pipeline/contracts";
 import type { SaveInfo } from "../../src/stores/pipeline";
@@ -239,6 +239,15 @@ const projects: ProjectRef[] = [{ remote_id: 1, name: "Turbina" }, { remote_id: 
     name: "Alpha (copia)", onNameChange: noop, onSubmit: noop, onCancel: noop,
   }));
   assert.ok(copy.includes("Guardar como copia") && copy.includes("Guardar copia"));
+}
+
+// ---------------------------------------------------------------- 9. connected header mounts without a document
+{
+  // tsx loads the components as CommonJS, so this render sees its own (empty) store instance: it proves the
+  // connected wrapper resolves the model without crashing and hides the pipeline button when no doc is open.
+  const empty = render(h(PipelinesHeader, {}));
+  assert.ok(empty.includes("PIPELINES") && empty.includes("Lienzo"));
+  assert.ok(!empty.includes("Opciones de «"), "without an open pipeline there is no pipeline button");
 }
 
 console.log("pipeline-header: OK");

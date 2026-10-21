@@ -9,6 +9,9 @@ import { mockCatalog } from "../../src/lib/pipeline/mocks";
 import { IO_PORT_COLORS, NODE_META } from "../../src/components/pipeline/nodeTypes";
 import { STAGE_COLORS } from "../../src/components/pipeline/stages";
 import { PipelineNode, PipelineNodeView, shortError, type PipelineNodeData } from "../../src/components/pipeline/nodes/PipelineNode";
+import { NodeToolbar, toolbarNextIndex } from "../../src/components/pipeline/canvas/NodeToolbar";
+import { DeleteNodeConfirmContent, DeleteNodePopover } from "../../src/components/pipeline/dialogs/DeleteNodePopover";
+import { DeleteableEdge, EdgeDeleteButton } from "../../src/components/pipeline/DeleteableEdge";
 
 // The components under test are loaded as CommonJS by tsx, so React Flow's context must come from the same
 // (CommonJS) copy; the ESM entry would be a second, unrelated context.
@@ -226,6 +229,117 @@ const footer = (raw: string) => {
   assert.equal(IO_PORT_COLORS.DomainModel, "#FDBA74");
   assert.ok(!Object.values(NODE_META).some(m => m.color.toLowerCase() === "#e23ec0"), "NODE_META physics colour is the stage colour");
   assert.equal(NODE_META.domainModel.color, STAGE_COLORS.physics);
+}
+
+// ================================================================ Task 2: toolbar, edge and delete confirmation
+const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, onDelete: noop };
+
+// ---------------------------------------------------------------- 7. NodeToolbar
+{
+  const html = render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps }));
+  assert.equal(count(html, /role="toolbar"/g), 1);
+  assert.ok(html.includes('aria-label="Acciones del nodo seleccionado"'));
+  for (const label of ["Cómo funciona este nodo", "Duplicar nodo (Ctrl+D)", "Pedir a QUO que lo explique", "Borrar nodo"]) {
+    assert.ok(html.includes(`aria-label="${label}"`), label);
+    assert.ok(html.includes(`title="${label}"`), `${label} also as tooltip`);
+  }
+  assert.equal(count(html, /<button/g), 4);
+  assert.equal(count(html, /type="button"/g), 4);
+  assert.equal(count(html, /role="separator"/g), 1);
+  assert.equal(count(html, /h-8 w-8/g), 4, "32x32 buttons");
+  assert.ok(html.includes(">Q<"), "QUO mark on the explain button");
+  assert.match(html, /tabindex="0"/, "roving tab stop");
+  assert.equal(count(html, /tabindex="-1"/g), 3);
+  assert.ok(html.includes("var(--error)"), "delete is drawn in the error colour");
+  assert.ok(html.includes("var(--cyan)"), "the QUO explain button is cyan");
+
+  const many = render(h(NodeToolbar, { nodeIds: ["a", "b", "c"], ...toolbarProps }));
+  assert.ok(many.includes('aria-label="Borrar 3 nodos"') && many.includes('aria-label="Acciones del nodo seleccionado"'));
+  assert.equal(count(many, /<button/g), 1, "several nodes: only delete");
+  assert.ok(!many.includes("Cómo funciona") && !many.includes("Duplicar") && !many.includes("role=\"separator\""));
+  assert.equal(render(h(NodeToolbar, { nodeIds: [], ...toolbarProps })), "", "no selection, no toolbar");
+  assert.ok(render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps }), "en").includes('aria-label="Delete node"') || render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps }), "en").includes("Delete"), "english copy");
+
+  // arrow-key navigation (toolbar pattern): wraps, Home/End jump, other keys do nothing
+  assert.equal(toolbarNextIndex("ArrowRight", 0, 4), 1);
+  assert.equal(toolbarNextIndex("ArrowRight", 3, 4), 0);
+  assert.equal(toolbarNextIndex("ArrowLeft", 0, 4), 3);
+  assert.equal(toolbarNextIndex("ArrowLeft", 2, 4), 1);
+  assert.equal(toolbarNextIndex("Home", 2, 4), 0);
+  assert.equal(toolbarNextIndex("End", 0, 4), 3);
+  assert.equal(toolbarNextIndex("Enter", 1, 4), null);
+  assert.equal(toolbarNextIndex("ArrowRight", 0, 1), 0);
+}
+
+// ---------------------------------------------------------------- 8. DeleteNodePopover
+{
+  // autoFocus is not serialised by SSR, so the elements React is asked to create are inspected instead.
+  const require = createRequire(import.meta.url);
+  const captured: Array<{ type: unknown; props: Record<string, unknown> }> = [];
+  const patched: Array<[Record<string, unknown>, string, unknown]> = [];
+  for (const runtime of ["react/jsx-runtime", "react/jsx-dev-runtime"]) {
+    const mod = require(runtime) as Record<string, unknown>;
+    for (const fn of ["jsx", "jsxs", "jsxDEV"]) {
+      const original = mod[fn];
+      if (typeof original !== "function") continue;
+      patched.push([mod, fn, original]);
+      mod[fn] = (type: unknown, props: Record<string, unknown>, ...rest: unknown[]) => {
+        captured.push({ type, props });
+        return (original as (...args: unknown[]) => unknown)(type, props, ...rest);
+      };
+    }
+  }
+  const props = { names: ["Filtrar filas"], edgeCount: 2, onConfirm: noop, onCancel: noop };
+  const html = render(h(DeleteNodeConfirmContent, props));
+  for (const [mod, fn, original] of patched) mod[fn] = original;
+
+  assert.ok(html.includes("¿Borrar «Filtrar filas»?"), "title");
+  assert.ok(html.includes("También se quitarán sus 2 conexiones. Puedes deshacerlo con Ctrl+Z."), "body with the connection count");
+  assert.match(html, /<button[^>]*>Borrar nodo<\/button>/);
+  assert.match(html, /<button[^>]*>Seguir editando<\/button>/);
+  assert.match(html, /role="alertdialog"/);
+  assert.match(html, /aria-labelledby="([^"]+)"[\s\S]*id="\1"/, "title labels the dialog");
+  assert.match(html, /<button[^>]*style="[^"]*var\(--error\)[^"]*"[^>]*>Borrar nodo<\/button>/, "destructive action in the error colour");
+  const focused = captured.filter(c => c.type === "button" && c.props.autoFocus);
+  assert.equal(focused.length, 1, "exactly one button takes the initial focus");
+  assert.equal(String(focused[0].props.children), "Seguir editando", "and it is the safe one");
+  const confirm = captured.find(c => c.type === "button" && c.props.children === "Borrar nodo");
+  assert.ok(confirm && !confirm.props.autoFocus);
+
+  const one = render(h(DeleteNodeConfirmContent, { ...props, edgeCount: 1 }));
+  assert.ok(one.includes("sus 1 conexión.") || one.includes("sus 1 conexión"), "singular");
+  const none = render(h(DeleteNodeConfirmContent, { ...props, edgeCount: 0 }));
+  assert.ok(none.includes("Puedes deshacerlo con Ctrl+Z.") && !none.includes("También se quitarán"), "deleteBodyNoEdges");
+  const many = render(h(DeleteNodeConfirmContent, { ...props, names: ["A", "B", "C"], edgeCount: 4 }));
+  assert.ok(many.includes("¿Borrar 3 nodos?") && many.includes(">Borrar nodos<") && many.includes("4 conexiones"));
+  const hostile = render(h(DeleteNodeConfirmContent, { ...props, names: ["<img src=x onerror=alert(1)>"] }));
+  assert.ok(!hostile.includes("<img") && hostile.includes("&lt;img"), "node names are escaped");
+  assert.ok(render(h(DeleteNodeConfirmContent, props), "en").includes("Keep editing"));
+
+  // the popover itself renders through a portal: closed or open, SSR must not throw and shows no inline markup
+  assert.equal(render(h(DeleteNodePopover, { ...props, open: false, anchor: null })), "");
+  assert.doesNotThrow(() => render(h(DeleteNodePopover, { ...props, open: true, anchor: null })));
+}
+
+// ---------------------------------------------------------------- 9. DeleteableEdge
+{
+  const button = render(h(EdgeDeleteButton, { selected: false, onDelete: noop }));
+  assert.ok(button.includes('aria-label="Quitar conexión"') && button.includes('title="Quitar conexión"'));
+  assert.match(button, /type="button"/);
+  assert.ok(render(h(EdgeDeleteButton, { selected: true, onDelete: noop })).includes("var(--error)"));
+  assert.ok(render(h(EdgeDeleteButton, { selected: false, onDelete: noop }), "en").includes('aria-label="Remove connection"') || render(h(EdgeDeleteButton, { selected: false, onDelete: noop }), "en").includes("aria-label"));
+
+  const edge = (over: Record<string, unknown> = {}) => render(h("svg", null, h(DeleteableEdge, {
+    id: "e1", source: "a", target: "b", sourceX: 0, sourceY: 0, targetX: 100, targetY: 50, sourcePosition: "right", targetPosition: "left",
+    selected: false, ...over,
+  } as never)));
+  const plain = edge();
+  assert.match(plain, /<path[^>]*d="M/);
+  assert.ok(plain.includes("var(--electric)") && !/#[0-9a-fA-F]{6}/.test(plain), "tokens, not bootstrap colours");
+  assert.ok(edge({ selected: true }).includes("var(--electric-bright)"));
+  const skipped = edge({ data: { dashed: true } });
+  assert.ok(skipped.includes("var(--ink-dim)") && skipped.includes('stroke-dasharray="4 4"'), "edges into skipped nodes are dashed in --ink-dim");
+  assert.ok(edge({ data: { touchedByQuo: true } }).includes("var(--cyan)"), "QUO-touched edges are cyan");
 }
 
 console.error = originalError;

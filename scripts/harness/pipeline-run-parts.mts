@@ -6,6 +6,8 @@ import { mockManifests, mockRunScenario } from "../../src/lib/pipeline/mocks";
 import type { NodeError, RunManifest } from "../../src/lib/pipeline/contracts";
 import { NodeErrorCard } from "../../src/components/pipeline/run/NodeErrorCard";
 import { RepeatableCard } from "../../src/components/pipeline/run/RepeatableCard";
+import { RunLogDrawer, RunProblemsList, formatLogTime, shouldFollowRunLog, type RunLogLine } from "../../src/components/pipeline/run/RunLogDrawer";
+import { NodeProgressTable } from "../../src/components/pipeline/run/NodeProgressTable";
 
 const h = React.createElement;
 const noop = () => {};
@@ -83,4 +85,49 @@ for (const manifest of [ok, mockManifests.withDemo, mockManifests.datasetChanged
   await click(button);
   assert.equal(repeated - before, !manifest.dataset || manifest.dataset.reproducible === "yes" ? 1 : 0);
 }
+// Task 2: true event times, status and engine detail; no invented percentages.
+const logs: RunLogLine[] = [
+  { seq: 1, t_ms: 2500, node_id: "source", label: "Cargar datos", status: "success", text: { es: "12 400 filas · sha256 3f9a…c21", en: "12,400 rows · sha256 3f9a…c21" } },
+  { seq: 2, t_ms: 2610, node_id: "train", status: "running", progress: { current: 64, total: 100, unit: { es: "épocas", en: "epochs" } }, text: { es: "pérdida 0,4", en: "loss 0.4" } },
+  { seq: 3, t_ms: 2700, node_id: "embeddings", status: "error", text: { es: "<script>fallo</script>", en: "<script>failure</script>" } },
+];
+const problems = [{ nodeId: "embeddings", label: "Cargar embeddings", error }];
+const logProps = { logs, problems, collapsed: false, onToggle: noop, onViewOnCanvas: noop };
+const drawer = render(h(RunLogDrawer, logProps));
+for (const text of ['<section', 'aria-label="Registro de la corrida"', 'role="tablist"', 'role="tab"', 'aria-live="off"', "Registro", "Problemas", "00:02.5", "Cargar datos", "ok", "error", "64 %", "12 400 filas", "&lt;script&gt;fallo&lt;/script&gt;", "height:160px"]) assert.ok(drawer.includes(text), text);
+assert.ok(render(h(RunLogDrawer, logProps), "en").includes("12,400 rows"));
+assert.ok(!drawer.includes("<script>"));
+const collapsed = render(h(RunLogDrawer, { ...logProps, collapsed: true }));
+assert.ok(collapsed.includes("Desplegar registro")); assert.ok(!collapsed.includes("00:02.5")); assert.ok(!collapsed.includes('role="tabpanel"'));
+assert.equal(formatLogTime(2500), "00:02.5"); assert.equal(formatLogTime(65010), "01:05.0");
+assert.equal(shouldFollowRunLog({ scrollTop: 10, scrollHeight: 1000, clientHeight: 160 }), false);
+assert.equal(shouldFollowRunLog({ scrollTop: 839, scrollHeight: 1000, clientHeight: 160 }), true);
+let toggled = 0, problemNode = "";
+const drawerElements = inspect(RunLogDrawer, { ...logProps, onToggle: () => { toggled++; } });
+await click(drawerElements.find(element => element.type === "button" && element.props["aria-expanded"] !== undefined)!); assert.equal(toggled, 1);
+const problemRows = inspect(RunProblemsList, { problems, onViewOnCanvas: (id: string) => { problemNode = id; } });
+assert.ok(render(h(RunProblemsList, { problems, onViewOnCanvas: noop })).includes(error.message_es));
+await click(problemRows.find(element => element.type === "button")!); assert.equal(problemNode, "embeddings");
+const nodes = { source: { status: "success" as const, durationMs: 2000 }, wait: { status: "waiting" as const }, queued: { status: "queued" as const }, embeddings: { status: "error" as const, durationMs: 500 }, train: { status: "running" as const } };
+const manifest = { ...ok, nodes: [
+  { node_id: "source", kind: "dataSource", label: "Cargar datos", status: "success" as const, duration_ms: 2000 },
+  { node_id: "wait", kind: "model", label: "Esperar modelo", status: "waiting" as const },
+  { node_id: "queued", kind: "model", label: "En cola", status: "queued" as const },
+  { node_id: "embeddings", kind: "loadEmbeddings", label: "Cargar embeddings", status: "error" as const },
+  { node_id: "train", kind: "model", label: "Entrenar", status: "running" as const },
+] };
+const tableProps = { manifest, nodes, totalMs: 4000, onSelectNode: noop };
+const table = render(h(NodeProgressTable, tableProps));
+for (const text of ['role="table"', "Progreso por nodo", "Cargar datos", "en espera", "en cola", "width:50%", "width:112px", "height:4px", 'tabindex="0"']) assert.ok(table.includes(text), text);
+assert.equal((table.match(/role="row"/g) ?? []).length, 5);
+const tableRows = table.match(/<div role="row"[\s\S]*?(?=<div role="row"|<\/section>)/g)!;
+assert.ok(!tableRows[1].includes("data-duration-bar")); assert.ok(!tableRows[2].includes("data-duration-bar")); assert.ok(!tableRows[4].includes("data-duration-bar"));
+assert.ok(tableRows[3].includes("#FCA5A5"));
+assert.ok(!render(h(NodeProgressTable, { ...tableProps, totalMs: 0 })).includes("NaN"));
+let selected = "";
+const row = inspect(NodeProgressTable, { ...tableProps, onSelectNode: (id: string) => { selected = id; } }).find(element => element.props.role === "row")!;
+await click(row); assert.equal(selected, "source"); selected = "";
+let prevented = false;
+(row.props.onKeyDown as (event: unknown) => void)({ key: " ", preventDefault: () => { prevented = true; } });
+assert.equal(selected, "source"); assert.ok(prevented);
 console.log("pipeline-run-parts: OK");

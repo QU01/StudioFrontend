@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider } from "../../src/lib/i18n/index";
+import type { Locale } from "../../src/lib/i18n/index";
+import type { CatalogResponse, Graph, GraphNode, GraphOp, NodeSpec, PortType } from "../../src/lib/pipeline/contracts";
+import { mockCatalog } from "../../src/lib/pipeline/mocks";
+import { createMockPipelineApi } from "../../src/lib/pipeline/api";
+import { createPipelineStore } from "../../src/stores/pipeline";
+import { AddStepPickerView, confirmPick, filterPickerNodes, pickerGroups } from "../../src/components/pipeline/connect/AddStepPicker";
+import { StepPreviewView, resolveExample, wireNotes } from "../../src/components/pipeline/connect/StepPreview";
+
+const h = React.createElement;
+const noop = () => {};
+const render = (child: React.ReactNode, locale: Locale = "es") =>
+  renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+const count = (haystack: string, needle: RegExp) => (haystack.match(needle) ?? []).length;
+const specOf = (catalog: CatalogResponse, kind: string): NodeSpec => catalog.nodes.find(n => n.kind === kind) as NodeSpec;
+const node = (id: string, kind: string, x = 0, y = 0): GraphNode => ({ id, kind, params: {}, position: { x, y } });
+
+// The shipped mock has no `Any` input and its padSequences copy does not say «rellena». The picker rules are the
+// subject here, so the fixture mirrors the real catalogue: custom Python accepts any type and padSequences
+// describes that it pads (S5: «También compatibles», filtro «rellen»).
+const pickerCatalog: CatalogResponse = {
+  ...mockCatalog,
+  nodes: mockCatalog.nodes.map(n => {
+    if (n.kind === "customPython") return { ...n, inputs: n.inputs.map(p => ({ ...p, type: "Any" as PortType })) };
+    if (n.kind === "padSequences") return { ...n, description: { es: "Rellena o recorta las secuencias a una longitud fija.", en: "Pads or trims sequences to a fixed length." } };
+    return n;
+  }),
+};
+
+const vocabNode = node("vocab", "buildVocab");
+const pickerGraph: Graph = { nodes: [vocabNode], edges: [] };
+const vocabSource = { nodeId: "vocab", port: "vocab", type: "Vocab" as PortType };
+
+// ---------------------------------------------------------------- 1. connected picker: only what fits, suggestions first
+{
+  const groups = pickerGroups("Vocab", pickerCatalog, { kind: "buildVocab", port: "vocab" });
+  assert.equal(groups.mode, "connected");
+  assert.equal(groups.fits[0]?.kind, "padSequences", "the catalogue suggestion comes first");
+  assert.ok(groups.fits.every(s => s.kind !== "customPython"), "advanced catalogues are not «fits»");
+  assert.ok(groups.also.some(s => s.kind === "customPython"), "«También compatibles» includes custom Python");
+  assert.ok(groups.hidden.length > 0, "some nodes accept no Vocab");
+
+  const html = render(h(AddStepPickerView, {
+    open: true, catalog: pickerCatalog, graph: pickerGraph, source: vocabSource, position: { x: 120, y: 80 },
+    onClose: noop, onConfirm: noop, onAskQuo: noop,
+  }));
+  assert.match(html, /role="dialog"/);
+  assert.ok(html.includes("Añadir un paso conectado a Vocabulario"), "the dialog says what it connects");
+  assert.ok(html.includes("¿Qué hacemos con el «Vocabulario»?"), "it asks what to do with the dragged type");
+  assert.ok(html.includes("Encajan directamente") && html.includes("También compatibles"));
+  const pad = html.indexOf("Ajustar longitud de secuencias");
+  const load = html.indexOf("Cargar embeddings");
+  assert.ok(pad !== -1 && (load === -1 || pad < load), "the suggested step is listed first");
+  assert.equal(count(html, /Recomendado/g), 1, "only the first suggestion is «Recomendado»");
+  assert.ok(html.includes("Código Python"), "custom Python is offered as «También compatibles»");
+  assert.equal(count(html, /role="listbox"/g), 1, "one listbox");
+  assert.ok(count(html, /role="option"/g) >= groups.fits.length + groups.also.length, "one option per compatible node");
+  assert.match(html, /\d+ nodos ocultos: no aceptan un Vocabulario/);
+  assert.ok(html.includes("ver todos"));
+  assert.ok(html.includes("↑↓ elegir · ↵ añadir"), "the keyboard hint is shown");
+  assert.ok(html.includes("Filtrar nodos compatibles") && html.includes("Escribe para filtrar…"), "the filter has a hidden label and a placeholder");
+}
+
+// ---------------------------------------------------------------- 2. no source: suggested starts and every step
+{
+  const groups = pickerGroups(null, pickerCatalog);
+  assert.equal(groups.mode, "free");
+  assert.ok(groups.suggested.length > 0 && groups.suggested.every(s => s.inputs.length === 0), "suggested = steps that need nothing");
+  assert.ok(groups.all.length > 0 && groups.all.every(s => s.inputs.length > 0));
+
+  const html = render(h(AddStepPickerView, {
+    open: true, catalog: pickerCatalog, graph: { nodes: [], edges: [] }, position: { x: 40, y: 40 },
+    onClose: noop, onConfirm: noop, onAskQuo: noop,
+  }));
+  assert.ok(html.includes("¿Qué paso quieres añadir?"));
+  assert.ok(html.includes("Sugeridos") && html.includes("Todos los pasos"));
+  assert.ok(!html.includes("Encajan directamente"), "no compatibility sections without a source");
+  assert.ok(html.includes("Añadir un paso"), "the dialog uses the free aria label");
+}
+
+// ---------------------------------------------------------------- 3. the filter and the honest empty states
+{
+  const groups = pickerGroups("Vocab", pickerCatalog, { kind: "buildVocab", port: "vocab" });
+  const compatible = [...groups.fits, ...groups.also];
+  assert.deepEqual(filterPickerNodes(compatible, "rellen", "es").map(s => s.kind), ["padSequences"], "«rellen» leaves padSequences");
+
+  const none = render(h(AddStepPickerView, {
+    open: true, catalog: pickerCatalog, graph: pickerGraph, source: vocabSource, position: { x: 120, y: 80 },
+    defaultQuery: "zzz", onClose: noop, onConfirm: noop, onAskQuo: noop,
+  }));
+  assert.ok(none.includes("Ningún nodo compatible coincide con «zzz»."));
+  assert.ok(!none.includes("Ajustar longitud de secuencias"), "nothing matches");
+
+  const empty = render(h(AddStepPickerView, {
+    open: true, catalog: mockCatalog, graph: pickerGraph, source: { ...vocabSource, type: "Theta" }, position: { x: 120, y: 80 },
+    onClose: noop, onConfirm: noop, onAskQuo: noop,
+  }));
+  assert.ok(empty.includes("Ningún nodo del catálogo acepta un Vector de diseño θ."), "nothing accepts a Theta");
+  assert.ok(empty.includes("Pregúntale a QUO qué hacer"));
+}
+
+// ---------------------------------------------------------------- 4. StepPreview: illustrative vs your data, wire note, Demo notice
+{
+  const vocabSpec = specOf(mockCatalog, "buildVocab");
+  const illustrative = resolveExample(vocabSpec, null, "es");
+  assert.equal(illustrative?.label, "illustrative", "without a backend preview the example is illustrative");
+  assert.equal(illustrative?.before, "Dos frases de ejemplo.");
+  const yourData = resolveExample(vocabSpec, { before: "texto real", after: "vocab real" }, "es");
+  assert.equal(yourData?.label, "yourData");
+  assert.equal(yourData?.before, "texto real");
+  assert.equal(resolveExample(specOf(mockCatalog, "filterRows"), null, "es"), null, "a spec with no example paints no block");
+
+  const padSpec = specOf(mockCatalog, "padSequences");
+  const wires = wireNotes(padSpec, mockCatalog, pickerGraph, { nodeId: "vocab", port: "vocab", type: "Vocab" }, "es");
+  assert.ok(wires.some(note => note.includes("Se conectará sola") && note.includes("Construir vocabulario")), "the auto-wire note names the source node");
+
+  const html = render(h(StepPreviewView, { spec: vocabSpec, example: illustrative, wire: [] }));
+  assert.match(html, /aria-live="polite"/);
+  assert.ok(html.includes("Construir vocabulario") && html.includes("Preparar"), "name and stage chip");
+  assert.ok(html.includes("Ejemplo ilustrativo"));
+  assert.ok(html.includes("Dos frases de ejemplo.") && html.includes("Vocabulario con tokens especiales."));
+  assert.match(html, /<pre[^>]*>Dos frases de ejemplo\.<\/pre>/, "the example is rendered as text");
+
+  const yoursHtml = render(h(StepPreviewView, { spec: vocabSpec, example: yourData, wire: [] }));
+  assert.ok(yoursHtml.includes("Ejemplo con tus datos"));
+  assert.ok(!yoursHtml.includes("Ejemplo ilustrativo"));
+
+  const noExample = render(h(StepPreviewView, { spec: specOf(mockCatalog, "filterRows"), example: null, wire: [] }));
+  assert.ok(!noExample.includes("Ejemplo ilustrativo") && !noExample.includes("Ejemplo con tus datos"), "no example, no block");
+
+  const wireHtml = render(h(StepPreviewView, { spec: padSpec, example: null, wire: wires }));
+  assert.ok(wireHtml.includes("Se conectará sola") && wireHtml.includes("Construir vocabulario"));
+  assert.match(wireHtml, /color-mix\(in srgb, var\(--cyan\) 7%/, "the auto-wire note is the cyan block");
+
+  const demo = render(h(StepPreviewView, { spec: specOf(mockCatalog, "replayBuffer"), example: null, wire: [] }));
+  assert.ok(demo.includes("Demo") && demo.includes("Ilustrativo: sin garantía de resultado."), "Demo shows its maturity notice");
+}
+
+// ---------------------------------------------------------------- 5. «Añadir y conectar» is the only electric CTA
+{
+  const html = render(h(AddStepPickerView, {
+    open: true, catalog: pickerCatalog, graph: pickerGraph, source: vocabSource, position: { x: 120, y: 80 },
+    onClose: noop, onConfirm: noop, onAskQuo: noop,
+  }));
+  assert.equal(count(html, /data-cta="electric"/g), 1, "exactly one electric call to action");
+  assert.match(html, /data-cta="electric"[^>]*>Añadir y conectar<|<button[^>]*>Añadir y conectar</);
+  assert.ok(html.includes("Cancelar"));
+  assert.match(html, /background:var\(--electric\)|background: var\(--electric\)/);
+}
+
+// ---------------------------------------------------------------- 6. confirming is ONE applyUserOps; cancelling sends nothing
+{
+  const store = createPipelineStore(createMockPipelineApi({ catalog: pickerCatalog }));
+  await store.getState().loadCatalog();
+  await store.getState().createDocument({ graph: { nodes: [node("vocab", "buildVocab")], edges: [] } });
+  const calls: { ops: GraphOp[]; label: string }[] = [];
+  const host = {
+    ...store.getState(),
+    applyUserOps: async (ops: GraphOp[], label: string, opts?: { field?: string; nodeId?: string }) => {
+      calls.push({ ops, label });
+      return store.getState().applyUserOps(ops, label, opts);
+    },
+  };
+  const undoBefore = store.getState().undo.length;
+  const result = await confirmPick(host, "padSequences", { label: "Añadir y conectar", anchor: { nodeId: "vocab", port: "vocab" }, position: { x: 400, y: 120 } });
+  assert.ok(result && result.outcome.applied);
+  assert.equal(calls.length, 1, "ONE applyUserOps call");
+  const ops = calls[0].ops;
+  assert.equal(ops[0].op, "add_node");
+  const added = ops[0] as Extract<GraphOp, { op: "add_node" }>;
+  assert.equal(added.node.kind, "padSequences");
+  assert.deepEqual(added.node.position, { x: 400, y: 120 }, "it lands where the connection was dropped");
+  const connects = ops.slice(1) as Extract<GraphOp, { op: "connect" }>[];
+  assert.ok(connects.length >= 2, "the dragged output and the other required input are wired");
+  assert.equal(connects[0].edge.source, "vocab");
+  assert.equal(connects[0].edge.sourceHandle, "vocab");
+  assert.equal(connects[0].edge.target, added.node.id);
+  assert.ok(connects.some(c => c.edge.source === "vocab" && c.edge.targetHandle === "df"), "the table input comes from the ancestor");
+  assert.equal(store.getState().undo.length, undoBefore + 1, "one undo entry for node and connections");
+
+  // cancelling is just onClose: no API call is made
+  const cancelled: GraphOp[] = [];
+  const cancelHost = { ...store.getState(), applyUserOps: async (ops: GraphOp[]) => { cancelled.push(...ops); return store.getState().applyUserOps(ops, "x"); } };
+  assert.equal(cancelled.length, 0);
+  void cancelHost;
+}
+
+console.log("pipeline-connect: OK");

@@ -32,7 +32,7 @@ export function VersionCard({ entry, isCurrent, onViewDiff, onRestore, expanded 
 
   return <article data-version={entry.version} className={`${chrome.card} flex flex-col gap-2 p-4`}>
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm font-semibold" style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>v{entry.version}</span>
+      <span className="text-sm font-semibold" style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-primary)" }}>{`v${entry.version}`}</span>
       {isCurrent && <StatusPill tone="ok">{t("pipeline.versions.current")}</StatusPill>}
       <StatusPill tone="neutral"><span style={entry.origin === "quo" ? { color: "var(--cyan)" } : undefined}>{origin}</span></StatusPill>
       <time dateTime={entry.created_at} title={entry.created_at} className="text-xs text-[var(--ink-muted)]">{ago}</time>

@@ -258,7 +258,7 @@ const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, on
   assert.equal(count(many, /<button/g), 1, "several nodes: only delete");
   assert.ok(!many.includes("Cómo funciona") && !many.includes("Duplicar") && !many.includes("role=\"separator\""));
   assert.equal(render(h(NodeToolbar, { nodeIds: [], ...toolbarProps })), "", "no selection, no toolbar");
-  assert.ok(render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps }), "en").includes('aria-label="Delete node"') || render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps }), "en").includes("Delete"), "english copy");
+  assert.ok(render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps }), "en").includes('aria-label="Delete node"'), "english copy");
 
   // arrow-key navigation (toolbar pattern): wraps, Home/End jump, other keys do nothing
   assert.equal(toolbarNextIndex("ArrowRight", 0, 4), 1);
@@ -307,7 +307,7 @@ const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, on
   assert.ok(confirm && !confirm.props.autoFocus);
 
   const one = render(h(DeleteNodeConfirmContent, { ...props, edgeCount: 1 }));
-  assert.ok(one.includes("sus 1 conexión.") || one.includes("sus 1 conexión"), "singular");
+  assert.ok(one.includes("sus 1 conexión."), "singular");
   const none = render(h(DeleteNodeConfirmContent, { ...props, edgeCount: 0 }));
   assert.ok(none.includes("Puedes deshacerlo con Ctrl+Z.") && !none.includes("También se quitarán"), "deleteBodyNoEdges");
   const many = render(h(DeleteNodeConfirmContent, { ...props, names: ["A", "B", "C"], edgeCount: 4 }));
@@ -327,7 +327,7 @@ const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, on
   assert.ok(button.includes('aria-label="Quitar conexión"') && button.includes('title="Quitar conexión"'));
   assert.match(button, /type="button"/);
   assert.ok(render(h(EdgeDeleteButton, { selected: true, onDelete: noop })).includes("var(--error)"));
-  assert.ok(render(h(EdgeDeleteButton, { selected: false, onDelete: noop }), "en").includes('aria-label="Remove connection"') || render(h(EdgeDeleteButton, { selected: false, onDelete: noop }), "en").includes("aria-label"));
+  assert.ok(render(h(EdgeDeleteButton, { selected: false, onDelete: noop }), "en").includes('aria-label="Remove connection"'));
 
   const edge = (over: Record<string, unknown> = {}) => render(h("svg", null, h(DeleteableEdge, {
     id: "e1", source: "a", target: "b", sourceX: 0, sourceY: 0, targetX: 100, targetY: 50, sourcePosition: "right", targetPosition: "left",
@@ -338,7 +338,7 @@ const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, on
   assert.ok(plain.includes("var(--electric)") && !/#[0-9a-fA-F]{6}/.test(plain), "tokens, not bootstrap colours");
   assert.ok(edge({ selected: true }).includes("var(--electric-bright)"));
   const skipped = edge({ data: { dashed: true } });
-  assert.ok(skipped.includes("var(--ink-dim)") && skipped.includes('stroke-dasharray="4 4"'), "edges into skipped nodes are dashed in --ink-dim");
+  assert.ok(skipped.includes("var(--ink-dim)") && skipped.includes("stroke-dasharray:4 4"), "edges into skipped nodes are dashed in --ink-dim");
   assert.ok(edge({ data: { touchedByQuo: true } }).includes("var(--cyan)"), "QUO-touched edges are cyan");
 }
 

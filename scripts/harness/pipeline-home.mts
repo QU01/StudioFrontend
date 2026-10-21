@@ -60,7 +60,7 @@ try {
   handleBlankShortcut({ ...key, target: { tagName: "TEXTAREA" } }, true, () => { blanks++; }); assert.equal(blanks, 1);
   const template = { ...mockTemplates[0], estimated_duration_s: 60, nodes: [...mockTemplates[0].nodes, { ...mockTemplates[0].nodes[0], id: "fifth" }] };
   const uses: boolean[] = [];
-  const card = { template, catalog: mockCatalog, onUse: (sample: boolean) => { uses.push(sample); } };
+  const card = { template, catalog: { ...mockCatalog, nodes: mockCatalog.nodes.map(n => n.kind === "buildVocab" ? { ...n, maturity: "beta" as const } : n) }, onUse: (sample: boolean) => { uses.push(sample); } };
   html = render(h(TemplateCard, card));
   for (const text of ["Clasificar texto con red neuronal", "Texto", "Nueva", "Incluye nodos Beta", "5 nodos · ≈ 1 min", "Duración estimada con un dataset de ejemplo", "Pasos de la plantilla", "Necesitas:", "Usar con mis datos", "Ver con datos de ejemplo"]) assert.ok(html.includes(text), text);
   for (const el of inspect(TemplateCard, card).filter(el => el.type === "button")) await click(el);

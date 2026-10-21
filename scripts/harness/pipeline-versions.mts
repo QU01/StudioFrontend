@@ -8,6 +8,7 @@ import { createPipelineStore } from "../../src/stores/pipeline";
 import { createVersionHistory, VersionsTabContent } from "../../src/components/pipeline/versions/VersionsTab";
 import { VersionCard } from "../../src/components/pipeline/versions/VersionCard";
 import { ConfirmDialog, ConfirmDialogContent } from "../../src/components/pipeline/dialogs/ConfirmDialog";
+import { ConflictDialogContent, createConflictController } from "../../src/components/pipeline/dialogs/ConflictDialog";
 
 const h = React.createElement;
 const render = (child: React.ReactNode) => renderToStaticMarkup(h(LocaleProvider, { defaultLocale: "es", children: child }));
@@ -97,4 +98,92 @@ realHistory.selectRestore(2);
 await realHistory.restore();
 assert.equal(realStore.getState().save.state, "conflict");
 assert.equal(realStore.getState().save.conflict?.current_version, 6);
+
+// Task 2: one conflict surface, full diff and the actual store operations.
+const fixture = { ...mockConflict, origin: "quo" as const, base_version: 4, current_version: 5 };
+const saveBases: number[] = [];
+const copies: string[] = [];
+const reloads: number[] = [];
+let returnSecondConflict = true;
+const conflictApi = { ...inner,
+  async saveVersion(id: string, base: number) {
+    saveBases.push(base);
+    if (returnSecondConflict) { returnSecondConflict = false; return { kind: "conflict" as const, payload: { ...fixture, current_version: 6, origin: "mcp:claude" as const } }; }
+    return inner.saveVersion(id, base);
+  },
+  async copyDocument(id: string, name: string) { copies.push(name); return inner.copyDocument(id, name); },
+  async reloadVersion(id: string, version: number) { reloads.push(version); return inner.reloadVersion(id, version); },
+};
+const conflicted = createPipelineStore(conflictApi);
+await conflicted.getState().openDocument(doc.doc_id);
+const seedConflict = (payload = fixture) => conflicted.setState({ save: { state: "conflict", version: payload.base_version, conflict: payload } });
+seedConflict();
+const conflict = createConflictController(conflicted);
+const conflictProps = () => ({ state: conflict.getSnapshot(), controller: conflict, titleId: "conflict-title" });
+const conflictHtml = () => render(h(ConflictDialogContent, conflictProps()));
+let conflictOutput = conflictHtml();
+for (const text of ["Hay una versión más nueva de «Clasificador de texto»", 'tabindex="-1"', "Mientras editabas, QUO guardó la versión 5. Tus cambios parten de la versión 4. No se ha sobrescrito nada.", "Guardar la mía como versión 6", "Guardar la mía como copia", "Recargar la versión 5", "Tus cambios sin guardar se descartarán.", "Seguir editando"]) assert.ok(conflictOutput.includes(text), text);
+const title = inspect(ConflictDialogContent, conflictProps()).find(el => el.type === "h2")!;
+assert.equal(title.props.autoFocus, true);
+assert.equal(title.props.id, "conflict-title");
+const findButton = (text: string) => inspect(ConflictDialogContent, conflictProps()).find(el => el.type === "button" && el.props["data-action"] === text)!;
+await click(findButton("diff"));
+conflictOutput = conflictHtml();
+assert.ok(conflictOutput.includes("Ocultar diferencias"));
+assert.equal((conflictOutput.match(/data-diff-section=/g) ?? []).length, fixture.diff_sections.length);
+assert.equal((conflictOutput.match(/data-diff-line=/g) ?? []).length, fixture.diff_sections.reduce((n, s) => n + s.diff.trimEnd().split("\n").length, 0));
+await click(findButton("saveOnTop"));
+assert.deepEqual(saveBases, [5]);
+assert.equal(conflict.getSnapshot().open, true);
+assert.equal(conflict.getSnapshot().conflict?.current_version, 6);
+assert.ok(conflictHtml().includes("el agente MCP «claude»"));
+assert.ok(conflictHtml().includes("Guardar la mía como versión 7"));
+assert.ok(conflictHtml().includes("data-diff-section="), "a second 409 updates the already expanded dialog");
+await click(findButton("saveOnTop"));
+assert.deepEqual(saveBases, [5, 6]);
+assert.equal(conflict.getSnapshot().open, false);
+seedConflict({ ...fixture, origin: "usuario" });
+assert.ok(conflictHtml().includes("otra pestaña o sesión tuya"));
+const graphBeforeKeep = structuredClone(conflicted.getState().graph);
+await click(findButton("keep"));
+assert.equal(conflict.getSnapshot().open, false);
+assert.deepEqual(conflicted.getState().graph, graphBeforeKeep);
+assert.ok(conflicted.getState().save.conflict, "keep editing preserves the unresolved conflict");
+seedConflict();
+await click(findButton("reload"));
+assert.deepEqual(reloads, [], "reload requires an explicit discard confirmation");
+assert.equal(conflict.getSnapshot().confirmReload, true);
+await click(findButton("confirmReload"));
+assert.deepEqual(reloads, [5]);
+assert.equal(conflicted.getState().doc?.base_version, 5);
+assert.equal(conflicted.getState().save.state, "saved");
+seedConflict();
+await click(findButton("saveCopy"));
+assert.deepEqual(copies, ["Clasificador de texto (copia)"]);
+assert.notEqual(conflicted.getState().doc?.doc_id, doc.doc_id);
+assert.equal(conflicted.getState().doc?.base_version, 1);
+assert.equal(conflicted.getState().save.state, "saved");
+await conflicted.getState().openDocument(doc.doc_id);
+const longSections = Array.from({ length: 8 }, (_, i) => ({ id: `section-${i}`, status: "changed" as const, diff: Array.from({ length: 450 }, (_, line) => `+line-${i}-${line} <script>x</script>`).join("\n"), fullContent: "<script>full</script>" }));
+seedConflict({ ...fixture, diff_sections: longSections });
+await click(findButton("diff"));
+const longOutput = conflictHtml();
+assert.equal((longOutput.match(/data-diff-line=/g) ?? []).length, 3600);
+assert.ok(longOutput.includes("line-7-449") && longOutput.includes("&lt;script&gt;x&lt;/script&gt;"));
+assert.ok(!longOutput.includes("<script>"));
+for (const diff_sections of [[], [{ id: "bad", status: "changed", diff: null }] as never]) {
+  seedConflict({ ...fixture, diff_sections });
+  for (const action of ["saveOnTop", "saveCopy"]) {
+    assert.equal(findButton(action).props.disabled, true);
+    const calls = saveBases.length + copies.length;
+    await click(findButton(action));
+    assert.equal(saveBases.length + copies.length, calls, "unreadable payload cannot be approved even before the effect runs");
+  }
+}
+seedConflict();
+conflict.markUnreadable(conflict.getSnapshot().conflict!);
+assert.equal(findButton("saveOnTop").props.disabled, true);
+seedConflict({ ...fixture, current_version: 6 });
+assert.equal(findButton("saveOnTop").props.disabled, false, "a fresh readable payload clears only the old safety failure");
+assert.ok(!/aria-label="[^"]*(borrar|delete)|>\s*(Borrar|Delete)/i.test(conflictHtml()));
 console.log("pipeline-versions: OK");

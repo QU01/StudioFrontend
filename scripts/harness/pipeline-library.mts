@@ -175,7 +175,7 @@ const stageOrder = ["data", "prepare", "model", "physics", "results", "advanced"
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "fixed order");
   assert.match(html, /data-stage-group="data"[\s\S]*?Datos[\s\S]*?>2</, "group counter");
   assert.ok(html.includes("Avanzado"));
-  assert.equal(count(html, /aria-expanded="/g), mockCatalog.nodes.length, "one row per catalogue node");
+  assert.equal(count(render(h(NodeLibraryView, { ...viewProps, graph: mockOpenDocument.graph })), /aria-expanded="/g), mockCatalog.nodes.length, "one row per catalogue node");
   assert.ok(html.includes("Madurez de los nodos"));
   assert.ok(!html.includes("Encaja después de") && html.includes("Para empezar"), "empty canvas -> Para empezar");
 
@@ -211,7 +211,7 @@ const stageOrder = ["data", "prepare", "model", "physics", "results", "advanced"
   assert.ok(names("vocabulary", "all", "en").includes("buildVocab"), "searches the active language");
 
   const filtered = render(h(NodeLibraryView, { ...viewProps, defaultStage: "model" }));
-  assert.ok(filtered.includes("Bucle de entrenamiento") && !filtered.includes("Fuente de datos"));
+  assert.ok(filtered.includes("Bucle de entrenamiento") && !filtered.includes("Ajustar longitud de secuencias"));
   assert.ok(!filtered.includes('data-stage-group="data"') && filtered.includes('data-stage-group="model"'));
   assert.match(filtered, /aria-pressed="true"[^>]*>(?:<[^>]*>)*Modelo/);
 
@@ -226,7 +226,7 @@ const stageOrder = ["data", "prepare", "model", "physics", "results", "advanced"
 
 // ---------------------------------------------------------------- 10. locked while running
 {
-  const locked = render(h(NodeLibraryView, { ...viewProps, locked: true }));
+  const locked = render(h(NodeLibraryView, { ...viewProps, graph: mockOpenDocument.graph, locked: true }));
   assert.equal(count(locked, /aria-disabled="true"/g), mockCatalog.nodes.length, "every row is aria-disabled");
   assert.ok(locked.includes("No disponible mientras se ejecuta"));
   assert.ok(!render(h(NodeLibraryView, viewProps)).includes("aria-disabled"));
@@ -296,8 +296,10 @@ const stageOrder = ["data", "prepare", "model", "physics", "results", "advanced"
   const plan = planAddNode(spec("buildVocab"), mockCatalog, { nodes: [], edges: [] }, { newId: () => "first" });
   assert.equal(plan.ops.length, 1);
   assert.deepEqual(plan.position, { x: COLUMN_GAP, y: COLUMN_GAP });
-  assert.equal(plan.needsConfig, true);
+  assert.equal(plan.needsConfig, false, "every required field of buildVocab has a catalogue default");
+  assert.deepEqual((plan.ops[0] as { node: { params: unknown } }).node.params, { column: "texto", min_freq: 2 }, "defaults prefilled");
   assert.equal(plan.nodeId, "first");
+  assert.equal(planAddNode(spec("padSequences"), mockCatalog, { nodes: [], edges: [] }).needsConfig, true, "max_length has no default");
 
   // unknown kinds and a dropped payload are validated against the catalogue
   const before = calls.length;
@@ -313,9 +315,10 @@ const stageOrder = ["data", "prepare", "model", "physics", "results", "advanced"
   await lockedStore.getState().openDocument(DOC);
   const started = await lockedStore.getState().startRun();
   assert.equal(started.kind, "started");
+  const selectionBefore = [...lockedStore.getState().selection];
   const refused = await performAdd({ ...lockedStore.getState() }, "dataSource", { label: "x", newId });
   assert.ok(refused && !refused.outcome.applied);
-  assert.deepEqual(lockedStore.getState().selection, []);
+  assert.deepEqual(lockedStore.getState().selection, selectionBefore);
 }
 
 console.log("pipeline-library: OK");

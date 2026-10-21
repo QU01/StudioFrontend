@@ -7,6 +7,7 @@ import type { Graph, Metric, RunEvent, RunManifest } from "../../src/lib/pipelin
 import { initialRunState, queuedRunState, reduceRunEvent, type RunState } from "../../src/lib/pipeline/runReducer";
 import { RunSelector } from "../../src/components/pipeline/run/RunSelector";
 import { RunPanel, type RunPanelProps } from "../../src/components/pipeline/run/RunPanel";
+import { RepeatableCard } from "../../src/components/pipeline/run/RepeatableCard";
 
 const h = React.createElement;
 const noop = () => {};
@@ -89,15 +90,15 @@ const panel = (run: RunState, runs: RunManifest[] = [], locale: Locale = "es") =
 // ---- RunSelector -------------------------------------------------------------------------------------------
 {
   const runs = [manifestOf(mockManifests.withDemo, { run_id: "run_c", run_number: 3 }), manifestOf(mockManifests.withError, { run_id: "run_b", run_number: 2 }), manifestOf(mockManifests.ok, { run_id: "run_a", run_number: 1 })];
-  const closed = render(h(RunSelector, { runs, currentRunId: "run_c", nowMs: NOW, onSelect: noop }));
+  const closed = render(h(RunSelector, { runs, currentRunId: "run_c", onSelect: noop }));
   assert.match(closed, /aria-label="Cambiar de corrida"/);
   assert.match(closed, /class="[^"]*\bh-9\b/);
   assert.ok(!closed.includes("run_b"), "a closed popover lists nothing");
-  const open = render(h(RunSelector, { runs, currentRunId: "run_c", nowMs: NOW, defaultOpen: true, onSelect: noop }));
+  const open = render(h(RunSelector, { runs, currentRunId: "run_c", defaultOpen: true, onSelect: noop }));
   for (const text of ["Corrida #3", "Corrida #2", "Corrida #1", "Con nodos Demo", "Correcta", "Falló en"]) assert.ok(open.includes(text), `selector lacks «${text}»`);
   assert.ok(open.includes("2026"), "the persisted start date is shown");
   const picked: string[] = [];
-  const elements = inspect(RunSelector, { runs, currentRunId: "run_c", nowMs: NOW, defaultOpen: true, onSelect: (id: string) => picked.push(id) });
+  const elements = inspect(RunSelector, { runs, currentRunId: "run_c", defaultOpen: true, onSelect: (id: string) => picked.push(id) });
   click(elements.find(element => element.props["data-run-id"] === "run_b") as Element);
   assert.deepEqual(picked, ["run_b"]);
 }
@@ -156,7 +157,7 @@ const panel = (run: RunState, runs: RunManifest[] = [], locale: Locale = "es") =
   const errElements = inspect(RunPanel, { ...baseProps(snapshotOf(withError), [withError]), startRun: (opts: unknown) => started.push(opts) });
   click(buttonWith(errElements, "Reintentar desde"));
   assert.deepEqual(started, [{ from_node_id: "embeddings" }]);
-  click(buttonWith(errElements, "Repetir corrida"));
+  (errElements.find(element => element.type === RepeatableCard)!.props.onRepeat as () => void)();
   assert.deepEqual(started[1], { repeat_of: "run_err" });
 
   // stopped / interrupted tell what was kept

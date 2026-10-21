@@ -18,13 +18,20 @@ export interface NodeRunState {
   cachedFrom?: CachedFrom;
 }
 
-export interface LogLine { seq: number; t_ms: number; node_id?: string; text: L10n }
+/**
+ * Una línea del registro. `status`, `progress` y `label` son el estado de ESE instante: se fijan al llegar el evento
+ * que la produjo y no se recalculan después desde `RunState.nodes` (11.5-24 → 29). Si el evento no los traía,
+ * quedan ausentes: aquí no se infiere ninguno.
+ */
+export interface LogLine { seq: number; t_ms: number; node_id?: string; text: L10n; label?: string; status?: NodeStatus; progress?: Progress }
 
 export interface RunState {
   runId?: string;
   manifest?: RunManifest;
   nodes: Record<string, NodeRunState>;
   logs: LogLine[];
+  /** Nombre visible de cada nodo conocido al arrancar o por el manifiesto; sólo alimenta `LogLine.label`. */
+  labels?: Record<string, string>;
   metrics: Record<string, Metric[]>;
   status?: RunStatus;
   /** Reloj de pared del arranque (de la respuesta de arranque o del manifiesto). */
@@ -54,8 +61,10 @@ export function initialRunState(): RunState {
 
 /** Estado de arranque: todo el grafo en cola hasta que lleguen eventos. */
 export function queuedRunState(runId: string, graph: Graph, startedAtMs: number): RunState {
+  const labels = Object.fromEntries(graph.nodes.flatMap(n => (n.label?.trim() ? [[n.id, n.label.trim()] as const] : [])));
   return {
     ...initialRunState(), runId, status: "queued", startedAtMs,
+    ...(Object.keys(labels).length ? { labels } : {}),
     nodes: Object.fromEntries(graph.nodes.map(n => [n.id, { status: "queued" as const }])),
   };
 }
@@ -70,7 +79,9 @@ function fromManifest(manifest: RunManifest, snapshotSeq: number): RunState {
   const lastSeq = manifest.status === "queued" ? -1 : snapshotSeq;
   const nodes: Record<string, NodeRunState> = {};
   const metrics: Record<string, Metric[]> = {};
+  const labels: Record<string, string> = {};
   for (const n of manifest.nodes) {
+    if (n.label?.trim()) labels[n.node_id] = n.label.trim();
     nodes[n.node_id] = {
       status: n.status,
       ...(n.duration_ms === undefined ? {} : { durationMs: n.duration_ms }),
@@ -85,6 +96,7 @@ function fromManifest(manifest: RunManifest, snapshotSeq: number): RunState {
   const started = Date.parse(manifest.started_at);
   return {
     ...initialRunState(), runId: manifest.run_id, manifest, nodes, metrics, status: manifest.status, lastSeq,
+    ...(Object.keys(labels).length ? { labels } : {}),
     ...(Number.isNaN(started) ? {} : { startedAtMs: started }),
     ...(isTerminalRun(manifest.status) && manifest.duration_ms !== undefined ? { finishedMs: manifest.duration_ms, lastTMs: manifest.duration_ms } : {}),
   };
@@ -118,7 +130,18 @@ export function reduceRunEvent(state: RunState, event: RunSubscriptionEvent): Ru
   if (event.seq <= state.lastSeq) return state;
 
   let next: RunState = { ...state, runId: state.runId ?? event.run_id, lastSeq: event.seq, lastTMs: Math.max(state.lastTMs, event.t_ms) };
-  if (event.log_line) next = { ...next, logs: [...next.logs, { seq: event.seq, t_ms: event.log_line.t_ms, ...(event.node_id ? { node_id: event.node_id } : {}), text: event.log_line.text }] };
+  if (event.log_line) {
+    // Estado de ESTE evento, congelado en la línea: no se reconstruye después desde `nodes`.
+    const label = event.node_id ? next.labels?.[event.node_id] : undefined;
+    const line: LogLine = {
+      seq: event.seq, t_ms: event.log_line.t_ms, text: event.log_line.text,
+      ...(event.node_id ? { node_id: event.node_id } : {}),
+      ...(label ? { label } : {}),
+      ...(event.type === "node" ? { status: event.status } : {}),
+      ...(event.progress ? { progress: event.progress } : {}),
+    };
+    next = { ...next, logs: [...next.logs, line] };
+  }
   if (event.metrics?.length && event.node_id) next = { ...next, metrics: { ...next.metrics, [event.node_id]: [...(next.metrics[event.node_id] ?? []), ...event.metrics] } };
 
   if (event.type === "run") {

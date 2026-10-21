@@ -10,6 +10,24 @@ import { RepeatableCard } from "../../src/components/pipeline/run/RepeatableCard
 const h = React.createElement;
 const noop = () => {};
 const render = (child: React.ReactNode, locale: Locale = "es") => renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+type Element = React.ReactElement<Record<string, unknown>>;
+function inspect<P>(Component: (props: P) => React.ReactNode, props: P) {
+  let tree: React.ReactNode;
+  function Capture() { tree = Component(props); return tree; }
+  render(h(Capture));
+  const elements: Element[] = [];
+  function visit(node: React.ReactNode) {
+    React.Children.forEach(node, child => {
+      if (!React.isValidElement(child)) return;
+      const element = child as Element;
+      elements.push(element);
+      visit(element.props.children as React.ReactNode);
+    });
+  }
+  visit(tree);
+  return elements;
+}
+const click = (element: Element) => (element.props.onClick as () => void | Promise<void>)();
 const error = mockRunScenario.find(event => event.error)?.error as NodeError;
 assert.ok(error);
 const errorProps = { nodeId: "embeddings", label: "Cargar embeddings", error, onFixAction: noop, onViewOnCanvas: noop, onAskQuoFix: noop };
@@ -48,4 +66,21 @@ for (const [key, reason] of [["datasetChanged", "el dataset cambió"], ["dataset
 assert.ok(repeat({ ...ok, draft: true }).includes("borrador · a81c…07e"));
 assert.ok(repeat({ ...ok, dataset: { ...ok.dataset!, copied: false } }).includes("no copiado, 50 MB"));
 assert.ok(!repeat({ ...ok, torch_version: undefined }).includes("torch undefined"));
+// Capture the real rendered handlers in a React render context; no mocked hooks or inert action adapters.
+let fixed = "", viewed = 0, asked = "", repeated = 0;
+const actions = inspect(NodeErrorCard, { ...errorProps, onFixAction: code => { fixed = code; }, onViewOnCanvas: () => { viewed++; }, onAskQuoFix: text => { asked = text; } }).filter(element => element.type === "button");
+await click(actions[0]); await click(actions[1]); await click(actions[2]);
+assert.equal(fixed, error.code); assert.equal(viewed, 1);
+assert.ok(asked.includes(error.message_es) && asked.includes(error.detail) && asked.includes(error.code));
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+let copied = "";
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
+try { await click(actions[3]); assert.equal(copied, `${error.detail}\ncódigo: ${error.code}`); }
+finally { if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator); else Reflect.deleteProperty(globalThis, "navigator"); }
+for (const manifest of [ok, mockManifests.withDemo, mockManifests.datasetChanged, mockManifests.datasetMissing]) {
+  const before = repeated;
+  const button = inspect(RepeatableCard, { manifest, onRepeat: () => { repeated++; } }).find(element => element.type === "button")!;
+  await click(button);
+  assert.equal(repeated - before, !manifest.dataset || manifest.dataset.reproducible === "yes" ? 1 : 0);
+}
 console.log("pipeline-run-parts: OK");

@@ -10,7 +10,11 @@ import { PipelineQuoComposer, PipelineQuoComposerView, sendPipelineMessage, type
 import { QuoReply } from "../../src/components/pipeline/quo/QuoReply";
 
 const h = React.createElement;
-const render = (child: React.ReactNode, locale: "es" | "en" = "es") => renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+const render = (child: React.ReactNode, locale: "es" | "en" = "es") => {
+  Object.assign(useAgentStream.getInitialState(), useAgentStream.getState());
+  Object.assign(usePipelineStore.getInitialState(), usePipelineStore.getState());
+  return renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+};
 type Element = React.ReactElement<Record<string, unknown>>;
 function inspect<P>(Component: (props: P) => React.ReactNode, props: P): Element[] {
   let tree: React.ReactNode;
@@ -27,13 +31,8 @@ function inspect<P>(Component: (props: P) => React.ReactNode, props: P): Element
   visit(tree); return elements;
 }
 const click = (el: Element) => (el.props.onClick as () => unknown)();
-const agentBefore = useAgentStream.getState();
-const pipelineBefore = usePipelineStore.getState();
-const agentInitial = useAgentStream.getInitialState;
-const pipelineInitial = usePipelineStore.getInitialState;
-// Zustand's SSR snapshot intentionally reads initial state. Seed that snapshot too.
-useAgentStream.getInitialState = useAgentStream.getState;
-usePipelineStore.getInitialState = usePipelineStore.getState;
+const agentBefore = { ...useAgentStream.getState() };
+const pipelineBefore = { ...usePipelineStore.getState() };
 try {
   let stops = 0;
   let submitted = 0;
@@ -101,7 +100,8 @@ try {
   let closed = 0;
   const replyProps = { content: "**Respuesta** <script>alert(1)</script>", onClose: () => { closed++; } };
   html = render(h(QuoReply, replyProps));
-  for (const text of ['aria-live="polite"', "Ver la conversación completa", "Cerrar respuesta", "<strong>Respuesta</strong>", "max-height:240px"]) assert.ok(html.includes(text), text);
+  for (const text of ['aria-live="polite"', "Ver la conversación completa", "Cerrar respuesta", "Respuesta", "max-height:240px"]) assert.ok(html.includes(text), text);
+  assert.match(html, /<strong\b[^>]*>Respuesta<\/strong>/);
   assert.ok(!html.includes("<script>"));
   const replyElements = inspect(QuoReply, replyProps);
   await click(replyElements.find(el => el.props["data-action"] === "close-reply")!);
@@ -123,6 +123,6 @@ try {
 } finally {
   useAgentStream.setState(agentBefore, true);
   usePipelineStore.setState(pipelineBefore, true);
-  useAgentStream.getInitialState = agentInitial;
-  usePipelineStore.getInitialState = pipelineInitial;
+  Object.assign(useAgentStream.getInitialState(), agentBefore);
+  Object.assign(usePipelineStore.getInitialState(), pipelineBefore);
 }

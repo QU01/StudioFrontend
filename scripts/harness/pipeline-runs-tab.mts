@@ -3,11 +3,14 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider, type Locale } from "../../src/lib/i18n/index";
 import { mockManifests, mockRunScenario } from "../../src/lib/pipeline/mocks";
-import type { Graph, Metric, RunEvent, RunManifest } from "../../src/lib/pipeline/contracts";
+import type { CatalogResponse, Graph, Metric, RunEvent, RunManifest } from "../../src/lib/pipeline/contracts";
 import { initialRunState, queuedRunState, reduceRunEvent, type RunState } from "../../src/lib/pipeline/runReducer";
 import { RunSelector } from "../../src/components/pipeline/run/RunSelector";
 import { RunPanel, type RunPanelProps } from "../../src/components/pipeline/run/RunPanel";
 import { RepeatableCard } from "../../src/components/pipeline/run/RepeatableCard";
+import { RunsTab, RunsTabView, nodeLabels, type RunsTabViewProps } from "../../src/components/pipeline/run/RunsTab";
+import { RunLogDrawer } from "../../src/components/pipeline/run/RunLogDrawer";
+import { NodeProgressTable } from "../../src/components/pipeline/run/NodeProgressTable";
 
 const h = React.createElement;
 const noop = () => {};
@@ -180,6 +183,85 @@ const panel = (run: RunState, runs: RunManifest[] = [], locale: Locale = "es") =
   const oldHtml = panel(old, [withError]);
   assert.ok(!oldHtml.includes("Reintentar desde"));
   assert.ok(oldHtml.includes("Repetir corrida"));
+}
+
+
+// ---- RunsTab (S8 composition) ------------------------------------------------------------------------------
+{
+  const canvasMarker = h("div", { "data-testid": "run-canvas" }, "CANVAS");
+  const viewProps = (run: RunState, runs: RunManifest[] = [], extra: Partial<RunsTabViewProps> = {}): RunsTabViewProps => ({
+    ...baseProps(run, runs), canvas: canvasMarker, onBackToLatest: noop, ...extra,
+  });
+  const view = (run: RunState, runs: RunManifest[] = [], extra: Partial<RunsTabViewProps> = {}) => render(h(RunsTabView, viewProps(run, runs, extra)));
+
+  const live = manifestOf(mockManifests.running, { run_id: RUN_ID, status: "running" });
+  const failing = { ...replay(7), manifest: live };
+  const running = view(failing, [live]);
+  assert.match(running, /<main[^>]*aria-label="Lienzo en ejecución"[^>]*>[\s\S]*CANVAS/);
+  assert.ok(running.includes("Edición bloqueada mientras se ejecuta"));
+  assert.ok(running.includes("Las ramas que no dependen del error siguen ejecutándose"), "an error while other branches have not finished");
+  assert.ok(running.indexOf("Registro de la corrida") > running.indexOf("CANVAS"), "the log drawer sits under the canvas");
+  assert.ok(running.indexOf("Corrida #3") > running.indexOf("Registro de la corrida"), "the run panel sits to the right of the drawer");
+
+  const calm = view({ ...replay(2), manifest: live }, [live]);
+  assert.ok(calm.includes("Edición bloqueada mientras se ejecuta"));
+  assert.ok(!calm.includes("Las ramas que no dependen"), "no error, no branches chip");
+  const finished = view({ ...replay(9), manifest: live }, [live]);
+  assert.ok(!finished.includes("Edición bloqueada"), "the lock ends with the run");
+  assert.ok(!finished.includes("Las ramas que no dependen"), "nothing continues once the run ended");
+
+  // the drawer and the panel are the real components, wired to the run's own state
+  const elements = inspect(RunsTabView, viewProps(failing, [live]));
+  assert.ok(elements.some(element => element.type === RunLogDrawer));
+  const tableSelected: string[] = [];
+  const tableElements = inspect(RunPanel, { ...baseProps(failing, [live]), onSelectNode: (id: string) => tableSelected.push(id) });
+  (tableElements.find(element => element.type === NodeProgressTable)!.props.onSelectNode as (id: string) => void)("train");
+  assert.deepEqual(tableSelected, ["train"]);
+
+  // historical log metadata from the reducer reaches the drawer (11.5-24 obligation)
+  const withLogs = replay(3, [{ seq: 70, run_id: RUN_ID, type: "node", t_ms: 400, node_id: "independent", status: "running", progress: { current: 2, total: 5, unit: { es: "filas", en: "rows" } }, log_line: { t_ms: 400, text: { es: "Procesando", en: "Processing" } } }]);
+  const lines = (inspect(RunsTabView, viewProps({ ...withLogs, manifest: live }, [live])).find(element => element.type === RunLogDrawer)!.props.logs as { status?: string; progress?: unknown; label?: string }[]);
+  assert.ok(lines.some(line => line.status === "success" && line.label === "Cargar datos"));
+  assert.ok(lines.some(line => line.status === "running" && line.progress !== undefined && line.label === "Rama independiente"));
+  const plainLogs = (inspect(RunsTabView, viewProps({ ...initialRunState(), runId: RUN_ID, logs: [{ seq: 1, t_ms: 5, text: { es: "a", en: "a" } }] }, [])).find(element => element.type === RunLogDrawer)!.props.logs as { status?: string }[]);
+  assert.equal(plainLogs[0].status, undefined, "the tab never infers a status for a line that has none");
+
+  // old run: read only, with a way back
+  const withError = manifestOf(mockManifests.withError, { run_id: "run_old", run_number: 2, version: 3, base_version: 3 });
+  const latest = manifestOf(mockManifests.ok, { run_id: "run_new", run_number: 3 });
+  const old = { ...snapshotOf(withError), readOnlyRunId: "run_old" };
+  const oldHtml = view(old, [latest, withError]);
+  assert.ok(oldHtml.includes("Mostrando la corrida #2 (v3)"));
+  assert.ok(oldHtml.includes("Volver a la última"));
+  assert.ok(!oldHtml.includes("Edición bloqueada"));
+  let back = 0;
+  click(buttonWith(inspect(RunsTabView, viewProps(old, [latest, withError], { onBackToLatest: () => { back += 1; } })), "Volver a la última"));
+  assert.equal(back, 1);
+  assert.ok(!view(snapshotOf(latest), [latest]).includes("Volver a la última"));
+
+  // drawer states: collapsed keeps only the tab bar; the problems tab lists the failed node
+  const collapsed = view(failing, [live], { defaultDrawerCollapsed: true });
+  assert.ok(collapsed.includes("Desplegar registro"));
+  assert.ok(view(failing, [live]).includes("Plegar registro"));
+  assert.ok(view(failing, [live]).includes("Problemas"));
+
+  // empty state and Detener: nothing in this tab uses the electric call-to-action style (Detener lives in the header)
+  const empty = view(initialRunState(), []);
+  assert.ok(empty.includes("Aún no hay corridas de este pipeline"));
+  for (const html of [running, calm, finished, oldHtml, empty, view(snapshotOf(withError), [withError]), view(snapshotOf(manifestOf(mockManifests.stopped)), [])]) {
+    assert.ok(!/bg-\[var\(--electric\)\]/.test(html), "no electric CTA button in the Corridas tab");
+    assert.ok(!/<button[^>]*>\s*Detener/.test(html), "the Detener button is not part of this tab");
+  }
+
+  // connected tab: the same composition over the store (effects load the persisted runs after mount, so SSR shows the empty state)
+  const connected = render(h(RunsTab, { canvas: canvasMarker, onViewOnCanvas: noop, onAskQuo: noop, onFixAction: noop }));
+  assert.match(connected, /<main[^>]*aria-label="Lienzo en ejecución"[^>]*>[\s\S]*CANVAS/);
+  assert.ok(connected.includes("Aún no hay corridas de este pipeline"));
+  const spec = { kind: "embeddings", label: { es: "Embeddings", en: "Embeddings (en)" } } as unknown as CatalogResponse["nodes"][number];
+  const named = nodeLabels(graph, { catalogVersion: "t", nodes: [spec] }, "es");
+  assert.equal(named.embeddings, "Cargar embeddings", "an own label wins over the catalogue name");
+  assert.equal(nodeLabels({ nodes: [node("e2", "embeddings")], edges: [] }, { catalogVersion: "t", nodes: [spec] }, "en").e2, "Embeddings (en)");
+  assert.equal(nodeLabels({ nodes: [node("x", "mystery")], edges: [] }, undefined, "es").x, "mystery");
 }
 
 console.log("pipeline-runs-tab: OK");

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import type { GraphOp, NodeError, RunEvent } from "../../src/lib/pipeline/contracts";
+import type { DocEvent, GraphOp, NodeError, RunEvent } from "../../src/lib/pipeline/contracts";
+import { createMockPipelineApi, type PipelineApi } from "../../src/lib/pipeline/api";
 import { mockCatalog, mockManifests, mockOpenDocument, mockRunScenario } from "../../src/lib/pipeline/mocks";
-import { UNDO_LIMIT, emptyStacks, mergeQuoTurn, popRedo, popUndo, pushEntry, replayRequest, type UndoEntry } from "../../src/lib/pipeline/undo";
+import { createPipelineStore, pipelineStore, setPipelineApi, usePipelineStore } from "../../src/stores/pipeline";
+import { UNDO_LIMIT, emptyStacks, mergeQuoTurn, newOpId, popRedo, popUndo, pushEntry, replayRequest, type UndoEntry } from "../../src/lib/pipeline/undo";
 import { initialRunState, queuedRunState, reduceRunEvent, runCounters, runElapsed, progressPercent } from "../../src/lib/pipeline/runReducer";
 import { applyOpsToGraph, connectionToOp, flowChangesToOps, toFlowEdges, toFlowNodes, toGraph, type FlowNode } from "../../src/lib/pipeline/graphAdapter";
 
@@ -234,6 +236,434 @@ const setParams = (n: number, nodeId: string, field: string): UndoEntry => ({
   assert.deepEqual(applyOpsToGraph(gone, [{ op: "replace_graph", op_id: "10", graph: { nodes: [], edges: [] }, reason: "clear" }]), { nodes: [], edges: [] });
   // una operación que ya no encaja se ignora
   assert.deepEqual(applyOpsToGraph(gone, [{ op: "set_params", op_id: "11", node_id: "nope", params: {} }, { op: "add_node", op_id: "12", node: graph.nodes[0] }]), graph);
+}
+
+// ---------------------------------------------------------------- usePipelineStore sobre la PipelineApi mock
+const DOC = mockOpenDocument.doc_id;
+const addNode = (id: string, kind = "tokenize"): GraphOp => ({ op: "add_node", op_id: newOpId("t"), node: { id, kind, params: {}, position: { x: 400, y: 0 } } });
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const fresh = async () => {
+  const api = createMockPipelineApi();
+  const store = createPipelineStore(api);
+  await store.getState().openDocument(DOC);
+  return { api, store, s: () => store.getState() };
+};
+/** Envuelve la API para controlar cuándo llegan los ecos del canal de documentos. */
+function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
+  const control = { mode: "pass" as "pass" | "delay" | "drop", failSave: false };
+  const listeners = new Set<(e: DocEvent) => void>();
+  inner.subscribeDocuments(event => {
+    if (control.mode === "drop") return;
+    if (control.mode === "delay") setTimeout(() => listeners.forEach(l => l(event)), 0);
+    else listeners.forEach(l => l(event));
+  });
+  const api: PipelineApi = {
+    ...inner,
+    subscribeDocuments(onEvent) { listeners.add(onEvent); return () => { listeners.delete(onEvent); }; },
+    async saveVersion(docId, base) { if (control.failSave) throw new Error("sin red"); return inner.saveVersion(docId, base); },
+  };
+  return { api, control, inner };
+}
+
+{
+  // 1. abrir, editar con deshacer/rehacer, guardado real
+  const { s, api } = await fresh();
+  assert.equal(s().doc?.doc_id, DOC);
+  assert.equal(s().revision, 8);
+  assert.deepEqual(s().selection, ["vocab"]);
+  assert.equal(s().graph.nodes.length, 2);
+  assert.deepEqual(s().quoTurn?.nodeIds, ["vocab"]); // resaltado que trae el documento
+  assert.equal(s().quoTurn?.summaryVisible, false);
+  await s().save();
+  assert.equal(s().save.state, "saved");
+  assert.equal((await api.listVersions(DOC, 0, 50)).total, 4);
+  const out = await s().applyUserOps([addNode("tok1")], "Añadir paso");
+  assert.equal(out.applied, true);
+  assert.equal(s().graph.nodes.length, 3);
+  assert.equal(s().revision, 9);
+  assert.equal(s().save.state, "dirty");
+  assert.equal(s().undo.length, 1);
+  assert.equal(s().undo[0].label, "Añadir paso");
+  assert.equal(s().quoTurn?.nodeIds.includes("tok1"), false);
+  assert.equal(await s().performUndo(), true);
+  assert.deepEqual(s().graph.nodes.map(n => n.id), ["source", "vocab"]);
+  assert.equal(s().redo.length, 1);
+  assert.equal(s().undo.length, 0);
+  assert.equal(await s().performRedo(), true);
+  assert.deepEqual(s().graph.nodes.map(n => n.id), ["source", "vocab", "tok1"]);
+  // el servidor ve el mismo grafo que el store
+  assert.deepEqual((await api.getActiveDocument())?.graph, s().graph);
+  // una acción nueva vacía «rehacer»
+  await s().performUndo();
+  await s().applyUserOps([addNode("tok2")], "Otro");
+  assert.equal(s().redo.length, 0);
+}
+{
+  // 1b. el deshacer del usuario sobrevive a ediciones posteriores: borrar, mover, deshacer mover, deshacer borrar
+  const { s } = await fresh();
+  await s().applyUserOps([{ op: "remove_node", op_id: newOpId("t"), node_id: "vocab" }], "Borrar");
+  assert.deepEqual(s().graph.nodes.map(n => n.id), ["source"]);
+  assert.equal(s().graph.edges.length, 0);
+  await s().applyUserOps([{ op: "move_nodes", op_id: newOpId("t"), positions: { source: { x: 50, y: 50 } } }], "Mover");
+  await s().performUndo();
+  await s().performUndo();
+  assert.deepEqual(s().graph.nodes.map(n => n.id).sort(), ["source", "vocab"]);
+  assert.equal(s().graph.edges.length, 1);
+  assert.deepEqual(s().graph.nodes.find(n => n.id === "source")?.position, { x: 0, y: 0 });
+  // parámetros agrupados por campo: tres cambios seguidos = una entrada y un solo Ctrl+Z
+  const set = (v: number): GraphOp => ({ op: "set_params", op_id: newOpId("t"), node_id: "vocab", params: { min_freq: v } });
+  const before = s().undo.length;
+  for (const v of [3, 4, 5]) await s().applyUserOps([set(v)], "Parámetro", { field: "min_freq" });
+  assert.equal(s().undo.length, before + 1);
+  assert.equal(s().graph.nodes.find(n => n.id === "vocab")?.params.min_freq, 5);
+  await s().performUndo();
+  assert.equal(s().graph.nodes.find(n => n.id === "vocab")?.params.min_freq, 2);
+  await s().performRedo();
+  assert.equal(s().graph.nodes.find(n => n.id === "vocab")?.params.min_freq, 5);
+}
+{
+  // 2. un turno de QUO de 3 ops llega como DocEvent: un solo cambio visible, una sola entrada de deshacer
+  const { s, api } = await fresh();
+  const ops: GraphOp[] = [
+    { op: "set_params", op_id: newOpId("q"), node_id: "vocab", params: { min_freq: 9 } },
+    { op: "rename_node", op_id: newOpId("q"), node_id: "source", label: "Fuente" },
+    addNode("tok2"),
+  ];
+  const result = await api.simulateQuoOps(DOC, ops, "turn-A");
+  assert.equal(result.applied, true);
+  assert.equal(s().graph.nodes.length, 3);
+  assert.equal(s().graph.nodes.find(n => n.id === "vocab")?.params.min_freq, 9);
+  assert.equal(s().revision, 9);
+  assert.equal(s().quoTurn?.turnId, "turn-A");
+  assert.equal(s().quoTurn?.changes, 3);
+  assert.equal(s().quoTurn?.editing, true);
+  assert.deepEqual([...(s().quoTurn?.nodeIds ?? [])].sort(), ["source", "tok2", "vocab"]);
+  assert.equal(s().undo.length, 1);
+  assert.equal(s().undo[0].origin, "quo");
+  assert.equal(s().undo[0].labelKey, "pipeline.quo.undoEntry");
+  s().endQuoTurn("turn-A");
+  assert.equal(s().quoTurn?.editing, false);
+  assert.equal(s().quoTurn?.summaryVisible, true);
+  // Ctrl+Z revierte el turno completo
+  assert.equal(await s().performUndo(), true);
+  assert.equal(s().graph.nodes.length, 2);
+  assert.equal(s().graph.nodes.find(n => n.id === "vocab")?.params.min_freq, 2);
+  assert.equal(s().graph.nodes.find(n => n.id === "source")?.label, "Datos");
+  assert.equal(s().notice, null);
+  assert.equal(s().undo.length, 0);
+  assert.equal(s().redo.length, 1);
+  assert.equal(s().quoTurn, null);
+  assert.deepEqual((await api.getActiveDocument())?.graph, s().graph);
+  // rehacer el turno lo vuelve a aplicar entero
+  assert.equal(await s().performRedo(), true);
+  assert.equal(s().graph.nodes.length, 3);
+  // «Entendido» descarta el resaltado sin tocar la pila
+  s().dismissQuoTurn();
+  assert.equal(s().quoTurn, null);
+  assert.equal(s().undo.length, 1);
+  // un turno entregado en varios eventos sigue siendo UNA entrada
+  const more = await api.simulateQuoOps(DOC, [{ op: "rename_node", op_id: newOpId("q"), node_id: "vocab", label: "Vocabulario" }], "turn-B");
+  assert.equal(more.applied, true);
+  await api.simulateQuoOps(DOC, [{ op: "rename_node", op_id: newOpId("q"), node_id: "tok2", label: "Tokens" }], "turn-B");
+  assert.equal(s().undo.length, 2);
+  assert.equal(s().quoTurn?.changes, 2);
+}
+{
+  // 3. D-222: el usuario editó después una entidad del turno -> esa parte se omite, el resto se deshace y se avisa
+  const { s, api } = await fresh();
+  await api.simulateQuoOps(DOC, [
+    { op: "set_params", op_id: newOpId("q"), node_id: "vocab", params: { min_freq: 9 } },
+    { op: "rename_node", op_id: newOpId("q"), node_id: "source", label: "Fuente" },
+    addNode("tok2"),
+  ], "turn-A");
+  await s().applyUserOps([{ op: "set_params", op_id: newOpId("u"), node_id: "vocab", params: { min_freq: 3 } }], "Parámetro", { field: "min_freq" });
+  // gana el usuario: su nodo deja de resaltarse
+  assert.equal(s().quoTurn?.nodeIds.includes("vocab"), false);
+  assert.equal(s().quoTurn?.nodeIds.includes("tok2"), true);
+  await s().undoQuoTurn();
+  assert.equal(s().graph.nodes.find(n => n.id === "vocab")?.params.min_freq, 3);
+  assert.equal(s().graph.nodes.find(n => n.id === "source")?.label, "Datos");
+  assert.equal(s().graph.nodes.some(n => n.id === "tok2"), false);
+  assert.equal(s().notice?.key, "pipeline.quo.undoPartial");
+  assert.equal(s().undo.length, 1); // sólo queda la edición del usuario
+  assert.equal(s().undo[0].origin, "user");
+  assert.equal(s().redo.length, 0);
+  assert.deepEqual((await api.getActiveDocument())?.graph, s().graph);
+  s().clearNotice();
+  assert.equal(s().notice, null);
+}
+{
+  // 4. guardado: sin cambios, en curso, tras la respuesta, 409 con el payload íntegro y sus salidas
+  const { s, api } = await fresh();
+  await s().save();
+  assert.equal(s().save.state, "saved");
+  assert.equal(s().save.version, 4);
+  assert.deepEqual(s().notice, { key: "pipeline.save.noChanges", vars: { version: 4 } });
+  assert.equal((await api.listVersions(DOC, 0, 50)).total, 4);
+  s().clearNotice();
+  await s().applyUserOps([addNode("tok1")], "Añadir");
+  assert.equal(s().save.state, "dirty");
+  const pending = s().save();
+  assert.equal(s().save.state, "saving"); // todavía no hay respuesta del servidor
+  await pending;
+  assert.equal(s().save.state, "saved");
+  assert.equal(s().save.version, 5);
+  assert.equal(s().doc?.base_version, 5);
+  assert.equal(typeof s().save.savedAt, "number");
+  assert.deepEqual(s().notice, { key: "pipeline.save.savedToast", vars: { version: 5 } });
+  // otro actor guarda mientras tanto
+  await api.simulateExternalSave(DOC, "mcp:claude");
+  assert.equal(s().save.state, "dirty"); // el parche ajeno llegó al lienzo, la versión base sigue siendo la 5
+  await s().save();
+  assert.equal(s().save.state, "conflict");
+  const conflict = s().save.conflict;
+  assert.ok(conflict);
+  assert.equal(conflict.conflict, "version");
+  assert.equal(conflict.base_version, 5);
+  assert.equal(conflict.current_version, 6);
+  assert.equal(conflict.origin, "mcp:claude");
+  assert.deepEqual(conflict.diff_sections.map(d => d.id), ["nodes", "edges", "params"]);
+  const direct = await api.saveVersion(DOC, 5);
+  assert.equal(direct.kind, "conflict");
+  assert.deepEqual(conflict, direct.kind === "conflict" ? direct.payload : null);
+  // «Seguir editando» no cambia nada, y seguir editando no esconde el aviso
+  await s().setConflictChoice("keep");
+  assert.equal(s().save.state, "conflict");
+  await s().applyUserOps([addNode("tok2")], "Añadir");
+  assert.equal(s().save.state, "conflict");
+  assert.deepEqual(s().save.conflict, conflict);
+  // guardar la mía encima de la 6
+  await s().setConflictChoice("saveOnTop");
+  assert.equal(s().save.state, "saved");
+  assert.equal(s().save.version, 7);
+  assert.equal(s().save.conflict, undefined);
+}
+{
+  // 4b. recargar la versión más nueva (con deshacer) y guardar como copia
+  const { s, api } = await fresh();
+  await s().applyUserOps([addNode("tok1")], "Añadir");
+  await api.simulateExternalSave(DOC, "quo");
+  await s().save();
+  assert.equal(s().save.state, "conflict");
+  const mine = s().graph.nodes.length;
+  await s().setConflictChoice("reload", { label: "Recargar" });
+  assert.equal(s().save.state, "saved");
+  assert.equal(s().save.version, 5);
+  assert.equal(s().save.conflict, undefined);
+  assert.equal(s().undo.at(-1)?.label, "Recargar");
+  assert.equal(s().graph.nodes.length, mine);
+
+  const other = await fresh();
+  await other.s().applyUserOps([addNode("tok9")], "Añadir");
+  await other.api.simulateExternalSave(DOC, "quo");
+  await other.s().save();
+  const originalDoc = other.s().doc!.doc_id;
+  await other.s().setConflictChoice("saveCopy", { copyName: "Clasificador de texto (copia)" });
+  assert.notEqual(other.s().doc?.doc_id, originalDoc);
+  assert.equal(other.s().doc?.name, "Clasificador de texto (copia)");
+  assert.equal(other.s().save.state, "saved");
+  assert.equal(other.s().save.version, 1);
+  assert.equal(other.s().graph.nodes.some(n => n.id === "tok9"), true);
+}
+{
+  // 4c. un fallo de red deja el estado en error y se puede reintentar
+  const { api, control } = controllable(createMockPipelineApi());
+  const store = createPipelineStore(api);
+  await store.getState().openDocument(DOC);
+  await store.getState().applyUserOps([addNode("tok1")], "Añadir");
+  control.failSave = true;
+  await store.getState().save();
+  assert.equal(store.getState().save.state, "error");
+  control.failSave = false;
+  await store.getState().save();
+  assert.equal(store.getState().save.state, "saved");
+}
+{
+  // 5. cambiar de pestaña no toca el borrador (C-19); apertura pendiente de un solo uso (R-17)
+  const { s } = await fresh();
+  await s().applyUserOps([addNode("tok1")], "Añadir");
+  const graph = s().graph, revision = s().revision;
+  s().setTab("runs");
+  assert.equal(s().tab, "runs");
+  s().setTab("canvas");
+  assert.equal(s().graph, graph);
+  assert.equal(s().revision, revision);
+  assert.equal(s().save.state, "dirty");
+  assert.equal(s().undo.length, 1);
+  assert.equal(s().pendingOpen, null);
+  s().requestOpen("canvas", "pl_abc");
+  assert.deepEqual(s().pendingOpen, { tab: "canvas", docId: "pl_abc" });
+  assert.deepEqual(s().consumePendingOpen(), { tab: "canvas", docId: "pl_abc" });
+  assert.equal(s().consumePendingOpen(), null);
+  s().requestOpen("templates");
+  assert.deepEqual(s().consumePendingOpen(), { tab: "templates" });
+  // selección y ficha
+  s().select(["vocab", "source"]);
+  assert.deepEqual(s().selection, ["vocab", "source"]);
+  s().openSheet({ mode: "node", kind: "buildVocab", tab: "config", focusField: "column" });
+  assert.equal(s().sheet?.focusField, "column");
+  s().setIssues({ server: [{ node_id: "vocab", code: "X", message_es: "a", message_en: "a" }] });
+  assert.equal(s().issues.server.length, 1);
+  assert.equal(s().issues.client.length, 0);
+  s().hideGhost("tokenize");
+  assert.equal(s().ghostHidden.has("tokenize"), true);
+  assert.equal(JSON.stringify(s().graph).includes("ghost"), false);
+}
+{
+  // 6. con una corrida en curso sólo se acepta mover (C-11); al terminar se desbloquea
+  const { s, api } = await fresh();
+  const started = await s().startRun({});
+  assert.equal(started.kind, "started");
+  assert.equal(s().tab, "runs");
+  assert.ok(s().run.runId);
+  assert.equal(Object.keys(s().run.nodes).length >= 2, true);
+  const rejected = await s().applyUserOps([addNode("tok1")], "Añadir");
+  assert.deepEqual(rejected, { applied: false, reason: "locked" });
+  assert.equal(s().graph.nodes.length, 2);
+  assert.equal(await s().performUndo(), false);
+  const moved = await s().applyUserOps([{ op: "move_nodes", op_id: newOpId("t"), positions: { source: { x: 12, y: 34 } } }], "Mover");
+  assert.equal(moved.applied, true);
+  assert.deepEqual(s().graph.nodes.find(n => n.id === "source")?.position, { x: 12, y: 34 });
+  const runId = s().run.runId!;
+  await api.flushRun(runId);
+  await s().settle();
+  assert.equal(s().run.status, "error");
+  assert.equal(s().run.nodes.embeddings.status, "error");
+  assert.equal(s().run.nodes.train.status, "skipped");
+  assert.equal(s().run.nodes.train.skippedBecause, "embeddings");
+  // refs y vista previa de los nodos correctos sobreviven al cierre de la corrida y a la descarga del manifiesto
+  assert.ok(s().run.nodes.source.refs);
+  assert.ok(s().run.nodes.source.outputPreview);
+  assert.equal(s().run.manifest?.run_id, runId);
+  assert.equal(s().doc?.running_run_id, undefined);
+  const ok = await s().applyUserOps([addNode("tok1")], "Añadir");
+  assert.equal(ok.applied, true);
+}
+{
+  // 6b. detener
+  const { s } = await fresh();
+  await s().startRun({});
+  const stopping = s().stopRun();
+  assert.equal(s().run.stopping, true);
+  await stopping;
+  assert.equal(s().run.status, "stopped");
+  assert.equal(s().run.stopping, false);
+  assert.equal((await s().applyUserOps([addNode("tok1")], "Añadir")).applied, true);
+  // el servidor rechaza una operación inválida: el lienzo vuelve al estado real y no queda entrada de deshacer
+  const undoBefore = s().undo.length;
+  const bad = await s().applyUserOps([{ op: "add_node", op_id: newOpId("t"), node: { id: "lost", kind: "no_such_kind", params: {}, position: { x: 0, y: 0 } } }], "Añadir");
+  assert.equal(bad.applied, false);
+  assert.equal(bad.applied === false && bad.reason, "conflict");
+  assert.equal(s().graph.nodes.some(n => n.id === "lost"), false);
+  assert.equal(s().undo.length, undoBefore);
+  // un grafo con problemas no arranca y deja los problemas del servidor en el store
+  await s().applyUserOps([addNode("untrained", "trainNeuralNetwork")], "Añadir");
+  const invalid = await s().startRun({});
+  assert.equal(invalid.kind, "invalid");
+  assert.ok(s().issues.server.length > 0);
+}
+{
+  // 7. catálogo
+  const { s } = await fresh();
+  assert.equal(s().catalog.status, "idle");
+  const loading = s().loadCatalog();
+  assert.equal(s().catalog.status, "loading");
+  await loading;
+  assert.equal(s().catalog.status, "ready");
+  assert.equal(s().catalog.data?.nodes.length, mockCatalog.nodes.length);
+  const created = await s().createDocument({ name: "Nuevo" });
+  assert.equal(s().doc?.doc_id, created.doc_id);
+  assert.equal(s().save.state, "new");
+  assert.equal(s().graph.nodes.length, 0);
+  assert.equal(s().undo.length, 0);
+  await s().applyUserOps([addNode("a1", "dataSource")], "Añadir");
+  assert.equal(s().save.state, "new"); // sigue sin ninguna versión guardada
+}
+{
+  // 8. dos pestañas (A y B) sobre el mismo documento, con el eco del canal antes y después de la respuesta HTTP
+  for (const order of ["echo-first", "http-first"] as const) {
+    const { api, control } = controllable(createMockPipelineApi());
+    control.mode = order === "echo-first" ? "pass" : "delay";
+    const A = createPipelineStore(api), B = createPipelineStore(api);
+    await A.getState().openDocument(DOC);
+    await B.getState().openDocument(DOC);
+    await A.getState().applyUserOps([addNode("from-a")], "Añadir");
+    await sleep(5);
+    for (const store of [A, B]) {
+      const st = store.getState();
+      assert.equal(st.graph.nodes.filter(n => n.id === "from-a").length, 1, order);
+      assert.equal(st.revision, 9, order);
+    }
+    assert.equal(A.getState().undo.length, 1, order);
+    assert.equal(B.getState().undo.length, 0, order);
+    assert.equal(B.getState().save.state, "dirty", order);
+    // un solo Ctrl+Z en A quita el nodo en las dos pestañas
+    await A.getState().performUndo();
+    await sleep(5);
+    assert.equal(A.getState().undo.length, 0, order);
+    assert.equal(A.getState().redo.length, 1, order);
+    for (const store of [A, B]) assert.equal(store.getState().graph.nodes.some(n => n.id === "from-a"), false, order);
+    assert.equal(A.getState().revision, 10, order);
+    assert.equal(B.getState().revision, 10, order);
+    // y B edita: llega a A
+    await B.getState().applyUserOps([addNode("from-b")], "Añadir");
+    await sleep(5);
+    assert.equal(A.getState().graph.nodes.some(n => n.id === "from-b"), true, order);
+    assert.equal(A.getState().undo.length, 0, order);
+    // un evento repetido no se aplica dos veces
+    const revision = A.getState().revision, nodes = A.getState().graph.nodes;
+    const replay: DocEvent = { type: "doc.patched", doc_id: DOC, revision, origin: "usuario", ops: [addNode("from-b")] };
+    A.getState().applyDocEvent(replay);
+    assert.equal(A.getState().revision, revision, order);
+    assert.equal(A.getState().graph.nodes, nodes, order);
+  }
+}
+{
+  // 8b. hueco de revisión = se recarga el snapshot; eventos de otro documento no se aplican (T-11.5-10-01)
+  const { api, control, inner } = controllable(createMockPipelineApi());
+  const C = createPipelineStore(api);
+  await C.getState().openDocument(DOC);
+  control.mode = "drop";
+  await inner.applyOps(DOC, { base_revision: 8, mode: "atomic", ops: [addNode("lost-1")] });
+  await inner.applyOps(DOC, { base_revision: 9, mode: "atomic", ops: [addNode("lost-2")] });
+  control.mode = "pass";
+  await inner.applyOps(DOC, { base_revision: 10, mode: "atomic", ops: [addNode("seen-3")] });
+  await C.getState().settle();
+  assert.equal(C.getState().revision, 11);
+  assert.deepEqual(C.getState().graph.nodes.map(n => n.id), ["source", "vocab", "lost-1", "lost-2", "seen-3"]);
+  const graph = C.getState().graph;
+  C.getState().applyDocEvent({ type: "doc.patched", doc_id: "pl_ffffffffffff", revision: 12, origin: "quo", turn_id: "x", ops: [addNode("intruder")] });
+  assert.equal(C.getState().graph, graph);
+  assert.equal(C.getState().undo.length, 0);
+  // otro documento activado por un agente = apertura pendiente, nunca reemplazo silencioso del borrador (C-19)
+  const other = await inner.createDocument({ name: "Creado por QUO", activate: true });
+  assert.equal(C.getState().doc?.doc_id, DOC);
+  assert.deepEqual(C.getState().pendingOpen, { tab: "canvas", docId: other.doc_id });
+}
+{
+  // 9. getAgentTarget es síncrono y devuelve una copia del documento abierto en ese momento
+  const { api } = controllable(createMockPipelineApi());
+  const store = createPipelineStore(api);
+  assert.equal(store.getState().getAgentTarget(), null);
+  await store.getState().openDocument(DOC);
+  const target = store.getState().getAgentTarget();
+  assert.deepEqual(target, { doc_id: DOC, revision: 8 });
+  const b = await api.createDocument({ name: "B", activate: true });
+  await store.getState().openDocument(b.doc_id);
+  assert.deepEqual(target, { doc_id: DOC, revision: 8 });
+  assert.equal(store.getState().getAgentTarget()?.doc_id, b.doc_id);
+  target!.revision = 99;
+  assert.equal(store.getState().getAgentTarget()?.revision, 0);
+  assert.equal(store.getState().doc?.doc_id, b.doc_id);
+}
+{
+  // 10. singleton y atajos fuera de React
+  assert.equal(pipelineStore(), usePipelineStore.getState());
+  const api = createMockPipelineApi();
+  setPipelineApi(api);
+  assert.equal(pipelineStore().api, api);
+  await pipelineStore().openDocument(DOC);
+  assert.equal(pipelineStore().doc?.doc_id, DOC);
 }
 
 console.log("pipeline-store: OK");

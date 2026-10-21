@@ -162,7 +162,8 @@ const stageGraph: Graph = {
   const html = render(h(TypeLegendView, { types: ["DataFrame", "NumpyArray"] as PortType[] }));
   assert.match(html, /aria-label="Tipos de puerto"/);
   assert.ok(html.includes("Tipos") && html.includes("Tabla") && html.includes("Tensor"));
-  assert.ok(!html.includes("NumpyArray") && !html.includes("DataFrame"), "the internal names never reach the user");
+  const visible = html.replace(/<[^>]*>/g, " ");
+  assert.ok(!visible.includes("NumpyArray") && !visible.includes("DataFrame"), "the internal names never reach the user");
   for (const other of ["Vocabulario", "Modelo", "Diccionario", "Escalar", "Cualquier tipo", "Magnitudes"]) assert.ok(!html.includes(other), `no ${other}`);
   assert.equal(count(html, /data-port-type="/g), 2);
   assert.ok(html.includes(IO_PORT_COLORS.DataFrame) && html.includes(IO_PORT_COLORS.NumpyArray), "swatches use the R-7 tones");

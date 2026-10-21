@@ -9,6 +9,9 @@ import { usePipelineStore } from "../../src/stores/pipeline";
 import { HomeHero, submitHomePrompt } from "../../src/components/pipeline/home/HomeHero";
 import { IntentChips, createBlankPipeline, handleBlankShortcut } from "../../src/components/pipeline/home/IntentChips";
 import { TemplateCard } from "../../src/components/pipeline/home/TemplateCard";
+import { PipelineList, pipelineWho } from "../../src/components/pipeline/home/PipelineList";
+import { PipelinesHomeView, createHomeActions, loadHomeResources } from "../../src/components/pipeline/home/PipelinesHome";
+import type { PipelineListItem, TemplateSpec } from "../../src/lib/pipeline/contracts";
 
 const h = React.createElement;
 const render = (child: React.ReactNode, locale: "es" | "en" = "es") => {
@@ -71,6 +74,63 @@ try {
   assert.ok(!render(h(TemplateCard, { ...card, catalog: { ...mockCatalog, nodes: mockCatalog.nodes.map(n => ({ ...n, maturity: "stable" as const })) } })).includes("Incluye nodos Beta"));
   assert.ok(render(h(TemplateCard, { ...card, template: { ...template, nodes: [...template.nodes, { ...template.nodes[0], id: "sixth" }] } })).includes("…"));
   assert.ok(render(h(HomeHero, hero), "en").includes("Build with QUO"));
+  const now = Date.parse("2026-10-21T20:00:00Z");
+  const items: PipelineListItem[] = ["success", "error", "running", "interrupted", "none"].map((status, index) => ({
+    doc_id: `doc${index}`, name: `Pipeline ${index}`, version: 4, updated_at: new Date(now - (index + 2) * 3600000).toISOString(), last_origins: ["usuario", "quo"],
+    ...(status === "none" ? {} : { last_run: { run_id: `run${index}`, status: status as "success", failed_node: "X", duration_ms: 60000, con_nodos_demo: index === 0 } }),
+  }));
+  const legacy = [{ remote_id: 12, name: "<img src=x onerror=alert(1)>", updated_at: new Date(now - 3600000).toISOString() }];
+  const opened: string[] = [];
+  const list = { items: [...items].reverse(), status: "ready" as const, now, legacyItems: legacy, onOpen: (id: string) => { opened.push(id); }, onOpenLegacy: (item: typeof legacy[number]) => { opened.push(`legacy:${item.remote_id}`); }, onRetry: () => { opened.push("retry"); } };
+  html = render(h(PipelineList, list));
+  for (const text of ["<table", "Nombre", "Proyecto", "Última corrida", "Versión", "Editado", "Sin proyecto", "Correcta · 1 min", "Falló en «X»", "En curso", "Interrumpida", "Sin ejecutar", "Demo", "hace 2 h · tú y QUO", "Sin importar", "min-width:680px"]) assert.ok(html.includes(text), text);
+  assert.ok(html.indexOf("legacy:12") < html.indexOf("doc0"));
+  assert.ok(html.indexOf("doc0") < html.indexOf("doc1"));
+  assert.ok(!html.includes("<img src=x"));
+  for (const el of inspect(PipelineList, list).filter(el => el.type === "button")) await click(el);
+  assert.deepEqual(opened, ["legacy:12", ...items.map(item => item.doc_id)]);
+  assert.ok(render(h(PipelineList, { ...list, items: [], legacyItems: [] })).includes("Aún no tienes pipelines guardados"));
+  assert.equal((render(h(PipelineList, { ...list, status: "loading" })).match(/data-skeleton="pipeline-row"/g) ?? []).length, 5);
+  assert.ok(render(h(PipelineList, { ...list, status: "error" })).includes("Reintentar"));
+  await click(inspect(PipelineList, { ...list, status: "error" as const }).find(el => el.type === "button")!); assert.equal(opened.at(-1), "retry");
+  assert.equal(pipelineWho(["mcp:solo"], key => key), "solo");
+  assert.equal(pipelineWho(["quo"], key => key), "pipeline.gallery.whoQuo");
+  assert.equal(pipelineWho(["usuario", "usuario"], key => key), "pipeline.gallery.whoYou");
+  assert.equal(pipelineWho(["usuario", "quo", "mcp:one", "mcp:two", "usuario", "mcp:old"], (key, vars) => `${key}:${vars?.agent}`), "pipeline.gallery.whoMany:one, two");
+  const resources = await loadHomeResources(api);
+  assert.equal(resources.gallery.status, "ready"); assert.equal(resources.list.status, "ready");
+  const failed = await loadHomeResources({ ...api, listGallery: async () => { throw Error("offline"); }, listDocuments: async () => { throw Error("offline"); }, getActiveDataset: async () => { throw Error("offline"); } });
+  assert.equal(failed.gallery.status, "error"); assert.equal(failed.list.status, "error"); assert.equal(failed.dataset.status, "error");
+  let pending: (() => Promise<unknown>) | null = null, notices = 0, instances = 0;
+  const realInstantiate = api.instantiateTemplate;
+  api.instantiateTemplate = async (...args) => { instances++; return realInstantiate(...args); };
+  const actions = createHomeActions({ dataset: () => hero.dataset, confirm: action => { pending = action; }, noDataset: () => { notices++; } });
+  await usePipelineStore.getState().createDocument();
+  usePipelineStore.setState({ save: { state: "saved", version: 1 } });
+  await actions.useTemplate(template, true); assert.equal(instances, 1); assert.equal(usePipelineStore.getState().tab, "canvas");
+  usePipelineStore.setState({ save: { state: "dirty", version: 1 } });
+  await actions.useTemplate(template, false); assert.equal(instances, 1); assert.ok(pending);
+  await (pending as unknown as () => Promise<unknown>)(); assert.equal(instances, 2);
+  const noDataActions = createHomeActions({ dataset: () => null, confirm: action => { pending = action; }, noDataset: () => { notices++; } });
+  await noDataActions.useTemplate(template, false); assert.equal(notices, 1); assert.equal(instances, 2);
+  pending = null; await actions.blank(); assert.ok(pending); // blank uses the same replacement guard
+  usePipelineStore.setState({ save: { state: "saved", version: 1 } });
+  await actions.open(items[0].doc_id).catch(() => undefined); // missing ids surface an error, not silent navigation
+  let filter = "all", retries = 0, used: TemplateSpec | undefined;
+  const view = { value: "", onValueChange: hero.onValueChange, dataset: hero.dataset, gallery: resources.gallery, list: resources.list,
+    filter, onFilter: (next: string) => { filter = next; }, onRetryGallery: () => { retries++; }, onRetryList: list.onRetry,
+    onUse: (item: TemplateSpec) => { used = item; }, onBlank: () => { blanks++; }, onOpen: list.onOpen, legacyItems: legacy, onOpenLegacy: list.onOpenLegacy, noDataset: false };
+  html = render(h(PipelinesHomeView, view));
+  for (const text of ["Tus pipelines", "Filtrar plantillas", 'aria-pressed="true"', "Todas", "Texto", "Tablas", "Física", "repeat(auto-fill, minmax(340px, 1fr))", "padding:64px 32px 48px"]) assert.ok(html.includes(text), text);
+  assert.ok(render(h(PipelinesHomeView, { ...view, filter: "physics" })).includes("No hay plantillas de Física todavía."));
+  assert.equal((render(h(PipelinesHomeView, { ...view, gallery: { status: "loading" } })).match(/data-skeleton="template"/g) ?? []).length, 3);
+  assert.ok(render(h(PipelinesHomeView, { ...view, gallery: { status: "error" } })).includes("No se pudieron cargar las plantillas"));
+  assert.ok(render(h(PipelinesHomeView, { ...view, noDataset: true })).includes("No hay un dataset activo."));
+  const viewElements = inspect(PipelinesHomeView, view);
+  const segment = viewElements.find(el => typeof el.props.onChange === "function" && el.props.ariaLabel === "Filtrar plantillas")!;
+  (segment.props.onChange as (id: string) => void)("text"); assert.equal(filter, "text");
+  const templateEl = viewElements.find(el => el.type === TemplateCard)!;
+  (templateEl.props.onUse as (sample: boolean) => void)(true); assert.equal(used?.id, mockTemplates[0].id);
   console.log("pipeline-home: OK");
 } finally {
   usePipelineStore.setState(pipelineBefore, true); useAgentStream.setState(agentBefore, true);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { chrome } from "@/lib/ui/chrome";
 import { usePipelineStore } from "@/stores/pipeline";
@@ -8,7 +8,7 @@ import type { ActiveDataset } from "./HomeHero";
 
 export async function createBlankPipeline(dataset: ActiveDataset) {
   const store = usePipelineStore.getState();
-  const doc = await store.createDocument({ graph: { nodes: [{ id: "source", kind: "dataSource", params: dataset ? { filename: dataset.filename } : {}, position: { x: 0, y: 0 } }], edges: [] } });
+  const doc = await store.createDocument({ graph: { nodes: [{ id: "source", kind: "dataSource", params: dataset ? { dataset: "active" } : {}, position: { x: 0, y: 0 } }], edges: [] } });
   store.requestOpen("canvas", doc.doc_id);
   return doc;
 }
@@ -27,6 +27,7 @@ export interface IntentChipsProps {
 
 export function IntentChips({ onIntent, onBlank }: IntentChipsProps) {
   const t = useT();
+  const [electron, setElectron] = useState(false);
   const open = onBlank ?? (() => {
     void usePipelineStore.getState().api.getActiveDataset().then(createBlankPipeline).catch(error => {
       usePipelineStore.setState({ notice: { key: "pipeline.gallery.mineError" } });
@@ -34,6 +35,7 @@ export function IntentChips({ onIntent, onBlank }: IntentChipsProps) {
     });
   });
   useEffect(() => {
+    setElectron(Boolean(window.__quasar__));
     const key = (event: KeyboardEvent) => handleBlankShortcut(event, Boolean(window.__quasar__), open);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -42,7 +44,7 @@ export function IntentChips({ onIntent, onBlank }: IntentChipsProps) {
     <div className="flex flex-wrap justify-center gap-2">
       {(["intentPredict", "intentCluster", "intentSurrogate"] as const).map(key => <button key={key} data-intent={key} type="button" onClick={() => onIntent(t(`pipeline.gallery.${key}`))}
         className="hitl-focusable h-8 rounded-full px-3 text-xs text-[var(--ink-muted)]" style={{ background: chrome.aside, border: `1px solid ${chrome.composerLine}` }}>{t(`pipeline.gallery.${key}`)}</button>)}
-      <button type="button" data-action="blank" onClick={open} title={t("pipeline.gallery.blankShortcut")} className="hitl-focusable h-8 rounded-full px-3 text-xs text-[var(--ink-muted)]"
+      <button type="button" data-action="blank" onClick={open} title={electron ? t("pipeline.gallery.blankShortcut") : undefined} className="hitl-focusable h-8 rounded-full px-3 text-xs text-[var(--ink-muted)]"
         style={{ background: chrome.aside, border: "1px dashed rgba(255,255,255,0.16)" }}>{t("pipeline.gallery.blank")}</button>
     </div>
   );

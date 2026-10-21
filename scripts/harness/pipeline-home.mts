@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../../src/lib/i18n/index";
-import { mockCatalog, mockTemplates } from "../../src/lib/pipeline/mocks";
+import { mockCatalog, mockTemplates, mockManifests } from "../../src/lib/pipeline/mocks";
 import { createMockPipelineApi } from "../../src/lib/pipeline/api";
 import { useAgentStream } from "../../src/stores/agentStream";
 import { usePipelineStore } from "../../src/stores/pipeline";
@@ -10,7 +10,7 @@ import { HomeHero, submitHomePrompt } from "../../src/components/pipeline/home/H
 import { IntentChips, createBlankPipeline, handleBlankShortcut } from "../../src/components/pipeline/home/IntentChips";
 import { TemplateCard } from "../../src/components/pipeline/home/TemplateCard";
 import { PipelineList, pipelineWho } from "../../src/components/pipeline/home/PipelineList";
-import { PipelinesHomeView, createHomeActions, loadHomeResources } from "../../src/components/pipeline/home/PipelinesHome";
+import { PipelinesHomeView, createHomeActions, loadHomeResources, confirmHomeReplacement } from "../../src/components/pipeline/home/PipelinesHome";
 import type { PipelineListItem, TemplateSpec } from "../../src/lib/pipeline/contracts";
 
 const h = React.createElement;
@@ -54,7 +54,7 @@ try {
   assert.deepEqual(sent, ["Clasifica reseñas"]); assert.equal(usePipelineStore.getState().tab, "canvas");
   await createBlankPipeline(hero.dataset);
   assert.equal(usePipelineStore.getState().graph.nodes[0].kind, "dataSource");
-  assert.equal(usePipelineStore.getState().graph.nodes[0].params.filename, "frases.csv");
+  assert.equal(usePipelineStore.getState().graph.nodes[0].params.dataset, "active");
   await createBlankPipeline(null); assert.deepEqual(usePipelineStore.getState().graph.nodes[0].params, {});
   let blanks = 0, prevented = 0;
   const key = { key: "n", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, repeat: false, target: null, preventDefault: () => { prevented++; } };
@@ -99,6 +99,10 @@ try {
   assert.equal(pipelineWho(["usuario", "quo", "mcp:one", "mcp:two", "usuario", "mcp:old"], (key, vars) => `${key}:${vars?.agent}`), "pipeline.gallery.whoMany:one, two");
   const resources = await loadHomeResources(api);
   assert.equal(resources.gallery.status, "ready"); assert.equal(resources.list.status, "ready");
+  const demoResources = await loadHomeResources({ ...api, listDocuments: async () => [items[0]], getRun: async () => ({ ...Object.values(mockManifests)[0], demo_nodes: ["Physics demo"] }) });
+  assert.deepEqual(demoResources.list.items?.[0].demo_nodes, ["Physics demo"]);
+  assert.ok(render(h(PipelineList, { ...list, items: demoResources.list.items })).includes("Physics demo"));
+  assert.ok(!html.includes("Demo ()"));
   const failed = await loadHomeResources({ ...api, listGallery: async () => { throw Error("offline"); }, listDocuments: async () => { throw Error("offline"); }, getActiveDataset: async () => { throw Error("offline"); } });
   assert.equal(failed.gallery.status, "error"); assert.equal(failed.list.status, "error"); assert.equal(failed.dataset.status, "error");
   let pending: (() => Promise<unknown>) | null = null, notices = 0, instances = 0;
@@ -115,7 +119,18 @@ try {
   await noDataActions.useTemplate(template, false); assert.equal(notices, 1); assert.equal(instances, 2);
   pending = null; await actions.blank(); assert.ok(pending); // blank uses the same replacement guard
   usePipelineStore.setState({ save: { state: "saved", version: 1 } });
-  await actions.open(items[0].doc_id).catch(() => undefined); // missing ids surface an error, not silent navigation
+  await usePipelineStore.getState().saveVersion();
+  const savedId = usePipelineStore.getState().doc!.doc_id;
+  await assert.rejects(actions.open(items[0].doc_id));
+  await actions.open(savedId); assert.equal(usePipelineStore.getState().pendingOpen?.docId, savedId);
+  const realSave = api.saveVersion;
+  let replaced = 0;
+  api.saveVersion = async () => { throw Error("offline"); };
+  usePipelineStore.setState({ save: { state: "dirty", version: 1 } });
+  assert.equal(await confirmHomeReplacement(async () => { replaced++; }, true), false); assert.equal(replaced, 0);
+  api.saveVersion = realSave;
+  assert.equal(await confirmHomeReplacement(async () => { replaced++; }, false), true); assert.equal(replaced, 1);
+  assert.equal(await confirmHomeReplacement(async () => { replaced++; }, true), true); assert.equal(replaced, 2);
   let filter = "all", retries = 0, used: TemplateSpec | undefined;
   const view = { value: "", onValueChange: hero.onValueChange, dataset: hero.dataset, gallery: resources.gallery, list: resources.list,
     filter, onFilter: (next: string) => { filter = next; }, onRetryGallery: () => { retries++; }, onRetryList: list.onRetry,

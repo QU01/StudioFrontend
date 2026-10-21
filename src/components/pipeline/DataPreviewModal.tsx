@@ -1,9 +1,11 @@
 "use client";
 
+// @pipeline-ui-gate
+
 import { useEffect, useCallback, useState } from "react";
 import dynamic from "next/dynamic";
 import {
-  X, AlertCircle, Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
+  X, Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
   Atom, Sigma, Waves, Compass, Cuboid, File,
 } from "lucide-react";
 import { NODE_META, type NodeKind } from "./nodeTypes";
@@ -12,11 +14,13 @@ import { readPhyTrace } from "@/lib/phyTrace";
 import { OptimizerTree } from "@/components/phy/OptimizerTree";
 import type { CadArtifact } from "@/lib/cadGenerators";
 import { cadArtifactFilename } from "@/lib/cadGenerators";
-import { Badge } from "@/components/phy/ui";
-import { useT } from "@/lib/i18n";
+import { Badge, Notice } from "@/components/phy/ui";
+import { useLocale, useT } from "@/lib/i18n";
+import type { PipelineApi } from "@/lib/pipeline/api";
+import { usePipelineStore } from "@/stores/pipeline";
 
 import { exportPipelineModel, API_BASE } from "@/lib/api";
-import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
+import { fetchWithAuth } from "@/lib/auth";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
@@ -27,28 +31,72 @@ const ICON_MAP: Record<string, React.ElementType> = {
   Atom, Sigma, Waves, Compass, Cuboid,
 };
 
+/** D-217: «Ver todos los datos» de una corrida guardada; la tabla se pide al backend por páginas. */
+export interface DataPreviewSource {
+  runId: string;
+  nodeId: string;
+  port?: string;
+}
+
 interface DataPreviewModalProps {
   nodeKind: NodeKind;
   nodeLabel?: string;
   result: NodeResult;
   onClose: () => void;
+  /** Con `source` la tabla sale de `getNodeOutput` (corrida persistida), nunca de la memoria del navegador. */
+  source?: DataPreviewSource;
+  /** Cliente del pipeline; por defecto el del store. */
+  api?: Pick<PipelineApi, "getNodeOutput">;
+}
+
+// Un valor nulo se muestra con su nombre técnico, igual que en el dataset original.
+const NULL_CELL = "null";
+
+// Los gráficos de Plotly no resuelven `var(--x)`: se leen los tokens del documento al pintar y, fuera del
+// navegador, se usa el mismo tono en notación rgb().
+function tokenColor(name: string, fallback: string): string {
+  if (typeof document === "undefined") return fallback;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return /^(#|rgb|hsl)/i.test(raw) ? raw : fallback;
+}
+
+interface PlotTheme {
+  surface: string;
+  electric: string;
+  success: string;
+  warning: string;
+}
+
+function plotTheme(): PlotTheme {
+  return {
+    surface: tokenColor("--surface-2", "rgb(26, 35, 50)"),
+    electric: tokenColor("--electric", "rgb(58, 160, 255)"),
+    success: tokenColor("--success", "rgb(34, 197, 94)"),
+    warning: tokenColor("--warning", "rgb(245, 158, 11)"),
+  };
+}
+
+const PLOT_INK = "rgba(255,255,255,0.5)";
+const PLOT_GRID = "rgba(255,255,255,0.06)";
+
+function plotBase(theme: PlotTheme) {
+  return { paper_bgcolor: "transparent", plot_bgcolor: theme.surface, font: { color: PLOT_INK, size: 12 } };
 }
 
 // ── Data table ────────────────────────────────────────────────────────────────
-function DataTable({ rows }: { rows: Record<string, unknown>[] }) {
-  if (rows.length === 0) return <p className="text-white/30 text-sm p-4">No rows to display.</p>;
-  const cols = Object.keys(rows[0]);
+function GridTable({ columns, rows, startIndex = 0 }: { columns: string[]; rows: unknown[][]; startIndex?: number }) {
+  const t = useT();
+  if (rows.length === 0) {
+    return <p className="text-[var(--ink-dim)] text-[12px] p-4">{t("pipeline.modals.dataPreview.noRows")}</p>;
+  }
   return (
     <div className="overflow-auto flex-1 custom-scrollbar">
       <table className="text-[12px] border-collapse w-full" style={{ minWidth: "max-content" }}>
-        <thead
-          className="sticky top-0 z-10"
-          style={{ background: "#182030" }}
-        >
+        <thead className="sticky top-0 z-10" style={{ background: "var(--surface-2)" }}>
           <tr>
-            <th className="px-3 py-2 text-white/30 font-semibold border-b border-white/10 text-right w-10">#</th>
-            {cols.map((c) => (
-              <th key={c} className="px-3 py-2 text-left text-white/50 font-semibold border-b border-white/10 whitespace-nowrap">
+            <th className="px-3 py-2 text-[var(--ink-dim)] font-semibold border-b border-white/10 text-right w-10">#</th>
+            {columns.map((c) => (
+              <th key={c} className="px-3 py-2 text-left text-[var(--ink-muted)] font-semibold border-b border-white/10 whitespace-nowrap">
                 {c}
               </th>
             ))}
@@ -57,10 +105,10 @@ function DataTable({ rows }: { rows: Record<string, unknown>[] }) {
         <tbody>
           {rows.map((row, i) => (
             <tr key={i} className="border-b border-white/5 hover:bg-white/5 transition-colors">
-              <td className="px-3 py-1.5 text-white/20 text-right">{i + 1}</td>
-              {cols.map((c) => (
-                <td key={c} className="px-3 py-1.5 text-white/70 whitespace-nowrap max-w-[220px] overflow-hidden text-ellipsis">
-                  {row[c] == null ? <span className="text-white/20 italic">null</span> : String(row[c])}
+              <td className="px-3 py-2 text-[var(--ink-dim)] text-right">{startIndex + i + 1}</td>
+              {columns.map((c, j) => (
+                <td key={c} className="px-3 py-2 text-[var(--ink-muted)] whitespace-nowrap max-w-[220px] overflow-hidden text-ellipsis">
+                  {row[j] == null ? <span className="text-[var(--ink-dim)] italic">{NULL_CELL}</span> : String(row[j])}
                 </td>
               ))}
             </tr>
@@ -71,46 +119,146 @@ function DataTable({ rows }: { rows: Record<string, unknown>[] }) {
   );
 }
 
-// ── Metric card ───────────────────────────────────────────────────────────────
-function MetricCard({ label, value, color = "#17C2D7" }: { label: string; value: string | number; color?: string }) {
+function DataTable({ rows }: { rows: Record<string, unknown>[] }) {
+  const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+  return <GridTable columns={columns} rows={rows.map((row) => columns.map((c) => row[c]))} />;
+}
+
+// ── Salida de una corrida persistida (D-217) ─────────────────────────────────
+export const OUTPUT_PAGE_SIZE = 100;
+
+export interface OutputPage {
+  columns: string[];
+  rows: unknown[][];
+  total: number;
+}
+
+/** Una página de 100 filas de la salida guardada; sólo viaja la página pedida. */
+export function loadOutputPage(
+  api: Pick<PipelineApi, "getNodeOutput">,
+  source: DataPreviewSource,
+  offset: number,
+): Promise<OutputPage> {
+  return api.getNodeOutput(source.runId, source.nodeId, source.port, offset, OUTPUT_PAGE_SIZE);
+}
+
+export type OutputViewState =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "ready"; page: OutputPage; offset: number };
+
+export function OutputView({ view, onPrev, onNext }: { view: OutputViewState; onPrev: () => void; onNext: () => void }) {
+  const t = useT();
+  const { locale } = useLocale();
+  if (view.kind === "loading") {
+    return <p role="status" className="text-[var(--ink-muted)] text-[12px] p-4">{t("pipeline.modals.dataPreview.output.loading")}</p>;
+  }
+  if (view.kind === "error") {
+    return (
+      <div className="p-4">
+        <Notice tone="err">{t("pipeline.modals.dataPreview.output.loadError", { message: view.message })}</Notice>
+      </div>
+    );
+  }
+  const { page, offset } = view;
+  const from = offset + 1;
+  const to = offset + page.rows.length;
+  const hasPrev = offset > 0;
+  const hasNext = to < page.total;
+  const control = "px-3 py-2 rounded-lg text-[12px] font-semibold border border-white/10 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-white/5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors";
   return (
-    <div className="bg-[#182030] rounded-xl p-4 text-center flex flex-col gap-1">
-      <div className="font-bold text-lg" style={{ color }}>{value}</div>
-      <div className="text-white/40 text-[11px] uppercase tracking-widest">{label}</div>
+    <>
+      <div className="flex items-center justify-between gap-3 px-4 py-2 shrink-0 border-b border-white/5" role="group" aria-label={t("pipeline.modals.dataPreview.output.pagination")}>
+        <span className="text-[12px] text-[var(--ink-muted)]" aria-live="polite">
+          {page.rows.length > 0 ? t("pipeline.modals.dataPreview.output.range", { from, to, total: page.total.toLocaleString(locale) }) : t("pipeline.modals.dataPreview.noRows")}
+        </span>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={onPrev} disabled={!hasPrev} className={control}>{t("pipeline.modals.dataPreview.output.previous")}</button>
+          <button type="button" onClick={onNext} disabled={!hasNext} className={control}>{t("pipeline.modals.dataPreview.output.next")}</button>
+        </div>
+      </div>
+      <GridTable columns={page.columns} rows={page.rows} startIndex={offset} />
+    </>
+  );
+}
+
+function RunOutputPanel({ source, api }: { source: DataPreviewSource; api: Pick<PipelineApi, "getNodeOutput"> }) {
+  const [offset, setOffset] = useState(0);
+  // El resultado lleva la clave de su petición: mientras no coincide con la actual, la vista está cargando.
+  const key = `${source.runId}|${source.nodeId}|${source.port ?? ""}|${offset}`;
+  const [loaded, setLoaded] = useState<{ key: string; page?: OutputPage; error?: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadOutputPage(api, source, offset).then(
+      (page) => { if (!cancelled) setLoaded({ key, page }); },
+      (e: unknown) => { if (!cancelled) setLoaded({ key, error: e instanceof Error ? e.message : String(e) }); },
+    );
+    return () => { cancelled = true; };
+  }, [api, source, offset, key]);
+
+  const view: OutputViewState =
+    !loaded || loaded.key !== key ? { kind: "loading" }
+    : loaded.page ? { kind: "ready", page: loaded.page, offset }
+    : { kind: "error", message: loaded.error ?? "" };
+
+  return (
+    <OutputView
+      view={view}
+      onPrev={() => setOffset((o) => Math.max(0, o - OUTPUT_PAGE_SIZE))}
+      onNext={() => setOffset((o) => o + OUTPUT_PAGE_SIZE)}
+    />
+  );
+}
+
+// ── Metric card ───────────────────────────────────────────────────────────────
+function MetricCard({ label, value, color = "var(--electric)" }: { label: string; value: string | number; color?: string }) {
+  return (
+    <div className="bg-[var(--surface-2)] rounded-xl p-4 text-center flex flex-col gap-1">
+      <div className="font-semibold text-[20px]" style={{ color }}>{value}</div>
+      <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest">{label}</div>
     </div>
   );
 }
 
 // ── Charts section ────────────────────────────────────────────────────────────
 function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKind: string; nodeId: string }) {
+  const t = useT();
   const { metrics, confusion_matrix, roc_curve, feature_importance, residuals, train_rows, test_rows } = result;
+  const theme = plotTheme();
+  const base = plotBase(theme);
+  const m = (key: string) => t(`pipeline.modals.dataPreview.metrics.${key}`);
+  const c = (key: string) => t(`pipeline.modals.dataPreview.charts.${key}`);
+  const actionClass = "flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[12px] font-semibold transition-all";
 
   return (
     <div className="space-y-6 p-4">
       {/* Save Checkpoint / Export Buttons for Neural Networks */}
       {nodeKind === "trainNeuralNetwork" && (
-        <div className="flex items-center gap-3 bg-[#182030] p-4 rounded-xl border border-white/5">
+        <div className="flex items-center gap-3 bg-[var(--surface-2)] p-4 rounded-xl border border-white/5">
           <button
             onClick={() => {
-              const name = window.prompt("Enter checkpoint name:", "pipeline_checkpoint") || "pipeline_checkpoint";
+              const name = window.prompt(t("pipeline.modals.dataPreview.checkpointPrompt"), "pipeline_checkpoint") || "pipeline_checkpoint";
               fetchWithAuth(`${API_BASE}/api/nn/checkpoint/save`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ name })
               })
                 .then(res => res.json())
-                .then(data => alert("Checkpoint saved: " + data.filename))
-                .catch(e => alert("Save failed: " + e.message));
+                .then(data => alert(t("pipeline.modals.dataPreview.checkpointSaved", { filename: data.filename })))
+                .catch(e => alert(t("pipeline.modals.dataPreview.saveFailed", { message: e.message })));
             }}
-            className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[12px] font-bold transition-all bg-green-500/10 border border-green-500/30 text-green-500 hover:bg-green-500/20"
+            className={`${actionClass} text-[var(--success)] hover:bg-[var(--success)]/20`}
+            style={{ background: "color-mix(in oklch, var(--success) 10%, transparent)", border: "1px solid color-mix(in oklch, var(--success) 30%, transparent)" }}
           >
-            Save PyTorch Checkpoint
+            {t("pipeline.modals.dataPreview.saveCheckpoint")}
           </button>
           <button
-            onClick={() => exportPipelineModel(nodeId, "onnx").catch((e) => alert(`Export failed: ${e.message}`))}
-            className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-[12px] font-bold transition-all bg-[#17C2D7]/10 border border-[#17C2D7]/30 text-[#17C2D7] hover:bg-[#17C2D7]/20"
+            onClick={() => exportPipelineModel(nodeId, "onnx").catch((e) => alert(t("pipeline.modals.dataPreview.exportFailed", { message: e.message })))}
+            className={`${actionClass} text-[var(--electric)] hover:bg-[var(--electric)]/20`}
+            style={{ background: "color-mix(in oklch, var(--electric) 10%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 30%, transparent)" }}
           >
-            Export ONNX Model
+            {t("pipeline.modals.dataPreview.exportOnnx")}
           </button>
         </div>
       )}
@@ -119,16 +267,16 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {metrics.accuracy != null && (
-              <MetricCard label="Accuracy" value={`${(metrics.accuracy * 100).toFixed(2)}%`} color="#E83E8C" />
+              <MetricCard label={m("accuracy")} value={`${(metrics.accuracy * 100).toFixed(2)}%`} color="var(--success)" />
             )}
             {metrics.f1 != null && (
-              <MetricCard label="F1 Score" value={metrics.f1.toFixed(4)} color="#17C2D7" />
+              <MetricCard label={m("f1")} value={metrics.f1.toFixed(4)} color="var(--electric)" />
             )}
             {metrics.target && (
-              <MetricCard label="Target" value={metrics.target} color="#F39C12" />
+              <MetricCard label={m("target")} value={metrics.target} color="var(--warning)" />
             )}
             {metrics.algorithm && (
-              <MetricCard label="Algorithm" value={metrics.algorithm.replace(/_/g, " ")} color="#9367B4" />
+              <MetricCard label={m("algorithm")} value={metrics.algorithm.replace(/_/g, " ")} color="var(--electric-bright)" />
             )}
           </div>
         </>
@@ -137,56 +285,54 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
       {/* Regression metrics */}
       {metrics && metrics.task === "regression" && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {metrics.r2 != null && <MetricCard label="R²" value={metrics.r2.toFixed(4)} color="#17C2D7" />}
-          {metrics.rmse != null && <MetricCard label="RMSE" value={metrics.rmse.toFixed(4)} color="#F39C12" />}
-          {metrics.mse != null && <MetricCard label="MSE" value={metrics.mse.toFixed(4)} color="#28a745" />}
-          {metrics.target && <MetricCard label="Target" value={metrics.target} color="#9367B4" />}
-          {metrics.algorithm && <MetricCard label="Algorithm" value={metrics.algorithm.replace(/_/g, " ")} color="#007bff" />}
+          {metrics.r2 != null && <MetricCard label="R²" value={metrics.r2.toFixed(4)} color="var(--electric)" />}
+          {metrics.rmse != null && <MetricCard label="RMSE" value={metrics.rmse.toFixed(4)} color="var(--warning)" />}
+          {metrics.mse != null && <MetricCard label="MSE" value={metrics.mse.toFixed(4)} color="var(--success)" />}
+          {metrics.target && <MetricCard label={m("target")} value={metrics.target} color="var(--electric-bright)" />}
+          {metrics.algorithm && <MetricCard label={m("algorithm")} value={metrics.algorithm.replace(/_/g, " ")} color="var(--cyan)" />}
         </div>
       )}
 
       {/* Clustering metrics */}
       {metrics && metrics.task === "clustering" && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {metrics.n_clusters_found != null && <MetricCard label="Clusters found" value={metrics.n_clusters_found} color="#9367B4" />}
-          {metrics.silhouette != null && <MetricCard label="Silhouette" value={metrics.silhouette.toFixed(3)} color="#17C2D7" />}
-          {metrics.inertia != null && <MetricCard label="Inertia" value={metrics.inertia.toFixed(2)} color="#F39C12" />}
-          {metrics.algorithm && <MetricCard label="Algorithm" value={metrics.algorithm.replace(/_/g, " ")} color="#007bff" />}
+          {metrics.n_clusters_found != null && <MetricCard label={m("clustersFound")} value={metrics.n_clusters_found} color="var(--electric-bright)" />}
+          {metrics.silhouette != null && <MetricCard label={m("silhouette")} value={metrics.silhouette.toFixed(3)} color="var(--electric)" />}
+          {metrics.inertia != null && <MetricCard label={m("inertia")} value={metrics.inertia.toFixed(2)} color="var(--warning)" />}
+          {metrics.algorithm && <MetricCard label={m("algorithm")} value={metrics.algorithm.replace(/_/g, " ")} color="var(--cyan)" />}
         </div>
       )}
 
       {/* Train / Test split */}
       {train_rows != null && (
         <div className="grid grid-cols-2 gap-3">
-          <MetricCard label="Train rows" value={train_rows.toLocaleString()} color="#28a745" />
-          <MetricCard label="Test rows" value={(test_rows ?? 0).toLocaleString()} color="#F39C12" />
+          <MetricCard label={m("trainRows")} value={train_rows.toLocaleString()} color="var(--success)" />
+          <MetricCard label={m("testRows")} value={(test_rows ?? 0).toLocaleString()} color="var(--warning)" />
         </div>
       )}
 
       {/* Confusion matrix */}
       {confusion_matrix && (
         <div>
-          <SectionHeader>Confusion Matrix</SectionHeader>
+          <SectionHeader>{c("confusionMatrix")}</SectionHeader>
           <Plot
             data={[{
               type: "heatmap",
               z: confusion_matrix.matrix,
               x: confusion_matrix.labels,
               y: confusion_matrix.labels,
-              colorscale: [[0, "#182030"], [1, "#E83E8C"]],
+              colorscale: [[0, theme.surface], [1, theme.electric]],
               showscale: true,
               text: confusion_matrix.matrix.map(row => row.map(String)) as unknown as string[],
               texttemplate: "%{text}",
-              hovertemplate: "Actual: %{y}<br>Predicted: %{x}<br>Count: %{z}<extra></extra>",
+              hovertemplate: `${c("actual")}: %{y}<br>${c("predicted")}: %{x}<br>${c("count")}: %{z}<extra></extra>`,
             } as never]}
             layout={{
+              ...base,
               height: 320,
               margin: { t: 12, b: 60, l: 80, r: 16 },
-              paper_bgcolor: "transparent",
-              plot_bgcolor: "#182030",
-              font: { color: "rgba(255,255,255,0.5)", size: 12 },
-              xaxis: { title: { text: "Predicted" } },
-              yaxis: { title: { text: "Actual" }, autorange: "reversed" },
+              xaxis: { title: { text: c("predicted") } },
+              yaxis: { title: { text: c("actual") }, autorange: "reversed" },
             } as never}
             config={{ displayModeBar: false, responsive: true }}
             style={{ width: "100%" }}
@@ -197,14 +343,14 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
       {/* ROC curve */}
       {roc_curve && (
         <div>
-          <SectionHeader>ROC Curve — AUC: {roc_curve.auc.toFixed(4)}</SectionHeader>
+          <SectionHeader>{c("rocCurve")} — {c("auc")}: {roc_curve.auc.toFixed(4)}</SectionHeader>
           <Plot
             data={[
               {
                 type: "scatter", mode: "lines",
                 x: roc_curve.fpr, y: roc_curve.tpr,
-                line: { color: "#17C2D7", width: 2 },
-                name: `AUC = ${roc_curve.auc.toFixed(3)}`,
+                line: { color: theme.electric, width: 2 },
+                name: `${c("auc")} = ${roc_curve.auc.toFixed(3)}`,
               },
               {
                 type: "scatter", mode: "lines",
@@ -214,13 +360,11 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
               },
             ] as never[]}
             layout={{
+              ...base,
               height: 300,
               margin: { t: 12, b: 50, l: 50, r: 16 },
-              paper_bgcolor: "transparent",
-              plot_bgcolor: "#182030",
-              font: { color: "rgba(255,255,255,0.4)", size: 11 },
-              xaxis: { title: { text: "FPR" }, range: [0, 1], gridcolor: "rgba(255,255,255,0.05)" },
-              yaxis: { title: { text: "TPR" }, range: [0, 1], gridcolor: "rgba(255,255,255,0.05)" },
+              xaxis: { title: { text: "FPR" }, range: [0, 1], gridcolor: PLOT_GRID },
+              yaxis: { title: { text: "TPR" }, range: [0, 1], gridcolor: PLOT_GRID },
               showlegend: false,
             } as never}
             config={{ displayModeBar: false, responsive: true }}
@@ -232,21 +376,19 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
       {/* Feature importance */}
       {feature_importance && (
         <div>
-          <SectionHeader>Feature Importance</SectionHeader>
+          <SectionHeader>{c("featureImportance")}</SectionHeader>
           <Plot
             data={[{
               type: "bar", orientation: "h",
               y: feature_importance.features,
               x: feature_importance.importances,
-              marker: { color: "#28a745", opacity: 0.85 },
+              marker: { color: theme.success, opacity: 0.85 },
             } as never]}
             layout={{
+              ...base,
               height: Math.max(160, feature_importance.features.length * 32 + 60),
               margin: { t: 12, b: 36, l: 120, r: 16 },
-              paper_bgcolor: "transparent",
-              plot_bgcolor: "#182030",
-              font: { color: "rgba(255,255,255,0.5)", size: 11 },
-              xaxis: { gridcolor: "rgba(255,255,255,0.05)", zeroline: false },
+              xaxis: { gridcolor: PLOT_GRID, zeroline: false },
               yaxis: { autorange: "reversed" },
             } as never}
             config={{ displayModeBar: false, responsive: true }}
@@ -258,13 +400,13 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
       {/* Residual plot */}
       {residuals && (
         <div>
-          <SectionHeader>Residual Plot</SectionHeader>
+          <SectionHeader>{c("residualPlot")}</SectionHeader>
           <Plot
             data={[{
               type: "scatter", mode: "markers",
               x: residuals.predicted, y: residuals.residuals,
-              marker: { color: "#F39C12", opacity: 0.6, size: 5 },
-              hovertemplate: "Predicted: %{x}<br>Residual: %{y}<extra></extra>",
+              marker: { color: theme.warning, opacity: 0.6, size: 5 },
+              hovertemplate: `${c("predicted")}: %{x}<br>${c("residual")}: %{y}<extra></extra>`,
             } as never, {
               type: "scatter", mode: "lines",
               x: [Math.min(...residuals.predicted), Math.max(...residuals.predicted)],
@@ -273,13 +415,11 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
               showlegend: false,
             } as never]}
             layout={{
+              ...base,
               height: 260,
               margin: { t: 12, b: 50, l: 60, r: 16 },
-              paper_bgcolor: "transparent",
-              plot_bgcolor: "#182030",
-              font: { color: "rgba(255,255,255,0.4)", size: 11 },
-              xaxis: { title: { text: "Predicted" }, gridcolor: "rgba(255,255,255,0.05)" },
-              yaxis: { title: { text: "Residual" }, gridcolor: "rgba(255,255,255,0.05)", zeroline: false },
+              xaxis: { title: { text: c("predicted") }, gridcolor: PLOT_GRID },
+              yaxis: { title: { text: c("residual") }, gridcolor: PLOT_GRID, zeroline: false },
               showlegend: false,
             } as never}
             config={{ displayModeBar: false, responsive: true }}
@@ -292,20 +432,18 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
       {result.chart && (
         <div>
           <SectionHeader>
-            {result.chart.layout?.title?.toString() || "Visualization"}
+            {result.chart.layout?.title?.toString() || t("pipeline.modals.dataPreview.visualization")}
           </SectionHeader>
           <Plot
             data={result.chart.traces as never[]}
             layout={{
               ...(result.chart.layout as object),
+              ...base,
               height: 380,
               margin: { t: 20, b: 50, l: 60, r: 20 },
-              paper_bgcolor: "transparent",
-              plot_bgcolor: "#182030",
-              font: { color: "rgba(255,255,255,0.5)", size: 11 },
-              xaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: "rgba(255,255,255,0.05)" },
-              yaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: "rgba(255,255,255,0.05)" },
-              legend: { bgcolor: "transparent", font: { color: "rgba(255,255,255,0.5)", size: 10 } },
+              xaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: PLOT_GRID },
+              yaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: PLOT_GRID },
+              legend: { bgcolor: "transparent", font: { color: PLOT_INK, size: 12 } },
             } as never}
             config={{ displayModeBar: false, responsive: true }}
             style={{ width: "100%" }}
@@ -348,13 +486,13 @@ function CadNodeArtifactsList({ data }: { data: CadNodeArtifacts }) {
         <Badge tone="dim">{t("cad.node.pipelineBadge")}</Badge>
         {data.generator_ref ? <Badge tone="dim">{data.generator_ref}</Badge> : null}
         {data.invocation_id ? (
-          <span className="text-[12px] text-white/40" style={{ fontFamily: "var(--quasar-font-mono)" }} title={data.invocation_id}>
+          <span className="text-[12px] text-[var(--ink-dim)]" style={{ fontFamily: "var(--quasar-font-mono)" }} title={data.invocation_id}>
             {data.invocation_id.slice(0, 8)}
           </span>
         ) : null}
       </div>
       {artifacts.length === 0 ? (
-        <span className="text-[13px] text-white/50">{t("cad.node.artifactsEmpty")}</span>
+        <span className="text-[12px] text-[var(--ink-muted)]">{t("cad.node.artifactsEmpty")}</span>
       ) : null}
       {artifacts.map((a) => {
         const fname = cadArtifactFilename(a.path);
@@ -370,12 +508,12 @@ function CadNodeArtifactsList({ data }: { data: CadNodeArtifacts }) {
               <Icon size={16} style={{ color: "var(--ink-muted)", flexShrink: 0 }} aria-hidden />
               <div className="flex flex-col gap-0.5 overflow-hidden">
                 <span
-                  className="text-[13px] text-white/85 whitespace-nowrap overflow-hidden text-ellipsis"
+                  className="text-[12px] text-[var(--ink-primary)] whitespace-nowrap overflow-hidden text-ellipsis"
                   style={{ fontFamily: "var(--quasar-font-mono)" }}
                 >
                   {fname}
                 </span>
-                <span className="text-[12px] text-white/40" style={{ fontFamily: "var(--quasar-font-mono)" }}>
+                <span className="text-[12px] text-[var(--ink-dim)]" style={{ fontFamily: "var(--quasar-font-mono)" }}>
                   {kind}
                   {a.sha256 ? (
                     <>
@@ -392,11 +530,11 @@ function CadNodeArtifactsList({ data }: { data: CadNodeArtifacts }) {
       })}
       {data.output_dir ? (
         <div className="flex flex-col gap-0.5">
-          <span className="text-[11px] text-white/40 uppercase tracking-widest font-bold">{t("cad.node.outputDir")}</span>
-          <code className="text-[12px] text-white/60 break-all" style={{ fontFamily: "var(--quasar-font-mono)" }}>
+          <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest font-semibold">{t("cad.node.outputDir")}</span>
+          <code className="text-[12px] text-[var(--ink-muted)] break-all" style={{ fontFamily: "var(--quasar-font-mono)" }}>
             {data.output_dir}
           </code>
-          <span className="text-[11px] text-white/35">{t("cad.node.downloadPending")}</span>
+          <span className="text-[12px] text-[var(--ink-dim)]">{t("cad.node.downloadPending")}</span>
         </div>
       ) : null}
     </div>
@@ -405,7 +543,7 @@ function CadNodeArtifactsList({ data }: { data: CadNodeArtifacts }) {
 
 function SectionHeader({ children }: { children: React.ReactNode }) {
   return (
-    <div className="text-[11px] text-white/40 uppercase tracking-widest font-bold mb-3">
+    <div className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest font-semibold mb-3">
       {children}
     </div>
   );
@@ -414,7 +552,11 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 // ── Main modal ────────────────────────────────────────────────────────────────
 const MODEL_KINDS: NodeKind[] = ["trainModel", "clusterModel", "trainNeuralNetwork", "trainTestSplit", "visualizeOutput"];
 
-export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModalProps) {
+export function DataPreviewModal({ nodeKind, result, onClose, source, api }: DataPreviewModalProps) {
+  const t = useT();
+  const { locale } = useLocale();
+  const storeApi = usePipelineStore((s) => s.api);
+  const outputApi = api ?? storeApi;
   const [activeTab, setActiveTab] = useState<"train" | "test">("train");
 
   // Multi-output custom Python: list of output names (in declaration order), or [] when not applicable
@@ -441,7 +583,8 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
     return result.preview ?? [];
   })();
 
-  const hasTable = !isModelNode && !isChartNode && activeRows.length > 0;
+  // Con `source` la tabla es la salida persistida de la corrida (paginada); sin ella, la vista previa heredada.
+  const hasTable = !source && !isModelNode && !isChartNode && activeRows.length > 0;
 
   // 08-34 (SC-3/PHYF-9): el nodo phycoreDesign expone `phy_trace` (phy-trace/1.0) en
   // su resultado vía extras (08-27, pipeline_service `result.update(extras)`) — sin
@@ -470,6 +613,15 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 
+  const theme = plotTheme();
+  const number = (value: number) => value.toLocaleString(locale);
+  const tabClass = "px-4 py-3 text-[12px] uppercase tracking-widest font-semibold flex-1 border-b-2";
+  const tabStyle = (active: boolean): React.CSSProperties => ({
+    borderColor: active ? meta.color : "transparent",
+    color: active ? "var(--ink-primary)" : "var(--ink-dim)",
+    background: active ? "rgba(255,255,255,0.02)" : "transparent",
+  });
+
   return (
     /* Backdrop */
     <div
@@ -479,11 +631,14 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
     >
       {/* Panel */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={meta.label}
         className="relative flex flex-col rounded-2xl overflow-hidden"
         style={{
           width: "min(96vw, 1100px)",
           height: "min(90vh, 820px)",
-          background: "#1a2030",
+          background: "var(--surface-2)",
           border: `1px solid ${meta.color}44`,
           boxShadow: `0 0 60px ${meta.color}22, 0 24px 80px rgba(0,0,0,0.6)`,
           animation: "modalIn 0.18s ease-out",
@@ -508,23 +663,23 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
         >
           <Icon size={18} style={{ color: meta.color }} />
           <div className="flex-1">
-            <div className="text-white font-semibold text-[15px]">{meta.label}</div>
-            <div className="text-[11px] uppercase tracking-widest font-bold mt-0.5" style={{ color: meta.color }}>
+            <div className="text-[var(--ink-primary)] font-semibold text-[16px]">{meta.label}</div>
+            <div className="text-[12px] uppercase tracking-widest font-semibold mt-0.5" style={{ color: meta.color }}>
               {meta.category}
             </div>
           </div>
 
           {/* Summary badge */}
           {result.rows != null && (
-            <div className="text-[12px] text-white/40 bg-white/5 rounded-lg px-3 py-1">
-              {result.rows.toLocaleString()} rows · {result.cols} cols
+            <div className="text-[12px] text-[var(--ink-muted)] bg-white/5 rounded-lg px-3 py-1">
+              {t("pipeline.modals.dataPreview.rowsCols", { rows: number(result.rows), cols: result.cols ?? 0 })}
             </div>
           )}
 
           <button
             onClick={onClose}
-            className="p-2 rounded-lg hover:bg-white/10 transition-colors text-white/40 hover:text-white"
-            aria-label="Close"
+            className="p-2 rounded-lg hover:bg-white/10 transition-colors text-[var(--ink-dim)] hover:text-[var(--ink-primary)]"
+            aria-label={t("pipeline.modals.dataPreview.close")}
           >
             <X size={18} />
           </button>
@@ -532,9 +687,8 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
 
         {/* Error state */}
         {result.status === "error" && (
-          <div className="flex items-start gap-3 m-4 p-4 rounded-xl bg-red-400/10 border border-red-400/20 text-red-400 text-[13px]">
-            <AlertCircle size={16} className="mt-0.5 shrink-0" />
-            {result.error ?? "An error occurred."}
+          <div className="m-4">
+            <Notice tone="err">{result.error ?? t("pipeline.modals.dataPreview.errorFallback")}</Notice>
           </div>
         )}
 
@@ -545,7 +699,7 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
               de la superficie Phy (D-134, sin cambios); la tabla de la población sigue debajo. */}
           {phyTrace ? (
             <div className="p-4 overflow-y-auto custom-scrollbar shrink-0" style={{ maxHeight: "55%" }}>
-              <SectionHeader>Árbol del optimizador · phycore</SectionHeader>
+              <SectionHeader>{t("pipeline.modals.dataPreview.optimizerTree")}</SectionHeader>
               <OptimizerTree trace={phyTrace} />
             </div>
           ) : null}
@@ -556,21 +710,19 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
             {isChartNode && result.chart ? (
               <div className="flex-1 flex flex-col p-4 overflow-y-auto custom-scrollbar">
                 <SectionHeader>
-                  {result.chart.chart_type.charAt(0).toUpperCase() + result.chart.chart_type.slice(1)} Chart
+                  {t("pipeline.modals.dataPreview.chartOf", { type: result.chart.chart_type.charAt(0).toUpperCase() + result.chart.chart_type.slice(1) })}
                 </SectionHeader>
                 <Plot
                   data={result.chart.traces as never[]}
                   layout={{
                     ...(result.chart.layout as object),
+                    ...plotBase(theme),
                     height: 520,
                     autosize: true,
                     margin: { t: 20, b: 60, l: 60, r: 20 },
-                    paper_bgcolor: "transparent",
-                    plot_bgcolor: "#182030",
-                    font: { color: "rgba(255,255,255,0.5)", size: 12 },
-                    xaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: "rgba(255,255,255,0.06)" },
-                    yaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: "rgba(255,255,255,0.06)" },
-                    legend: { bgcolor: "transparent", font: { color: "rgba(255,255,255,0.5)", size: 11 } },
+                    xaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: PLOT_GRID },
+                    yaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: PLOT_GRID },
+                    legend: { bgcolor: "transparent", font: { color: PLOT_INK, size: 12 } },
                   } as never}
                   config={{ displayModeBar: true, displaylogo: false, responsive: true }}
                   style={{ width: "100%" }}
@@ -579,9 +731,20 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
             ) : isModelNode && (
               <div className="flex-1 flex justify-center p-4 overflow-y-auto custom-scrollbar">
                 <div className="w-full max-w-2xl">
-                  {/* @ts-ignore nodeId should be passed properly but modal receives full result */}
-                  <ModelCharts result={result} nodeKind={nodeKind} nodeId={(result as any).id || ""} />
+                  <ModelCharts result={result} nodeKind={nodeKind} nodeId={(result as { id?: string }).id || ""} />
                 </div>
+              </div>
+            )}
+
+            {/* Right: salida persistida de la corrida (D-217) */}
+            {source && (
+              <div className="flex-1 flex flex-col min-w-0">
+                <div className="px-4 pt-3 pb-2 shrink-0 border-b border-white/5">
+                  <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest font-semibold">
+                    {t("pipeline.modals.dataPreview.output.heading")}
+                  </span>
+                </div>
+                <RunOutputPanel source={source} api={outputApi} />
               </div>
             )}
 
@@ -592,25 +755,19 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
                   <div className="flex border-b border-white/5 shrink-0">
                     <button
                       onClick={() => setActiveTab("train")}
-                      className="px-4 py-3 text-[11px] uppercase tracking-widest font-bold flex-1 border-b-2"
-                      style={{
-                        borderColor: activeTab === "train" ? meta.color : "transparent",
-                        color: activeTab === "train" ? "#fff" : "rgba(255,255,255,0.4)",
-                        background: activeTab === "train" ? "rgba(255,255,255,0.02)" : "transparent",
-                      }}
+                      aria-pressed={activeTab === "train"}
+                      className={tabClass}
+                      style={tabStyle(activeTab === "train")}
                     >
-                      Train Dataset ({(result.train_rows || result.rows || 0).toLocaleString()})
+                      {t("pipeline.modals.dataPreview.trainDataset", { count: number(result.train_rows || result.rows || 0) })}
                     </button>
                     <button
                       onClick={() => setActiveTab("test")}
-                      className="px-4 py-3 text-[11px] uppercase tracking-widest font-bold flex-1 border-b-2"
-                      style={{
-                        borderColor: activeTab === "test" ? meta.color : "transparent",
-                        color: activeTab === "test" ? "#fff" : "rgba(255,255,255,0.4)",
-                        background: activeTab === "test" ? "rgba(255,255,255,0.02)" : "transparent",
-                      }}
+                      aria-pressed={activeTab === "test"}
+                      className={tabClass}
+                      style={tabStyle(activeTab === "test")}
                     >
-                      Test Dataset ({(result.test_rows || 0).toLocaleString()})
+                      {t("pipeline.modals.dataPreview.testDataset", { count: number(result.test_rows || 0) })}
                     </button>
                   </div>
                 ) : isMultiOutput && result.outputs_meta ? (
@@ -622,23 +779,20 @@ export function DataPreviewModal({ nodeKind, result, onClose }: DataPreviewModal
                         <button
                           key={name}
                           onClick={() => setActiveOutput(name)}
-                          className="px-4 py-3 text-[11px] uppercase tracking-widest font-bold border-b-2 whitespace-nowrap"
-                          style={{
-                            borderColor: isActive ? meta.color : "transparent",
-                            color: isActive ? "#fff" : "rgba(255,255,255,0.4)",
-                            background: isActive ? "rgba(255,255,255,0.02)" : "transparent",
-                          }}
-                          title={`${info.rows} rows × ${info.cols} cols`}
+                          aria-pressed={isActive}
+                          className={`${tabClass} whitespace-nowrap`}
+                          style={tabStyle(isActive)}
+                          title={t("pipeline.modals.dataPreview.outputTabTitle", { rows: info.rows, cols: info.cols })}
                         >
-                          {name} ({info.rows.toLocaleString()})
+                          {name} ({number(info.rows)})
                         </button>
                       );
                     })}
                   </div>
                 ) : (
                   <div className="px-4 pt-3 pb-2 shrink-0 border-b border-white/5">
-                    <span className="text-[10px] text-white/30 uppercase tracking-widest font-bold">
-                      Dataset preview
+                    <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest font-semibold">
+                      {t("pipeline.modals.dataPreview.datasetPreview")}
                     </span>
                   </div>
                 )}

@@ -63,8 +63,9 @@ bothLocales("data table", () => h(DataPreviewModal, { nodeKind: "dataSource", re
   "12.345 filas", "12,345 rows");
 
 const splitResult: NodeResult = { ...tableResult, train_rows: 80, test_rows: 20, test_preview: [{ alpha: 9 }] };
-bothLocales("split tabs", () => h(DataPreviewModal, { nodeKind: "trainTestSplit", result: splitResult, onClose: noop }),
-  "Conjunto de entrenamiento (80)", "Train dataset (80)");
+// trainTestSplit is a model kind, so its train/test cards (not the legacy tab strip) are what the user sees.
+bothLocales("split cards", () => h(DataPreviewModal, { nodeKind: "trainTestSplit", result: splitResult, onClose: noop }),
+  "Filas de entrenamiento", "Train rows");
 
 const modelResult: NodeResult = {
   status: "success",

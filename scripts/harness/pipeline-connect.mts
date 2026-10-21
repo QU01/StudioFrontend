@@ -114,7 +114,7 @@ const vocabSource = { nodeId: "vocab", port: "vocab", type: "Vocab" as PortType 
   assert.equal(resolveExample(specOf(mockCatalog, "filterRows"), null, "es"), null, "a spec with no example paints no block");
 
   const padSpec = specOf(mockCatalog, "padSequences");
-  const wires = wireNotes(padSpec, mockCatalog, pickerGraph, { nodeId: "vocab", port: "vocab", type: "Vocab" }, "es");
+  const wires = wireNotes(padSpec, mockCatalog, pickerGraph, { nodeId: "vocab", port: "vocab" }, "es");
   assert.ok(wires.some(note => note.includes("Se conectará sola") && note.includes("Construir vocabulario")), "the auto-wire note names the source node");
 
   const html = render(h(StepPreviewView, { spec: vocabSpec, example: illustrative, wire: [] }));

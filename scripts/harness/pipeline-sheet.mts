@@ -3,6 +3,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../../src/lib/i18n/index";
 import type { Locale } from "../../src/lib/i18n/index";
+import { en } from "../../src/lib/i18n/en";
+import { es } from "../../src/lib/i18n/es";
 import type { CatalogResponse, NodeSpec } from "../../src/lib/pipeline/contracts";
 import { mockCatalog, mockManifests } from "../../src/lib/pipeline/mocks";
 import { HowItWorksTab, outputFacts } from "../../src/components/pipeline/sheet/HowItWorksTab";
@@ -181,7 +183,9 @@ const nodeModel: NodeSheetModel = { mode: "node", tab: "how", spec: vocabSpec, n
   assert.ok(html.includes("Preguntar a QUO sobre este nodo"));
 
   const config = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "config" } }));
-  assert.ok(config.includes("Build Vocabulary"), "the existing ConfigPanel is mounted");
+  assert.ok(config.includes(es.pipeline.config.nodeNames.buildVocabulary), "the existing ConfigPanel is mounted in Spanish");
+  const englishConfig = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "config" } }), "en");
+  assert.ok(englishConfig.includes(en.pipeline.config.nodeNames.buildVocabulary), "the existing ConfigPanel is mounted in English");
 
   const data = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "data", run: previewRun } }));
   assert.ok(data.includes("Ver todos los datos"));

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConfigPanel } from "../../src/components/pipeline/ConfigPanel";
@@ -8,11 +9,12 @@ import { en } from "../../src/lib/i18n/en";
 import { es } from "../../src/lib/i18n/es";
 import type { NodeKind } from "../../src/components/pipeline/nodeTypes";
 import type { PipelineNodeData } from "../../src/components/pipeline/nodes/PipelineNode";
+import type { NodeResult } from "../../src/lib/api";
 
 const h = React.createElement;
-const render = (kind: NodeKind | null, locale: Locale, params: Record<string, unknown> = {}) =>
+const render = (kind: NodeKind | null, locale: Locale, params: Record<string, unknown> = {}, data: Partial<PipelineNodeData> = {}) =>
   renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: h(ConfigPanel, {
-    node: kind ? { id: "node-1", position: { x: 0, y: 0 }, data: { kind, params } as PipelineNodeData } : null,
+    node: kind ? { id: "node-1", position: { x: 0, y: 0 }, data: { kind, params, ...data } as PipelineNodeData } : null,
     columnNames: ["text", "target", "<script>column</script>"],
     numericColumns: ["target"], datasetInfo: null, onParamsChange: () => {},
   }) }));
@@ -42,6 +44,28 @@ for (const locale of ["es", "en"] as const) {
   assert.match(render("tokenize", locale), /value="regex_word"/);
   assert.match(render("customPython", locale, { io_contract: { inputs: [{ name: "features", type: "DataFrame" }], outputs: [] } }), /value="DataFrame"/);
   assert.ok(!render(null, locale).includes("pipeline.config."));
+  const errorHtml = render("trainModel", locale, {}, { status: "error", result: { status: "error", error: "<img src=x>" } });
+  assert.ok(errorHtml.includes("&lt;img src=x&gt;"), "backend errors are escaped");
+  assert.ok(errorHtml.includes(locale === "es" ? "Vista previa" : "Preview"), "translated result tabs");
+  assert.ok(errorHtml.includes("bg-[var(--error)]/10"), "error text and background retain contrast");
+}
+
+// Select the existing preview tab for SSR without changing the production API.
+const reactRuntime = createRequire(import.meta.url)("react") as typeof React;
+const useState = reactRuntime.useState;
+reactRuntime.useState = ((initial: unknown) => useState(initial === "config" ? "preview" : initial)) as typeof React.useState;
+try {
+  for (const locale of ["es", "en"] as const) {
+    // Export PDF is a supported backend result; the legacy NodeResult metrics union only lists ML tasks.
+    const pdfResult = { status: "success", metrics: { task: "export_pdf", filename: "report.pdf", size_bytes: 2048, pages: 3 } } as unknown as NodeResult;
+    const pdf = render("exportPDF", locale, {}, { status: "success", result: pdfResult });
+    assert.ok(pdf.includes(locale === "es" ? "Reporte generado" : "Report generated"));
+    assert.ok(pdf.includes(locale === "es" ? "Descargar PDF" : "Download PDF"));
+    assert.ok(pdf.includes("2.0 KB · 3"), "PDF units and counts interpolate");
+    assert.ok(!pdf.includes("pipeline.config."));
+  }
+} finally {
+  reactRuntime.useState = useState;
 }
 
 function leaves(value: unknown, prefix = ""): Record<string, string> {

@@ -1,5 +1,7 @@
 "use client";
 
+// @pipeline-ui-gate
+
 import { useT } from "@/lib/i18n";
 import { labelStyle } from "@/components/phy/ui";
 
@@ -342,7 +344,7 @@ function TrainNeuralNetworkSection({
               <option value="">{t("pipeline.config.neural.startFromScratchNoCheckpoint")}</option>
               {checkpoints.map(c => (
                 <option key={c.filename} value={c.filename}>
-                  {c.name} {t("pipeline.config.neural.acc")}{c.val_acc ? c.val_acc.toFixed(2) : t("pipeline.config.neural.nA")}%
+                  {t("pipeline.config.neural.nameAccAccuracy", { name: c.name, accuracy: c.val_acc ? c.val_acc.toFixed(2) : t("pipeline.config.neural.nA") })}
                 </option>
               ))}
             </select>
@@ -357,7 +359,7 @@ function TrainNeuralNetworkSection({
         {effectiveTargets.length > 0 && (
           <div className="text-[12px] text-[var(--ink-muted)] space-y-1 bg-[var(--surface-2)] p-2 rounded-lg border border-[var(--border)]">
             <div><span className="font-semibold uppercase tracking-wider text-[var(--ink-dim)] text-[12px] mr-1">{t("pipeline.config.neural.tGT")}</span> {effectiveTargets.join(", ")}</div>
-            <div><span className="font-semibold uppercase tracking-wider text-[var(--ink-dim)] text-[12px] mr-1">{t("pipeline.config.neural.cFG")}</span> {(params.task as string) || t("pipeline.config.neural.classification")} | {String(params.epochs)} {t("pipeline.config.neural.epochsBs")}{String(params.batch_size)}</div>
+            <div><span className="font-semibold uppercase tracking-wider text-[var(--ink-dim)] text-[12px] mr-1">{t("pipeline.config.neural.cFG")}</span> {t("pipeline.config.neural.taskEpochsEpochsBsBatchSize", { task: params.task === "regression" ? t("pipeline.config.trainModel.regression") : params.task === "classification" || !params.task ? t("pipeline.config.neural.classification") : String(params.task), epochs: String(params.epochs), batchSize: String(params.batch_size) })}</div>
           </div>
         )}
         <div className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]" style={{ background: params.architecture_id ? "color-mix(in oklch, var(--electric) 8%, transparent)" : "color-mix(in oklch, var(--success) 8%, transparent)", border: `1px solid ${params.architecture_id ? "color-mix(in oklch, var(--electric) 20%, transparent)" : "color-mix(in oklch, var(--success) 20%, transparent)"}` }}>
@@ -453,7 +455,7 @@ function DataSourceSection({ datasetInfo }: { datasetInfo: DatasetInfo | null })
         </>
       )}
       {!datasetInfo && (
-        <p className="text-[12px] text-[var(--warning)] py-2">
+        <p className="text-[12px] text-[var(--warning)]/70 py-2">
           {t("pipeline.config.dataSource.noDatasetLoadedSelectOneBelowOrGoToData")}</p>
       )}
       <div className="pt-2 border-t border-[var(--border)]">
@@ -463,12 +465,12 @@ function DataSourceSection({ datasetInfo }: { datasetInfo: DatasetInfo | null })
               <option value="" disabled>{t("pipeline.config.dataSource.selectDataset")}</option>
               {demos.length > 0 && (
                 <optgroup label={t("pipeline.config.dataSource.demos")}>
-                  {demos.map(d => <option key={`demo:${d.name}`} value={`demo:${d.name}`}>{t("pipeline.config.dataSource.demo")}{d.name} ({d.rows} {t("pipeline.config.dataSource.rows2")}</option>)}
+                  {demos.map(d => <option key={`demo:${d.name}`} value={`demo:${d.name}`}>{t("pipeline.config.dataSource.demoNameRowsRows", { name: d.name, rows: d.rows })}</option>)}
                 </optgroup>
               )}
               {savedDatasets.length > 0 && (
                 <optgroup label={t("pipeline.config.dataSource.yourDatasets")}>
-                  {savedDatasets.map(d => <option key={`saved:${d.id}`} value={`saved:${d.id}`}>{d.name} ({d.rows} {t("pipeline.config.dataSource.rows2")}</option>)}
+                  {savedDatasets.map(d => <option key={`saved:${d.id}`} value={`saved:${d.id}`}>{t("pipeline.config.dataSource.nameRowsRows", { name: d.name, rows: d.rows })}</option>)}
                 </optgroup>
               )}
             </select>
@@ -522,7 +524,7 @@ function InverseDesignSection({
 
         <button
           onClick={() => setModalOpen(true)}
-          className="px-6 py-2 rounded-lg text-[12px] font-semibold text-[var(--surface-1)] bg-[var(--cyan)] hover:bg-[var(--cyan)] transition-colors shadow-[0_0_15px_color-mix(in oklch, var(--electric) 25%, transparent)]"
+          className="px-6 py-2 rounded-lg text-[12px] font-semibold text-[var(--surface-1)] bg-[var(--cyan)] hover:bg-[var(--cyan)] transition-colors shadow-[0_0_15px_color-mix(in_oklch,var(--cyan)_25%,transparent)]"
         >
           {t("pipeline.config.inverseDesign.openConfiguration")}</button>
       </div>
@@ -799,52 +801,50 @@ function NodeConfig({
           <LabeledRow label={t("pipeline.config.trainingLoop.totalSteps")}>
             <input type="number" className={inputClass} min={100} step={100} value={Number(params.steps ?? 5000)} onChange={(e) => set("steps", Number(e.target.value))} />
           </LabeledRow>
-          <LabeledRow label="Log every N steps">
+          <LabeledRow label={t("pipeline.config.trainingLoop.logEveryNSteps")}>
             <input type="number" className={inputClass} min={1} value={Number(params.log_every ?? 100)} onChange={(e) => set("log_every", Number(e.target.value))} />
           </LabeledRow>
-          <LabeledRow label="Eval every N steps">
+          <LabeledRow label={t("pipeline.config.trainingLoop.evalEveryNSteps")}>
             <input type="number" className={inputClass} min={1} value={Number(params.eval_every ?? 500)} onChange={(e) => set("eval_every", Number(e.target.value))} />
           </LabeledRow>
-          <LabeledRow label="Target net update every N steps">
+          <LabeledRow label={t("pipeline.config.trainingLoop.targetNetUpdateEveryNSteps")}>
             <input type="number" className={inputClass} min={1} value={Number(params.target_update_every ?? 200)} onChange={(e) => set("target_update_every", Number(e.target.value))} />
           </LabeledRow>
-          <div className="text-[10px] text-[#f97316]/60 rounded-lg px-3 py-2" style={{ background: "rgba(249,115,22,0.06)", border: "1px solid rgba(249,115,22,0.2)" }}>
-            Connect model + buffer inputs. Streams metrics live via WebSocket during training.
-          </div>
+          <div className="text-[12px] text-[var(--warning)]/60 rounded-lg px-3 py-2" style={{ background: "color-mix(in oklch, var(--warning) 6%, transparent)", border: "1px solid color-mix(in oklch, var(--warning) 20%, transparent)" }}>
+            {t("pipeline.config.trainingLoop.connectModelBufferInputsStreamsMetricsLiveViaWebSocketDuring")}</div>
         </div>
       );
 
     case "envStep":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Ticks per step">
+          <LabeledRow label={t("pipeline.config.envStep.ticksPerStep")}>
             <input type="number" className={inputClass} min={1} max={100} value={Number(params.ticks ?? 1)} onChange={(e) => set("ticks", Number(e.target.value))} />
           </LabeledRow>
-          <div className="text-[10px] text-[#84cc16]/60 rounded-lg px-3 py-2" style={{ background: "rgba(132,204,22,0.06)", border: "1px solid rgba(132,204,22,0.2)" }}>
-            Advances the environment by N ticks. Connect a World state object to the input.
-          </div>
+          <div className="text-[12px] text-[var(--success)]/60 rounded-lg px-3 py-2" style={{ background: "color-mix(in oklch, var(--electric) 6%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 20%, transparent)" }}>
+            {t("pipeline.config.envStep.advancesTheEnvironmentByNTicksConnectAWorldState")}</div>
         </div>
       );
 
     case "modelCheckpoint":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Checkpoint name">
-            <input type="text" className={inputClass} placeholder="my-dqn-agent" value={String(params.checkpoint_name ?? "")} onChange={(e) => set("checkpoint_name", e.target.value)} />
+          <LabeledRow label={t("pipeline.config.modelCheckpoint.checkpointName")}>
+            <input type="text" className={inputClass} placeholder={t("pipeline.config.modelCheckpoint.myDqnAgent")} value={String(params.checkpoint_name ?? "")} onChange={(e) => set("checkpoint_name", e.target.value)} />
           </LabeledRow>
-          <LabeledRow label="Mode">
+          <LabeledRow label={t("pipeline.config.modelCheckpoint.mode")}>
             <div className="flex gap-3">
               {["save", "load"].map((m) => (
                 <label key={m} className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="cp_mode" value={m} checked={params.mode === m} onChange={() => set("mode", m)} style={{ accentColor: "#eab308" }} />
-                  <span className="text-[13px] text-white/70 capitalize">{m}</span>
+                  <input type="radio" name="cp_mode" value={m} checked={params.mode === m} onChange={() => set("mode", m)} style={{ accentColor: "var(--warning)" }} />
+                  <span className="text-[12px] text-[var(--ink-muted)] capitalize">{m === "save" ? t("pipeline.config.modelCheckpoint.save") : t("pipeline.config.modelCheckpoint.load")}</span>
                 </label>
               ))}
             </div>
           </LabeledRow>
           {params.mode === "load" && (
-            <LabeledRow label="Checkpoint ID">
-              <input type="number" className={inputClass} placeholder="checkpoint DB id" value={String(params.checkpoint_id ?? "")} onChange={(e) => set("checkpoint_id", Number(e.target.value) || null)} />
+            <LabeledRow label={t("pipeline.config.modelCheckpoint.checkpointID")}>
+              <input type="number" className={inputClass} placeholder={t("pipeline.config.modelCheckpoint.checkpointDBId")} value={String(params.checkpoint_id ?? "")} onChange={(e) => set("checkpoint_id", Number(e.target.value) || null)} />
             </LabeledRow>
           )}
         </div>
@@ -853,31 +853,31 @@ function NodeConfig({
     case "tokenize":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Text column">
+          <LabeledRow label={t("pipeline.config.tokenize.textColumn")}>
             <select className={selectClass} value={String(params.text_column ?? "")} onChange={(e) => set("text_column", e.target.value)}>
-              <option value="">— select column —</option>
+              <option value="">{t("pipeline.config.tokenize.selectColumn")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Method">
+          <LabeledRow label={t("pipeline.config.tokenize.method")}>
             <select className={selectClass} value={String(params.method ?? "whitespace")} onChange={(e) => set("method", e.target.value)}>
-              <option value="whitespace">Whitespace split</option>
-              <option value="regex_word">Regex word + punctuation</option>
-              <option value="char">Character-level</option>
+              <option value="whitespace">{t("pipeline.config.tokenize.whitespaceSplit")}</option>
+              <option value="regex_word">{t("pipeline.config.tokenize.regexWordPunctuation")}</option>
+              <option value="char">{t("pipeline.config.tokenize.characterLevel")}</option>
             </select>
           </LabeledRow>
           <div className="flex flex-col gap-2">
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!!params.lowercase} onChange={(e) => set("lowercase", e.target.checked)} style={{ accentColor: "#0ea5e9" }} />
-              <span className="text-[13px] text-white/70">Lowercase</span>
+              <input type="checkbox" checked={!!params.lowercase} onChange={(e) => set("lowercase", e.target.checked)} style={{ accentColor: "var(--electric)" }} />
+              <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.tokenize.lowercase")}</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!!params.strip_punct} onChange={(e) => set("strip_punct", e.target.checked)} style={{ accentColor: "#0ea5e9" }} />
-              <span className="text-[13px] text-white/70">Strip punctuation</span>
+              <input type="checkbox" checked={!!params.strip_punct} onChange={(e) => set("strip_punct", e.target.checked)} style={{ accentColor: "var(--electric)" }} />
+              <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.tokenize.stripPunctuation")}</span>
             </label>
           </div>
-          <LabeledRow label="Output column (optional)">
-            <input type="text" className={inputClass} placeholder="defaults to <text>_tokens" value={String(params.output_column ?? "")} onChange={(e) => set("output_column", e.target.value)} />
+          <LabeledRow label={t("pipeline.config.tokenize.outputColumnOptional")}>
+            <input type="text" className={inputClass} placeholder={t("pipeline.config.tokenize.defaultsToTextTokens")} value={String(params.output_column ?? "")} onChange={(e) => set("output_column", e.target.value)} />
           </LabeledRow>
         </div>
       );
@@ -885,19 +885,19 @@ function NodeConfig({
     case "buildVocab":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Tokens column">
+          <LabeledRow label={t("pipeline.config.buildVocab.tokensColumn")}>
             <select className={selectClass} value={String(params.tokens_column ?? "")} onChange={(e) => set("tokens_column", e.target.value)}>
-              <option value="">— select column —</option>
+              <option value="">{t("pipeline.config.buildVocab.selectColumn")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Vocab size">
+          <LabeledRow label={t("pipeline.config.buildVocab.vocabSize")}>
             <input type="number" className={inputClass} min={10} value={Number(params.vocab_size ?? 10000)} onChange={(e) => set("vocab_size", Math.max(10, Number(e.target.value) || 10000))} />
           </LabeledRow>
-          <LabeledRow label="Min frequency">
+          <LabeledRow label={t("pipeline.config.buildVocab.minFrequency")}>
             <input type="number" className={inputClass} min={1} value={Number(params.min_freq ?? 2)} onChange={(e) => set("min_freq", Math.max(1, Number(e.target.value) || 1))} />
           </LabeledRow>
-          <LabeledRow label="Special tokens (comma-separated)">
+          <LabeledRow label={t("pipeline.config.buildVocab.specialTokensCommaSeparated")}>
             <input
               type="text"
               className={inputClass}
@@ -905,93 +905,90 @@ function NodeConfig({
               onChange={(e) => set("special_tokens", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))}
             />
           </LabeledRow>
-          <p className="text-[11px] text-white/40 italic">
-            The vocabulary is exposed on the &ldquo;vocab&rdquo; output handle for downstream Pad Sequences / Load Embeddings nodes.
-          </p>
+          <p className="text-[12px] text-[var(--ink-dim)] italic">
+            {t("pipeline.config.buildVocab.theVocabularyIsExposedOnTheVocabOutputHandleFor")}</p>
         </div>
       );
 
     case "padSequences":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Tokens column">
+          <LabeledRow label={t("pipeline.config.padSequences.tokensColumn")}>
             <select className={selectClass} value={String(params.tokens_column ?? "")} onChange={(e) => set("tokens_column", e.target.value)}>
-              <option value="">— select column —</option>
+              <option value="">{t("pipeline.config.padSequences.selectColumn")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Max length">
+          <LabeledRow label={t("pipeline.config.padSequences.maxLength")}>
             <input type="number" className={inputClass} min={1} value={Number(params.max_length ?? 128)} onChange={(e) => set("max_length", Math.max(1, Number(e.target.value) || 128))} />
           </LabeledRow>
-          <LabeledRow label="Padding side">
+          <LabeledRow label={t("pipeline.config.padSequences.paddingSide")}>
             <select className={selectClass} value={String(params.padding ?? "post")} onChange={(e) => set("padding", e.target.value)}>
-              <option value="post">post (right-pad)</option>
-              <option value="pre">pre (left-pad)</option>
+              <option value="post">{t("pipeline.config.padSequences.postRightPad")}</option>
+              <option value="pre">{t("pipeline.config.padSequences.preLeftPad")}</option>
             </select>
           </LabeledRow>
-          <LabeledRow label="Truncation side">
+          <LabeledRow label={t("pipeline.config.padSequences.truncationSide")}>
             <select className={selectClass} value={String(params.truncating ?? "post")} onChange={(e) => set("truncating", e.target.value)}>
-              <option value="post">post (drop tail)</option>
-              <option value="pre">pre (drop head)</option>
+              <option value="post">{t("pipeline.config.padSequences.postDropTail")}</option>
+              <option value="pre">{t("pipeline.config.padSequences.preDropHead")}</option>
             </select>
           </LabeledRow>
           <div className="flex flex-col gap-2">
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!!params.add_bos} onChange={(e) => set("add_bos", e.target.checked)} style={{ accentColor: "#22d3ee" }} />
-              <span className="text-[13px] text-white/70">Prepend &lt;bos&gt;</span>
+              <input type="checkbox" checked={!!params.add_bos} onChange={(e) => set("add_bos", e.target.checked)} style={{ accentColor: "var(--cyan)" }} />
+              <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.padSequences.prependBos")}</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!!params.add_eos} onChange={(e) => set("add_eos", e.target.checked)} style={{ accentColor: "#22d3ee" }} />
-              <span className="text-[13px] text-white/70">Append &lt;eos&gt;</span>
+              <input type="checkbox" checked={!!params.add_eos} onChange={(e) => set("add_eos", e.target.checked)} style={{ accentColor: "var(--cyan)" }} />
+              <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.padSequences.appendEos")}</span>
             </label>
           </div>
-          <LabeledRow label="Output column (optional)">
-            <input type="text" className={inputClass} placeholder="defaults to <tokens>_ids" value={String(params.output_column ?? "")} onChange={(e) => set("output_column", e.target.value)} />
+          <LabeledRow label={t("pipeline.config.padSequences.outputColumnOptional")}>
+            <input type="text" className={inputClass} placeholder={t("pipeline.config.padSequences.defaultsToTokensIds")} value={String(params.output_column ?? "")} onChange={(e) => set("output_column", e.target.value)} />
           </LabeledRow>
-          <p className="text-[11px] text-white/40 italic">
-            Connect a Build Vocabulary node to the &ldquo;vocab&rdquo; input handle.
-          </p>
+          <p className="text-[12px] text-[var(--ink-dim)] italic">
+            {t("pipeline.config.padSequences.connectABuildVocabularyNodeToTheVocabInputHandle")}</p>
         </div>
       );
 
     case "loadEmbeddings":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Embedding file path (server-side)">
-            <input type="text" className={inputClass} placeholder="/path/to/glove.6B.100d.txt" value={String(params.embedding_path ?? "")} onChange={(e) => set("embedding_path", e.target.value)} />
+          <LabeledRow label={t("pipeline.config.loadEmbeddings.embeddingFilePathServerSide")}>
+            <input type="text" className={inputClass} placeholder={t("pipeline.config.loadEmbeddings.pathToGlove6B100dTxt")} value={String(params.embedding_path ?? "")} onChange={(e) => set("embedding_path", e.target.value)} />
           </LabeledRow>
-          <LabeledRow label="Embedding dimension">
+          <LabeledRow label={t("pipeline.config.loadEmbeddings.embeddingDimension")}>
             <input type="number" className={inputClass} min={1} value={Number(params.dim ?? 100)} onChange={(e) => set("dim", Math.max(1, Number(e.target.value) || 100))} />
           </LabeledRow>
-          <p className="text-[11px] text-white/40 italic">
-            Connect a Build Vocabulary node to the &ldquo;vocab&rdquo; input handle. The matrix becomes available downstream as a TorchTensor model.
-          </p>
+          <p className="text-[12px] text-[var(--ink-dim)] italic">
+            {t("pipeline.config.loadEmbeddings.connectABuildVocabularyNodeToTheVocabInputHandle")}</p>
         </div>
       );
 
     case "tfidfVectorizer":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Text column">
+          <LabeledRow label={t("pipeline.config.tfidfVectorizer.textColumn")}>
             <select className={selectClass} value={String(params.text_column ?? "")} onChange={(e) => set("text_column", e.target.value)}>
-              <option value="">— select column —</option>
+              <option value="">{t("pipeline.config.tfidfVectorizer.selectColumn")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Max features">
+          <LabeledRow label={t("pipeline.config.tfidfVectorizer.maxFeatures")}>
             <input type="number" className={inputClass} min={10} value={Number(params.max_features ?? 1000)} onChange={(e) => set("max_features", Math.max(10, Number(e.target.value) || 1000))} />
           </LabeledRow>
           <div className="grid grid-cols-2 gap-2">
-            <LabeledRow label="N-gram min">
+            <LabeledRow label={t("pipeline.config.tfidfVectorizer.nGramMin")}>
               <input type="number" className={inputClass} min={1} value={Number(params.ngram_range_min ?? 1)} onChange={(e) => set("ngram_range_min", Math.max(1, Number(e.target.value) || 1))} />
             </LabeledRow>
-            <LabeledRow label="N-gram max">
+            <LabeledRow label={t("pipeline.config.tfidfVectorizer.nGramMax")}>
               <input type="number" className={inputClass} min={1} value={Number(params.ngram_range_max ?? 1)} onChange={(e) => set("ngram_range_max", Math.max(1, Number(e.target.value) || 1))} />
             </LabeledRow>
           </div>
           <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={!!params.lowercase} onChange={(e) => set("lowercase", e.target.checked)} style={{ accentColor: "#67e8f9" }} />
-            <span className="text-[13px] text-white/70">Lowercase before vectorizing</span>
+            <input type="checkbox" checked={!!params.lowercase} onChange={(e) => set("lowercase", e.target.checked)} style={{ accentColor: "var(--cyan)" }} />
+            <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.tfidfVectorizer.lowercaseBeforeVectorizing")}</span>
           </label>
         </div>
       );
@@ -999,23 +996,22 @@ function NodeConfig({
     case "dataProfile":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Columns to profile (empty = all)">
-            <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="#a78bfa" />
+          <LabeledRow label={t("pipeline.config.dataProfile.columnsToProfileEmptyAll")}>
+            <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--electric)" />
           </LabeledRow>
-          <div className="text-[10px] text-[#a78bfa]/60 rounded-lg px-3 py-2" style={{ background: "rgba(167,139,250,0.06)", border: "1px solid rgba(167,139,250,0.2)" }}>
-            Generates statistical profile, histograms, and correlation matrix for the input data.
-          </div>
+          <div className="text-[12px] text-[var(--electric)]/60 rounded-lg px-3 py-2" style={{ background: "color-mix(in oklch, var(--electric) 6%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 20%, transparent)" }}>
+            {t("pipeline.config.dataProfile.generatesStatisticalProfileHistogramsAndCorrelationMatrixForTheInput")}</div>
         </div>
       );
 
     case "exportPDF":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Report title">
-            <input type="text" className={inputClass} value={String(params.title ?? "Quasar Studio Report")} onChange={(e) => set("title", e.target.value)} />
+          <LabeledRow label={t("pipeline.config.exportPDF.reportTitle")}>
+            <input type="text" className={inputClass} value={String(params.title ?? t("pipeline.config.exportPDF.quasarStudioReport"))} onChange={(e) => set("title", e.target.value)} />
           </LabeledRow>
-          <div className="text-[10px] text-[#f472b6]/60 rounded-lg px-3 py-2" style={{ background: "rgba(244,114,182,0.06)", border: "1px solid rgba(244,114,182,0.2)" }}>
-            Generates a professional PDF report with dataset stats, model metrics, inverse design results, and PINN breakdown. PDF is saved to <code className="text-[#f472b6]/80">runs/reports/</code>.
+          <div className="text-[12px] text-[var(--electric)]/60 rounded-lg px-3 py-2" style={{ background: "color-mix(in oklch, var(--electric) 6%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 20%, transparent)" }}>
+            {t("pipeline.config.exportPDF.generatesAProfessionalPDFReportWithDatasetStatsModelMetrics")}<code className="text-[var(--electric)]/80">{t("pipeline.config.exportPDF.runsReports")}</code>.
           </div>
         </div>
       );
@@ -1026,6 +1022,7 @@ function NodeConfig({
 }
 
 function ExportPDFResult({ metrics }: { metrics: Record<string, unknown> }) {
+  const t = useT();
   const [downloading, setDownloading] = useState(false);
   const filename = metrics.filename as string | undefined;
   const sizeKB = typeof metrics.size_bytes === "number" ? (metrics.size_bytes / 1024).toFixed(1) : "?";
@@ -1040,8 +1037,8 @@ function ExportPDFResult({ metrics }: { metrics: Record<string, unknown> }) {
 
   return (
     <div className="flex flex-col items-center justify-center h-full gap-5 px-6">
-      <div className="w-14 h-14 rounded-2xl bg-[#f472b6]/10 border border-[#f472b6]/20 flex items-center justify-center">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#f472b6" strokeWidth="1.8">
+      <div className="w-14 h-14 rounded-2xl bg-[var(--electric)]/10 border border-[var(--electric)]/20 flex items-center justify-center">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--electric)" strokeWidth="1.8">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
           <polyline points="14 2 14 8 20 8" />
           <line x1="9" y1="15" x2="15" y2="15" />
@@ -1049,28 +1046,29 @@ function ExportPDFResult({ metrics }: { metrics: Record<string, unknown> }) {
         </svg>
       </div>
       <div className="text-center">
-        <div className="text-white font-semibold text-[15px] mb-1">Reporte generado</div>
-        <div className="text-[#a5a8ad] text-[12px] font-mono">{filename ?? "report.pdf"}</div>
-        <div className="text-[#6b7280] text-[11px] mt-0.5">{sizeKB} KB · {String(metrics.pages ?? "")}</div>
+        <div className="text-[var(--ink-primary)] font-semibold text-[14px] mb-1">{t("pipeline.config.exportPDF.reporteGenerado")}</div>
+        <div className="text-[var(--ink-muted)] text-[12px] font-mono">{filename ?? "report.pdf"}</div>
+        <div className="text-[var(--ink-dim)] text-[12px] mt-0.5">{t("pipeline.config.exportPDF.sizeKBPages", { size: sizeKB, pages: String(metrics.pages ?? "") })}</div>
       </div>
       <button
         onClick={handleDownload}
         disabled={!filename || downloading}
-        className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-[13px] font-semibold transition-all
-          bg-[#f472b6]/10 hover:bg-[#f472b6]/20 border border-[#f472b6]/25 hover:border-[#f472b6]/50
-          text-[#f472b6] disabled:opacity-40 disabled:cursor-not-allowed"
+        className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-[12px] font-semibold transition-all
+          bg-[var(--electric)]/10 hover:bg-[var(--electric)]/20 border border-[var(--electric)]/25 hover:border-[var(--electric)]/50
+          text-[var(--electric)] disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-        {downloading ? "Descargando…" : "Descargar PDF"}
+        {downloading ? t("pipeline.config.exportPDF.descargando") : t("pipeline.config.exportPDF.descargarPDF")}
       </button>
     </div>
   );
 }
 
 function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKind: string, nodeId: string }) {
+  const t = useT();
   if (result.status === "error") {
     return (
-      <div className="flex items-center gap-2 p-4 text-red-400 text-sm">
+      <div className="flex items-center gap-2 p-4 text-[var(--error)] text-sm">
         <AlertCircle size={16} />
         {result.error}
       </div>
@@ -1083,8 +1081,8 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
     const ch = result.chart as any;
     const plotBase = {
       paper_bgcolor: "transparent",
-      plot_bgcolor: "#1a2030",
-      font: { color: "rgba(255,255,255,0.5)", size: 10 },
+      plot_bgcolor: "var(--surface-2)",
+      font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 },
       margin: { t: 28, b: 40, l: 50, r: 14 },
     };
     const perErrors: Record<string, { desired: number; achieved: number; abs_error: number; rel_error_pct: number }> =
@@ -1098,24 +1096,24 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
       <div className="overflow-auto h-full custom-scrollbar">
         {/* Header metrics */}
         <div className="px-4 pt-3 pb-1 grid grid-cols-3 gap-2">
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#F39C12] font-bold text-sm">{ch.n_steps_taken ?? 0}</div>
-            <div className="text-white/40 text-[10px]">Steps taken</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--warning)] font-semibold text-sm">{ch.n_steps_taken ?? 0}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.stepsTaken")}</div>
           </div>
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#17C2D7] font-bold text-sm">{typeof ch.convergence_rate === "number" ? ch.convergence_rate.toExponential(2) : "—"}</div>
-            <div className="text-white/40 text-[10px]">Conv. rate</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--cyan)] font-semibold text-sm">{typeof ch.convergence_rate === "number" ? ch.convergence_rate.toExponential(2) : "—"}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.convRate")}</div>
           </div>
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#28a745] font-bold text-sm">{allStarts.length > 0 ? allStarts.length : 1}</div>
-            <div className="text-white/40 text-[10px]">Starts</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--success)] font-semibold text-sm">{allStarts.length > 0 ? allStarts.length : 1}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.starts")}</div>
           </div>
         </div>
 
         {/* Convergence chart */}
         {ch.convergence_traces?.length > 0 && (
           <div className="px-4 py-2">
-            <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Convergence</div>
+            <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.convergence")}</div>
             <Plot
               data={ch.convergence_traces as never[]}
               layout={{ ...plotBase, height: 180, ...(ch.convergence_layout as object) } as never}
@@ -1128,7 +1126,7 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
         {/* Achieved vs Desired */}
         {ch.av_traces?.length > 0 && (
           <div className="px-4 py-2">
-            <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Achieved vs Desired</div>
+            <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.achievedVsDesired")}</div>
             <Plot
               data={ch.av_traces as never[]}
               layout={{ ...plotBase, height: 160, barmode: "group", ...(ch.av_layout as object) } as never}
@@ -1141,23 +1139,23 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
         {/* Per-target error table */}
         {Object.keys(perErrors).length > 0 && (
           <div className="px-4 py-2">
-            <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Per-Target Errors</div>
-            <table className="w-full text-[11px] border-collapse">
+            <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.perTargetErrors")}</div>
+            <table className="w-full text-[12px] border-collapse">
               <thead>
                 <tr>
-                  {["Target", "Desired", "Achieved", "Abs Err", "Rel Err%"].map((h) => (
-                    <th key={h} className="px-2 py-1 text-left text-white/40 font-semibold border-b border-white/10">{h}</th>
+                  {[t("pipeline.config.results.target2"), t("pipeline.config.results.desired"), t("pipeline.config.results.achieved"), t("pipeline.config.results.absErr"), t("pipeline.config.results.relErr")].map((h) => (
+                    <th key={h} className="px-2 py-1 text-left text-[var(--ink-dim)] font-semibold border-b border-[var(--border)]">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {Object.entries(perErrors).map(([col, e]) => (
-                  <tr key={col} className="border-b border-white/5 hover:bg-white/5">
-                    <td className="px-2 py-1 text-white/70 font-mono">{col}</td>
-                    <td className="px-2 py-1 text-[#28a745]">{e.desired.toFixed(4)}</td>
-                    <td className="px-2 py-1 text-[#17C2D7]">{e.achieved.toFixed(4)}</td>
-                    <td className="px-2 py-1 text-white/50">{e.abs_error.toFixed(4)}</td>
-                    <td className="px-2 py-1" style={{ color: e.rel_error_pct < 5 ? "#28a745" : e.rel_error_pct < 20 ? "#F39C12" : "#dc3545" }}>
+                  <tr key={col} className="border-b border-[var(--border)] hover:bg-[var(--surface-3)]">
+                    <td className="px-2 py-1 text-[var(--ink-muted)] font-mono">{col}</td>
+                    <td className="px-2 py-1 text-[var(--success)]">{e.desired.toFixed(4)}</td>
+                    <td className="px-2 py-1 text-[var(--cyan)]">{e.achieved.toFixed(4)}</td>
+                    <td className="px-2 py-1 text-[var(--ink-muted)]">{e.abs_error.toFixed(4)}</td>
+                    <td className="px-2 py-1" style={{ color: e.rel_error_pct < 5 ? "var(--success)" : e.rel_error_pct < 20 ? "var(--warning)" : "var(--error)" }}>
                       {e.rel_error_pct.toFixed(2)}%
                     </td>
                   </tr>
@@ -1170,13 +1168,13 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
         {/* Sensitivity chart */}
         {ch.sensitivity_traces?.length > 0 && (
           <div className="px-4 py-2">
-            <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Feature Sensitivity</div>
+            <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.featureSensitivity")}</div>
             <Plot
               data={ch.sensitivity_traces as never[]}
               layout={{
                 ...plotBase,
                 height: Math.max(120, (ch.sensitivity_traces[0]?.y?.length ?? 5) * 22 + 50),
-                xaxis: { gridcolor: "rgba(255,255,255,0.05)", zeroline: false },
+                xaxis: { gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)", zeroline: false },
                 yaxis: { autorange: "reversed" },
                 ...(ch.sensitivity_layout as object),
               } as never}
@@ -1189,14 +1187,14 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
         {/* Constraint violations */}
         {violations.length > 0 && (
           <div className="px-4 py-2">
-            <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Constraints</div>
+            <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.constraints")}</div>
             <div className="space-y-1">
               {violations.map((v, i) => (
-                <div key={i} className="flex items-center gap-2 text-[11px] rounded px-2 py-1"
-                  style={{ background: v.satisfied ? "rgba(40,167,69,0.1)" : "rgba(220,53,69,0.1)", border: `1px solid ${v.satisfied ? "rgba(40,167,69,0.3)" : "rgba(220,53,69,0.3)"}` }}>
-                  <span style={{ color: v.satisfied ? "#28a745" : "#dc3545" }}>{v.satisfied ? "✓" : "✗"}</span>
-                  <span className="text-white/60 truncate">{v.label || `Constraint ${i + 1}`}</span>
-                  <span className="ml-auto text-white/40">margin: {v.margin.toFixed(4)}</span>
+                <div key={i} className="flex items-center gap-2 text-[12px] rounded px-2 py-1"
+                  style={{ background: v.satisfied ? "color-mix(in oklch, var(--success) 10%, transparent)" : "color-mix(in oklch, var(--error) 10%, transparent)", border: `1px solid ${v.satisfied ? "color-mix(in oklch, var(--success) 30%, transparent)" : "color-mix(in oklch, var(--error) 30%, transparent)"}` }}>
+                  <span style={{ color: v.satisfied ? "var(--success)" : "var(--error)" }}>{v.satisfied ? "✓" : "✗"}</span>
+                  <span className="text-[var(--ink-muted)] truncate">{v.label || t("pipeline.config.results.constraintNumber", { number: i + 1 })}</span>
+                  <span className="ml-auto text-[var(--ink-dim)]">{t("pipeline.config.results.marginMargin", { margin: v.margin.toFixed(4) })}</span>
                 </div>
               ))}
             </div>
@@ -1206,14 +1204,14 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
         {/* Multi-start summary */}
         {allStarts.length > 1 && (
           <div className="px-4 py-2">
-            <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Multi-Start Summary</div>
+            <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.multiStartSummary")}</div>
             <div className="space-y-1">
               {allStarts.map((s) => (
-                <div key={s.start_idx} className="flex items-center gap-2 text-[11px] rounded px-2 py-1"
-                  style={{ background: s.is_best ? "rgba(243,156,18,0.1)" : "rgba(255,255,255,0.03)", border: `1px solid ${s.is_best ? "rgba(243,156,18,0.3)" : "rgba(255,255,255,0.07)"}` }}>
-                  <span style={{ color: s.is_best ? "#F39C12" : "rgba(255,255,255,0.3)" }}>{s.is_best ? "★" : "○"}</span>
-                  <span className="text-white/50">Start {s.start_idx + 1}</span>
-                  <span className="ml-auto text-white/40">loss: {s.final_loss?.toFixed(6)} · {s.steps_taken} steps</span>
+                <div key={s.start_idx} className="flex items-center gap-2 text-[12px] rounded px-2 py-1"
+                  style={{ background: s.is_best ? "color-mix(in oklch, var(--warning) 10%, transparent)" : "color-mix(in oklch, var(--ink-primary) 3%, transparent)", border: `1px solid ${s.is_best ? "color-mix(in oklch, var(--warning) 30%, transparent)" : "color-mix(in oklch, var(--ink-primary) 7%, transparent)"}` }}>
+                  <span style={{ color: s.is_best ? "var(--warning)" : "color-mix(in oklch, var(--ink-primary) 30%, transparent)" }}>{s.is_best ? "★" : "○"}</span>
+                  <span className="text-[var(--ink-muted)]">{t("pipeline.config.results.startNumber", { number: s.start_idx + 1 })}</span>
+                  <span className="ml-auto text-[var(--ink-dim)]">{t("pipeline.config.results.lossLossStepsSteps", { loss: s.final_loss?.toFixed(6), steps: s.steps_taken })}</span>
                 </div>
               ))}
             </div>
@@ -1235,11 +1233,11 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
             height: 340,
             margin: { t: 16, b: 50, l: 50, r: 16 },
             paper_bgcolor: "transparent",
-            plot_bgcolor: "#1a2030",
-            font: { color: "rgba(255,255,255,0.5)", size: 10 },
-            xaxis: { ...(layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: "rgba(255,255,255,0.05)" },
-            yaxis: { ...(layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: "rgba(255,255,255,0.05)" },
-            legend: { bgcolor: "transparent", font: { color: "rgba(255,255,255,0.5)", size: 10 } },
+            plot_bgcolor: "var(--surface-2)",
+            font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 },
+            xaxis: { ...(layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
+            yaxis: { ...(layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
+            legend: { bgcolor: "transparent", font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 } },
           } as never}
           config={{ displayModeBar: false, responsive: true }}
           style={{ width: "100%" }}
@@ -1254,7 +1252,7 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
   }
 
   if (!result.preview || result.preview.length === 0) {
-    return <p className="p-4 text-white/30 text-sm">No preview available</p>;
+    return <p className="p-4 text-[var(--ink-dim)] text-sm">{t("pipeline.config.results.noPreviewAvailable")}</p>;
   }
   const cols = Object.keys(result.preview[0]);
   return (
@@ -1262,80 +1260,80 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
 
       {result.metrics && (result.metrics.task === "classification" || (!result.metrics.task && result.metrics.accuracy != null)) && (
         <div className="px-4 pt-3 pb-2 grid grid-cols-2 gap-2">
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#E83E8C] font-bold text-sm">{(result.metrics.accuracy! * 100).toFixed(1)}%</div>
-            <div className="text-white/40 text-[10px]">Accuracy</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--electric)] font-semibold text-sm">{(result.metrics.accuracy! * 100).toFixed(1)}%</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.accuracy")}</div>
           </div>
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#17C2D7] font-bold text-sm">{result.metrics.f1?.toFixed(3)}</div>
-            <div className="text-white/40 text-[10px]">F1 Score</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--cyan)] font-semibold text-sm">{result.metrics.f1?.toFixed(3)}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.f1Score")}</div>
           </div>
-          <div className="col-span-2 bg-[#1a2030] rounded-lg p-2">
-            <div className="text-white/50 text-[11px]">Target: <span className="text-white/80">{result.metrics.target}</span></div>
-            <div className="text-white/50 text-[11px]">Algorithm: <span className="text-white/80">{result.metrics.algorithm?.replace(/_/g, " ")}</span></div>
+          <div className="col-span-2 bg-[var(--surface-2)] rounded-lg p-2">
+            <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.target")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.target}</span></div>
+            <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.algorithm")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.algorithm?.replace(/_/g, " ")}</span></div>
           </div>
         </div>
       )}
       {result.metrics && result.metrics.task === "regression" && (
         <div className="px-4 pt-3 pb-2 grid grid-cols-2 gap-2">
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#17C2D7] font-bold text-sm">{result.metrics.r2?.toFixed(4)}</div>
-            <div className="text-white/40 text-[10px]">R²</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--cyan)] font-semibold text-sm">{result.metrics.r2?.toFixed(4)}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.r")}</div>
           </div>
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#F39C12] font-bold text-sm">{result.metrics.rmse?.toFixed(4)}</div>
-            <div className="text-white/40 text-[10px]">RMSE</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--warning)] font-semibold text-sm">{result.metrics.rmse?.toFixed(4)}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.rMSE")}</div>
           </div>
-          <div className="col-span-2 bg-[#1a2030] rounded-lg p-2">
-            <div className="text-white/50 text-[11px]">Target: <span className="text-white/80">{result.metrics.target}</span></div>
-            <div className="text-white/50 text-[11px]">Algorithm: <span className="text-white/80">{result.metrics.algorithm?.replace(/_/g, " ")}</span></div>
-            <div className="text-white/50 text-[11px]">MSE: <span className="text-white/80">{result.metrics.mse?.toFixed(4)}</span></div>
+          <div className="col-span-2 bg-[var(--surface-2)] rounded-lg p-2">
+            <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.target")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.target}</span></div>
+            <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.algorithm")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.algorithm?.replace(/_/g, " ")}</span></div>
+            <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.mSE")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.mse?.toFixed(4)}</span></div>
           </div>
         </div>
       )}
       {result.metrics && result.metrics.task === "clustering" && (
         <div className="px-4 pt-3 pb-2 grid grid-cols-2 gap-2">
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#9367B4] font-bold text-sm">{result.metrics.n_clusters_found}</div>
-            <div className="text-white/40 text-[10px]">Clusters found</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--electric)] font-semibold text-sm">{result.metrics.n_clusters_found}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.clustersFound")}</div>
           </div>
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#17C2D7] font-bold text-sm">
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--cyan)] font-semibold text-sm">
               {result.metrics.silhouette != null ? result.metrics.silhouette.toFixed(3) : "—"}
             </div>
-            <div className="text-white/40 text-[10px]">Silhouette</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.silhouette")}</div>
           </div>
           {result.metrics.inertia != null && (
-            <div className="col-span-2 bg-[#1a2030] rounded-lg p-2">
-              <div className="text-white/50 text-[11px]">Inertia: <span className="text-white/80">{result.metrics.inertia.toFixed(2)}</span></div>
-              <div className="text-white/50 text-[11px]">Algorithm: <span className="text-white/80">{result.metrics.algorithm?.replace(/_/g, " ")}</span></div>
+            <div className="col-span-2 bg-[var(--surface-2)] rounded-lg p-2">
+              <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.inertia")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.inertia.toFixed(2)}</span></div>
+              <div className="text-[var(--ink-muted)] text-[12px]">{t("pipeline.config.results.algorithm")}{" "}<span className="text-[var(--ink-primary)]">{result.metrics.algorithm?.replace(/_/g, " ")}</span></div>
             </div>
           )}
         </div>
       )}
       {result.confusion_matrix && (
         <div className="px-4 py-2">
-          <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Confusion Matrix</div>
+          <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.confusionMatrix")}</div>
           <Plot
             data={[{
               type: "heatmap",
               z: result.confusion_matrix.matrix,
               x: result.confusion_matrix.labels,
               y: result.confusion_matrix.labels,
-              colorscale: [[0, "#1a2030"], [1, "#E83E8C"]],
+              colorscale: [[0, "var(--surface-2)"], [1, "var(--electric)"]],
               showscale: true,
               text: result.confusion_matrix.matrix.map(row => row.map(String)) as unknown as string[],
               texttemplate: "%{text}",
-              hovertemplate: "Actual: %{y}<br>Predicted: %{x}<br>Count: %{z}<extra></extra>",
+              hovertemplate: t("pipeline.config.results.actualYBrPredictedXBrCountZExtraExtra"),
             } as never]}
             layout={{
               height: 220,
               margin: { t: 8, b: 40, l: 60, r: 8 },
               paper_bgcolor: "transparent",
-              plot_bgcolor: "#1a2030",
-              font: { color: "rgba(255,255,255,0.5)", size: 10 },
-              xaxis: { title: { text: "Predicted" } },
-              yaxis: { title: { text: "Actual" }, autorange: "reversed" },
+              plot_bgcolor: "var(--surface-2)",
+              font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 },
+              xaxis: { title: { text: t("pipeline.config.results.predicted") } },
+              yaxis: { title: { text: t("pipeline.config.results.actual") }, autorange: "reversed" },
             } as never}
             config={{ displayModeBar: false, responsive: true }}
             style={{ width: "100%" }}
@@ -1344,8 +1342,8 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
       )}
       {result.roc_curve && (
         <div className="px-4 py-2">
-          <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">
-            ROC Curve (AUC: {result.roc_curve.auc.toFixed(4)})
+          <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">
+            {t("pipeline.config.results.rOCCurveAUCAuc", { auc: result.roc_curve.auc.toFixed(4) })}
           </div>
           <Plot
             data={[
@@ -1354,15 +1352,15 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
                 mode: "lines",
                 x: result.roc_curve.fpr,
                 y: result.roc_curve.tpr,
-                line: { color: "#17C2D7", width: 2 },
-                name: `AUC = ${result.roc_curve.auc.toFixed(3)}`,
+                line: { color: "var(--cyan)", width: 2 },
+                name: t("pipeline.config.results.aUCAuc", { auc: result.roc_curve.auc.toFixed(3) }),
               },
               {
                 type: "scatter",
                 mode: "lines",
                 x: [0, 1],
                 y: [0, 1],
-                line: { color: "rgba(255,255,255,0.2)", width: 1, dash: "dash" },
+                line: { color: "color-mix(in oklch, var(--ink-primary) 20%, transparent)", width: 1, dash: "dash" },
                 showlegend: false,
               },
             ] as never[]}
@@ -1370,10 +1368,10 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
               height: 220,
               margin: { t: 8, b: 40, l: 40, r: 8 },
               paper_bgcolor: "transparent",
-              plot_bgcolor: "#1a2030",
-              font: { color: "rgba(255,255,255,0.4)", size: 9 },
-              xaxis: { title: { text: "FPR" }, range: [0, 1], gridcolor: "rgba(255,255,255,0.05)" },
-              yaxis: { title: { text: "TPR" }, range: [0, 1], gridcolor: "rgba(255,255,255,0.05)" },
+              plot_bgcolor: "var(--surface-2)",
+              font: { color: "color-mix(in oklch, var(--ink-primary) 40%, transparent)", size: 12 },
+              xaxis: { title: { text: t("pipeline.config.results.fPR") }, range: [0, 1], gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
+              yaxis: { title: { text: t("pipeline.config.results.tPR") }, range: [0, 1], gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
               showlegend: false,
             } as never}
             config={{ displayModeBar: false, responsive: true }}
@@ -1383,22 +1381,22 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
       )}
       {result.feature_importance && (
         <div className="px-4 py-2">
-          <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Feature Importance</div>
+          <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.featureImportance")}</div>
           <Plot
             data={[{
               type: "bar",
               orientation: "h",
               y: result.feature_importance.features,
               x: result.feature_importance.importances,
-              marker: { color: "#28a745", opacity: 0.85 },
+              marker: { color: "var(--success)", opacity: 0.85 },
             } as never]}
             layout={{
               height: Math.max(120, result.feature_importance.features.length * 28 + 40),
               margin: { t: 8, b: 28, l: 100, r: 8 },
               paper_bgcolor: "transparent",
-              plot_bgcolor: "#1a2030",
-              font: { color: "rgba(255,255,255,0.5)", size: 9 },
-              xaxis: { gridcolor: "rgba(255,255,255,0.05)", zeroline: false },
+              plot_bgcolor: "var(--surface-2)",
+              font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 },
+              xaxis: { gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)", zeroline: false },
               yaxis: { autorange: "reversed" },
             } as never}
             config={{ displayModeBar: false, responsive: true }}
@@ -1408,31 +1406,31 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
       )}
       {result.residuals && (
         <div className="px-4 py-2">
-          <div className="text-white/40 text-[10px] uppercase tracking-widest mb-1 font-bold">Residual Plot</div>
+          <div className="text-[var(--ink-dim)] text-[12px] uppercase tracking-widest mb-1 font-semibold">{t("pipeline.config.results.residualPlot")}</div>
           <Plot
             data={[{
               type: "scatter",
               mode: "markers",
               x: result.residuals.predicted,
               y: result.residuals.residuals,
-              marker: { color: "#F39C12", opacity: 0.6, size: 5 },
-              hovertemplate: "Predicted: %{x}<br>Residual: %{y}<extra></extra>",
+              marker: { color: "var(--warning)", opacity: 0.6, size: 5 },
+              hovertemplate: t("pipeline.config.results.predictedXBrResidualYExtraExtra"),
             } as never, {
               type: "scatter",
               mode: "lines",
               x: [Math.min(...result.residuals.predicted), Math.max(...result.residuals.predicted)],
               y: [0, 0],
-              line: { color: "rgba(255,255,255,0.3)", width: 1, dash: "dash" },
+              line: { color: "color-mix(in oklch, var(--ink-primary) 30%, transparent)", width: 1, dash: "dash" },
               showlegend: false,
             } as never]}
             layout={{
               height: 200,
               margin: { t: 8, b: 36, l: 44, r: 8 },
               paper_bgcolor: "transparent",
-              plot_bgcolor: "#1a2030",
-              font: { color: "rgba(255,255,255,0.4)", size: 9 },
-              xaxis: { title: { text: "Predicted" }, gridcolor: "rgba(255,255,255,0.05)" },
-              yaxis: { title: { text: "Residual" }, gridcolor: "rgba(255,255,255,0.05)", zeroline: false },
+              plot_bgcolor: "var(--surface-2)",
+              font: { color: "color-mix(in oklch, var(--ink-primary) 40%, transparent)", size: 12 },
+              xaxis: { title: { text: t("pipeline.config.results.predicted") }, gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
+              yaxis: { title: { text: t("pipeline.config.results.residual") }, gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)", zeroline: false },
               showlegend: false,
             } as never}
             config={{ displayModeBar: false, responsive: true }}
@@ -1444,20 +1442,20 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
         <div className="px-4 py-2 flex flex-col gap-2">
           {nodeKind === "trainNeuralNetwork" && result.metrics && (
             <div className="grid grid-cols-2 gap-2 text-center my-2">
-              <div className="bg-[#1a2030] rounded-lg p-2 border border-white/5">
-                <div className="text-[14px] font-bold text-white/90">
+              <div className="bg-[var(--surface-2)] rounded-lg p-2 border border-[var(--border)]">
+                <div className="text-[14px] font-semibold text-[var(--ink-primary)]">
                   {result.metrics.task === "regression" ? result.metrics.mse : ((result.metrics.accuracy ?? 0) * 100).toFixed(2) + "%"}
                 </div>
-                <div className="text-[9px] uppercase tracking-wider text-white/40">
-                  {result.metrics.task === "regression" ? "MSE Loss" : "Accuracy"}
+                <div className="text-[12px] uppercase tracking-wider text-[var(--ink-dim)]">
+                  {result.metrics.task === "regression" ? t("pipeline.config.results.mSELoss") : t("pipeline.config.results.accuracy")}
                 </div>
               </div>
-              <div className="bg-[#1a2030] rounded-lg p-2 border border-white/5">
-                <div className="text-[14px] font-bold text-white/90">
+              <div className="bg-[var(--surface-2)] rounded-lg p-2 border border-[var(--border)]">
+                <div className="text-[14px] font-semibold text-[var(--ink-primary)]">
                   {result.metrics.task === "regression" ? result.metrics.r2 : result.metrics.f1}
                 </div>
-                <div className="text-[9px] uppercase tracking-wider text-white/40">
-                  {result.metrics.task === "regression" ? "R² Score" : "F1 Score"}
+                <div className="text-[12px] uppercase tracking-wider text-[var(--ink-dim)]">
+                  {result.metrics.task === "regression" ? t("pipeline.config.results.rScore") : t("pipeline.config.results.f1Score")}
                 </div>
               </div>
             </div>
@@ -1466,69 +1464,67 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
             {nodeKind === "trainNeuralNetwork" && (
               <button
                 onClick={() => {
-                  const name = window.prompt("Enter checkpoint name:", "pipeline_checkpoint") || "pipeline_checkpoint";
+                  const name = window.prompt(t("pipeline.config.results.enterCheckpointName"), "pipeline_checkpoint") || "pipeline_checkpoint";
                   fetchWithAuth(`${API_BASE}/api/nn/checkpoint/save`, { 
                     method: "POST", 
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ name }) 
                   })
                     .then(res => res.json())
-                    .then(data => alert("Checkpoint saved: " + data.filename))
-                    .catch(e => alert("Save failed: " + e.message));
+                    .then(data => alert(t("pipeline.config.results.checkpointSavedFilename", { filename: data.filename })))
+                    .catch(e => alert(t("pipeline.config.results.saveFailedMessage", { message: e.message })));
                 }}
                 className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-lg text-[12px] font-semibold transition-all"
                 style={{
-                  background: "color-mix(in oklch, #22c55e 12%, #1a2030)",
-                  border: "1px solid color-mix(in oklch, #22c55e 30%, transparent)",
-                  color: "#22c55e",
+                  background: "color-mix(in oklch, var(--success) 12%, var(--surface-2))",
+                  border: "1px solid color-mix(in oklch, var(--success) 30%, transparent)",
+                  color: "var(--success)",
                 }}
               >
                 <Download size={13} />
-                Save PyTorch Checkpoint
-              </button>
+                {t("pipeline.config.results.savePyTorchCheckpoint")}</button>
             )}
             <button
-              onClick={() => exportPipelineModel(nodeId, "onnx").catch((e) => alert(`Export failed: ${e.message}`))}
+              onClick={() => exportPipelineModel(nodeId, "onnx").catch((e) => alert(t("pipeline.config.results.exportFailedMessage", { message: e.message })))}
               className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-lg text-[12px] font-semibold transition-all"
               style={{
-                background: "color-mix(in oklch, #17C2D7 12%, #1a2030)",
-                border: "1px solid color-mix(in oklch, #17C2D7 30%, transparent)",
-                color: "#17C2D7",
+                background: "color-mix(in oklch, var(--cyan) 12%, var(--surface-2))",
+                border: "1px solid color-mix(in oklch, var(--cyan) 30%, transparent)",
+                color: "var(--cyan)",
               }}
             >
               <Download size={13} />
-              Export ONNX Model
-            </button>
+              {t("pipeline.config.results.exportONNXModel")}</button>
           </div>
         </div>
       )}
       {result.train_rows != null && (
         <div className="px-4 pt-3 pb-2 grid grid-cols-2 gap-2">
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#28a745] font-bold text-sm">{result.train_rows}</div>
-            <div className="text-white/40 text-[10px]">Train rows</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--success)] font-semibold text-sm">{result.train_rows}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.trainRows")}</div>
           </div>
-          <div className="bg-[#1a2030] rounded-lg p-2 text-center">
-            <div className="text-[#F39C12] font-bold text-sm">{result.test_rows}</div>
-            <div className="text-white/40 text-[10px]">Test rows</div>
+          <div className="bg-[var(--surface-2)] rounded-lg p-2 text-center">
+            <div className="text-[var(--warning)] font-semibold text-sm">{result.test_rows}</div>
+            <div className="text-[var(--ink-dim)] text-[12px]">{t("pipeline.config.results.testRows")}</div>
           </div>
         </div>
       )}
       <div className="px-2 pb-4">
-        <table className="w-full text-[11px] border-collapse" style={{ minWidth: "max-content" }}>
-          <thead className="sticky top-0 bg-[#1a2030]">
+        <table className="w-full text-[12px] border-collapse" style={{ minWidth: "max-content" }}>
+          <thead className="sticky top-0 bg-[var(--surface-2)]">
             <tr>
               {cols.map((c) => (
-                <th key={c} className="px-2 py-1.5 text-left text-white/40 font-semibold border-b border-white/10 whitespace-nowrap">{c}</th>
+                <th key={c} className="px-2 py-2 text-left text-[var(--ink-dim)] font-semibold border-b border-[var(--border)] whitespace-nowrap">{c}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {result.preview.map((row, i) => (
-              <tr key={i} className="border-b border-white/5 hover:bg-white/5">
+              <tr key={i} className="border-b border-[var(--border)] hover:bg-[var(--surface-3)]">
                 {cols.map((c) => (
-                  <td key={c} className="px-2 py-1 text-white/70 whitespace-nowrap max-w-[120px] overflow-hidden text-ellipsis">
-                    {row[c] == null ? <span className="text-white/20 italic">null</span> : String(row[c])}
+                  <td key={c} className="px-2 py-1 text-[var(--ink-muted)] whitespace-nowrap max-w-[120px] overflow-hidden text-ellipsis">
+                    {row[c] == null ? <span className="text-[var(--ink-dim)] italic">{t("pipeline.config.results.null")}</span> : String(row[c])}
                   </td>
                 ))}
               </tr>
@@ -1541,32 +1537,83 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
 }
 
 export function ConfigPanel({ node, columnNames, numericColumns, datasetInfo, onParamsChange }: ConfigPanelProps) {
+  const t = useT();
   const [activeTab, setActiveTab] = useState<"config" | "preview">("config");
 
   if (!node) {
     return (
-      <div className="flex flex-col items-center justify-center h-full text-white/30 text-sm gap-3 p-6 text-center">
+      <div className="flex flex-col items-center justify-center h-full text-[var(--ink-dim)] text-sm gap-3 p-6 text-center">
         <Settings2 size={32} className="opacity-30" />
-        <span>Select a node to configure it</span>
+        <span>{t("pipeline.config.common.selectANodeToConfigureIt")}</span>
       </div>
     );
   }
 
   const { kind, params, status, result } = node.data;
   const meta = NODE_META[kind];
+  const nodeNames: Record<NodeKind, string> = {
+    dataSource: t("pipeline.config.nodeNames.dataSource"),
+    filterRows: t("pipeline.config.nodeNames.filterRows"),
+    dropColumns: t("pipeline.config.nodeNames.dropColumns"),
+    handleMissing: t("pipeline.config.nodeNames.handleMissing"),
+    standardScaler: t("pipeline.config.nodeNames.standardScaler"),
+    oneHotEncode: t("pipeline.config.nodeNames.oneHotEncode"),
+    labelEncode: t("pipeline.config.nodeNames.labelEncode"),
+    trainTestSplit: t("pipeline.config.nodeNames.trainTestSplit"),
+    trainModel: t("pipeline.config.nodeNames.trainModel"),
+    clusterModel: t("pipeline.config.nodeNames.clusterModel"),
+    trainNeuralNetwork: t("pipeline.config.nodeNames.trainNeuralNet"),
+    predictModel: t("pipeline.config.nodeNames.predictModel"),
+    inverseDesign: t("pipeline.config.nodeNames.inverseDesign"),
+    visualizeOutput: t("pipeline.config.nodeNames.visualizeOutput"),
+    customPython: t("pipeline.config.nodeNames.customPython"),
+    replayBuffer: t("pipeline.config.nodeNames.replayBuffer"),
+    trainingLoop: t("pipeline.config.nodeNames.trainingLoop"),
+    envStep: t("pipeline.config.nodeNames.envStep"),
+    modelCheckpoint: t("pipeline.config.nodeNames.checkpoint"),
+    tokenize: t("pipeline.config.nodeNames.tokenizeText"),
+    buildVocab: t("pipeline.config.nodeNames.buildVocabulary"),
+    padSequences: t("pipeline.config.nodeNames.padSequences"),
+    loadEmbeddings: t("pipeline.config.nodeNames.loadEmbeddings"),
+    tfidfVectorizer: t("pipeline.config.nodeNames.tFIDFVectorizer"),
+    dataProfile: t("pipeline.config.nodeNames.dataProfile"),
+    exportPDF: t("pipeline.config.nodeNames.exportPDF"),
+    domainModel: t("pipeline.config.nodeNames.modeloDeDominio"),
+    pinnResidual: t("pipeline.config.nodeNames.pINNResidualDefined"),
+    neuralOperatorSurrogate: t("pipeline.config.nodeNames.neuralOperatorSurrogate"),
+    phycoreDesign: t("pipeline.config.nodeNames.disenoPhycore"),
+    cadGeometry: t("pipeline.config.nodeNames.cADGeometry"),
+  };
+  const categories: Record<string, string> = {
+    "Input": t("pipeline.config.categories.input"),
+    "Transform": t("pipeline.config.categories.transform"),
+    "Clean": t("pipeline.config.categories.clean"),
+    "Feature Eng.": t("pipeline.config.categories.featureEng"),
+    "Encoding": t("pipeline.config.categories.encoding"),
+    "Prepare": t("pipeline.config.categories.prepare"),
+    "ML": t("pipeline.config.categories.mL"),
+    "Optimize": t("pipeline.config.categories.optimize"),
+    "Viz": t("pipeline.config.categories.viz"),
+    "Custom": t("pipeline.config.categories.custom"),
+    "RL": t("pipeline.config.categories.rL"),
+    "NLP": t("pipeline.config.categories.nLP"),
+    "Analyze": t("pipeline.config.categories.analyze"),
+    "Export": t("pipeline.config.categories.export"),
+    "Física": t("pipeline.config.categories.fisica"),
+  };
   const hasResult = status === "success" || status === "error";
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-white/10 shrink-0" style={{ borderLeft: `3px solid ${meta.color}` }}>
-        <div className="text-[13px] font-semibold text-white/90">{meta.label}</div>
-        <div className="text-[11px] mt-0.5" style={{ color: meta.color }}>{meta.category}</div>
+      <div className="px-4 py-3 border-b border-[var(--border)] shrink-0" style={{ borderLeft: "3px solid var(--electric)" }}>
+        <div className="text-[12px] font-semibold text-[var(--ink-primary)]">{nodeNames[kind]}</div>
+        <div className="text-[12px] mt-0.5" style={{ color: "var(--electric)" }}>{categories[meta.category]}</div>
       </div>
 
       {/* Error banner */}
       {status === "error" && result?.error && (
-        <div className="mx-4 mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-[12px] text-red-400 bg-red-400/10 border border-red-400/20 shrink-0">
+        <div className="mx-4 mt-3 flex items-start gap-2 rounded-lg px-3 py-2 text-[12px] text-[var(--error)] bg-[var(--error)]/10 border border-[var(--error)]/20 shrink-0">
           <AlertCircle size={13} className="mt-0.5 shrink-0" />
           {result.error}
         </div>
@@ -1574,19 +1621,19 @@ export function ConfigPanel({ node, columnNames, numericColumns, datasetInfo, on
 
       {/* Tabs */}
       {hasResult && (
-        <div className="flex border-b border-white/10 shrink-0 mx-0">
+        <div className="flex border-b border-[var(--border)] shrink-0 mx-0">
           {(["config", "preview"] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className="flex items-center gap-1.5 flex-1 justify-center py-2 text-[12px] font-medium transition-colors"
+              className="flex items-center gap-1.5 flex-1 justify-center py-2 text-[12px] font-normal transition-colors"
               style={{
-                color: activeTab === tab ? meta.color : "rgba(255,255,255,0.4)",
-                borderBottom: activeTab === tab ? `2px solid ${meta.color}` : "2px solid transparent",
+                color: activeTab === tab ? "var(--electric)" : "color-mix(in oklch, var(--ink-primary) 40%, transparent)",
+                borderBottom: activeTab === tab ? "2px solid var(--electric)" : "2px solid transparent",
               }}
             >
               {tab === "config" ? <Settings2 size={12} /> : <Table2 size={12} />}
-              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              {tab === "config" ? t("pipeline.config.common.config") : t("pipeline.config.common.preview")}
             </button>
           ))}
         </div>

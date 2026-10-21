@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { en } from "../../src/lib/i18n/en";
 import { es } from "../../src/lib/i18n/es";
-import { LocaleProvider, translate, useT } from "../../src/lib/i18n/index";
+import { APP_DEFAULT_LOCALE, LocaleProvider, readStoredLocale, translate, useT } from "../../src/lib/i18n/index";
 
 function leaves(value: unknown, path = "pipeline"): Record<string, string> {
   if (typeof value === "string") {
@@ -51,5 +51,32 @@ assert.equal(
   "Existing harness callers without a defaultLocale must keep English",
 );
 assert.equal(translate("es", "pipeline.save.noChanges", { version: 4 }), "Sin cambios desde la versión 4");
+assert.equal(APP_DEFAULT_LOCALE, "es");
+assert.equal(readStoredLocale(), "en", "Node callers keep English");
+
+// Browser storage is read outside render; invalid or unavailable storage uses Spanish.
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+try {
+  for (const [stored, expected] of [[null, "es"], ["invalid", "es"], ["en", "en"], ["es", "es"]] as const) {
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { localStorage: { getItem: () => stored } },
+    });
+    assert.equal(readStoredLocale(), expected);
+    assert.equal(
+      renderToStaticMarkup(createElement(LocaleProvider, { defaultLocale: "es", children: createElement(RunLabel) })),
+      "<button>Ejecutar</button>",
+      "Saved browser preferences must not change the first render before hydration",
+    );
+  }
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { get localStorage() { throw new Error("Storage blocked"); } },
+  });
+  assert.equal(readStoredLocale(), "es");
+} finally {
+  if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+}
 
 console.log("pipeline-i18n: OK");

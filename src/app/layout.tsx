@@ -36,12 +36,12 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="es"
       className={`${orbitron.variable} ${inter.variable} ${jetbrainsMono.variable} dark antialiased`}
     >
       <body className={`h-screen overflow-hidden ${inter.className} bg-[#181D23] text-[#F5F7FA]`}>
         <AuthProvider>
-          <LocaleProvider>
+          <LocaleProvider defaultLocale="es">
             <DemoMode>
               {children}
               <Toaster theme="dark" position="bottom-right" richColors />

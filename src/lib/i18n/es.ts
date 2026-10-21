@@ -2625,6 +2625,154 @@ export const es: Dictionary = {
   },
   // Pipeline redesign copy contract R2 (D-230, D-162).
   pipeline: {
+    config: {
+      "common": {
+        "loadADatasetFirst": "Carga un dataset primero"
+      },
+      "custom": {
+        "name": "nombre",
+        "inputs": "Entradas",
+        "outputs": "Salidas",
+        "timeoutS": "Tiempo límite (s)",
+        "pythonCode": "Código Python",
+        "openFullEditor": "Abrir editor completo",
+        "fullEditor": "Editor completo",
+        "use": "Usa",
+        "inputsName": "inputs[\"name\"]",
+        "toReadPortsAssign": "para leer puertos. Asigna",
+        "outputs2": "outputs =",
+        "atEndOptionallySet": "al final. Opcionalmente define",
+        "metrics": "metrics",
+        "and": "y",
+        "chart": "chart",
+        "customPython": "Python personalizado",
+        "addInput": "+ Añadir entrada",
+        "addOutput": "+ Añadir salida",
+        "removePort": "Quitar puerto",
+        "dataFrame": "Tabla",
+        "numpyArray": "Tensor",
+        "torchModel": "Modelo Torch",
+        "dict": "Diccionario",
+        "scalar": "Escalar",
+        "vocab": "Vocabulario",
+        "any": "Cualquiera"
+      },
+      "neural": {
+        "configureTraining": "Configurar entrenamiento",
+        "architectureSource": "Origen de la arquitectura",
+        "deriveFromNeuralNetworkViewCurrent": "Derivar de la vista Red neuronal (actual)",
+        "loadCheckpointWeights": "Cargar checkpoint (pesos)",
+        "startFromScratchNoCheckpoint": "Empezar de cero (sin checkpoint)",
+        "acc": "- Prec:",
+        "tGT": "TGT:",
+        "cFG": "CFG:",
+        "epochsBs": "épocas | bs=",
+        "saveConfiguration": "Guardar configuración",
+        "usingSavedArchitecture": "Usando arquitectura guardada",
+        "architectureDerivedFromNeuralNetworkView": "Arquitectura derivada de la vista Red neuronal",
+        "classification": "Clasificación",
+        "nA": "N/A"
+      },
+      "dataSource": {
+        "currentFile": "Archivo actual",
+        "rows": "Filas",
+        "columns": "Columnas",
+        "noDatasetLoadedSelectOneBelowOrGoToData": "No hay dataset cargado. Selecciona uno abajo o ve a la vista Datos para subir un archivo.",
+        "loadFromDataDrawer": "Cargar desde el cajón de datos",
+        "selectDataset": "— Seleccionar dataset —",
+        "demos": "Demos",
+        "demo": "Demo:",
+        "rows2": "filas)",
+        "yourDatasets": "Tus datasets"
+      },
+      "inverseDesign": {
+        "inverseDesign": "Diseño inverso",
+        "configureTargetOutputsLimitFeatureBoundsAndApplyStrictPhysical": "Configura las salidas deseadas, limita los rangos de las variables y aplica restricciones físicas estrictas.",
+        "targets": "Objetivos",
+        "limits": "Límites",
+        "constraints": "Restricciones",
+        "openConfiguration": "Abrir configuración"
+      },
+      "filterRows": {
+        "column": "Columna",
+        "selectColumn": "— seleccionar columna —",
+        "operator": "Operador",
+        "value": "Valor",
+        "eG05OrMale": "p. ej. 0.5 o male"
+      },
+      "dropColumns": {
+        "columnsToDrop": "Columnas a eliminar"
+      },
+      "handleMissing": {
+        "strategy": "Estrategia",
+        "applyToEmptyAll": "Aplicar a (vacío = todas)",
+        "mean": "media",
+        "median": "mediana",
+        "mode": "moda",
+        "dropRows": "eliminar filas"
+      },
+      "standardScaler": {
+        "columnsToScaleEmptyAllNumeric": "Columnas a escalar (vacío = todas las numéricas)"
+      },
+      "oneHotEncode": {
+        "columnsToEncodeEmptyAllCategorical": "Columnas a codificar (vacío = todas las categóricas)",
+        "dropFirstCategoryAvoidMulticollinearity": "Omitir la primera categoría (evitar multicolinealidad)"
+      },
+      "labelEncode": {
+        "columnsToEncodeEmptyAllCategorical": "Columnas a codificar (vacío = todas las categóricas)"
+      },
+      "trainTestSplit": {
+        "randomSeed": "Semilla aleatoria",
+        "testRatioRatio": "Proporción de prueba: {ratio}%"
+      },
+      "trainModel": {
+        "algorithm": "Algoritmo",
+        "classification": "Clasificación",
+        "logisticRegression": "Regresión logística",
+        "randomForest": "Bosque aleatorio",
+        "gradientBoosting": "Boosting de gradiente",
+        "regression": "Regresión",
+        "linearRegression": "Regresión lineal",
+        "ridgeRegression": "Regresión Ridge",
+        "sVR": "SVR",
+        "targetColumn": "Columna objetivo",
+        "selectTarget": "— seleccionar objetivo —",
+        "featuresEmptyAllNumeric": "Variables (vacío = todas las numéricas)"
+      },
+      "clusterModel": {
+        "algorithm": "Algoritmo",
+        "kMeans": "K-Means",
+        "dBSCAN": "DBSCAN",
+        "clustersK": "Grupos (k)",
+        "epsilonEps": "Épsilon (eps)",
+        "minSamples": "Muestras mínimas",
+        "featuresEmptyAllNumeric": "Variables (vacío = todas las numéricas)"
+      },
+      "visualizeOutput": {
+        "chartType": "Tipo de gráfico",
+        "xColumn": "Columna X",
+        "select": "— seleccionar —",
+        "yColumn": "Columna Y",
+        "selectOptional": "— seleccionar (opcional) —",
+        "colorColumnOptional": "Columna de color (opcional)",
+        "none": "— ninguna —",
+        "scatter": "dispersión",
+        "bar": "barras",
+        "line": "líneas",
+        "histogram": "histograma"
+      },
+      "replayBuffer": {
+        "capacity": "Capacidad",
+        "prioritizedPER": "Priorizado (PER)",
+        "enabled": "Activado",
+        "alphaPriorityExponent": "Alfa (exponente de prioridad)",
+        "betaISCorrection": "Beta (corrección IS)",
+        "storesTransitionsForDQNTrainingConnectOutputToTrainingLoop": "Almacena transiciones para entrenar DQN. Conecta la salida a Bucle de entrenamiento."
+      },
+      "trainingLoop": {
+        "totalSteps": "Pasos totales"
+      }
+    },
     count: {
       nodesOne: "1 nodo",
       nodesOther: "{count} nodos",

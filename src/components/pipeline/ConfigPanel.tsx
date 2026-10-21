@@ -1,5 +1,8 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
+import { labelStyle } from "@/components/phy/ui";
+
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Settings2, Table2, AlertCircle, Target, Download, Expand, Loader2 } from "lucide-react";
@@ -30,29 +33,30 @@ interface ConfigPanelProps {
 }
 
 const selectClass =
-  "w-full bg-[#1a2030] border border-white/10 rounded-md px-2.5 py-1.5 text-[13px] text-white/80 focus:outline-none focus:border-[#007bff] transition-colors";
+  "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 const inputClass =
-  "w-full bg-[#1a2030] border border-white/10 rounded-md px-2.5 py-1.5 text-[13px] text-white/80 focus:outline-none focus:border-[#007bff] transition-colors";
+  "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 
 function LabeledRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">{label}</label>
+      <label style={labelStyle}>{label}</label>
       {children}
     </div>
   );
 }
 
 function ColumnCheckboxes({
-  allColumns, selected, onChange, accentColor = "#007bff",
+  allColumns, selected, onChange, accentColor = "var(--electric)",
 }: {
   allColumns: string[];
   selected: string[];
   onChange: (cols: string[]) => void;
   accentColor?: string;
 }) {
+  const t = useT();
   if (allColumns.length === 0) {
-    return <p className="text-[12px] text-white/30 italic">Load a dataset first</p>;
+    return <p className="text-[12px] text-[var(--ink-dim)] italic">{t("pipeline.config.common.loadADatasetFirst")}</p>;
   }
   return (
     <div className="flex flex-col gap-1 max-h-44 overflow-y-auto custom-scrollbar pr-1">
@@ -69,7 +73,7 @@ function ColumnCheckboxes({
               }}
               style={{ accentColor }}
             />
-            <span className="text-[12px] text-white/70 group-hover:text-white truncate">{col}</span>
+            <span className="text-[12px] text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)] truncate">{col}</span>
           </label>
         );
       })}
@@ -84,6 +88,7 @@ function CustomPythonSection({
   params: Record<string, unknown>;
   onChange: (p: Record<string, unknown>) => void;
 }) {
+  const t = useT();
   const [modalOpen, setModalOpen] = useState(false);
   const set = (key: string, value: unknown) => onChange({ ...params, [key]: value });
 
@@ -104,28 +109,28 @@ function CustomPythonSection({
     <div className="space-y-1">
       {contract[side].map((port, idx) => (
         <div key={idx} className="flex items-center gap-1.5">
-          <span style={{ width: 8, height: 8, borderRadius: "50%", background: IO_PORT_COLORS[port.type] ?? "#6c757d", flexShrink: 0, display: "inline-block" }} />
+          <span style={{ width: 8, height: 8, borderRadius: "50%", background: IO_PORT_COLORS[port.type] ?? "var(--ink-dim)", flexShrink: 0, display: "inline-block" }} />
           <input
-            className="flex-1 bg-[#1a2030] border border-white/10 rounded px-2 py-1 text-[12px] text-white/80 focus:outline-none focus:border-[#a855f7]"
+            className="flex-1 bg-[var(--surface-2)] border border-[var(--border)] rounded px-2 py-1 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)]"
             value={port.name}
             onChange={(e) => updatePort(side, idx, "name", e.target.value)}
-            placeholder="name"
+            placeholder={t("pipeline.config.custom.name")}
           />
           <select
-            className="bg-[#1a2030] border border-white/10 rounded px-1 py-1 text-[11px] text-white/60 focus:outline-none focus:border-[#a855f7]"
+            className="bg-[var(--surface-2)] border border-[var(--border)] rounded px-1 py-1 text-[12px] text-[var(--ink-muted)] focus:outline-none focus:border-[var(--electric)]"
             value={port.type}
             onChange={(e) => updatePort(side, idx, "type", e.target.value)}
           >
-            {portTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+            {portTypes.map((type) => <option key={type} value={type}>{({ DataFrame: t("pipeline.config.custom.dataFrame"), NumpyArray: t("pipeline.config.custom.numpyArray"), TorchModel: t("pipeline.config.custom.torchModel"), Dict: t("pipeline.config.custom.dict"), Scalar: t("pipeline.config.custom.scalar"), Vocab: t("pipeline.config.custom.vocab"), Any: t("pipeline.config.custom.any") } as Record<string, string>)[type]}</option>)}
           </select>
-          <button onClick={() => removePort(side, idx)} className="text-white/20 hover:text-red-400 text-[14px] px-1">×</button>
+          <button onClick={() => removePort(side, idx)} className="text-[var(--ink-dim)] hover:text-[var(--error)] text-[14px] px-1" aria-label={t("pipeline.config.custom.removePort")}>×</button>
         </div>
       ))}
       <button
         onClick={() => addPort(side)}
-        className="text-[11px] text-[#a855f7] hover:text-[#c084fc] mt-1"
+        className="text-[12px] text-[var(--electric)] hover:text-[var(--electric-bright)] mt-1"
       >
-        + Add {side === "inputs" ? "input" : "output"}
+        {side === "inputs" ? t("pipeline.config.custom.addInput") : t("pipeline.config.custom.addOutput")}
       </button>
     </div>
   );
@@ -134,14 +139,14 @@ function CustomPythonSection({
     <>
       <div className="space-y-3 flex flex-col h-full">
         <div className="grid grid-cols-2 gap-3">
-          <LabeledRow label="Inputs"><PortList side="inputs" /></LabeledRow>
-          <LabeledRow label="Outputs"><PortList side="outputs" /></LabeledRow>
+          <LabeledRow label={t("pipeline.config.custom.inputs")}><PortList side="inputs" /></LabeledRow>
+          <LabeledRow label={t("pipeline.config.custom.outputs")}><PortList side="outputs" /></LabeledRow>
         </div>
-        <LabeledRow label="Timeout (s)">
+        <LabeledRow label={t("pipeline.config.custom.timeoutS")}>
           <input type="number" className={inputClass} min={5} max={600} value={Number(params.timeout ?? 60)} onChange={(e) => set("timeout", Number(e.target.value))} />
         </LabeledRow>
-        <LabeledRow label="Python Code">
-          <div className="relative" style={{ height: 180, border: "1px solid rgba(168,85,247,0.3)", borderRadius: 6, overflow: "hidden" }}>
+        <LabeledRow label={t("pipeline.config.custom.pythonCode")}>
+          <div className="relative" style={{ height: 180, border: "1px solid color-mix(in oklch, var(--electric) 30%, transparent)", borderRadius: 6, overflow: "hidden" }}>
             <MonacoEditor
               height="180px"
               language="python"
@@ -160,24 +165,21 @@ function CustomPythonSection({
             />
             <button
               onClick={() => setModalOpen(true)}
-              title="Open full editor"
-              className="absolute top-1.5 right-1.5 flex items-center gap-1 px-2 py-0.5 rounded text-[10px] text-[#a855f7] bg-[#1a2030]/90 border border-[#a855f7]/30 hover:border-[#a855f7]/70 hover:bg-[#a855f7]/10 transition-all z-10"
+              title={t("pipeline.config.custom.openFullEditor")}
+              className="absolute top-1.5 right-1.5 flex items-center gap-1 px-2 py-0.5 rounded text-[12px] text-[var(--electric)] bg-[var(--surface-2)]/90 border border-[var(--electric)]/30 hover:border-[var(--electric)]/70 hover:bg-[var(--electric)]/10 transition-all z-10"
             >
               <Expand size={10} />
-              Full Editor
-            </button>
+              {t("pipeline.config.custom.fullEditor")}</button>
           </div>
         </LabeledRow>
-        <div className="text-[10px] text-white/30 mt-1 leading-relaxed">
-          Use <code className="text-[#a855f7]">inputs[&quot;name&quot;]</code> to read ports.
-          Assign <code className="text-[#a855f7]">outputs = {"{"}...{"}"}</code> at end.
-          Optionally set <code className="text-[#a855f7]">metrics</code> and <code className="text-[#a855f7]">chart</code>.
+        <div className="text-[12px] text-[var(--ink-dim)] mt-1 leading-relaxed">
+          {t("pipeline.config.custom.use")}{" "}<code className="text-[var(--electric)]">{t("pipeline.config.custom.inputsName")}</code> {t("pipeline.config.custom.toReadPortsAssign")}{" "}<code className="text-[var(--electric)]">{t("pipeline.config.custom.outputs2")}{" "}{"{"}...{"}"}</code> {t("pipeline.config.custom.atEndOptionallySet")}{" "}<code className="text-[var(--electric)]">{t("pipeline.config.custom.metrics")}</code> {t("pipeline.config.custom.and")}{" "}<code className="text-[var(--electric)]">{t("pipeline.config.custom.chart")}</code>.
         </div>
       </div>
 
       {modalOpen && (
         <CustomPythonEditorModal
-          nodeLabel="Custom Python"
+          nodeLabel={t("pipeline.config.custom.customPython")}
           code={String(params.code ?? "")}
           ioContract={contract}
           timeout={Number(params.timeout ?? 60)}
@@ -200,6 +202,7 @@ function TrainNeuralNetworkSection({
   columnNames: string[];
   onChange: (p: Record<string, unknown>) => void;
 }) {
+  const t = useT();
   const [modalOpen, setModalOpen] = useState(false);
   const targetCols = (params.target_cols as string[]) ?? [];
   const singleTarget = String(params.target ?? "");
@@ -301,12 +304,11 @@ function TrainNeuralNetworkSection({
       <div className="space-y-3">
         <button
           onClick={handleOpen}
-          className="w-full flex items-center justify-center gap-2 bg-[#22c55e]/10 hover:bg-[#22c55e]/20 border border-[#22c55e]/30 text-[#22c55e] text-[12px] font-semibold py-2 rounded-lg transition-all"
+          className="w-full flex items-center justify-center gap-2 bg-[var(--success)]/10 hover:bg-[var(--success)]/20 border border-[var(--success)]/30 text-[var(--success)] text-[12px] font-semibold py-2 rounded-lg transition-all"
         >
-          <Settings2 size={14} /> Configure Training
-        </button>
+          <Settings2 size={14} /> {t("pipeline.config.neural.configureTraining")}</button>
 
-        <LabeledRow label="Architecture Source">
+        <LabeledRow label={t("pipeline.config.neural.architectureSource")}>
           <div className="relative">
             <select 
               value={String(params.architecture_id || "")}
@@ -314,7 +316,7 @@ function TrainNeuralNetworkSection({
               disabled={loadingArchs || loadingArchConfig}
               className={selectClass}
             >
-              <option value="">Derive from Neural Network view (Current)</option>
+              <option value="">{t("pipeline.config.neural.deriveFromNeuralNetworkViewCurrent")}</option>
               {architectures.map(a => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -323,13 +325,13 @@ function TrainNeuralNetworkSection({
             </select>
             {loadingArchConfig && (
               <div className="absolute right-8 top-1/2 -translate-y-1/2">
-                <Loader2 size={14} className="animate-spin text-white/50" />
+                <Loader2 size={14} className="animate-spin text-[var(--ink-muted)]" />
               </div>
             )}
           </div>
         </LabeledRow>
 
-        <LabeledRow label="Load Checkpoint (Weights)">
+        <LabeledRow label={t("pipeline.config.neural.loadCheckpointWeights")}>
           <div className="relative">
             <select 
               value={String(params.checkpoint_file || "")}
@@ -337,31 +339,31 @@ function TrainNeuralNetworkSection({
               disabled={loadingCheckpoints}
               className={selectClass}
             >
-              <option value="">Start from scratch (No checkpoint)</option>
+              <option value="">{t("pipeline.config.neural.startFromScratchNoCheckpoint")}</option>
               {checkpoints.map(c => (
                 <option key={c.filename} value={c.filename}>
-                  {c.name} - Acc: {c.val_acc ? c.val_acc.toFixed(2) : "N/A"}%
+                  {c.name} {t("pipeline.config.neural.acc")}{c.val_acc ? c.val_acc.toFixed(2) : t("pipeline.config.neural.nA")}%
                 </option>
               ))}
             </select>
             {loadingCheckpoints && (
               <div className="absolute right-8 top-1/2 -translate-y-1/2">
-                <Loader2 size={14} className="animate-spin text-white/50" />
+                <Loader2 size={14} className="animate-spin text-[var(--ink-muted)]" />
               </div>
             )}
           </div>
         </LabeledRow>
 
         {effectiveTargets.length > 0 && (
-          <div className="text-[11px] text-white/50 space-y-1 bg-[#1a2030] p-2 rounded-lg border border-white/5">
-            <div><span className="font-bold uppercase tracking-wider text-white/30 text-[9px] mr-1">TGT:</span> {effectiveTargets.join(", ")}</div>
-            <div><span className="font-bold uppercase tracking-wider text-white/30 text-[9px] mr-1">CFG:</span> {(params.task as string) || "Classification"} | {String(params.epochs)} epochs | bs={String(params.batch_size)}</div>
+          <div className="text-[12px] text-[var(--ink-muted)] space-y-1 bg-[var(--surface-2)] p-2 rounded-lg border border-[var(--border)]">
+            <div><span className="font-semibold uppercase tracking-wider text-[var(--ink-dim)] text-[12px] mr-1">{t("pipeline.config.neural.tGT")}</span> {effectiveTargets.join(", ")}</div>
+            <div><span className="font-semibold uppercase tracking-wider text-[var(--ink-dim)] text-[12px] mr-1">{t("pipeline.config.neural.cFG")}</span> {(params.task as string) || t("pipeline.config.neural.classification")} | {String(params.epochs)} {t("pipeline.config.neural.epochsBs")}{String(params.batch_size)}</div>
           </div>
         )}
-        <div className="flex items-center gap-2 rounded-lg px-3 py-2 text-[11px]" style={{ background: params.architecture_id ? "rgba(10,88,202,0.08)" : "rgba(34,197,94,0.08)", border: `1px solid ${params.architecture_id ? "rgba(10,88,202,0.2)" : "rgba(34,197,94,0.2)"}` }}>
-          <span style={{ color: params.architecture_id ? "#0a58ca" : "#22c55e" }}>⬡</span>
-          <span className="text-white/60">
-            {params.architecture_id ? "Using saved architecture" : "Architecture derived from Neural Network view"}
+        <div className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]" style={{ background: params.architecture_id ? "color-mix(in oklch, var(--electric) 8%, transparent)" : "color-mix(in oklch, var(--success) 8%, transparent)", border: `1px solid ${params.architecture_id ? "color-mix(in oklch, var(--electric) 20%, transparent)" : "color-mix(in oklch, var(--success) 20%, transparent)"}` }}>
+          <span style={{ color: params.architecture_id ? "var(--electric)" : "var(--success)" }}>⬡</span>
+          <span className="text-[var(--ink-muted)]">
+            {params.architecture_id ? t("pipeline.config.neural.usingSavedArchitecture") : t("pipeline.config.neural.architectureDerivedFromNeuralNetworkView")}
           </span>
         </div>
       </div>
@@ -374,13 +376,14 @@ function TrainNeuralNetworkSection({
         trainConfig={internalConfig}
         setTrainConfig={setInternalConfig}
         onConfirm={handleSave}
-        confirmLabel="Save Configuration"
+        confirmLabel={t("pipeline.config.neural.saveConfiguration")}
       />
     </>
   );
 }
 
 function DataSourceSection({ datasetInfo }: { datasetInfo: DatasetInfo | null }) {
+  const t = useT();
   const [demos, setDemos] = useState<DemoDataset[]>([]);
   const [savedDatasets, setSavedDatasets] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -434,43 +437,42 @@ function DataSourceSection({ datasetInfo }: { datasetInfo: DatasetInfo | null })
     <div className="space-y-4">
       {datasetInfo && (
         <>
-          <LabeledRow label="Current File">
-            <div className="text-[13px] text-white/70 font-mono bg-[#1a2030] rounded-md px-2.5 py-1.5 truncate border border-white/5">
+          <LabeledRow label={t("pipeline.config.dataSource.currentFile")}>
+            <div className="text-[12px] text-[var(--ink-muted)] font-mono bg-[var(--surface-2)] rounded-md px-2.5 py-2 truncate border border-[var(--border)]">
               {datasetInfo.filename}
             </div>
           </LabeledRow>
           <div className="grid grid-cols-2 gap-2">
-            <LabeledRow label="Rows">
-              <div className="text-[13px] text-[#007bff] font-bold bg-[#1a2030] rounded-md px-2.5 py-1.5 border border-[#007bff]/20">{datasetInfo.rows.toLocaleString()}</div>
+            <LabeledRow label={t("pipeline.config.dataSource.rows")}>
+              <div className="text-[12px] text-[var(--electric)] font-semibold bg-[var(--surface-2)] rounded-md px-2.5 py-2 border border-[var(--electric)]/20">{datasetInfo.rows.toLocaleString()}</div>
             </LabeledRow>
-            <LabeledRow label="Columns">
-              <div className="text-[13px] text-[#17C2D7] font-bold bg-[#1a2030] rounded-md px-2.5 py-1.5 border border-[#17C2D7]/20">{datasetInfo.col_count}</div>
+            <LabeledRow label={t("pipeline.config.dataSource.columns")}>
+              <div className="text-[12px] text-[var(--cyan)] font-semibold bg-[var(--surface-2)] rounded-md px-2.5 py-2 border border-[var(--cyan)]/20">{datasetInfo.col_count}</div>
             </LabeledRow>
           </div>
         </>
       )}
       {!datasetInfo && (
-        <p className="text-[12px] text-yellow-400/70 py-2">
-          No dataset loaded. Select one below, or go to Data view to upload a file.
-        </p>
+        <p className="text-[12px] text-[var(--warning)] py-2">
+          {t("pipeline.config.dataSource.noDatasetLoadedSelectOneBelowOrGoToData")}</p>
       )}
-      <div className="pt-2 border-t border-white/5">
-        <LabeledRow label="Load from Data Drawer">
+      <div className="pt-2 border-t border-[var(--border)]">
+        <LabeledRow label={t("pipeline.config.dataSource.loadFromDataDrawer")}>
           <div className="relative">
             <select className={selectClass} onChange={handleSelect} disabled={loading} defaultValue="">
-              <option value="" disabled>— Select dataset —</option>
+              <option value="" disabled>{t("pipeline.config.dataSource.selectDataset")}</option>
               {demos.length > 0 && (
-                <optgroup label="Demos">
-                  {demos.map(d => <option key={`demo:${d.name}`} value={`demo:${d.name}`}>Demo: {d.name} ({d.rows} rows)</option>)}
+                <optgroup label={t("pipeline.config.dataSource.demos")}>
+                  {demos.map(d => <option key={`demo:${d.name}`} value={`demo:${d.name}`}>{t("pipeline.config.dataSource.demo")}{d.name} ({d.rows} {t("pipeline.config.dataSource.rows2")}</option>)}
                 </optgroup>
               )}
               {savedDatasets.length > 0 && (
-                <optgroup label="Your Datasets">
-                  {savedDatasets.map(d => <option key={`saved:${d.id}`} value={`saved:${d.id}`}>{d.name} ({d.rows} rows)</option>)}
+                <optgroup label={t("pipeline.config.dataSource.yourDatasets")}>
+                  {savedDatasets.map(d => <option key={`saved:${d.id}`} value={`saved:${d.id}`}>{d.name} ({d.rows} {t("pipeline.config.dataSource.rows2")}</option>)}
                 </optgroup>
               )}
             </select>
-            {loading && <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-white/50" />}
+            {loading && <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-[var(--ink-muted)]" />}
           </div>
         </LabeledRow>
       </div>
@@ -487,6 +489,7 @@ function InverseDesignSection({
   numericColumns: string[];
   onChange: (p: Record<string, unknown>) => void;
 }) {
+  const t = useT();
   const [modalOpen, setModalOpen] = useState(false);
   const targetCount = Object.keys((params.desired_outputs as Record<string, number>) || {}).length;
   const limitsCount = Object.keys((params.bounds as Record<string, any>) || {}).length + Object.keys((params.feature_lock as Record<string, any>) || {}).length;
@@ -494,36 +497,34 @@ function InverseDesignSection({
 
   return (
     <div className="space-y-4">
-      <div className="bg-[#1a2030] border border-white/10 rounded-lg p-5 text-center">
-        <Target size={28} className="mx-auto text-[#06b6d4] mb-3 opacity-90" />
-        <h3 className="text-[14px] font-bold text-white mb-1 tracking-wide">Inverse Design</h3>
-        <p className="text-[12px] text-white/50 mb-5 leading-relaxed">
-          Configure target outputs, limit feature bounds, and apply strict physical constraints.
-        </p>
+      <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-lg p-5 text-center">
+        <Target size={28} className="mx-auto text-[var(--cyan)] mb-3 opacity-90" />
+        <h3 className="text-[14px] font-semibold text-[var(--ink-primary)] mb-1 tracking-wide">{t("pipeline.config.inverseDesign.inverseDesign")}</h3>
+        <p className="text-[12px] text-[var(--ink-muted)] mb-5 leading-relaxed">
+          {t("pipeline.config.inverseDesign.configureTargetOutputsLimitFeatureBoundsAndApplyStrictPhysical")}</p>
 
         <div className="flex justify-center gap-6 mb-5">
           <div className="flex flex-col items-center">
-            <span className="text-[16px] font-bold text-white/90">{targetCount}</span>
-            <span className="text-[9px] text-white/40 uppercase tracking-widest mt-0.5">Targets</span>
+            <span className="text-[16px] font-semibold text-[var(--ink-primary)]">{targetCount}</span>
+            <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest mt-0.5">{t("pipeline.config.inverseDesign.targets")}</span>
           </div>
-          <div className="w-px h-8 bg-white/10"></div>
+          <div className="w-px h-8 bg-[var(--surface-3)]"></div>
           <div className="flex flex-col items-center">
-            <span className="text-[16px] font-bold text-white/90">{limitsCount}</span>
-            <span className="text-[9px] text-white/40 uppercase tracking-widest mt-0.5">Limits</span>
+            <span className="text-[16px] font-semibold text-[var(--ink-primary)]">{limitsCount}</span>
+            <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest mt-0.5">{t("pipeline.config.inverseDesign.limits")}</span>
           </div>
-          <div className="w-px h-8 bg-white/10"></div>
+          <div className="w-px h-8 bg-[var(--surface-3)]"></div>
           <div className="flex flex-col items-center">
-            <span className="text-[16px] font-bold text-white/90">{constrCount}</span>
-            <span className="text-[9px] text-white/40 uppercase tracking-widest mt-0.5">Constraints</span>
+            <span className="text-[16px] font-semibold text-[var(--ink-primary)]">{constrCount}</span>
+            <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest mt-0.5">{t("pipeline.config.inverseDesign.constraints")}</span>
           </div>
         </div>
 
         <button
           onClick={() => setModalOpen(true)}
-          className="px-6 py-2 rounded-lg text-[12px] font-semibold text-black bg-[#06b6d4] hover:bg-[#0891b2] transition-colors shadow-[0_0_15px_rgba(6,182,212,0.25)]"
+          className="px-6 py-2 rounded-lg text-[12px] font-semibold text-[var(--surface-1)] bg-[var(--cyan)] hover:bg-[var(--cyan)] transition-colors shadow-[0_0_15px_color-mix(in oklch, var(--electric) 25%, transparent)]"
         >
-          Open Configuration
-        </button>
+          {t("pipeline.config.inverseDesign.openConfiguration")}</button>
       </div>
 
       <InverseDesignConfigModal
@@ -547,6 +548,7 @@ function NodeConfig({
   datasetInfo: DatasetInfo | null;
   onChange: (p: Record<string, unknown>) => void;
 }) {
+  const t = useT();
   const set = (key: string, value: unknown) => onChange({ ...params, [key]: value });
 
   switch (kind) {
@@ -556,26 +558,26 @@ function NodeConfig({
     case "filterRows":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Column">
+          <LabeledRow label={t("pipeline.config.filterRows.column")}>
             <select className={selectClass} value={String(params.column ?? "")} onChange={(e) => set("column", e.target.value)}>
-              <option value="">— select column —</option>
+              <option value="">{t("pipeline.config.filterRows.selectColumn")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Operator">
+          <LabeledRow label={t("pipeline.config.filterRows.operator")}>
             <select className={selectClass} value={String(params.operator ?? ">")} onChange={(e) => set("operator", e.target.value)}>
               {[">", "<", "==", "!=", ">=", "<="].map((op) => <option key={op} value={op}>{op}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Value">
-            <input type="text" className={inputClass} placeholder="e.g. 0.5 or male" value={String(params.value ?? "")} onChange={(e) => set("value", e.target.value)} />
+          <LabeledRow label={t("pipeline.config.filterRows.value")}>
+            <input type="text" className={inputClass} placeholder={t("pipeline.config.filterRows.eG05OrMale")} value={String(params.value ?? "")} onChange={(e) => set("value", e.target.value)} />
           </LabeledRow>
         </div>
       );
 
     case "dropColumns":
       return (
-        <LabeledRow label="Columns to drop">
+        <LabeledRow label={t("pipeline.config.dropColumns.columnsToDrop")}>
           <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} />
         </LabeledRow>
       );
@@ -583,34 +585,34 @@ function NodeConfig({
     case "handleMissing":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Strategy">
+          <LabeledRow label={t("pipeline.config.handleMissing.strategy")}>
             <div className="flex flex-col gap-1.5">
               {["mean", "median", "mode", "drop_rows"].map((s) => (
                 <label key={s} className="flex items-center gap-2 cursor-pointer">
-                  <input type="radio" name="strategy" value={s} checked={params.strategy === s} onChange={() => set("strategy", s)} style={{ accentColor: "#F39C12" }} />
-                  <span className="text-[13px] text-white/70 capitalize">{s.replace("_", " ")}</span>
+                  <input type="radio" name="strategy" value={s} checked={params.strategy === s} onChange={() => set("strategy", s)} style={{ accentColor: "var(--warning)" }} />
+                  <span className="text-[12px] text-[var(--ink-muted)] capitalize">{({ mean: t("pipeline.config.handleMissing.mean"), median: t("pipeline.config.handleMissing.median"), mode: t("pipeline.config.handleMissing.mode"), drop_rows: t("pipeline.config.handleMissing.dropRows") } as Record<string, string>)[s]}</span>
                 </label>
               ))}
             </div>
           </LabeledRow>
-          <LabeledRow label="Apply to (empty = all)">
-            <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="#F39C12" />
+          <LabeledRow label={t("pipeline.config.handleMissing.applyToEmptyAll")}>
+            <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--warning)" />
           </LabeledRow>
         </div>
       );
 
     case "standardScaler":
       return (
-        <LabeledRow label="Columns to scale (empty = all numeric)">
-          <ColumnCheckboxes allColumns={numericColumns.length > 0 ? numericColumns : columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="#9367B4" />
+        <LabeledRow label={t("pipeline.config.standardScaler.columnsToScaleEmptyAllNumeric")}>
+          <ColumnCheckboxes allColumns={numericColumns.length > 0 ? numericColumns : columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--electric)" />
         </LabeledRow>
       );
 
     case "oneHotEncode":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Columns to encode (empty = all categorical)">
-            <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="#17C2D7" />
+          <LabeledRow label={t("pipeline.config.oneHotEncode.columnsToEncodeEmptyAllCategorical")}>
+            <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--cyan)" />
           </LabeledRow>
           <LabeledRow label="">
             <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -618,9 +620,9 @@ function NodeConfig({
                 type="checkbox"
                 checked={!!params.drop_first}
                 onChange={(e) => set("drop_first", e.target.checked)}
-                className="accent-[#17C2D7]"
+                className="accent-[var(--cyan)]"
               />
-              <span className="text-[12px] text-white/70">Drop first category (avoid multicollinearity)</span>
+              <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.oneHotEncode.dropFirstCategoryAvoidMulticollinearity")}</span>
             </label>
           </LabeledRow>
         </div>
@@ -628,8 +630,8 @@ function NodeConfig({
 
     case "labelEncode":
       return (
-        <LabeledRow label="Columns to encode (empty = all categorical)">
-          <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="#17C2D7" />
+        <LabeledRow label={t("pipeline.config.labelEncode.columnsToEncodeEmptyAllCategorical")}>
+          <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--cyan)" />
         </LabeledRow>
       );
 
@@ -637,11 +639,11 @@ function NodeConfig({
       const ratio = Number(params.ratio ?? 0.2);
       return (
         <div className="space-y-3">
-          <LabeledRow label={`Test ratio: ${(ratio * 100).toFixed(0)}%`}>
-            <input type="range" min={0.1} max={0.5} step={0.05} value={ratio} onChange={(e) => set("ratio", parseFloat(e.target.value))} className="w-full accent-[#28a745]" />
-            <div className="flex justify-between text-[10px] text-white/30"><span>10%</span><span>50%</span></div>
+          <LabeledRow label={t("pipeline.config.trainTestSplit.testRatioRatio", { ratio: (ratio * 100).toFixed(0) })}>
+            <input type="range" min={0.1} max={0.5} step={0.05} value={ratio} onChange={(e) => set("ratio", parseFloat(e.target.value))} className="w-full accent-[var(--success)]" />
+            <div className="flex justify-between text-[12px] text-[var(--ink-dim)]"><span>10%</span><span>50%</span></div>
           </LabeledRow>
-          <LabeledRow label="Random seed">
+          <LabeledRow label={t("pipeline.config.trainTestSplit.randomSeed")}>
             <input type="number" className={inputClass} value={Number(params.seed ?? 42)} onChange={(e) => set("seed", parseInt(e.target.value, 10))} />
           </LabeledRow>
         </div>
@@ -652,28 +654,28 @@ function NodeConfig({
       const featureCols = columnNames.filter((c) => c !== String(params.target ?? ""));
       return (
         <div className="space-y-3">
-          <LabeledRow label="Algorithm">
+          <LabeledRow label={t("pipeline.config.trainModel.algorithm")}>
             <select className={selectClass} value={String(params.algorithm ?? "logistic_regression")} onChange={(e) => set("algorithm", e.target.value)}>
-              <optgroup label="Classification">
-                <option value="logistic_regression">Logistic Regression</option>
-                <option value="random_forest">Random Forest</option>
-                <option value="gradient_boosting">Gradient Boosting</option>
+              <optgroup label={t("pipeline.config.trainModel.classification")}>
+                <option value="logistic_regression">{t("pipeline.config.trainModel.logisticRegression")}</option>
+                <option value="random_forest">{t("pipeline.config.trainModel.randomForest")}</option>
+                <option value="gradient_boosting">{t("pipeline.config.trainModel.gradientBoosting")}</option>
               </optgroup>
-              <optgroup label="Regression">
-                <option value="linear_regression">Linear Regression</option>
-                <option value="ridge">Ridge Regression</option>
-                <option value="svr">SVR</option>
+              <optgroup label={t("pipeline.config.trainModel.regression")}>
+                <option value="linear_regression">{t("pipeline.config.trainModel.linearRegression")}</option>
+                <option value="ridge">{t("pipeline.config.trainModel.ridgeRegression")}</option>
+                <option value="svr">{t("pipeline.config.trainModel.sVR")}</option>
               </optgroup>
             </select>
           </LabeledRow>
-          <LabeledRow label="Target column">
+          <LabeledRow label={t("pipeline.config.trainModel.targetColumn")}>
             <select className={selectClass} value={String(params.target ?? "")} onChange={(e) => set("target", e.target.value)}>
-              <option value="">— select target —</option>
+              <option value="">{t("pipeline.config.trainModel.selectTarget")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Features (empty = all numeric)">
-            <ColumnCheckboxes allColumns={featureCols} selected={(params.features as string[]) ?? []} onChange={(cols) => set("features", cols)} accentColor="#E83E8C" />
+          <LabeledRow label={t("pipeline.config.trainModel.featuresEmptyAllNumeric")}>
+            <ColumnCheckboxes allColumns={featureCols} selected={(params.features as string[]) ?? []} onChange={(cols) => set("features", cols)} accentColor="var(--electric)" />
           </LabeledRow>
         </div>
       );
@@ -683,27 +685,27 @@ function NodeConfig({
       const algo = String(params.algorithm ?? "kmeans");
       return (
         <div className="space-y-3">
-          <LabeledRow label="Algorithm">
+          <LabeledRow label={t("pipeline.config.clusterModel.algorithm")}>
             <select className={selectClass} value={algo} onChange={(e) => set("algorithm", e.target.value)}>
-              <option value="kmeans">K-Means</option>
-              <option value="dbscan">DBSCAN</option>
+              <option value="kmeans">{t("pipeline.config.clusterModel.kMeans")}</option>
+              <option value="dbscan">{t("pipeline.config.clusterModel.dBSCAN")}</option>
             </select>
           </LabeledRow>
           {algo === "kmeans" && (
-            <LabeledRow label="Clusters (k)">
+            <LabeledRow label={t("pipeline.config.clusterModel.clustersK")}>
               <input type="number" className={inputClass} min={2} max={20} value={Number(params.n_clusters ?? 3)} onChange={(e) => set("n_clusters", Number(e.target.value))} />
             </LabeledRow>
           )}
           {algo === "dbscan" && (<>
-            <LabeledRow label="Epsilon (eps)">
+            <LabeledRow label={t("pipeline.config.clusterModel.epsilonEps")}>
               <input type="number" className={inputClass} step={0.1} min={0.1} value={Number(params.eps ?? 0.5)} onChange={(e) => set("eps", Number(e.target.value))} />
             </LabeledRow>
-            <LabeledRow label="Min samples">
+            <LabeledRow label={t("pipeline.config.clusterModel.minSamples")}>
               <input type="number" className={inputClass} min={1} value={Number(params.min_samples ?? 5)} onChange={(e) => set("min_samples", Number(e.target.value))} />
             </LabeledRow>
           </>)}
-          <LabeledRow label="Features (empty = all numeric)">
-            <ColumnCheckboxes allColumns={numericColumns} selected={(params.features as string[]) ?? []} onChange={(cols) => set("features", cols)} accentColor="#9367B4" />
+          <LabeledRow label={t("pipeline.config.clusterModel.featuresEmptyAllNumeric")}>
+            <ColumnCheckboxes allColumns={numericColumns} selected={(params.features as string[]) ?? []} onChange={(cols) => set("features", cols)} accentColor="var(--electric)" />
           </LabeledRow>
         </div>
       );
@@ -718,26 +720,26 @@ function NodeConfig({
     case "visualizeOutput":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Chart type">
+          <LabeledRow label={t("pipeline.config.visualizeOutput.chartType")}>
             <select className={selectClass} value={String(params.chart_type ?? "scatter")} onChange={(e) => set("chart_type", e.target.value)}>
-              {["scatter", "bar", "line", "histogram"].map((t) => <option key={t} value={t}>{t}</option>)}
+              {[["scatter", t("pipeline.config.visualizeOutput.scatter")], ["bar", t("pipeline.config.visualizeOutput.bar")], ["line", t("pipeline.config.visualizeOutput.line")], ["histogram", t("pipeline.config.visualizeOutput.histogram")]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="X column">
+          <LabeledRow label={t("pipeline.config.visualizeOutput.xColumn")}>
             <select className={selectClass} value={String(params.x_col ?? "")} onChange={(e) => set("x_col", e.target.value)}>
-              <option value="">— select —</option>
+              <option value="">{t("pipeline.config.visualizeOutput.select")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Y column">
+          <LabeledRow label={t("pipeline.config.visualizeOutput.yColumn")}>
             <select className={selectClass} value={String(params.y_col ?? "")} onChange={(e) => set("y_col", e.target.value)}>
-              <option value="">— select (optional) —</option>
+              <option value="">{t("pipeline.config.visualizeOutput.selectOptional")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label="Color column (optional)">
+          <LabeledRow label={t("pipeline.config.visualizeOutput.colorColumnOptional")}>
             <select className={selectClass} value={String(params.color_col ?? "")} onChange={(e) => set("color_col", e.target.value)}>
-              <option value="">— none —</option>
+              <option value="">{t("pipeline.config.visualizeOutput.none")}</option>
               {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </LabeledRow>
@@ -766,36 +768,35 @@ function NodeConfig({
     case "replayBuffer":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Capacity">
+          <LabeledRow label={t("pipeline.config.replayBuffer.capacity")}>
             <input type="number" className={inputClass} min={100} value={Number(params.capacity ?? 10000)} onChange={(e) => set("capacity", Number(e.target.value))} />
           </LabeledRow>
           <div className="flex items-center justify-between">
-            <label className="text-[11px] text-white/40 uppercase tracking-wider font-bold">Prioritized (PER)</label>
+            <label className="text-[12px] text-[var(--ink-dim)] uppercase tracking-wider font-semibold">{t("pipeline.config.replayBuffer.prioritizedPER")}</label>
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!!params.prioritized} onChange={(e) => set("prioritized", e.target.checked)} style={{ accentColor: "#06b6d4" }} />
-              <span className="text-[12px] text-white/60">Enabled</span>
+              <input type="checkbox" checked={!!params.prioritized} onChange={(e) => set("prioritized", e.target.checked)} style={{ accentColor: "var(--cyan)" }} />
+              <span className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.replayBuffer.enabled")}</span>
             </label>
           </div>
           {!!params.prioritized && (
             <>
-              <LabeledRow label="Alpha (priority exponent)">
+              <LabeledRow label={t("pipeline.config.replayBuffer.alphaPriorityExponent")}>
                 <input type="number" className={inputClass} step={0.1} min={0} max={1} value={Number(params.alpha ?? 0.6)} onChange={(e) => set("alpha", Number(e.target.value))} />
               </LabeledRow>
-              <LabeledRow label="Beta (IS correction)">
+              <LabeledRow label={t("pipeline.config.replayBuffer.betaISCorrection")}>
                 <input type="number" className={inputClass} step={0.1} min={0} max={1} value={Number(params.beta ?? 0.4)} onChange={(e) => set("beta", Number(e.target.value))} />
               </LabeledRow>
             </>
           )}
-          <div className="text-[10px] text-[#06b6d4]/60 rounded-lg px-3 py-2" style={{ background: "rgba(6,182,212,0.06)", border: "1px solid rgba(6,182,212,0.2)" }}>
-            Stores transitions for DQN training. Connect output to Training Loop.
-          </div>
+          <div className="text-[12px] text-[var(--cyan)]/60 rounded-lg px-3 py-2" style={{ background: "color-mix(in oklch, var(--electric) 6%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 20%, transparent)" }}>
+            {t("pipeline.config.replayBuffer.storesTransitionsForDQNTrainingConnectOutputToTrainingLoop")}</div>
         </div>
       );
 
     case "trainingLoop":
       return (
         <div className="space-y-3">
-          <LabeledRow label="Total steps">
+          <LabeledRow label={t("pipeline.config.trainingLoop.totalSteps")}>
             <input type="number" className={inputClass} min={100} step={100} value={Number(params.steps ?? 5000)} onChange={(e) => set("steps", Number(e.target.value))} />
           </LabeledRow>
           <LabeledRow label="Log every N steps">

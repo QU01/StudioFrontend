@@ -2663,6 +2663,154 @@ export const en = {
   },
   // Pipeline redesign copy contract R2 (D-230, D-162).
   pipeline: {
+    config: {
+      "common": {
+        "loadADatasetFirst": "Load a dataset first"
+      },
+      "custom": {
+        "name": "name",
+        "inputs": "Inputs",
+        "outputs": "Outputs",
+        "timeoutS": "Timeout (s)",
+        "pythonCode": "Python Code",
+        "openFullEditor": "Open full editor",
+        "fullEditor": "Full Editor",
+        "use": "Use",
+        "inputsName": "inputs[\"name\"]",
+        "toReadPortsAssign": "to read ports. Assign",
+        "outputs2": "outputs =",
+        "atEndOptionallySet": "at end. Optionally set",
+        "metrics": "metrics",
+        "and": "and",
+        "chart": "chart",
+        "customPython": "Custom Python",
+        "addInput": "+ Add input",
+        "addOutput": "+ Add output",
+        "removePort": "Remove port",
+        "dataFrame": "DataFrame",
+        "numpyArray": "NumpyArray",
+        "torchModel": "TorchModel",
+        "dict": "Dict",
+        "scalar": "Scalar",
+        "vocab": "Vocab",
+        "any": "Any"
+      },
+      "neural": {
+        "configureTraining": "Configure Training",
+        "architectureSource": "Architecture Source",
+        "deriveFromNeuralNetworkViewCurrent": "Derive from Neural Network view (Current)",
+        "loadCheckpointWeights": "Load Checkpoint (Weights)",
+        "startFromScratchNoCheckpoint": "Start from scratch (No checkpoint)",
+        "acc": "- Acc:",
+        "tGT": "TGT:",
+        "cFG": "CFG:",
+        "epochsBs": "epochs | bs=",
+        "saveConfiguration": "Save Configuration",
+        "usingSavedArchitecture": "Using saved architecture",
+        "architectureDerivedFromNeuralNetworkView": "Architecture derived from Neural Network view",
+        "classification": "Classification",
+        "nA": "N/A"
+      },
+      "dataSource": {
+        "currentFile": "Current File",
+        "rows": "Rows",
+        "columns": "Columns",
+        "noDatasetLoadedSelectOneBelowOrGoToData": "No dataset loaded. Select one below, or go to Data view to upload a file.",
+        "loadFromDataDrawer": "Load from Data Drawer",
+        "selectDataset": "— Select dataset —",
+        "demos": "Demos",
+        "demo": "Demo:",
+        "rows2": "rows)",
+        "yourDatasets": "Your Datasets"
+      },
+      "inverseDesign": {
+        "inverseDesign": "Inverse Design",
+        "configureTargetOutputsLimitFeatureBoundsAndApplyStrictPhysical": "Configure target outputs, limit feature bounds, and apply strict physical constraints.",
+        "targets": "Targets",
+        "limits": "Limits",
+        "constraints": "Constraints",
+        "openConfiguration": "Open Configuration"
+      },
+      "filterRows": {
+        "column": "Column",
+        "selectColumn": "— select column —",
+        "operator": "Operator",
+        "value": "Value",
+        "eG05OrMale": "e.g. 0.5 or male"
+      },
+      "dropColumns": {
+        "columnsToDrop": "Columns to drop"
+      },
+      "handleMissing": {
+        "strategy": "Strategy",
+        "applyToEmptyAll": "Apply to (empty = all)",
+        "mean": "mean",
+        "median": "median",
+        "mode": "mode",
+        "dropRows": "drop rows"
+      },
+      "standardScaler": {
+        "columnsToScaleEmptyAllNumeric": "Columns to scale (empty = all numeric)"
+      },
+      "oneHotEncode": {
+        "columnsToEncodeEmptyAllCategorical": "Columns to encode (empty = all categorical)",
+        "dropFirstCategoryAvoidMulticollinearity": "Drop first category (avoid multicollinearity)"
+      },
+      "labelEncode": {
+        "columnsToEncodeEmptyAllCategorical": "Columns to encode (empty = all categorical)"
+      },
+      "trainTestSplit": {
+        "randomSeed": "Random seed",
+        "testRatioRatio": "Test ratio: {ratio}%"
+      },
+      "trainModel": {
+        "algorithm": "Algorithm",
+        "classification": "Classification",
+        "logisticRegression": "Logistic Regression",
+        "randomForest": "Random Forest",
+        "gradientBoosting": "Gradient Boosting",
+        "regression": "Regression",
+        "linearRegression": "Linear Regression",
+        "ridgeRegression": "Ridge Regression",
+        "sVR": "SVR",
+        "targetColumn": "Target column",
+        "selectTarget": "— select target —",
+        "featuresEmptyAllNumeric": "Features (empty = all numeric)"
+      },
+      "clusterModel": {
+        "algorithm": "Algorithm",
+        "kMeans": "K-Means",
+        "dBSCAN": "DBSCAN",
+        "clustersK": "Clusters (k)",
+        "epsilonEps": "Epsilon (eps)",
+        "minSamples": "Min samples",
+        "featuresEmptyAllNumeric": "Features (empty = all numeric)"
+      },
+      "visualizeOutput": {
+        "chartType": "Chart type",
+        "xColumn": "X column",
+        "select": "— select —",
+        "yColumn": "Y column",
+        "selectOptional": "— select (optional) —",
+        "colorColumnOptional": "Color column (optional)",
+        "none": "— none —",
+        "scatter": "scatter",
+        "bar": "bar",
+        "line": "line",
+        "histogram": "histogram"
+      },
+      "replayBuffer": {
+        "capacity": "Capacity",
+        "prioritizedPER": "Prioritized (PER)",
+        "enabled": "Enabled",
+        "alphaPriorityExponent": "Alpha (priority exponent)",
+        "betaISCorrection": "Beta (IS correction)",
+        "storesTransitionsForDQNTrainingConnectOutputToTrainingLoop": "Stores transitions for DQN training. Connect output to Training Loop."
+      },
+      "trainingLoop": {
+        "totalSteps": "Total steps"
+      }
+    },
     count: {
       nodesOne: "1 node",
       nodesOther: "{count} nodes",

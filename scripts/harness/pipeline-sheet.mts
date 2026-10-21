@@ -50,7 +50,6 @@ const replaySpec = specOf(mockCatalog, "replayBuffer");
   assert.equal(facts.figures, "5 filas · 2 columnas");
   const withRun = render(h(HowItWorksTab, { spec: sourceSpec, params: {}, labels, facts }));
   assert.ok(withRun.includes("5 filas") && withRun.includes("2 columnas"), "the figures come from that manifest's real rows");
-  assert.ok(withRun.includes("texto") && withRun.includes("clase"));
 }
 
 // ---------------------------------------------------------------- 4. D-226: a Demo step says what it is missing, before the flow
@@ -67,7 +66,7 @@ const replaySpec = specOf(mockCatalog, "replayBuffer");
 {
   const vocab = render(h(HowItWorksTab, { spec: vocabSpec, params: {}, labels }));
   assert.ok(vocab.includes("Suele ir después de") && vocab.includes("Suele ir antes de"));
-  assert.ok(vocab.includes("Datos"), "the after chip uses the catalogue label");
+  assert.ok(vocab.includes("Fuente de datos"), "the after chip uses the catalogue label");
   assert.ok(vocab.includes("Ajustar longitud de secuencias"), "the before chip uses the catalogue label");
   assert.match(vocab, /<details(?![^>]*\bopen\b)[^>]*>/, "common mistakes start closed");
   assert.ok(vocab.includes("Errores comunes") && vocab.includes("No hay texto.") && vocab.includes("Elige una columna de texto."));

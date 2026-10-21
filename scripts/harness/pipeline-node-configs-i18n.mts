@@ -9,6 +9,8 @@ import { en } from "../../src/lib/i18n/en";
 import { es } from "../../src/lib/i18n/es";
 import { DomainModelNodeConfig } from "../../src/components/pipeline/DomainModelNodeConfig";
 import { PhysicsNodeConfig } from "../../src/components/pipeline/PhysicsNodeConfig";
+import { PhycoreDesignNodeConfig } from "../../src/components/pipeline/PhycoreDesignNodeConfig";
+import { CadGeometryNodeConfig } from "../../src/components/pipeline/CadGeometryNodeConfig";
 
 const h = React.createElement;
 const noop = () => {};
@@ -98,7 +100,33 @@ const physics = render(
 assert.ok(physics.includes(es.pipeline.nodeConfig.physics.installHelper), "backend helper stays literal");
 joinsGate("PhysicsNodeConfig.tsx");
 
+// ---- PhycoreDesignNodeConfig ----------------------------------------------------------------------------
+bothLocales(
+  "phycore design editor",
+  () => h(PhycoreDesignNodeConfig, { params: {}, onChange: noop }),
+  es.pipeline.nodeConfig.phycore.loading,
+  en.pipeline.nodeConfig.phycore.loading,
+  ["pipeline.nodeConfig."],
+);
+const phycore = render(h(PhycoreDesignNodeConfig, { params: {}, onChange: noop }), "es");
+assert.ok(phycore.includes(es.pipeline.nodeConfig.phycore.noRef), "no-reference hint");
+assert.ok(phycore.includes(es.pipeline.nodeConfig.phycore.budget), "budget heading");
+joinsGate("PhycoreDesignNodeConfig.tsx");
+
+// ---- CadGeometryNodeConfig (copy already lives under cad.node.*, D-162 exception) ------------------------
+bothLocales(
+  "cad geometry editor",
+  () => h(CadGeometryNodeConfig, { params: {}, onChange: noop }),
+  es.cad.node.loadingRegistry,
+  en.cad.node.loadingRegistry,
+  ["cad.node."],
+);
+const cad = render(h(CadGeometryNodeConfig, { params: {}, onChange: noop }), "es");
+assert.ok(cad.includes(es.cad.node.pipelineNotice), "pipeline-geometry notice");
+joinsGate("CadGeometryNodeConfig.tsx");
+
 parity("domainModel", es.pipeline.nodeConfig.domainModel, en.pipeline.nodeConfig.domainModel);
 parity("physics", es.pipeline.nodeConfig.physics, en.pipeline.nodeConfig.physics);
+parity("phycore", es.pipeline.nodeConfig.phycore, en.pipeline.nodeConfig.phycore);
 
 console.log("pipeline-node-configs-i18n: OK");

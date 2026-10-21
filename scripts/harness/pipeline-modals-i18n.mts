@@ -1,6 +1,7 @@
 // 11.5-31 (D-230, D-162, D-217): the four legacy pipeline modals/panels read their copy from the dictionaries
 // (es and en differ, no unresolved key) and the data view can page a persisted run output.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider, type Locale } from "../../src/lib/i18n/index";
@@ -11,6 +12,9 @@ import {
   DataPreviewModal, OUTPUT_PAGE_SIZE, OutputView, loadOutputPage, type DataPreviewSource,
 } from "../../src/components/pipeline/DataPreviewModal";
 import { AutoMLPanel, AutoMLResults } from "../../src/components/pipeline/AutoMLPanel";
+import { CustomPythonEditorModal } from "../../src/components/pipeline/CustomPythonEditorModal";
+import { InverseDesignConfigModal } from "../../src/components/pipeline/InverseDesignConfigModal";
+import { IO_PORT_COLORS, type IOContract } from "../../src/components/pipeline/nodeTypes";
 
 const h = React.createElement;
 const noop = () => {};
@@ -152,6 +156,35 @@ const results = bothLocales("automl results", () => h(AutoMLResults, { result: a
 const flat = results.enHtml.replace(/<[^>]*>/g, "");
 assert.ok(flat.indexOf("lgbm0.9000") >= 0 && flat.indexOf("lgbm0.9000") < flat.indexOf("rf0.8000") && flat.indexOf("rf0.8000") < flat.indexOf("knn—"),
   "models are listed best first, missing scores last");
+
+// ---- CustomPythonEditorModal -----------------------------------------------------------------------------
+const contract: IOContract = {
+  inputs: [{ name: "df", type: "DataFrame" }, { name: "model", type: "TorchModel" }],
+  outputs: [{ name: "result", type: "DataFrame" }],
+};
+const python = bothLocales("custom python", () => h(CustomPythonEditorModal, {
+  nodeLabel: "<script>cell</script>", code: "outputs = {}", ioContract: contract, timeout: 30, onSave: noop, onClose: noop,
+}), "Editor de Python personalizado", "Custom Python editor");
+for (const html of [python.esHtml, python.enHtml]) {
+  assert.ok(html.includes(IO_PORT_COLORS.DataFrame), "port dot colour comes from IO_PORT_COLORS");
+}
+assert.ok(python.esHtml.includes("Guardar y cerrar") && python.enHtml.includes("Save &amp; close"), "save action");
+assert.ok(python.esHtml.includes("Prueba de ejecución") && python.enHtml.includes("Test run"), "run action");
+assert.ok(python.esHtml.includes("Aún no hay salida") && python.enHtml.includes("No output yet"), "empty log");
+const customSource = readFileSync(new URL("../../src/components/pipeline/CustomPythonEditorModal.tsx", import.meta.url), "utf8");
+assert.ok(customSource.includes('pipelineWsUrl("/api/pipeline/run-node/ws")'), "the run protocol and its endpoint do not change");
+assert.ok(!/#[0-9a-fA-F]{3,8}/.test(customSource), "no local hex colours");
+
+// ---- InverseDesignConfigModal ----------------------------------------------------------------------------
+const inverse = bothLocales("inverse design", () => h(InverseDesignConfigModal, {
+  isOpen: true, onClose: noop, onConfirm: noop, initialParams: {}, availableColumns: ["x", "y", "<script>cell</script>"],
+}), "Configuración de diseño inverso", "Inverse design configuration");
+assert.ok(inverse.esHtml.includes("Objetivos de salida") && inverse.enHtml.includes("Output targets"), "targets section");
+assert.ok(inverse.esHtml.includes("Guardar configuración") && inverse.enHtml.includes("Save configuration"), "save action");
+bothLocales("inverse design without columns", () => h(InverseDesignConfigModal, {
+  isOpen: true, onClose: noop, onConfirm: noop, initialParams: {}, availableColumns: [],
+}), "No hay columnas numéricas como objetivo.", "No numeric columns available to target.");
+assert.equal(render(h(InverseDesignConfigModal, { isOpen: false, onClose: noop, onConfirm: noop, initialParams: {}, availableColumns: [] }), "es"), "", "closed modal renders nothing");
 
 // ---- copy parity -----------------------------------------------------------------------------------------
 function leaves(value: unknown, path: string): Record<string, string> {

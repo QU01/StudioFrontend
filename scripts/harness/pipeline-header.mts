@@ -111,6 +111,6 @@ gotoProblem(rows[0], {
 assert.deepEqual(calls, ["select:vocab", "sheet:config:min_freq", "focus:vocab"]);
 
 const englishProblems = render(h(ProblemsListView, { rows, onGoToNode: noop }), "en");
-assert.ok(englishProblems.includes("Before running, resolve 2 problems"), "the list speaks English when asked");
+assert.ok(englishProblems.includes("Before running, fix 2 problems"), "the list speaks English when asked");
 
 console.log("pipeline-header: OK");

@@ -21,9 +21,12 @@ const seed = (store: ReturnType<typeof createPipelineStore>) => {
 // Startup uses the same initializer as the mounted effect; SSR gets its injected store state.
 assert.equal(typeof startPipelineModule, "function", "module exposes its real startup lifecycle");
 const api = createMockPipelineApi();
+const getActive = api.getActiveDocument;
+api.getActiveDocument = async () => null;
 const store = createPipelineStore(api);
 const lifecycle = startPipelineModule({ api, store, listLegacy: async () => [] });
 await lifecycle.ready;
+api.getActiveDocument = getActive;
 assert.equal(store.getState().tab, "templates");
 seed(store);
 let html = render();

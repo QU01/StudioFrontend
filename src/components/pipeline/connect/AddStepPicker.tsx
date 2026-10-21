@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { MaturityBadge } from "@/components/pipeline/MaturityBadge";
+import { IO_PORT_COLORS } from "@/components/pipeline/nodeTypes";
 import { performAdd, normalizeSearch, type AddHost, type AddResult } from "@/components/pipeline/library/NodeLibrary";
 import { STAGE_COLORS, STAGE_ICONS } from "@/components/pipeline/stages";
 import { StepPreviewView, resolveExample, useNodePreview, wireNotes } from "@/components/pipeline/connect/StepPreview";
@@ -171,7 +172,7 @@ export function AddStepPickerView({
     <div ref={panel} data-picker="true" style={{ position: "absolute", left: position.x, top: position.y, zIndex: 40 }}>
       <span aria-hidden="true" style={{
         position: "absolute", left: -8, top: -8, width: 16, height: 16, borderRadius: "50%",
-        border: `2px solid ${type ? `var(--ink-muted)` : "var(--electric)"}`, background: "transparent",
+        border: `2px solid ${type ? IO_PORT_COLORS[type] : "var(--electric)"}`, background: "transparent",
       }} />
       <div role="dialog" aria-label={source ? t("pipeline.connect.pickerAria", { type: typeLabel }) : t("pipeline.connect.pickerAriaFree")}
         className="flex overflow-hidden"

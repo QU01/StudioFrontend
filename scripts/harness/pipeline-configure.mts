@@ -128,7 +128,8 @@ const known: NodeSchema = {
   assert.ok(html.includes('value="reseña_tokens"'), "the inferred column is offered without running");
   assert.ok(html.includes('value="a"') && html.includes('value="b"'), "the dataset columns too");
   assert.ok(html.includes("Sugerida: la crea «Tokenizar», sin ejecutar antes"), "the created-upstream hint");
-  assert.equal((html.match(/Sugerida: la crea/g) ?? []).length, 1, "only the created column is hinted");
+  assert.equal((html.match(/<option[^>]*>[^<]*Sugerida: la crea/g) ?? []).length, 1, "only the created column's option is hinted");
+  assert.ok(!/<option value="a"[^>]*>[^<]*Sugerida/.test(html), "dataset columns carry no hint");
   assert.ok(!html.includes("Columnas desconocidas"), "a known schema is not unknown");
   assert.ok(!controlTag(html, "target").includes("disabled"), "the select stays editable");
   const chosen = render(panel({ spec: requiredTarget("column"), schema: known }, node("trainModel", { target: "reseña_tokens" })));

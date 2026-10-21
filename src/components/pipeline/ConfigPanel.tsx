@@ -2,10 +2,12 @@
 
 // @pipeline-ui-gate
 
-import { useT } from "@/lib/i18n";
-import { labelStyle } from "@/components/phy/ui";
+import { useLocale, useT } from "@/lib/i18n";
+import { labelStyle, Notice } from "@/components/phy/ui";
+import { chrome } from "@/lib/ui/chrome";
+import type { NodeSchema, NodeSpec, ValidationIssue } from "@/lib/pipeline/contracts";
 
-import { useEffect, useState } from "react";
+import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Settings2, Table2, AlertCircle, Target, Download, Expand, Loader2 } from "lucide-react";
 import { exportPipelineModel, API_BASE, fetchDemoDatasets, loadDemoDataset, loadSavedDataset, downloadSavedReport, type DemoDataset } from "@/lib/api";
@@ -32,36 +34,163 @@ interface ConfigPanelProps {
   numericColumns: string[];
   datasetInfo: DatasetInfo | null;
   onParamsChange: (nodeId: string, params: Record<string, unknown>) => void;
+  /** S6 (11.5-30): catálogo del nodo; marca los parámetros obligatorios. */
+  spec?: NodeSpec;
+  /** S6: esquema inferido de la entrada del nodo (POST /api/pipeline/schema), sin ejecutar. */
+  schema?: NodeSchema;
+  /** S6: problemas de la validación en vivo que tocan a este nodo. */
+  issues?: ValidationIssue[];
+  /** S6/C-11: con una corrida activa los campos son de sólo lectura. */
+  running?: boolean;
+  /** S6: nombre del parámetro que recibe el foco («Ir al campo»). */
+  focusField?: string;
+  /** S6: nodos que dependen de éste (nota de impacto del pie). */
+  dependentsCount?: number;
+  /** S6: «Ejecutar hasta aquí» cuando las columnas son desconocidas. */
+  onRunUpToHere?: () => void;
 }
+
+/** Estado de campo compartido por las filas de Configurar; `active` es falso sin ninguna prop S6 (render heredado). */
+interface FieldState {
+  active: boolean;
+  nodeId: string;
+  spec?: NodeSpec;
+  issues: ValidationIssue[];
+  readOnly: boolean;
+  focusField?: string;
+  /** Columnas desconocidas hasta ejecutar: los selectores de columna quedan deshabilitados. */
+  columnsLocked: boolean;
+  /** Columna → nodo que la crea (esquema inferido). */
+  created: Record<string, string>;
+}
+const FieldContext = createContext<FieldState>({ active: false, nodeId: "", issues: [], readOnly: false, columnsLocked: false, created: {} });
+
+const NUMERIC_DTYPE = /^(u?int|float|double|decimal|number)/i;
+const TEXT_INPUT_TYPES = new Set(["text", "number", "search", "email", "url", "password", "tel"]);
 
 const selectClass =
   "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 const inputClass =
   "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 
-function LabeledRow({ label, children }: { label: string; children: React.ReactNode }) {
+type FieldProps = Record<string, unknown> & { style?: React.CSSProperties };
+
+/**
+ * Fila etiqueta + control. Con `param` y las props S6 de ConfigPanel añade: asterisco de obligatorio
+ * (catálogo), error «Este campo es obligatorio.» (validación en vivo), sólo lectura durante la
+ * ejecución y el marcador de foco. Sin `param` o sin props S6 conserva el render heredado.
+ */
+function LabeledRow({ label, param, children }: { label: string; param?: string; children: React.ReactNode }) {
+  const t = useT();
+  const { locale } = useLocale();
+  const ctx = useContext(FieldContext);
+  const spec = param ? ctx.spec?.params.find((p) => p.name === param) : undefined;
+  const required = !!spec?.required;
+  const invalid = !!param && ctx.issues.some((i) => i.code === "REQUIRED_PARAM" && i.param === param);
+  const controlId = param ? `cfg-${ctx.nodeId}-${param}` : undefined;
+  const errorId = param ? `cfg-err-${ctx.nodeId}-${param}` : undefined;
+  const help = ctx.active ? spec?.help?.[locale] : undefined;
+
+  const fieldStyle: React.CSSProperties = {
+    height: 40, background: chrome.composer, borderRadius: 12,
+    border: `1px solid ${invalid ? "var(--warning)" : "rgba(255,255,255,0.10)"}`,
+  };
+  const fieldProps: FieldProps | undefined = param ? {
+    id: controlId,
+    "data-field": param,
+    ...(required ? { "aria-required": "true" } : {}),
+    ...(invalid ? { "aria-invalid": "true", "aria-describedby": errorId } : {}),
+    ...(ctx.readOnly ? { "aria-readonly": "true" } : {}),
+    ...(ctx.focusField === param ? { autoFocus: true, "data-autofocus": "true" } : {}),
+  } : undefined;
+
+  const decorate = (child: React.ReactNode): React.ReactNode => {
+    if (!fieldProps || !isValidElement(child)) return child;
+    const el = child as React.ReactElement<Record<string, unknown>>;
+    if (el.type === ColumnSelect || el.type === ColumnCheckboxes) {
+      return cloneElement(el, { fieldProps: { ...fieldProps, ...(ctx.active ? { style: fieldStyle } : {}) } });
+    }
+    if (el.type !== "input" && el.type !== "select" && el.type !== "textarea") return child;
+    const kind = String(el.props.type ?? "text");
+    const textual = el.type === "textarea" || (el.type === "input" && TEXT_INPUT_TYPES.has(kind));
+    const extra: FieldProps = { ...fieldProps };
+    if (ctx.readOnly) {
+      if (textual) extra.readOnly = true;
+      else extra.disabled = true;
+    }
+    if (ctx.active && (textual || el.type === "select")) extra.style = { ...(el.props.style as React.CSSProperties | undefined), ...fieldStyle };
+    return cloneElement(el, extra);
+  };
+
   return (
     <div className="flex flex-col gap-1">
-      <label style={labelStyle}>{label}</label>
-      {children}
+      <label htmlFor={controlId} style={ctx.active ? { ...labelStyle, fontSize: "12px", fontWeight: 600, textTransform: "none", letterSpacing: 0, fontFamily: "inherit", color: "var(--ink-muted)" } : labelStyle}>
+        {label}
+        {required && (
+          <>
+            <span aria-hidden="true" style={{ color: "var(--warning)", marginLeft: 4 }}>*</span>
+            <span className="sr-only">{t("pipeline.sheet.required")}</span>
+          </>
+        )}
+      </label>
+      {Children.map(children, decorate)}
+      {help && <span className="text-[12px] text-[var(--ink-dim)]">{help}</span>}
+      {invalid && (
+        <span id={errorId} className="text-[12px]" style={{ color: "var(--warning)" }}>{t("pipeline.sheet.requiredError")}</span>
+      )}
     </div>
   );
 }
 
+/** Selector de una columna: lee el esquema inferido (opciones sugeridas) y se bloquea si es desconocido. */
+function ColumnSelect({
+  value, onChange, placeholder, columns, fieldProps,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  columns: string[];
+  fieldProps?: FieldProps;
+}) {
+  const t = useT();
+  const ctx = useContext(FieldContext);
+  const options = value && !columns.includes(value) ? [value, ...columns] : columns;
+  return (
+    <select
+      className={selectClass}
+      {...fieldProps}
+      value={value}
+      disabled={ctx.columnsLocked || ctx.readOnly}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{placeholder}</option>
+      {options.map((c) => (
+        <option key={c} value={c}>
+          {ctx.created[c] ? `${c} · ${t("pipeline.sheet.suggestedColumn", { node: ctx.created[c] })}` : c}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function ColumnCheckboxes({
-  allColumns, selected, onChange, accentColor = "var(--electric)",
+  allColumns, selected, onChange, accentColor = "var(--electric)", fieldProps,
 }: {
   allColumns: string[];
   selected: string[];
   onChange: (cols: string[]) => void;
   accentColor?: string;
+  fieldProps?: FieldProps;
 }) {
   const t = useT();
+  const ctx = useContext(FieldContext);
   if (allColumns.length === 0) {
+    if (ctx.columnsLocked) return null;
     return <p className="text-[12px] text-[var(--ink-dim)] italic">{t("pipeline.config.common.loadADatasetFirst")}</p>;
   }
+  const group = Object.fromEntries(Object.entries(fieldProps ?? {}).filter(([k]) => !["style", "autoFocus", "aria-required"].includes(k)));
   return (
-    <div className="flex flex-col gap-1 max-h-44 overflow-y-auto custom-scrollbar pr-1">
+    <div role="group" className="flex flex-col gap-1 max-h-44 overflow-y-auto custom-scrollbar pr-1" {...group}>
       {allColumns.map((col) => {
         const checked = selected.includes(col);
         return (
@@ -69,6 +198,7 @@ function ColumnCheckboxes({
             <input
               type="checkbox"
               checked={checked}
+              disabled={ctx.columnsLocked || ctx.readOnly}
               onChange={(e) => {
                 if (e.target.checked) onChange([...selected, col]);
                 else onChange(selected.filter((c) => c !== col));
@@ -76,6 +206,9 @@ function ColumnCheckboxes({
               style={{ accentColor }}
             />
             <span className="text-[12px] text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)] truncate">{col}</span>
+            {ctx.created[col] && (
+              <span className="text-[12px] text-[var(--ink-dim)] truncate">{t("pipeline.sheet.suggestedColumn", { node: ctx.created[col] })}</span>
+            )}
           </label>
         );
       })}
@@ -560,18 +693,15 @@ function NodeConfig({
     case "filterRows":
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.filterRows.column")}>
-            <select className={selectClass} value={String(params.column ?? "")} onChange={(e) => set("column", e.target.value)}>
-              <option value="">{t("pipeline.config.filterRows.selectColumn")}</option>
-              {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+          <LabeledRow label={t("pipeline.config.filterRows.column")} param="column">
+            <ColumnSelect value={String(params.column ?? "")} onChange={(v) => set("column", v)} placeholder={t("pipeline.config.filterRows.selectColumn")} columns={columnNames} />
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.filterRows.operator")}>
+          <LabeledRow label={t("pipeline.config.filterRows.operator")} param="operator">
             <select className={selectClass} value={String(params.operator ?? ">")} onChange={(e) => set("operator", e.target.value)}>
               {[">", "<", "==", "!=", ">=", "<="].map((op) => <option key={op} value={op}>{op}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.filterRows.value")}>
+          <LabeledRow label={t("pipeline.config.filterRows.value")} param="value">
             <input type="text" className={inputClass} placeholder={t("pipeline.config.filterRows.eG05OrMale")} value={String(params.value ?? "")} onChange={(e) => set("value", e.target.value)} />
           </LabeledRow>
         </div>
@@ -579,7 +709,7 @@ function NodeConfig({
 
     case "dropColumns":
       return (
-        <LabeledRow label={t("pipeline.config.dropColumns.columnsToDrop")}>
+        <LabeledRow label={t("pipeline.config.dropColumns.columnsToDrop")} param="columns">
           <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} />
         </LabeledRow>
       );
@@ -587,7 +717,7 @@ function NodeConfig({
     case "handleMissing":
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.handleMissing.strategy")}>
+          <LabeledRow label={t("pipeline.config.handleMissing.strategy")} param="strategy">
             <div className="flex flex-col gap-1.5">
               {["mean", "median", "mode", "drop_rows"].map((s) => (
                 <label key={s} className="flex items-center gap-2 cursor-pointer">
@@ -597,7 +727,7 @@ function NodeConfig({
               ))}
             </div>
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.handleMissing.applyToEmptyAll")}>
+          <LabeledRow label={t("pipeline.config.handleMissing.applyToEmptyAll")} param="columns">
             <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--warning)" />
           </LabeledRow>
         </div>
@@ -605,7 +735,7 @@ function NodeConfig({
 
     case "standardScaler":
       return (
-        <LabeledRow label={t("pipeline.config.standardScaler.columnsToScaleEmptyAllNumeric")}>
+        <LabeledRow label={t("pipeline.config.standardScaler.columnsToScaleEmptyAllNumeric")} param="columns">
           <ColumnCheckboxes allColumns={numericColumns.length > 0 ? numericColumns : columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--electric)" />
         </LabeledRow>
       );
@@ -613,7 +743,7 @@ function NodeConfig({
     case "oneHotEncode":
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.oneHotEncode.columnsToEncodeEmptyAllCategorical")}>
+          <LabeledRow label={t("pipeline.config.oneHotEncode.columnsToEncodeEmptyAllCategorical")} param="columns">
             <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--cyan)" />
           </LabeledRow>
           <LabeledRow label="">
@@ -632,7 +762,7 @@ function NodeConfig({
 
     case "labelEncode":
       return (
-        <LabeledRow label={t("pipeline.config.labelEncode.columnsToEncodeEmptyAllCategorical")}>
+        <LabeledRow label={t("pipeline.config.labelEncode.columnsToEncodeEmptyAllCategorical")} param="columns">
           <ColumnCheckboxes allColumns={columnNames} selected={(params.columns as string[]) ?? []} onChange={(cols) => set("columns", cols)} accentColor="var(--cyan)" />
         </LabeledRow>
       );
@@ -641,11 +771,11 @@ function NodeConfig({
       const ratio = Number(params.ratio ?? 0.2);
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.trainTestSplit.testRatioRatio", { ratio: (ratio * 100).toFixed(0) })}>
+          <LabeledRow label={t("pipeline.config.trainTestSplit.testRatioRatio", { ratio: (ratio * 100).toFixed(0) })} param="ratio">
             <input type="range" min={0.1} max={0.5} step={0.05} value={ratio} onChange={(e) => set("ratio", parseFloat(e.target.value))} className="w-full accent-[var(--success)]" />
             <div className="flex justify-between text-[12px] text-[var(--ink-dim)]"><span>10%</span><span>50%</span></div>
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.trainTestSplit.randomSeed")}>
+          <LabeledRow label={t("pipeline.config.trainTestSplit.randomSeed")} param="seed">
             <input type="number" className={inputClass} value={Number(params.seed ?? 42)} onChange={(e) => set("seed", parseInt(e.target.value, 10))} />
           </LabeledRow>
         </div>
@@ -656,7 +786,7 @@ function NodeConfig({
       const featureCols = columnNames.filter((c) => c !== String(params.target ?? ""));
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.trainModel.algorithm")}>
+          <LabeledRow label={t("pipeline.config.trainModel.algorithm")} param="algorithm">
             <select className={selectClass} value={String(params.algorithm ?? "logistic_regression")} onChange={(e) => set("algorithm", e.target.value)}>
               <optgroup label={t("pipeline.config.trainModel.classification")}>
                 <option value="logistic_regression">{t("pipeline.config.trainModel.logisticRegression")}</option>
@@ -670,13 +800,10 @@ function NodeConfig({
               </optgroup>
             </select>
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.trainModel.targetColumn")}>
-            <select className={selectClass} value={String(params.target ?? "")} onChange={(e) => set("target", e.target.value)}>
-              <option value="">{t("pipeline.config.trainModel.selectTarget")}</option>
-              {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+          <LabeledRow label={t("pipeline.config.trainModel.targetColumn")} param="target">
+            <ColumnSelect value={String(params.target ?? "")} onChange={(v) => set("target", v)} placeholder={t("pipeline.config.trainModel.selectTarget")} columns={columnNames} />
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.trainModel.featuresEmptyAllNumeric")}>
+          <LabeledRow label={t("pipeline.config.trainModel.featuresEmptyAllNumeric")} param="features">
             <ColumnCheckboxes allColumns={featureCols} selected={(params.features as string[]) ?? []} onChange={(cols) => set("features", cols)} accentColor="var(--electric)" />
           </LabeledRow>
         </div>
@@ -687,26 +814,26 @@ function NodeConfig({
       const algo = String(params.algorithm ?? "kmeans");
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.clusterModel.algorithm")}>
+          <LabeledRow label={t("pipeline.config.clusterModel.algorithm")} param="algorithm">
             <select className={selectClass} value={algo} onChange={(e) => set("algorithm", e.target.value)}>
               <option value="kmeans">{t("pipeline.config.clusterModel.kMeans")}</option>
               <option value="dbscan">{t("pipeline.config.clusterModel.dBSCAN")}</option>
             </select>
           </LabeledRow>
           {algo === "kmeans" && (
-            <LabeledRow label={t("pipeline.config.clusterModel.clustersK")}>
+            <LabeledRow label={t("pipeline.config.clusterModel.clustersK")} param="n_clusters">
               <input type="number" className={inputClass} min={2} max={20} value={Number(params.n_clusters ?? 3)} onChange={(e) => set("n_clusters", Number(e.target.value))} />
             </LabeledRow>
           )}
           {algo === "dbscan" && (<>
-            <LabeledRow label={t("pipeline.config.clusterModel.epsilonEps")}>
+            <LabeledRow label={t("pipeline.config.clusterModel.epsilonEps")} param="eps">
               <input type="number" className={inputClass} step={0.1} min={0.1} value={Number(params.eps ?? 0.5)} onChange={(e) => set("eps", Number(e.target.value))} />
             </LabeledRow>
-            <LabeledRow label={t("pipeline.config.clusterModel.minSamples")}>
+            <LabeledRow label={t("pipeline.config.clusterModel.minSamples")} param="min_samples">
               <input type="number" className={inputClass} min={1} value={Number(params.min_samples ?? 5)} onChange={(e) => set("min_samples", Number(e.target.value))} />
             </LabeledRow>
           </>)}
-          <LabeledRow label={t("pipeline.config.clusterModel.featuresEmptyAllNumeric")}>
+          <LabeledRow label={t("pipeline.config.clusterModel.featuresEmptyAllNumeric")} param="features">
             <ColumnCheckboxes allColumns={numericColumns} selected={(params.features as string[]) ?? []} onChange={(cols) => set("features", cols)} accentColor="var(--electric)" />
           </LabeledRow>
         </div>
@@ -722,28 +849,19 @@ function NodeConfig({
     case "visualizeOutput":
       return (
         <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.visualizeOutput.chartType")}>
+          <LabeledRow label={t("pipeline.config.visualizeOutput.chartType")} param="chart_type">
             <select className={selectClass} value={String(params.chart_type ?? "scatter")} onChange={(e) => set("chart_type", e.target.value)}>
               {[["scatter", t("pipeline.config.visualizeOutput.scatter")], ["bar", t("pipeline.config.visualizeOutput.bar")], ["line", t("pipeline.config.visualizeOutput.line")], ["histogram", t("pipeline.config.visualizeOutput.histogram")]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.visualizeOutput.xColumn")}>
-            <select className={selectClass} value={String(params.x_col ?? "")} onChange={(e) => set("x_col", e.target.value)}>
-              <option value="">{t("pipeline.config.visualizeOutput.select")}</option>
-              {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+          <LabeledRow label={t("pipeline.config.visualizeOutput.xColumn")} param="x_col">
+            <ColumnSelect value={String(params.x_col ?? "")} onChange={(v) => set("x_col", v)} placeholder={t("pipeline.config.visualizeOutput.select")} columns={columnNames} />
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.visualizeOutput.yColumn")}>
-            <select className={selectClass} value={String(params.y_col ?? "")} onChange={(e) => set("y_col", e.target.value)}>
-              <option value="">{t("pipeline.config.visualizeOutput.selectOptional")}</option>
-              {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+          <LabeledRow label={t("pipeline.config.visualizeOutput.yColumn")} param="y_col">
+            <ColumnSelect value={String(params.y_col ?? "")} onChange={(v) => set("y_col", v)} placeholder={t("pipeline.config.visualizeOutput.selectOptional")} columns={columnNames} />
           </LabeledRow>
-          <LabeledRow label={t("pipeline.config.visualizeOutput.colorColumnOptional")}>
-            <select className={selectClass} value={String(params.color_col ?? "")} onChange={(e) => set("color_col", e.target.value)}>
-              <option value="">{t("pipeline.config.visualizeOutput.none")}</option>
-              {columnNames.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+          <LabeledRow label={t("pipeline.config.visualizeOutput.colorColumnOptional")} param="color_col">
+            <ColumnSelect value={String(params.color_col ?? "")} onChange={(v) => set("color_col", v)} placeholder={t("pipeline.config.visualizeOutput.none")} columns={columnNames} />
           </LabeledRow>
         </div>
       );
@@ -1536,9 +1654,22 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
   );
 }
 
-export function ConfigPanel({ node, columnNames, numericColumns, datasetInfo, onParamsChange }: ConfigPanelProps) {
+export function ConfigPanel({
+  node, columnNames, numericColumns, datasetInfo, onParamsChange,
+  spec, schema, issues, running, focusField, dependentsCount, onRunUpToHere,
+}: ConfigPanelProps) {
   const t = useT();
   const [activeTab, setActiveTab] = useState<"config" | "preview">("config");
+  const configRef = useRef<HTMLDivElement>(null);
+  const nodeId = node?.id;
+
+  // «Ir al campo»: autoFocus sólo actúa al montar; este efecto cubre el cambio de campo con el panel abierto.
+  useEffect(() => {
+    if (!focusField) return;
+    const target = configRef.current?.querySelector<HTMLElement>('[data-autofocus="true"]');
+    const control = target?.matches("input,select,textarea,button") ? target : target?.querySelector<HTMLElement>("input,select,textarea");
+    control?.focus();
+  }, [focusField, nodeId, activeTab]);
 
   if (!node) {
     return (
@@ -1603,6 +1734,31 @@ export function ConfigPanel({ node, columnNames, numericColumns, datasetInfo, on
   };
   const hasResult = status === "success" || status === "error";
 
+  // S6 (11.5-30): sin ninguna prop nueva se conserva el render heredado.
+  const s6 = spec !== undefined || schema !== undefined || issues !== undefined || running !== undefined
+    || focusField !== undefined || dependentsCount !== undefined;
+  const schemaKnown = schema?.status === "known" ? schema : undefined;
+  const schemaUnknown = schema?.status === "unknown" ? schema : undefined;
+  const effectiveColumns = schemaKnown ? schemaKnown.columns.map((c) => c.name) : schemaUnknown ? [] : columnNames;
+  const effectiveNumeric = schemaKnown
+    ? schemaKnown.columns.filter((c) => !c.dtype || NUMERIC_DTYPE.test(c.dtype)).map((c) => c.name)
+    : schemaUnknown ? [] : numericColumns;
+  const hasColumnParams = spec ? spec.params.some((p) => p.type === "column" || p.type === "columns") : true;
+  const field: FieldState = {
+    active: s6,
+    nodeId: node.id,
+    spec,
+    issues: (issues ?? []).filter((i) => !i.node_id || i.node_id === node.id),
+    readOnly: !!running,
+    focusField,
+    columnsLocked: !!schemaUnknown,
+    created: Object.fromEntries((schemaKnown?.columns ?? []).filter((c) => c.created_by).map((c) => [c.name, c.created_by as string])),
+  };
+  const impact = dependentsCount === undefined ? null
+    : dependentsCount <= 0 ? t("pipeline.sheet.impactNone")
+    : dependentsCount === 1 ? t("pipeline.sheet.impactOne")
+    : t("pipeline.sheet.impactOther", { count: dependentsCount });
+
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Header */}
@@ -1642,15 +1798,55 @@ export function ConfigPanel({ node, columnNames, numericColumns, datasetInfo, on
       {/* Content */}
       <div className="flex-1 min-h-0">
         {(!hasResult || activeTab === "config") && (
-          <div className="p-4 overflow-y-auto h-full custom-scrollbar">
-            <NodeConfig
-              kind={kind}
-              params={params}
-              columnNames={columnNames}
-              numericColumns={numericColumns}
-              datasetInfo={datasetInfo}
-              onChange={(p) => onParamsChange(node.id, p)}
-            />
+          <div ref={configRef} className="p-4 overflow-y-auto h-full custom-scrollbar">
+            <FieldContext.Provider value={field}>
+              {running && (
+                <div className="mb-3"><Notice tone="info">{t("pipeline.sheet.readOnlyRunning")}</Notice></div>
+              )}
+              {schemaUnknown && hasColumnParams && (
+                <div className="mb-3 flex flex-col gap-2">
+                  <Notice tone="warn">{t("pipeline.sheet.columnsUnknown", { node: schemaUnknown.unknown_until ?? nodeNames[kind] })}</Notice>
+                  {onRunUpToHere && (
+                    <button
+                      type="button"
+                      onClick={onRunUpToHere}
+                      disabled={!!running}
+                      className="inline-flex h-10 w-full items-center justify-center rounded-xl border px-4 text-sm font-semibold text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] disabled:opacity-50"
+                      style={{ background: "var(--surface-3)", borderColor: "rgba(255,255,255,0.10)" }}
+                    >
+                      {t("pipeline.sheet.runUpToHere")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {s6 ? (
+                <fieldset disabled={!!running} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                  <NodeConfig
+                    kind={kind}
+                    params={params}
+                    columnNames={effectiveColumns}
+                    numericColumns={effectiveNumeric}
+                    datasetInfo={datasetInfo}
+                    onChange={(p) => onParamsChange(node.id, p)}
+                  />
+                </fieldset>
+              ) : (
+                <NodeConfig
+                  kind={kind}
+                  params={params}
+                  columnNames={effectiveColumns}
+                  numericColumns={effectiveNumeric}
+                  datasetInfo={datasetInfo}
+                  onChange={(p) => onParamsChange(node.id, p)}
+                />
+              )}
+              {impact !== null && (
+                <div className="mt-4 flex flex-col gap-1 border-t pt-3 text-[12px] text-[var(--ink-dim)]" style={{ borderColor: "rgba(255,255,255,0.10)" }}>
+                  <p className="m-0">{t("pipeline.save.appliedNote")}</p>
+                  <p className="m-0">{impact}</p>
+                </div>
+              )}
+            </FieldContext.Provider>
           </div>
         )}
         {hasResult && activeTab === "preview" && result && (

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LocaleProvider } from "../../src/lib/i18n/index";
+import { LocaleProvider, translate } from "../../src/lib/i18n/index";
 import type { Locale } from "../../src/lib/i18n/index";
 import type { Graph, ValidationIssue } from "../../src/lib/pipeline/contracts";
 import { mockCatalog } from "../../src/lib/pipeline/mocks";
@@ -10,7 +10,7 @@ import { mergeIssues } from "../../src/lib/pipeline/validation";
 import { ConfirmDialogContent } from "../../src/components/pipeline/dialogs/ConfirmDialog";
 import { ProblemsListView, gotoProblem, problemRows } from "../../src/components/pipeline/problems/ProblemsPopover";
 import { PipelinesHeaderView, SaveStatusLine, type PipelinesHeaderModel } from "../../src/components/pipeline/header/PipelinesHeader";
-import { PipelineMenuView, RenameDialogContent, SaveCopyDialogContent } from "../../src/components/pipeline/header/PipelineMenu";
+import { PipelineMenuView, RenameDialogContent, SaveCopyDialogContent, pipelineMenuEntries } from "../../src/components/pipeline/header/PipelineMenu";
 import type { ProjectRef } from "../../src/lib/pipeline/contracts";
 import type { SaveInfo } from "../../src/stores/pipeline";
 
@@ -203,15 +203,23 @@ const saveLine = (save: SaveInfo) => render(h(SaveStatusLine, { save, locale: "e
 // ---------------------------------------------------------------- 8. PipelineMenu: every Toolbar action and the two dialogs
 const projects: ProjectRef[] = [{ remote_id: 1, name: "Turbina" }, { remote_id: 2, name: "Compresor" }];
 {
+  const tEs = (path: string, vars?: Record<string, string | number>) => translate("es", path, vars);
+  const entries = pipelineMenuEntries(tEs, {
+    rename: noop, saveCopy: noop, openOther: noop, autoML: noop, publish: noop, clear: noop,
+  });
+  assert.deepEqual(entries.map(entry => entry.label), [
+    "Renombrar…", "Guardar como copia…", "Abrir otro pipeline",
+    "Buscar el mejor modelo (AutoML)", "Publicar como Diseñador", "Limpiar el lienzo…",
+  ]);
+  assert.equal(entries.find(entry => entry.id === "clear")?.variant, "destructive", "Limpiar el lienzo is destructive");
+  assert.deepEqual(entries.filter(entry => entry.separatorBefore).map(entry => entry.id), ["autoML", "clear"]);
+
   const menu = render(h(PipelineMenuView, {
-    name: "Alpha", saveLine: h("span", null, "v3 · guardado"), projects, currentProject: null, openMenu: true,
+    name: "Alpha", saveLine: h("span", null, "v3 · guardado"), projects, currentProject: null,
     onOpenOther: noop, onAutoML: noop, onPublish: noop, onClear: noop, onRename: noop, onSaveCopy: noop,
   }));
-  for (const label of ["Renombrar…", "Guardar como copia…", "Abrir otro pipeline", "Buscar el mejor modelo (AutoML)", "Publicar como Diseñador", "Limpiar el lienzo…"]) {
-    assert.ok(menu.includes(label), label);
-  }
-  assert.match(menu, /data-variant="destructive"[^>]*>[^<]*Limpiar/, "Limpiar el lienzo is destructive");
   assert.ok(menu.includes("Opciones de «Alpha»"), "the trigger names the pipeline");
+  assert.ok(menu.includes("Alpha") && menu.includes("v3 · guardado"), "the button carries the name and the save line");
 
   const rename = render(h(RenameDialogContent, {
     name: "Alpha", project: null, projects,

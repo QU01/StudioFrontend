@@ -1,3 +1,6 @@
+// @pipeline-ui-gate
+import { STAGE_COLORS } from "./stages";
+
 export type NodeKind =
   | "dataSource"
   | "filterRows"
@@ -58,18 +61,21 @@ export interface IOContract {
   outputs: IOPort[];
 }
 
+// Port type colours (11.5 UI-SPEC §Color R-7). They paint the handle and the type label as text, so every
+// tone clears 4.5:1 on --surface-2, and none is the brand magenta (vetoed in product). Colour is never the
+// only signal of a type: the label reads the type and the handle's aria-label says `port: Type`. A table's
+// label is drawn in --ink-muted by the card so the most common type does not saturate it.
 export const IO_PORT_COLORS: Record<IOPortType, string> = {
-  DataFrame:   "#007bff",
-  NumpyArray:  "#17C2D7",
-  TorchModel:  "#E83E8C",
-  Dict:        "#F39C12",
-  Scalar:      "#9367B4",
-  Vocab:       "#0ea5e9",
-  Any:         "#6c757d",
-  // ── Física (D-55, plan 02-08 — UI-SPEC Canvas additions) ──
-  // El color NUNCA es la única señal de tipo: el tooltip `nombre: Tipo` lo acompaña.
-  DomainModel: "#E23EC0",   // referencia al artefacto Modelo de Dominio
-  Theta:       "#F5C518",   // vector de diseño θ
+  DataFrame:   "#4DA3FF",
+  Vocab:       "#5EEAD4",
+  NumpyArray:  "#C4B5FD",   // shown to the user as "Tensor"
+  TorchModel:  "#F472B6",
+  Dict:        "#FBBF24",
+  Scalar:      "#A5B4FC",
+  Any:         "#9AA6B4",
+  // Physics (D-55, plan 02-08)
+  DomainModel: "#FDBA74",   // reference to the Domain Model artefact
+  Theta:       "#F5C518",   // design vector theta
   QoIs:        "#5CC8E8",   // quantities of interest (dict)
 };
 
@@ -151,11 +157,12 @@ export const IO_CONTRACTS: Record<NodeKind, IOContract> = {
   //   resultado del nodo previo por el edge sin handle o con targetHandle == "theta"; sin
   //   puerto conectado sólo valen constantes/expresiones (un binding theta ⇒ error explícito
   //   «el puerto theta no está conectado»). `dict` (Dict) — constantes/bindings del nodo previo,
-  //   también opcional. `IOPort` no modela `optional`: se documenta aquí y en `description`.
+  //   también opcional. `IOPort` no modela `optional`: se documenta aquí; el texto de cada puerto
+  //   que ve la persona usuaria viene del catálogo (`description` L10n), no de este fallback.
   //   Salidas: `artifacts` (Dict = extras.artifacts: invocation_id, artifacts, fidelity, origin,
   //   generator_ref, outputs, output_dir, duration_s, params) y `dataset` (DataFrame:
   //   kind · path · sha256 · size_bytes · units, una fila por artefacto).
-  cadGeometry:        { inputs: [{ name: "theta", type: "Theta", description: "θ del nodo previo (opcional)" }, { name: "dict", type: "Dict", description: "constantes / bindings (opcional)" }], outputs: [{ name: "artifacts", type: "Dict" }, { name: "dataset", type: "DataFrame" }] },
+  cadGeometry:        { inputs: [{ name: "theta", type: "Theta" }, { name: "dict", type: "Dict" }], outputs: [{ name: "artifacts", type: "Dict" }, { name: "dataset", type: "DataFrame" }] },
 };
 
 // Contrato efectivo de un nodo: el dinámico de customPython (params.io_contract)
@@ -232,20 +239,20 @@ export const NODE_META: Record<NodeKind, NodeMeta> = {
   tfidfVectorizer:   { label: "TF-IDF Vectorizer", color: "#67e8f9", iconName: "BarChart2",  category: "NLP" },
   dataProfile:       { label: "Data Profile",      color: "#a78bfa", iconName: "BarChart2",  category: "Analyze" },
   exportPDF:         { label: "Export PDF",         color: "#f472b6", iconName: "FileText",  category: "Export" },
-  // ── Física (D-55, plan 02-08) — misma anatomía PipelineNode, color magenta #E23EC0.
-  // El magenta es el color de identidad de la categoría (UI-SPEC Color §): header
-  // gradient + border-left + eyebrow. NO introduce una segunda anatomía de nodo.
-  domainModel:             { label: "Modelo de Dominio",      color: "#E23EC0", iconName: "Atom",      category: "Física" },
-  pinnResidual:            { label: "PINN (residual-defined)", color: "#E23EC0", iconName: "Sigma",     category: "Física" },
-  neuralOperatorSurrogate: { label: "Neural Operator Surrogate", color: "#E23EC0", iconName: "Waves", category: "Física" },
-  // phycoreDesign (D-138 #3, plan 08-32): misma identidad magenta de la categoría
-  // Física (dato de NODE_META, no estilo — única excepción de hex del UI-SPEC);
+  // ── Física (D-55, plan 02-08) — misma anatomía PipelineNode. Desde 11.5 (R-6/R-7) el color de la
+  // categoría es el de la etapa «Física» de stages.ts: el magenta de marca está vetado en producto y
+  // la tarjeta ya no usa este color (pinta la tesela con el color de la etapa del catálogo); sólo lo
+  // leen el minimapa y los modales heredados.
+  domainModel:             { label: "Modelo de Dominio",      color: STAGE_COLORS.physics, iconName: "Atom",      category: "Física" },
+  pinnResidual:            { label: "PINN (residual-defined)", color: STAGE_COLORS.physics, iconName: "Sigma",     category: "Física" },
+  neuralOperatorSurrogate: { label: "Neural Operator Surrogate", color: STAGE_COLORS.physics, iconName: "Waves", category: "Física" },
+  // phycoreDesign (D-138 #3, plan 08-32): misma identidad de la categoría Física;
   // icono Compass (A5 del UI-SPEC: Atom ya lo usa domainModel).
-  phycoreDesign:           { label: "Diseño phycore",           color: "#E23EC0", iconName: "Compass",   category: "Física" },
-  // cadGeometry (D-156, plan 09-13): misma identidad magenta de la categoría Física (dato de
-  // NODE_META, única excepción de hex del 09-UI-SPEC); icono Cuboid (verificado en lucide 1.7);
-  // label en inglés como el resto de la paleta (D-162: el label de NODE_META es dato).
-  cadGeometry:             { label: "CAD Geometry",              color: "#E23EC0", iconName: "Cuboid",    category: "Física" },
+  phycoreDesign:           { label: "Diseño phycore",           color: STAGE_COLORS.physics, iconName: "Compass",   category: "Física" },
+  // cadGeometry (D-156, plan 09-13): misma identidad de la categoría Física; icono Cuboid
+  // (verificado en lucide 1.7); label en inglés como el resto de la paleta (D-162: el label de
+  // NODE_META es dato de respaldo).
+  cadGeometry:             { label: "CAD Geometry",              color: STAGE_COLORS.physics, iconName: "Cuboid",    category: "Física" },
 };
 
 export const NODE_KIND_ORDER: NodeKind[] = [

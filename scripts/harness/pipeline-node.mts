@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ReactFlowProvider } from "@xyflow/react";
+import { createRequire } from "node:module";
 import { LocaleProvider } from "../../src/lib/i18n/index";
 import type { Locale } from "../../src/lib/i18n/index";
 import type { NodeSpec } from "../../src/lib/pipeline/contracts";
@@ -10,6 +10,9 @@ import { IO_PORT_COLORS, NODE_META } from "../../src/components/pipeline/nodeTyp
 import { STAGE_COLORS } from "../../src/components/pipeline/stages";
 import { PipelineNode, PipelineNodeView, shortError, type PipelineNodeData } from "../../src/components/pipeline/nodes/PipelineNode";
 
+// The components under test are loaded as CommonJS by tsx, so React Flow's context must come from the same
+// (CommonJS) copy; the ESM entry would be a second, unrelated context.
+const { ReactFlowProvider } = createRequire(import.meta.url)("@xyflow/react") as typeof import("@xyflow/react");
 const h = React.createElement;
 const noop = () => {};
 const render = (child: React.ReactNode, locale: Locale = "es") =>
@@ -27,7 +30,8 @@ const data = (kind: string, over: Partial<PipelineNodeData> = {}): PipelineNodeD
   ({ kind, params: {}, ...over }) as PipelineNodeData;
 const card = (kind: string, over: Partial<PipelineNodeData> = {}, view: Record<string, unknown> = {}, locale: Locale = "es") =>
   render(h(PipelineNodeView, { id: "n1", data: data(kind, over), selected: false, spec: spec(kind), ...view } as never), locale);
-const footer = (html: string) => {
+const footer = (raw: string) => {
+  const html = raw.replaceAll(" ", " ");
   const m = html.match(/<div[^>]*data-node-footer[\s\S]*?<\/div><\/div>|<div[^>]*data-node-footer[\s\S]*$/);
   assert.ok(m, "footer present");
   return m[0];

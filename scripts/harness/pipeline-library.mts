@@ -43,7 +43,7 @@ const rowProps = { onToggle: noop, onAdd: noop, onOpenSheet: noop };
   assert.ok(!connected.includes("Añadir al lienzo"), "the connected action replaces add to canvas");
 
   const source = render(h(LibraryRow, { spec: spec("dataSource"), expanded: true, ...rowProps }));
-  assert.ok(source.includes("Entra: nada. Sale: Tabla."), "no inputs reads «nada»");
+  assert.ok(source.includes('aria-label="Entra: nada. Sale: Tabla"'), "no inputs reads «nada»");
 
   const locked = render(h(LibraryRow, { spec: spec("buildVocab"), expanded: false, disabled: true, ...rowProps }));
   assert.match(locked, /aria-disabled="true"/);

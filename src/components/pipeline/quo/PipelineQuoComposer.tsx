@@ -81,13 +81,13 @@ export function PipelineQuoComposerView({ value, onValueChange, onSend, onStop, 
           {chip.text}
         </button>)}
         <span className="flex-1" />
+        <span className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }} aria-live="polite">
+          {editing ? <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} /> : <QuoMark size={20} color="var(--cyan)" />}
+          {editing ? t("pipeline.quo.editing") : t("pipeline.quo.composerNote")}
+        </span>
         {isStreaming ? <button type="button" data-action="stop" className="hitl-focusable" style={buttonStyle} aria-label={t("pipeline.quo.stop")} title={t("pipeline.quo.stop")} onClick={onStop}><Square size={16} aria-hidden="true" /></button>
           : <button type="button" data-action="send" className="hitl-focusable disabled:opacity-50" style={buttonStyle} disabled={!value.trim()} aria-label={t("pipeline.quo.send")} title={t("pipeline.quo.send")} onClick={() => send(value)}><ArrowUp size={16} aria-hidden="true" /></button>}
       </div>
-      <p className="m-0 flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }} aria-live="polite">
-        {editing ? <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} /> : <QuoMark size={20} color="var(--cyan)" />}
-        {editing ? t("pipeline.quo.editing") : t("pipeline.quo.composerNote")}
-      </p>
     </div>
   );
 }

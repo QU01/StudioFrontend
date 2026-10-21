@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../../src/lib/i18n/index";
 import { chrome } from "../../src/lib/ui/chrome";
 import { mockOpenDocument } from "../../src/lib/pipeline/mocks";
+import { createMockPipelineApi } from "../../src/lib/pipeline/api";
 import { useAgentStream } from "../../src/stores/agentStream";
 import { usePipelineStore } from "../../src/stores/pipeline";
 import { PipelineQuoComposer, PipelineQuoComposerView, sendPipelineMessage, type PipelineComposerSendOptions } from "../../src/components/pipeline/quo/PipelineQuoComposer";
@@ -82,6 +83,9 @@ try {
   assert.equal(calls.length, countBeforeEmpty);
   props.value = "Mensaje de teclado";
   const textarea = () => viewElements().find(el => el.props["data-action"] === "message")!;
+  const target = { value: "Mensaje de teclado", scrollHeight: 210, style: { height: "" } };
+  (textarea().props.onChange as (event: unknown) => void)({ target });
+  assert.equal(props.value, target.value); assert.equal(target.style.height, "84px");
   let prevented = 0;
   const key = (shiftKey: boolean, isComposing = false) => (textarea().props.onKeyDown as (e: unknown) => void)({ key: "Enter", shiftKey, nativeEvent: { isComposing }, preventDefault: () => { prevented++; } });
   key(true); key(false, true);
@@ -132,7 +136,7 @@ try {
   html = render(h(QuoTurnBanner));
   for (const text of ["QUO hizo 3 cambios en el pipeline.", "Deshacer los cambios de QUO", "Entendido", "border-radius:12px", "padding:8px 12px", "var(--cyan) 35%", chrome.composer]) assert.ok(html.includes(text), text);
   let banner = inspect(QuoTurnBanner, {});
-  await click(banner.find(el => el.props["data-action"] === "undo-turn")!);
+  await Promise.all([click(banner.find(el => el.props["data-action"] === "undo-turn")!), click(banner.find(el => el.props["data-action"] === "undo-turn")!)]);
   assert.equal(undos, 1); assert.deepEqual(undoCalls, ["turn-3"]);
   await click(banner.find(el => el.props["data-action"] === "dismiss-turn")!);
   assert.equal(dismisses, 1); assert.equal(render(h(QuoTurnBanner)), "");
@@ -145,8 +149,43 @@ try {
   usePipelineStore.setState({ notice: { key: "pipeline.save.noChanges", vars: { version: 1 } } });
   assert.equal(render(h(QuoTurnBanner)), "", "unrelated notices are not turn summaries");
   const css = readFileSync(new URL("../../src/app/globals.css", import.meta.url), "utf8");
-  assert.match(css, /\.quo-touched\s*\{[^}]*outline:\s*2px solid var\(--cyan\);[^}]*outline-offset:\s*2px;/s);
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.quo-touched\s*\{[^}]*animation:\s*none\s*!important;/s);
+  assert.match(css, /\.quo-touched\s*\{[^}]*outline:\s*2px solid var\(--cyan\);[^}]*outline-offset:\s*2px;/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.quo-touched\s*\{[^}]*animation:\s*none\s*!important;/);
+  // Exercise the real singleton and mock API: the rendered button undoes all three
+  // operations as one history entry and restores the authoritative graph.
+  usePipelineStore.setState(pipelineBefore, true);
+  const api = createMockPipelineApi();
+  usePipelineStore.getState().setApi(api);
+  const doc = await usePipelineStore.getState().openDocument();
+  assert.ok(doc);
+  const beforeGraph = structuredClone(usePipelineStore.getState().graph);
+  const result = await api.simulateQuoOps(doc.doc_id, [
+    { op: "set_params", op_id: "quo-params", node_id: "vocab", params: { min_freq: 9 } },
+    { op: "rename_node", op_id: "quo-name", node_id: "source", label: "Fuente QUO" },
+    { op: "add_node", op_id: "quo-add", node: { id: "quo-extra", kind: "tokenize", params: {}, position: { x: 400, y: 0 } } },
+  ], "real-turn");
+  assert.equal(result.applied, true);
+  assert.equal(usePipelineStore.getState().undo.length, 1);
+  usePipelineStore.getState().endQuoTurn("real-turn");
+  assert.ok(render(h(QuoTurnBanner)).includes("QUO hizo 3 cambios"));
+  banner = inspect(QuoTurnBanner, {});
+  await click(banner.find(el => el.props["data-action"] === "undo-turn")!);
+  assert.deepEqual(usePipelineStore.getState().graph, beforeGraph);
+  assert.deepEqual((await api.getActiveDocument())?.graph, beforeGraph);
+  assert.equal(usePipelineStore.getState().undo.length, 0);
+  assert.equal(usePipelineStore.getState().redo.length, 1);
+  assert.equal(usePipelineStore.getState().quoTurn, null);
+  await usePipelineStore.getState().loadCatalog();
+  usePipelineStore.getState().select(["vocab"]);
+  const composerProps = inspect(PipelineQuoComposer, {}).find(el => el.type === PipelineQuoComposerView)!.props;
+  assert.ok(composerProps.selectedNodeName);
+  const actualChips = inspect(PipelineQuoComposerView, composerProps as never);
+  const callsBefore = calls.length;
+  await click(actualChips.find(el => el.props["data-action"] === "improve")!);
+  assert.equal(calls.length, callsBefore + 1);
+  assert.ok(calls.at(-1)!.text.includes(String(composerProps.selectedNodeName)));
+  assert.deepEqual(calls.at(-1)!.options.pipeline_target, { doc_id: doc.doc_id, revision: usePipelineStore.getState().revision });
+  usePipelineStore.getState().setApi(pipelineBefore.api);
   console.log("pipeline-quo: OK");
 } finally {
   useAgentStream.setState(agentBefore, true);

@@ -2,6 +2,17 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* Pipeline edits by QUO stay distinct until the shared turn is dismissed. */
+.quo-touched {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quo-touched {
+    animation: none !important;
+  }
+}
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

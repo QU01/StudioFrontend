@@ -1,5 +1,7 @@
 "use client";
 
+// @pipeline-ui-gate
+
 // Config compartida de los nodos PINN (pinnResidual) y Neural Operator
 // (neuralOperatorSurrogate) — D-55/RQ-2.2-2/PHY-13, plan 02-08.
 //
@@ -13,15 +15,18 @@
 //
 // NeuralOp: select de model_name poblado por introspección del CapabilityReport
 //   (PHY-13). Sin physicsnemo, panel degradado con el helper y nodo no-ejecutable.
+//
+// D-230 (11.5-36): todo el copy sale de `useT` bajo `pipeline.nodeConfig.physics.*`;
+// los identificadores (fn_src, feature_cols, phys_w, epochs, ens_k) no se traducen.
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
+import { labelStyle } from "@/components/phy/ui";
+import { useT } from "@/lib/i18n";
 import { getPhysicsCapabilities, findBackend, type PhysicsCapabilities } from "@/lib/physicsCapabilities";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
-
-const PHYSICSNEMO_HELPER = "Instala quasar[physicsnemo]";
 
 // Plantillas de residual first-party conocidas (espejo de RESIDUAL_TEMPLATES del
 // backend — residual_engine.py). El autor las elige por id; jamás las redefine.
@@ -47,11 +52,10 @@ interface ResidualTermRow {
   fn_src?: string;
 }
 
-const fieldLabel = "text-[11px] text-white/40 uppercase tracking-wider font-bold";
 const controlClass =
-  "w-full bg-[#1a2030] border border-white/10 rounded-md px-2.5 py-1.5 text-[13px] text-white/80 focus:outline-none focus:border-[#E23EC0] transition-colors";
+  "w-full bg-[var(--surface-2)] border border-[var(--border)] rounded-md px-2.5 py-2 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)] transition-colors";
 const smallControl =
-  "bg-[#1a2030] border border-white/10 rounded px-2 py-1 text-[12px] text-white/80 focus:outline-none focus:border-[#E23EC0]";
+  "bg-[var(--surface-2)] border border-[var(--border)] rounded px-2 py-1 text-[12px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--electric)]";
 
 /** Lee params.residual (dict {terms:[...]} | string plantilla) → filas editables. */
 function readTerms(residual: unknown): ResidualTermRow[] {
@@ -98,10 +102,11 @@ function writeTerms(rows: ResidualTermRow[]): Record<string, unknown> {
 function ColumnsField({
   label, columns, selected, onChange,
 }: { label: string; columns: string[]; selected: string[]; onChange: (cols: string[]) => void }) {
+  const t = useT();
   if (columns.length === 0) {
     return (
       <div className="flex flex-col gap-1">
-        <label className={fieldLabel}>{label} (CSV)</label>
+        <label style={labelStyle}>{t("pipeline.nodeConfig.physics.csvHint", { label })}</label>
         <input
           type="text"
           className={controlClass}
@@ -114,7 +119,7 @@ function ColumnsField({
   }
   return (
     <div className="flex flex-col gap-1">
-      <label className={fieldLabel}>{label}</label>
+      <label style={labelStyle}>{label}</label>
       <div className="flex flex-col gap-1 max-h-32 overflow-y-auto custom-scrollbar pr-1">
         {columns.map((col) => {
           const checked = selected.includes(col);
@@ -124,9 +129,9 @@ function ColumnsField({
                 type="checkbox"
                 checked={checked}
                 onChange={(e) => onChange(e.target.checked ? [...selected, col] : selected.filter((c) => c !== col))}
-                style={{ accentColor: "#E23EC0" }}
+                style={{ accentColor: "var(--electric)" }}
               />
-              <span className="text-[12px] text-white/70 group-hover:text-white truncate">{col}</span>
+              <span className="text-[12px] text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)] truncate">{col}</span>
             </label>
           );
         })}
@@ -139,15 +144,16 @@ function ColumnsField({
 function BackendSelector({
   value, caps, onChange,
 }: { value: string; caps: PhysicsCapabilities | null; onChange: (backend: string) => void }) {
+  const t = useT();
   const nemo = caps ? findBackend(caps, "physicsnemo") : undefined;
   const nemoAvailable = !!nemo?.available;
   return (
-    <div className="flex flex-col gap-1.5">
-      <label className={fieldLabel}>Backend</label>
-      <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
+      <label style={labelStyle}>{t("pipeline.nodeConfig.physics.backend")}</label>
+      <div className="flex flex-col gap-1">
         <label className="flex items-center gap-2 cursor-pointer">
-          <input type="radio" name="backend" checked={value === "core"} onChange={() => onChange("core")} style={{ accentColor: "#E23EC0" }} />
-          <span className="text-[13px] text-white/80">Core</span>
+          <input type="radio" name="backend" checked={value === "core"} onChange={() => onChange("core")} style={{ accentColor: "var(--electric)" }} />
+          <span className="text-[12px] text-[var(--ink-primary)]">{t("pipeline.nodeConfig.physics.core")}</span>
         </label>
         <label className={`flex items-center gap-2 ${nemoAvailable ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}>
           <input
@@ -156,16 +162,16 @@ function BackendSelector({
             checked={value === "physicsnemo"}
             disabled={!nemoAvailable}
             onChange={() => nemoAvailable && onChange("physicsnemo")}
-            style={{ accentColor: "#E23EC0" }}
+            style={{ accentColor: "var(--electric)" }}
           />
-          <span className="text-[13px] text-white/80">PhysicsNeMo</span>
+          <span className="text-[12px] text-[var(--ink-primary)]">{t("pipeline.nodeConfig.physics.physicsNeMo")}</span>
         </label>
         {!nemoAvailable && (
           <div
-            className="text-[11px] rounded px-2 py-1.5 mt-0.5"
-            style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.30)", color: "var(--warning)" }}
+            className="text-[12px] rounded px-2 py-1"
+            style={{ background: "color-mix(in oklch, var(--warning) 8%, transparent)", border: "1px solid color-mix(in oklch, var(--warning) 30%, transparent)", color: "var(--warning)" }}
           >
-            {PHYSICSNEMO_HELPER}
+            {t("pipeline.nodeConfig.physics.installHelper")}
           </div>
         )}
       </div>
@@ -174,6 +180,7 @@ function BackendSelector({
 }
 
 export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props) {
+  const t = useT();
   const set = (key: string, value: unknown) => onChange({ ...params, [key]: value });
   const [caps, setCaps] = useState<PhysicsCapabilities | null>(null);
 
@@ -192,23 +199,23 @@ export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props
     return (
       <div className="space-y-4">
         {!caps ? (
-          <div className="flex items-center gap-2 text-[12px] text-white/40 py-2">
-            <Loader2 size={14} className="animate-spin" /> Consultando backends…
+          <div className="flex items-center gap-2 text-[12px] text-[var(--ink-dim)] py-2">
+            <Loader2 size={14} className="animate-spin" /> {t("pipeline.nodeConfig.physics.querying")}
           </div>
         ) : !nemoAvailable ? (
           <div
-            className="rounded-lg px-3 py-3 space-y-1.5"
-            style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.30)" }}
+            className="rounded-lg px-3 py-2 space-y-1"
+            style={{ background: "color-mix(in oklch, var(--warning) 8%, transparent)", border: "1px solid color-mix(in oklch, var(--warning) 30%, transparent)" }}
           >
             <div className="text-[12px] font-semibold" style={{ color: "var(--warning)" }}>
-              Backend degradado — Neural Operator no ejecutable
+              {t("pipeline.nodeConfig.physics.degradedHeading")}
             </div>
-            <div className="text-[11px]" style={{ color: "var(--warning)" }}>{PHYSICSNEMO_HELPER}</div>
-            {nemo?.reason && <div className="text-[11px] text-white/40">{nemo.reason}</div>}
+            <div className="text-[12px]" style={{ color: "var(--warning)" }}>{t("pipeline.nodeConfig.physics.installHelper")}</div>
+            {nemo?.reason && <div className="text-[12px] text-[var(--ink-dim)]">{nemo.reason}</div>}
           </div>
         ) : (
           <div className="flex flex-col gap-1">
-            <label className={fieldLabel}>Modelo (introspección del registro)</label>
+            <label style={labelStyle}>{t("pipeline.nodeConfig.physics.model")}</label>
             <select className={controlClass} value={modelName} onChange={(e) => set("model_name", e.target.value)}>
               {models.length === 0 && <option value={modelName}>{modelName}</option>}
               {models.map((m) => <option key={m} value={m}>{m}</option>)}
@@ -237,33 +244,42 @@ export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props
       {/* Términos de residual parametrizables (RQ-2.2-2) */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <label className={fieldLabel}>Términos de residual</label>
+          <label style={labelStyle}>{t("pipeline.nodeConfig.physics.terms")}</label>
           <button
             type="button"
             onClick={addRow}
-            className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px]"
-            style={{ color: "#E23EC0", border: "1px solid rgba(226,62,192,0.30)" }}
+            className="flex items-center gap-1 px-2 py-0.5 rounded text-[12px]"
+            style={{ color: "var(--electric)", border: "1px solid color-mix(in oklch, var(--electric) 30%, transparent)" }}
           >
-            <Plus size={11} /> Término
+            <Plus size={11} /> {t("pipeline.nodeConfig.physics.addTerm")}
           </button>
         </div>
 
-        {rows.length === 0 && <p className="text-[11px] text-white/30 italic">Sin términos — agrega al menos uno.</p>}
+        {rows.length === 0 && (
+          <p className="text-[12px] text-[var(--ink-dim)] italic">{t("pipeline.nodeConfig.physics.noTerms")}</p>
+        )}
 
         {rows.map((row, idx) => (
-          <div key={idx} className="rounded-lg p-2.5 space-y-2" style={{ background: "#1a2030", border: "1px solid rgba(255,255,255,0.06)" }}>
+          <div key={idx} className="rounded-lg p-2 space-y-2" style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}>
             <div className="flex items-center gap-2">
               <input
                 className={`flex-1 ${smallControl}`}
                 value={row.name}
-                placeholder="nombre"
+                placeholder={t("pipeline.nodeConfig.physics.namePlaceholder")}
                 onChange={(e) => updateRow(idx, { name: e.target.value })}
               />
               <select className={smallControl} value={row.source} onChange={(e) => updateRow(idx, { source: e.target.value as "template" | "fn_src" })}>
-                <option value="template">plantilla</option>
-                <option value="fn_src">fn_src</option>
+                <option value="template">{t("pipeline.nodeConfig.physics.template")}</option>
+                <option value="fn_src">{t("pipeline.nodeConfig.physics.fnSrc")}</option>
               </select>
-              <button type="button" onClick={() => removeRow(idx)} className="text-white/20 hover:text-red-400 p-1"><Trash2 size={13} /></button>
+              <button
+                type="button"
+                onClick={() => removeRow(idx)}
+                aria-label={t("pipeline.nodeConfig.physics.removeTerm")}
+                className="text-[var(--ink-dim)] hover:text-[var(--error)] p-1"
+              >
+                <Trash2 size={13} />
+              </button>
             </div>
 
             {row.source === "template" ? (
@@ -272,7 +288,7 @@ export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props
               </select>
             ) : (
               <div>
-                <div style={{ height: 120, border: "1px solid rgba(226,62,192,0.30)", borderRadius: 6, overflow: "hidden" }}>
+                <div style={{ height: 120, border: "1px solid color-mix(in oklch, var(--electric) 30%, transparent)", borderRadius: 6, overflow: "hidden" }}>
                   <MonacoEditor
                     height="120px"
                     language="python"
@@ -282,15 +298,15 @@ export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props
                     options={{ minimap: { enabled: false }, fontSize: 12, lineNumbers: "on", scrollBeyondLastLine: false, wordWrap: "on", automaticLayout: true }}
                   />
                 </div>
-                <p className="text-[10px] text-white/30 mt-1 leading-relaxed">
-                  Este código corre siempre en el sandbox de Quasar (tier physics-extras). El editor es solo texto.
+                <p className="text-[12px] text-[var(--ink-dim)] mt-1 leading-relaxed">
+                  {t("pipeline.nodeConfig.physics.sandboxNote")}
                 </p>
               </div>
             )}
 
             <div className="grid grid-cols-2 gap-2">
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] text-white/30 uppercase tracking-wider">weight</label>
+                <label style={labelStyle}>{t("pipeline.nodeConfig.physics.weight")}</label>
                 <input
                   type="number"
                   step={0.1}
@@ -300,10 +316,10 @@ export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] text-white/30 uppercase tracking-wider">tipo</label>
+                <label style={labelStyle}>{t("pipeline.nodeConfig.physics.kind")}</label>
                 <select className={smallControl} value={row.kind} onChange={(e) => updateRow(idx, { kind: e.target.value as "soft" | "hard" })}>
-                  <option value="soft">soft</option>
-                  <option value="hard">hard</option>
+                  <option value="soft">{t("pipeline.nodeConfig.physics.soft")}</option>
+                  <option value="hard">{t("pipeline.nodeConfig.physics.hard")}</option>
                 </select>
               </div>
             </div>
@@ -318,15 +334,15 @@ export function PhysicsNodeConfig({ kind, params, columnNames, onChange }: Props
       {/* physics_weight + epochs + ensemble_k */}
       <div className="grid grid-cols-3 gap-2">
         <div className="flex flex-col gap-1">
-          <label className={fieldLabel}>phys_w</label>
+          <label style={labelStyle}>{t("pipeline.nodeConfig.physics.physicsWeight")}</label>
           <input type="number" step={0.1} className={controlClass} value={Number(params.physics_weight ?? 1.0)} onChange={(e) => set("physics_weight", Number(e.target.value))} />
         </div>
         <div className="flex flex-col gap-1">
-          <label className={fieldLabel}>epochs</label>
+          <label style={labelStyle}>{t("pipeline.nodeConfig.physics.epochs")}</label>
           <input type="number" min={1} className={controlClass} value={Number(params.epochs ?? 200)} onChange={(e) => set("epochs", Math.max(1, Number(e.target.value) || 200))} />
         </div>
         <div className="flex flex-col gap-1">
-          <label className={fieldLabel}>ens_k</label>
+          <label style={labelStyle}>{t("pipeline.nodeConfig.physics.ensembleK")}</label>
           <input type="number" min={1} className={controlClass} value={Number(params.ensemble_k ?? 1)} onChange={(e) => set("ensemble_k", Math.max(1, Number(e.target.value) || 1))} />
         </div>
       </div>

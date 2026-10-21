@@ -9,6 +9,10 @@ import { resolveShortcut, type ShortcutEvent } from "../../src/lib/pipeline/shor
 import { mergeIssues } from "../../src/lib/pipeline/validation";
 import { ConfirmDialogContent } from "../../src/components/pipeline/dialogs/ConfirmDialog";
 import { ProblemsListView, gotoProblem, problemRows } from "../../src/components/pipeline/problems/ProblemsPopover";
+import { PipelinesHeaderView, SaveStatusLine, type PipelinesHeaderModel } from "../../src/components/pipeline/header/PipelinesHeader";
+import { PipelineMenuView, RenameDialogContent, SaveCopyDialogContent } from "../../src/components/pipeline/header/PipelineMenu";
+import type { ProjectRef } from "../../src/lib/pipeline/contracts";
+import type { SaveInfo } from "../../src/stores/pipeline";
 
 const h = React.createElement;
 const noop = () => {};
@@ -112,5 +116,121 @@ assert.deepEqual(calls, ["select:vocab", "sheet:config:min_freq", "focus:vocab"]
 
 const englishProblems = render(h(ProblemsListView, { rows, onGoToNode: noop }), "en");
 assert.ok(englishProblems.includes("Before running, fix 2 problems"), "the list speaks English when asked");
+
+// ---------------------------------------------------------------- 4. header shell: title, tabs and the runs counter
+const NOW = Date.parse("2026-10-20T18:05:00Z");
+const baseModel: PipelinesHeaderModel = {
+  docName: "Turbina",
+  tab: "canvas",
+  save: { state: "saved", version: 3, savedAt: NOW - 120_000 },
+  runCount: 14,
+  issueCount: 0,
+  graphEmpty: false,
+  now: NOW,
+};
+const headerProps = {
+  onTabChange: noop, onSave: noop, onRun: noop, onStop: noop, onUndo: noop, onRedo: noop, onOpenProblems: noop,
+};
+const renderHeader = (patch: Partial<PipelinesHeaderModel> = {}) =>
+  render(h(PipelinesHeaderView, { ...headerProps, model: { ...baseModel, ...patch } }));
+{
+  const html = renderHeader();
+  assert.ok(html.includes("PIPELINES"), "the module title is PIPELINES");
+  assert.ok(html.includes("Construye, entiende y ejecuta flujos de datos"), "the tagline is shown");
+  assert.match(html, /aria-label="Secciones del pipeline"/);
+  for (const label of ["Lienzo", "Corridas", "Versiones", "Plantillas"]) assert.ok(html.includes(`>${label}<`), label);
+  assert.match(html, /Corridas[\s\S]{0,200}>14</, "the runs tab carries its counter");
+}
+
+// ---------------------------------------------------------------- 5. save line: new, dirty, saving, saved, error, conflict
+const saveLine = (save: SaveInfo) => render(h(SaveStatusLine, { save, locale: "es", now: NOW, onRetry: noop }));
+{
+  assert.ok(saveLine({ state: "new", version: 0 }).includes("Nuevo · sin guardar"));
+  const dirty = saveLine({ state: "dirty", version: 3 });
+  assert.ok(dirty.includes("v3 · cambios sin guardar"));
+  assert.match(dirty, /var\(--warning\)/, "unsaved changes are a warning");
+  assert.ok(saveLine({ state: "saving", version: 3 }).includes("Guardando…"));
+  assert.ok(saveLine({ state: "saved", version: 3, savedAt: NOW - 120_000 }).includes("v3 · guardado hace 2 min"));
+  const error = saveLine({ state: "error", version: 3, error: "boom" });
+  assert.ok(error.includes("No se pudo guardar"));
+  assert.match(error, /<button[^>]*>Reintentar<\/button>/, "Reintentar is a real button");
+  assert.ok(saveLine({ state: "conflict", version: 3 }).includes("Hay una versión más nueva"));
+}
+
+// ---------------------------------------------------------------- 6. status pill, Ejecutar/Detener and the problem count
+{
+  assert.ok(renderHeader().includes("Grafo válido · listo para ejecutar"));
+  const empty = renderHeader({ graphEmpty: true });
+  assert.ok(empty.includes("Lienzo vacío"));
+
+  const problems = renderHeader({ issueCount: 2 });
+  assert.ok(problems.includes("2 problemas"));
+  assert.match(problems, /<button[^>]*>2 problemas/, "the pill becomes a button when there are problems");
+  assert.match(problems, /<button[^>]*data-cta="run"[^>]*aria-disabled="true"/, "Ejecutar stays focusable but blocked");
+  assert.ok(!/data-cta="run"[^>]*\sdisabled=/.test(problems), "blocked is aria-disabled, not disabled");
+
+  const open = renderHeader();
+  assert.equal(count(open, /data-cta="run"/g), 1, "one CTA");
+  const runButton = open.match(/<button[^>]*data-cta="run"[^>]*>/)?.[0] ?? "";
+  assert.match(runButton, /var\(--electric\)/, "without problems it is the electric CTA");
+  assert.ok(!runButton.includes("aria-disabled"), "and it is enabled");
+  assert.ok(open.includes("Ctrl ↵"), "the shortcut travels next to Ejecutar");
+
+  const running = renderHeader({ running: { current: 4, total: 6, elapsedMs: 42_000, stopping: false } });
+  assert.ok(running.includes("Ejecutando · 4 de 6 · 00:42"));
+  assert.match(running, /aria-live="polite"/);
+
+  const stop = renderHeader({ tab: "runs", running: { current: 4, total: 6, elapsedMs: 42_000, stopping: false } });
+  assert.ok(stop.includes("Detener"));
+  assert.ok(!stop.includes('data-cta="run"'), "the runs tab has no electric CTA");
+  assert.match(stop, /data-cta="stop"/);
+  assert.ok(!/data-cta="stop"[^>]*var\(--electric\)/.test(stop), "Detener is neutral");
+
+  const stopping = renderHeader({ tab: "runs", running: { current: 4, total: 6, elapsedMs: 42_000, stopping: true } });
+  assert.ok(stopping.includes("Deteniendo…"));
+  assert.match(stopping, /data-icon="LoaderCircle"/);
+}
+
+// ---------------------------------------------------------------- 7. undo/redo names the entry and says when there is nothing
+{
+  const named = renderHeader({ undoLabel: "cambios de QUO" });
+  assert.ok(named.includes('aria-label="Deshacer: cambios de QUO (Ctrl+Z)"'));
+  const empty = renderHeader();
+  assert.match(empty, /<button[^>]*aria-label="Nada que deshacer"[^>]*aria-disabled="true"/);
+  assert.match(empty, /<button[^>]*aria-label="Nada que rehacer"[^>]*aria-disabled="true"/);
+}
+
+// ---------------------------------------------------------------- 8. PipelineMenu: every Toolbar action and the two dialogs
+const projects: ProjectRef[] = [{ remote_id: 1, name: "Turbina" }, { remote_id: 2, name: "Compresor" }];
+{
+  const menu = render(h(PipelineMenuView, {
+    name: "Alpha", saveLine: h("span", null, "v3 · guardado"), projects, currentProject: null, openMenu: true,
+    onOpenOther: noop, onAutoML: noop, onPublish: noop, onClear: noop, onRename: noop, onSaveCopy: noop,
+  }));
+  for (const label of ["Renombrar…", "Guardar como copia…", "Abrir otro pipeline", "Buscar el mejor modelo (AutoML)", "Publicar como Diseñador", "Limpiar el lienzo…"]) {
+    assert.ok(menu.includes(label), label);
+  }
+  assert.match(menu, /data-variant="destructive"[^>]*>[^<]*Limpiar/, "Limpiar el lienzo is destructive");
+  assert.ok(menu.includes("Opciones de «Alpha»"), "the trigger names the pipeline");
+
+  const rename = render(h(RenameDialogContent, {
+    name: "Alpha", project: null, projects,
+    onNameChange: noop, onProjectChange: noop, onSubmit: noop, onCancel: noop,
+  }));
+  assert.ok(rename.includes("Nombre del pipeline"));
+  assert.ok(rename.includes("Proyecto") && rename.includes("Sin proyecto"));
+  assert.ok(rename.includes("Turbina") && rename.includes("Compresor"));
+
+  const failed = render(h(RenameDialogContent, {
+    name: "Alpha", project: null, projects: [], projectError: true,
+    onNameChange: noop, onProjectChange: noop, onSubmit: noop, onCancel: noop,
+  }));
+  assert.ok(failed.includes("No se pudieron cargar tus proyectos."));
+
+  const copy = render(h(SaveCopyDialogContent, {
+    name: "Alpha (copia)", onNameChange: noop, onSubmit: noop, onCancel: noop,
+  }));
+  assert.ok(copy.includes("Guardar como copia") && copy.includes("Guardar copia"));
+}
 
 console.log("pipeline-header: OK");

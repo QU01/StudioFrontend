@@ -151,6 +151,7 @@ export interface PublishInput {
   version: string;
   description?: string;
   spec: Record<string, unknown>;
+  run_id?: string;
 }
 
 // ── Corridas de diseño headless (motor autónomo, D-49/D-50/D-52 — plan 05) ────
@@ -586,6 +587,7 @@ export async function publishDesigner(input: PublishInput): Promise<PublishResul
       version: input.version,
       description: input.description ?? "",
       spec: input.spec,
+      ...(input.run_id ? { run_id: input.run_id } : {}),
     }),
   });
 

@@ -13,6 +13,7 @@ const moduleView = require("../../src/components/pipeline/PipelineView") as type
 const { PipelineView, startPipelineModule } = moduleView;
 const { usePipelineStore } = require("../../src/stores/pipeline") as typeof import("../../src/stores/pipeline");
 const h = React.createElement;
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
 const render = () => renderToStaticMarkup(h(LocaleProvider, { defaultLocale: "es", children: h(PipelineView, { activeView: "pipeline" }) }));
 const seed = (store: ReturnType<typeof createPipelineStore>) => {
   Object.assign(usePipelineStore.getInitialState(), store.getState());
@@ -60,10 +61,20 @@ assert.ok(store.getState().graph.nodes.some(node => node.id === "from-quo"), "do
 lifecycle.dispose();
 
 let installed = 0, syncs = 0, stopped = 0;
-const real = startPipelineModule({ store: createPipelineStore(), createApi: () => api, installApi: candidate => { assert.equal(candidate, api); installed++; }, startSync: () => { syncs++; return () => { stopped++; }; }, listLegacy: async () => [] });
+const { createHttpPipelineApi } = require("../../src/lib/pipeline/http") as typeof import("../../src/lib/pipeline/http");
+const requests: string[] = [];
+const http = createHttpPipelineApi({ fetchImpl: async url => {
+  requests.push(String(url));
+  return Response.json(String(url).endsWith("/catalog") ? mockCatalog : other);
+} });
+const realStore = createPipelineStore();
+const real = startPipelineModule({ store: realStore, createApi: () => http, installApi: candidate => { assert.equal(candidate, http); installed++; }, startSync: candidate => { assert.equal(candidate, http); syncs++; return () => { stopped++; }; }, listLegacy: async () => [] });
 await real.ready;
 assert.equal(installed, 1);
 assert.equal(syncs, 1);
+assert.equal(realStore.getState().api, http);
+assert.ok(requests.some(url => url.endsWith("/documents/active")));
+assert.ok(requests.some(url => url.endsWith("/catalog")));
 real.dispose();
 assert.equal(stopped, 1);
 
@@ -144,8 +155,8 @@ await validationStore.getState().loadCatalog();
 let validates = 0;
 validationApi.validate = async () => { validates++; return [issue]; };
 const stopValidation = moduleView.startPipelineValidation(validationStore);
-await validationStore.getState().applyUserOps([{ op: "add_node", op_id: "v-add", node: { ...sourceNode, kind: "not-a-kind" } }], "Add");
-assert.ok(validationStore.getState().issues.client.some(item => item.code === "UNKNOWN_KIND"));
+await validationStore.getState().applyUserOps([{ op: "add_node", op_id: "v-add", node: { ...sourceNode, kind: "trainingLoop" } }], "Add");
+assert.ok(validationStore.getState().issues.client.some(item => item.code === "REQUIRED_INPUT"));
 await validationStore.getState().applyUserOps([{ op: "rename_node", op_id: "v-name", node_id: "source", label: "Renamed" }], "Rename");
 await new Promise(resolve => setTimeout(resolve, 230));
 assert.equal(validates, 1);
@@ -161,20 +172,32 @@ assert.deepEqual(validationStore.getState().issues.server, []);
 stopValidation();
 
 // The connected RunsTab gets event-time metadata from the real source, even after terminal status/rename.
+const eventLabel = actionStore.getState().run.labels?.source;
 actionStore.getState().applyRunEvent({ seq: 1, run_id: "run_keyboard", type: "node", node_id: "source", status: "running", t_ms: 100, progress: { current: 3, total: 5, unit: { es: "filas", en: "rows" } }, log_line: { t_ms: 100, text: { es: "Leyendo", en: "Reading" } } });
 actionStore.getState().applyRunEvent({ seq: 2, run_id: "run_keyboard", type: "node", node_id: "source", status: "success", t_ms: 200, log_line: { t_ms: 200, text: { es: "Listo", en: "Done" } } });
 const oldLine = structuredClone(actionStore.getState().run.logs[0]);
 assert.equal(oldLine.status, "running");
-assert.equal(oldLine.label, "At event time");
+assert.equal(oldLine.label, eventLabel);
 assert.equal(actionStore.getState().run.nodes.source.status, "success");
+actionStore.setState({ graph: { ...actionStore.getState().graph, nodes: actionStore.getState().graph.nodes.map(node => ({ ...node, label: "Later name" })) } });
 seed(actionStore);
 html = render();
 assert.ok(html.includes("60 %"), "real module renders event-time progress in RunLogDrawer");
 assert.ok(html.includes("Leyendo"));
 assert.ok(html.includes("Listo"));
+assert.ok(html.includes(eventLabel!));
 assert.deepEqual(actionStore.getState().run.logs[0], oldLine);
 
 const { readFileSync } = await import("node:fs");
 const source = readFileSync(new URL("../../src/components/pipeline/PipelineView.tsx", import.meta.url), "utf8");
 for (const forbidden of ["DJANGO_API_BASE", "executePipeline", "useNodesState"]) assert.ok(!source.includes(forbidden), forbidden);
+
+// Publishing forwards the selected persisted pipeline run to the real HTTP adapter.
+const { publishDesigner } = require("../../src/lib/designers") as typeof import("../../src/lib/designers");
+const fetchBefore = globalThis.fetch;
+let published: Record<string, unknown> | undefined;
+globalThis.fetch = async (_url, init) => { published = JSON.parse(String(init?.body)); return Response.json({ ok: true, data: {} }); };
+try { await publishDesigner({ name: "From run", version: "1.0.0", spec: {}, run_id: "run_keyboard" }); }
+finally { globalThis.fetch = fetchBefore; }
+assert.equal(published?.run_id, "run_keyboard");
 console.log("pipeline-view: OK");

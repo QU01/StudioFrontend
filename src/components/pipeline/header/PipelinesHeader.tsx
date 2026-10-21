@@ -284,6 +284,10 @@ function useNow(active: boolean): number {
 }
 
 export interface PipelinesHeaderProps {
+  onSave?: () => void;
+  onRun?: () => void;
+  /** Module shortcuts and 422 responses request the same pill-anchored S7 list as a header click. */
+  problemsRequest?: number;
   onOpenOther?: () => void;
   onAutoML?: () => void;
   onPublish?: () => void;
@@ -292,7 +296,7 @@ export interface PipelinesHeaderProps {
 }
 
 /** Connected header: resolves the store into the S1 model and owns the problems/clear dialogs. */
-export function PipelinesHeader({ onOpenOther, onAutoML, onPublish, onFocusNode }: PipelinesHeaderProps = {}) {
+export function PipelinesHeader({ onSave, onRun, problemsRequest = 0, onOpenOther, onAutoML, onPublish, onFocusNode }: PipelinesHeaderProps = {}) {
   const t = useT();
   const { locale } = useLocale();
   const doc = usePipelineStore(s => s.doc);
@@ -319,6 +323,12 @@ export function PipelinesHeader({ onOpenOther, onAutoML, onPublish, onFocusNode 
   const [runCount, setRunCount] = useState<number | undefined>(undefined);
   const active = isRunActive(run);
   const now = useNow(active);
+
+  useEffect(() => {
+    if (problemsRequest === 0) return;
+    setAnchor(document.querySelector("[data-problems-pill]"));
+    setProblemsOpen(true);
+  }, [problemsRequest]);
 
   const issueCount = mergeIssues(issues.client, issues.server).length;
   const total = Object.keys(run.nodes).length;
@@ -396,8 +406,8 @@ export function PipelinesHeader({ onOpenOther, onAutoML, onPublish, onFocusNode 
         model={model}
         menu={menu}
         onTabChange={setTab}
-        onSave={() => { void saveVersion(); }}
-        onRun={element => { if (issueCount > 0) openProblems(element); else void startRun(); }}
+        onSave={onSave ?? (() => { void saveVersion(); })}
+        onRun={element => { if (issueCount > 0) openProblems(document.querySelector("[data-problems-pill]") ?? element); else if (onRun) onRun(); else void startRun(); }}
         onStop={() => { void stopRun(); }}
         onUndo={() => { void performUndo(); }}
         onRedo={() => { void performRedo(); }}

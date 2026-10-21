@@ -25,6 +25,8 @@ interface PublishModalProps {
   isOpen: boolean;
   onClose: () => void;
   onPublished?: () => void;
+  /** Persisted pipeline run whose frozen graph/data are packaged by the backend. */
+  runId?: string;
 }
 
 // ── Modelos del formulario tipado (subconjunto mínimo del spec) ───────────────
@@ -105,7 +107,7 @@ const inputStyle: React.CSSProperties = {
   border: "1px solid rgba(255,255,255,0.10)",
 };
 
-export function PublishModal({ isOpen, onClose, onPublished }: PublishModalProps) {
+export function PublishModal({ isOpen, onClose, onPublished, runId }: PublishModalProps) {
   const [name, setName] = useState("");
   const [version, setVersion] = useState("1.0.0");
   const [description, setDescription] = useState("");
@@ -194,6 +196,7 @@ export function PublishModal({ isOpen, onClose, onPublished }: PublishModalProps
         version: version.trim(),
         description,
         spec,
+        ...(runId ? { run_id: runId } : {}),
       });
 
       if ("validationErrors" in result) {

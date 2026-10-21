@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createRequire } from "node:module";
+import { LocaleProvider } from "../../src/lib/i18n/index";
+import type { Locale } from "../../src/lib/i18n/index";
+import type { CatalogResponse, Graph, GraphNode, GraphOp, NodeSpec } from "../../src/lib/pipeline/contracts";
+import { mockCatalog } from "../../src/lib/pipeline/mocks";
+import { initialRunState } from "../../src/lib/pipeline/runReducer";
+import { usePipelineStore, type PipelineState } from "../../src/stores/pipeline";
+import {
+  MINI_MAP_MIN_NODES, PipelineFlow, handleConnect, handleConnectEnd, handleNodesChange,
+  isValidPipelineConnection, showMiniMap,
+  type FlowInteractionHost, type IncompatibleDropInfo, type AddStepRequest,
+} from "../../src/components/pipeline/canvas/PipelineFlow";
+
+// The components under test are loaded as CommonJS by tsx, so React Flow's context must come from the same
+// (CommonJS) copy; the ESM entry would be a second, unrelated context.
+const { ReactFlowProvider } = createRequire(import.meta.url)("@xyflow/react") as typeof import("@xyflow/react");
+const h = React.createElement;
+const noop = () => {};
+const render = (child: React.ReactNode, locale: Locale = "es") =>
+  renderToStaticMarkup(h(ReactFlowProvider, null, h(LocaleProvider, { defaultLocale: locale, children: child })));
+const spec = (kind: string): NodeSpec => mockCatalog.nodes.find(n => n.kind === kind) as NodeSpec;
+const node = (id: string, kind: string, x = 0, y = 0): GraphNode => ({ id, kind, params: {}, position: { x, y } });
+const count = (haystack: string, needle: RegExp) => (haystack.match(needle) ?? []).length;
+
+// A catalogue node that only produces a Tensor, so the incompatible drop is explained by type.
+const tensorSpec: NodeSpec = {
+  ...spec("dataSource"), kind: "tensorSource", label: { es: "X", en: "X" },
+  outputs: [{ name: "arr", type: "NumpyArray", required: true, description: { es: "Puerto arr", en: "arr port" } }],
+  suggestedNext: [],
+};
+const tensorCatalog: CatalogResponse = { ...mockCatalog, nodes: [...mockCatalog.nodes, tensorSpec] };
+
+interface Calls { ops: GraphOp[]; label: string }
+
+function makeHost(over: Partial<FlowInteractionHost> = {}) {
+  const calls: Calls[] = [];
+  const drops: IncompatibleDropInfo[] = [];
+  const adds: AddStepRequest[] = [];
+  const selects: string[][] = [];
+  let cycles = 0;
+  let replaces = 0;
+  const host: FlowInteractionHost = {
+    graph: { nodes: [], edges: [] },
+    catalog: mockCatalog,
+    mode: "edit",
+    label: "Mover",
+    selection: [],
+    applyUserOps: async (ops, label) => { calls.push({ ops, label }); return { applied: true, revision: 1, persisted: true }; },
+    select: ids => { selects.push([...ids]); },
+    onIncompatible: info => { drops.push(info); },
+    onCycle: () => { cycles += 1; },
+    onReplaceRequest: () => { replaces += 1; },
+    onRequestAddStep: request => { adds.push(request); },
+    ...over,
+  };
+  return { host, calls, drops, adds, selects, cycles: () => cycles, replaces: () => replaces };
+}
+
+const readyStore = (patch: Partial<PipelineState>) => {
+  usePipelineStore.setState({
+    catalog: { status: "ready", data: mockCatalog },
+    run: initialRunState(),
+    doc: null,
+    selection: [],
+    quoTurn: null,
+    ...patch,
+  });
+};
+
+// ---------------------------------------------------------------- 1. a drag-stop is ONE move_nodes; a selection is not an edit
+const pair: Graph = { nodes: [node("vocab", "buildVocab"), node("pad", "padSequences")], edges: [] };
+{
+  const moved = makeHost({ graph: pair, selection: [] });
+  const ops = await handleNodesChange([{ type: "position", id: "vocab", position: { x: 10, y: 20 }, dragging: false }], moved.host);
+  assert.equal(moved.calls.length, 1, "ONE applyUserOps call for the drag");
+  assert.equal(moved.calls[0]?.ops.length, 1, "one operation");
+  assert.equal(moved.calls[0]?.ops[0]?.op, "move_nodes");
+  assert.deepEqual((moved.calls[0]?.ops[0] as Extract<GraphOp, { op: "move_nodes" }>).positions, { vocab: { x: 10, y: 20 } });
+  assert.deepEqual(ops.map(op => op.op), ["move_nodes"]);
+
+  // movements in flight and dimensions never reach the graph
+  const noisy = makeHost({ graph: pair });
+  await handleNodesChange([
+    { type: "position", id: "vocab", position: { x: 50, y: 50 }, dragging: true },
+    { type: "dimensions", id: "vocab", dimensions: { width: 220, height: 120 } },
+  ], noisy.host);
+  assert.equal(noisy.calls.length, 0, "nothing is sent while dragging or measuring");
+
+  // selection goes to the store, never to the graph
+  const selected = makeHost({ graph: pair, selection: [] });
+  assert.deepEqual(await handleNodesChange([{ type: "select", id: "vocab", selected: true }], selected.host), []);
+  assert.deepEqual(selected.selects, [["vocab"]]);
+  assert.equal(selected.calls.length, 0, "selecting is not an edit");
+  const deselected = makeHost({ graph: pair, selection: ["vocab", "pad"] });
+  await handleNodesChange([{ type: "select", id: "vocab", selected: false }], deselected.host);
+  assert.deepEqual(deselected.selects, [["pad"]], "the rest of the selection survives");
+}
+
+// ---------------------------------------------------------------- 2. onConnect: compatible, incompatible, cycle, occupied
+{
+  const ok = makeHost({ graph: pair });
+  assert.equal(await handleConnect({ source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }, ok.host), "applied");
+  assert.equal(ok.calls.length, 1, "ONE applyUserOps call");
+  const connect = ok.calls[0]?.ops[0] as Extract<GraphOp, { op: "connect" }>;
+  assert.equal(connect.op, "connect");
+  assert.equal(connect.edge.source, "vocab");
+  assert.equal(connect.edge.sourceHandle, "vocab");
+  assert.equal(connect.edge.target, "pad");
+  assert.equal(connect.edge.targetHandle, "vocab");
+
+  // Tensor into a DataFrame port: explained, never created
+  const incompatible = makeHost({
+    graph: { nodes: [node("tensor", "tensorSource"), node("filter", "filterRows")], edges: [] },
+    catalog: tensorCatalog,
+  });
+  assert.equal(await handleConnect({ source: "tensor", sourceHandle: "arr", target: "filter", targetHandle: "df" }, incompatible.host), "incompatible");
+  assert.equal(incompatible.calls.length, 0, "the incompatible connection is never sent");
+  assert.deepEqual(incompatible.drops, [{
+    source: { nodeId: "tensor", port: "arr" },
+    target: { nodeId: "filter", port: "df" },
+  }]);
+
+  // a cycle is warned, not created
+  const cyclic: Graph = {
+    nodes: [node("f1", "filterRows"), node("f2", "filterRows")],
+    edges: [{ id: "f1-f2", source: "f1", sourceHandle: "df", target: "f2", targetHandle: "df" }],
+  };
+  const cycle = makeHost({ graph: cyclic });
+  assert.equal(await handleConnect({ source: "f2", sourceHandle: "df", target: "f1", targetHandle: "df" }, cycle.host), "cycle");
+  assert.equal(cycle.cycles(), 1);
+  assert.equal(cycle.calls.length, 0, "nothing is sent for a cycle");
+
+  // an occupied input asks first (S5 replace popover), then the surface sends the connect with replace_edge_id
+  const occupiedGraph: Graph = {
+    nodes: [node("vocab", "buildVocab"), node("pad", "padSequences")],
+    edges: [{ id: "old", source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }],
+  };
+  const occupied = makeHost({ graph: occupiedGraph });
+  assert.equal(await handleConnect({ source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }, occupied.host), "duplicate");
+  assert.equal(occupied.calls.length, 0, "an identical edge is not duplicated");
+  const busy = makeHost({
+    graph: { ...occupiedGraph, nodes: [...occupiedGraph.nodes, node("vocab2", "buildVocab")] },
+  });
+  assert.equal(await handleConnect({ source: "vocab2", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }, busy.host), "occupied");
+  assert.equal(busy.replaces(), 1);
+  assert.equal(busy.calls.length, 0, "the replacement waits for the confirmation");
+}
+
+// ---------------------------------------------------------------- 3. dropping on empty space opens the add-step picker with the source port
+{
+  const drop = makeHost({ graph: pair });
+  assert.equal(await handleConnectEnd({ fromNodeId: "vocab", fromHandle: "vocab" }, drop.host), "addStep");
+  assert.deepEqual(drop.adds, [{ nodeId: "vocab", port: "vocab", type: "Vocab" }]);
+  assert.equal(drop.calls.length, 0);
+
+  // a drop on an incompatible handle never becomes a connection
+  const wrong = makeHost({
+    graph: { nodes: [node("tensor", "tensorSource"), node("filter", "filterRows")], edges: [] },
+    catalog: tensorCatalog,
+  });
+  assert.equal(await handleConnectEnd({ fromNodeId: "tensor", fromHandle: "arr", toNodeId: "filter", toHandle: "df", isValid: false }, wrong.host), "incompatible");
+  assert.equal(wrong.adds.length, 0, "there is a target, so no picker");
+  assert.deepEqual(wrong.drops, [{
+    source: { nodeId: "tensor", port: "arr" },
+    target: { nodeId: "filter", port: "df" },
+  }]);
+}
+
+// ---------------------------------------------------------------- 4. isValidConnection rules
+{
+  assert.equal(isValidPipelineConnection({ source: "tensor", sourceHandle: "arr", target: "filter", targetHandle: "df" }, { nodes: [node("tensor", "tensorSource"), node("filter", "filterRows")], edges: [] }, tensorCatalog), false);
+  assert.equal(isValidPipelineConnection({ source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }, pair, mockCatalog), true, "same type fits");
+  const anyCatalog: CatalogResponse = {
+    ...mockCatalog,
+    nodes: mockCatalog.nodes.map(n => n.kind === "customPython" ? { ...n, inputs: n.inputs.map(p => ({ ...p, type: "Any" as const })) } : n),
+  };
+  assert.equal(isValidPipelineConnection({ source: "vocab", sourceHandle: "vocab", target: "py", targetHandle: "in" }, { nodes: [node("vocab", "buildVocab"), node("py", "customPython")], edges: [] }, anyCatalog), true, "Any accepts anything");
+  assert.equal(isValidPipelineConnection({ source: "vocab", sourceHandle: "vocab", target: "vocab", targetHandle: "df" }, pair, mockCatalog), false, "a node cannot connect to itself");
+}
+
+// ---------------------------------------------------------------- 5. run mode: move yes, everything else no
+{
+  const running = makeHost({ graph: { ...pair, edges: [] }, mode: "run" });
+  await handleNodesChange([
+    { type: "position", id: "vocab", position: { x: 5, y: 6 }, dragging: false },
+    { type: "remove", id: "pad" },
+  ], running.host);
+  assert.equal(running.calls.length, 1, "only the move is sent");
+  assert.deepEqual(running.calls[0]?.ops.map(op => op.op), ["move_nodes"]);
+
+  const deleting = makeHost({ graph: pair, mode: "run" });
+  await handleNodesChange([{ type: "remove", id: "pad" }], deleting.host);
+  assert.equal(deleting.calls.length, 0, "deleting sends nothing while running");
+
+  const connecting = makeHost({ graph: pair, mode: "run" });
+  assert.equal(await handleConnect({ source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }, connecting.host), "locked");
+  assert.equal(connecting.calls.length, 0, "connecting sends nothing while running");
+
+  const readonly = makeHost({ graph: pair, mode: "readonly" });
+  assert.equal(await handleConnectEnd({ fromNodeId: "vocab", fromHandle: "vocab" }, readonly.host), "locked");
+  assert.equal(readonly.adds.length, 0, "read-only views open no picker");
+
+  readyStore({ graph: pair });
+  const html = render(h(PipelineFlow, { mode: "run" }));
+  assert.ok(html.includes("Edición bloqueada mientras se ejecuta"), "the chip is part of the canvas markup");
+  assert.ok(html.includes('data-mode="run"'));
+  assert.ok(!render(h(PipelineFlow, { mode: "edit" })).includes("Edición bloqueada mientras se ejecuta"));
+}
+
+// ---------------------------------------------------------------- 6. MiniMap only with ≥ 10 nodes
+{
+  assert.equal(MINI_MAP_MIN_NODES, 10);
+  assert.equal(showMiniMap(9), false);
+  assert.equal(showMiniMap(10), true);
+  assert.equal(showMiniMap(0), false);
+
+  const many = (n: number): Graph => ({ nodes: Array.from({ length: n }, (_, index) => node(`n${index}`, "filterRows", index * 300, 0)), edges: [] });
+  readyStore({ graph: many(9) });
+  assert.equal(count(render(h(PipelineFlow, {})), /react-flow__minimap/g), 0, "no MiniMap with 9 nodes");
+  readyStore({ graph: many(10) });
+  assert.ok(count(render(h(PipelineFlow, {})), /react-flow__minimap/g) > 0, "MiniMap with 10 nodes");
+}
+
+// ---------------------------------------------------------------- 7. the canvas is a view of the shared graph
+{
+  readyStore({ graph: pair, selection: ["pad"] });
+  const html = render(h(PipelineFlow, {}));
+  assert.ok(html.includes("react-flow"), "React Flow renders");
+  assert.ok(html.includes("Etapas del pipeline"), "stage strip overlay");
+  assert.ok(html.includes('aria-label="Zoom"'), "zoom overlay");
+  assert.ok(html.includes('aria-label="Tipos de puerto"'), "type legend overlay");
+  assert.equal(count(html, /useNodesState|useEdgesState/g), 0, "never a local copy of nodes or edges");
+}
+
+console.log("pipeline-canvas-tab: OK");

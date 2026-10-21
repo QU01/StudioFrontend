@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { mockCatalog } from "../../src/lib/pipeline/mocks";
 import type { CatalogResponse, Graph, GraphEdge, GraphNode, NodeSpec, ValidationIssue } from "../../src/lib/pipeline/contracts";
 import { validateGraph, mergeIssues } from "../../src/lib/pipeline/validation";
@@ -6,6 +8,12 @@ import {
   autoWirePlan, compatibleTargets, explainIncompatible, incompatibleMessage, portTypeOf, suggestedAfter, wouldCreateCycle,
 } from "../../src/lib/pipeline/compat";
 import { interpolateSteps, pickL10n, specOf } from "../../src/lib/pipeline/catalogText";
+import { arrangeByStage, COLUMN_GAP, NODE_CARD_WIDTH, nodeCardHeight, ROW_GAP } from "../../src/lib/pipeline/layout";
+import { STAGE_COLORS, STAGE_ICONS, STAGE_ORDER } from "../../src/components/pipeline/stages";
+import { MaturityBadge } from "../../src/components/pipeline/MaturityBadge";
+import { DemoRunBadge } from "../../src/components/pipeline/run/DemoRunBadge";
+import { LocaleProvider } from "../../src/lib/i18n/index";
+import { chrome } from "../../src/lib/ui/chrome";
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const node = (id: string, kind: string, params: Record<string, unknown> = {}, x = 0, y = 0): GraphNode => ({ id, kind, params, position: { x, y } });
@@ -179,5 +187,83 @@ assert.equal(pickL10n({ es: "hola", en: "hello" }, "fr" as never), "hello");
 assert.equal(pickL10n(undefined, "es"), "");
 const hostile = interpolateSteps({ ...buildVocab, howTo: { ...buildVocab.howTo, steps: [{ es: "usa {column}", en: "use {column}" }] } }, { column: "<img src=x onerror=alert(1)>" }, "en");
 assert.equal(hostile[0], "use <img src=x onerror=alert(1)>", "interpolation is plain text, React escapes it");
+
+// 7. «Ordenar» -------------------------------------------------------------------
+const messy: Graph = {
+  nodes: [
+    node("tr", "trainNeuralNetwork", { epochs: 3 }, 900, 500),
+    node("f1", "filterRows", { condition: "a" }, 40, 10),
+    node("v", "buildVocab", {}, 700, 30),
+    node("d", "dataSource", {}, 400, 200),
+    node("u", "doesNotExist", {}, 50, 50),
+  ],
+  edges: [edge("d", "df", "v", "df"), edge("v", "df", "tr", "df"), edge("d", "df", "f1", "df")],
+};
+const before = JSON.stringify(messy);
+const arranged = arrangeByStage(messy, catalog).positions;
+assert.equal(JSON.stringify(messy), before, "the graph passed in is never mutated");
+assert.deepEqual(Object.keys(arranged).sort(), ["d", "f1", "tr", "u", "v"]);
+assert.equal(arranged.d.x, arranged.f1.x, "same stage, same column");
+assert.equal(arranged.v.x - arranged.d.x, NODE_CARD_WIDTH + COLUMN_GAP);
+assert.equal(arranged.tr.x - arranged.v.x, NODE_CARD_WIDTH + COLUMN_GAP);
+assert.equal(NODE_CARD_WIDTH, 220);
+assert.equal(COLUMN_GAP, 48);
+assert.equal(ROW_GAP, 24);
+assert.equal(arranged.f1.y - arranged.d.y, nodeCardHeight(specOf(catalog, "dataSource") as NodeSpec) + ROW_GAP, "topological order inside the column, 24 px apart");
+assert.ok(arranged.u.x > arranged.tr.x, "unknown kinds go to the last column instead of vanishing");
+assert.equal(Math.min(...Object.values(arranged).map(p => p.x)), 40, "the layout keeps the top-left corner of the existing one");
+assert.equal(Math.min(...Object.values(arranged).map(p => p.y)), 10);
+assert.deepEqual(arrangeByStage({ nodes: [], edges: [] }, catalog).positions, {});
+const loopArranged = arrangeByStage(cycleGraph, catalog).positions;
+assert.equal(Object.keys(loopArranged).length, 2, "cycles still get a position");
+assert.deepEqual(arrangeByStage(messy, catalog).positions, arranged, "deterministic");
+
+// 8. stages ---------------------------------------------------------------------
+assert.deepEqual([...STAGE_ORDER], ["data", "prepare", "model", "physics", "results", "advanced"]);
+for (const stage of STAGE_ORDER) {
+  assert.ok(STAGE_COLORS[stage], stage);
+  assert.ok(STAGE_ICONS[stage], stage);
+}
+assert.deepEqual(STAGE_COLORS, { data: "#4DA3FF", prepare: "#2DD4BF", model: "#A78BFA", physics: "#F5C518", results: "#FB923C", advanced: "var(--ink-muted)" });
+for (const color of Object.values(STAGE_COLORS)) {
+  const m = /^#([0-9A-F]{2})([0-9A-F]{2})([0-9A-F]{2})$/i.exec(color);
+  if (!m) continue;
+  const [r, g, b] = [m[1], m[2], m[3]].map(v => parseInt(v, 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const hue = max === min ? 0 : (max === r ? ((g - b) / (max - min)) % 6 : max === g ? (b - r) / (max - min) + 2 : (r - g) / (max - min) + 4) * 60;
+  const h = (hue + 360) % 360;
+  assert.ok(h < 285 || h > 345, `${color} must not be magenta (hue ${h})`);
+}
+
+// 9. maturity and Demo badges ---------------------------------------------------
+const h = React.createElement;
+const render = (child: React.ReactNode, locale: "es" | "en" = "es") => renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+const beta = render(h(MaturityBadge, { maturity: "beta", variant: "compact" }));
+assert.match(beta, />Beta</);
+assert.ok(beta.includes(chrome.pill.warn.text), "beta uses the warn tone");
+assert.ok(beta.includes("Funciona, pero su interfaz puede cambiar."), "the D-224 definition is the tooltip");
+const demo = render(h(MaturityBadge, { maturity: "demo", variant: "compact" }));
+assert.match(demo, />Demo</);
+assert.match(demo, /dashed/);
+assert.ok(demo.includes("Ilustrativo: sin garantía de resultado."));
+assert.equal(render(h(MaturityBadge, { maturity: "stable", variant: "compact" })), "");
+const stablePill = render(h(MaturityBadge, { maturity: "stable", variant: "pill", showStable: true }));
+assert.match(stablePill, />Estable</);
+assert.ok(stablePill.includes("Probado, con contrato de puertos y test."));
+assert.ok(stablePill.includes(chrome.pill.ok.text));
+assert.equal(render(h(MaturityBadge, { maturity: "stable", variant: "pill" })), "", "stable stays silent unless asked");
+assert.match(render(h(MaturityBadge, { maturity: "beta", variant: "pill" })), /<span[^>]*rounded-full/);
+assert.match(render(h(MaturityBadge, { maturity: "beta", variant: "compact" }), "en"), />Beta</);
+assert.match(render(h(MaturityBadge, { maturity: "stable", variant: "pill", showStable: true }), "en"), />Stable</);
+
+const badge = render(h(DemoRunBadge, { nodes: ["Replay buffer"] }));
+assert.match(badge, />Con nodos Demo</);
+assert.match(badge, /aria-label="[^"]*Replay buffer[^"]*"/);
+assert.match(badge, /title="[^"]*Replay buffer[^"]*"/);
+assert.match(badge, /border-dashed/);
+assert.match(badge, /lucide-flask-conical/);
+assert.ok(badge.includes("sus resultados son ilustrativos y no tienen garantía"));
+assert.ok(render(h(DemoRunBadge, { nodes: ["A", "B"] })).includes("(A, B)"));
+assert.ok(render(h(DemoRunBadge, { nodes: ["<b>x</b>"] })).includes("&lt;b&gt;"), "node names are escaped");
 
 console.log("pipeline-logic: OK");

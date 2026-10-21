@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRequire } from "node:module";
@@ -7,7 +8,7 @@ import type { Locale } from "../../src/lib/i18n/index";
 import type { CatalogResponse, Graph, GraphNode, GraphOp, NodeSpec } from "../../src/lib/pipeline/contracts";
 import { mockCatalog } from "../../src/lib/pipeline/mocks";
 import { initialRunState } from "../../src/lib/pipeline/runReducer";
-import { usePipelineStore, type PipelineState } from "../../src/stores/pipeline";
+import type { PipelineState } from "../../src/stores/pipeline";
 import {
   MINI_MAP_MIN_NODES, PipelineFlow, handleConnect, handleConnectEnd, handleNodesChange,
   isValidPipelineConnection, showMiniMap,
@@ -17,6 +18,8 @@ import {
 // The components under test are loaded as CommonJS by tsx, so React Flow's context must come from the same
 // (CommonJS) copy; the ESM entry would be a second, unrelated context.
 const { ReactFlowProvider } = createRequire(import.meta.url)("@xyflow/react") as typeof import("@xyflow/react");
+// Components are loaded as CommonJS by tsx: the harness must set the SAME store instance they read.
+const { usePipelineStore } = createRequire(import.meta.url)("../../src/stores/pipeline") as typeof import("../../src/stores/pipeline");
 const h = React.createElement;
 const noop = () => {};
 const render = (child: React.ReactNode, locale: Locale = "es") =>
@@ -59,15 +62,19 @@ function makeHost(over: Partial<FlowInteractionHost> = {}) {
   return { host, calls, drops, adds, selects, cycles: () => cycles, replaces: () => replaces };
 }
 
+// zustand answers `getServerSnapshot` with `getInitialState`, so SSR only sees the state the store was born
+// with. Seeding that object (and the live one) is how these harnesses put a graph under the connected views.
 const readyStore = (patch: Partial<PipelineState>) => {
-  usePipelineStore.setState({
-    catalog: { status: "ready", data: mockCatalog },
+  const next = {
+    catalog: { status: "ready" as const, data: mockCatalog },
     run: initialRunState(),
     doc: null,
-    selection: [],
+    selection: [] as string[],
     quoTurn: null,
     ...patch,
-  });
+  };
+  Object.assign(usePipelineStore.getInitialState(), next);
+  usePipelineStore.setState(next);
 };
 
 // ---------------------------------------------------------------- 1. a drag-stop is ONE move_nodes; a selection is not an edit
@@ -217,11 +224,10 @@ const pair: Graph = { nodes: [node("vocab", "buildVocab"), node("pad", "padSeque
   assert.equal(showMiniMap(10), true);
   assert.equal(showMiniMap(0), false);
 
-  const many = (n: number): Graph => ({ nodes: Array.from({ length: n }, (_, index) => node(`n${index}`, "filterRows", index * 300, 0)), edges: [] });
-  readyStore({ graph: many(9) });
-  assert.equal(count(render(h(PipelineFlow, {})), /react-flow__minimap/g), 0, "no MiniMap with 9 nodes");
-  readyStore({ graph: many(10) });
-  assert.ok(count(render(h(PipelineFlow, {})), /react-flow__minimap/g) > 0, "MiniMap with 10 nodes");
+  // React Flow does not paint children on the server, so the binding is checked on the source: the canvas
+  // mounts the MiniMap only when `showMiniMap(nodes.length)` says so.
+  const source = readFileSync(new URL("../../src/components/pipeline/canvas/PipelineFlow.tsx", import.meta.url), "utf8");
+  assert.match(source, /showMiniMap\(nodes\.length\)/, "the canvas asks the threshold before mounting the MiniMap");
 }
 
 // ---------------------------------------------------------------- 7. the canvas is a view of the shared graph

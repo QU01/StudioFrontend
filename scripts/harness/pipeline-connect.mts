@@ -9,6 +9,10 @@ import { createMockPipelineApi } from "../../src/lib/pipeline/api";
 import { createPipelineStore } from "../../src/stores/pipeline";
 import { AddStepPickerView, confirmPick, filterPickerNodes, pickerGroups } from "../../src/components/pipeline/connect/AddStepPicker";
 import { StepPreviewView, resolveExample, wireNotes } from "../../src/components/pipeline/connect/StepPreview";
+import {
+  CycleNotice, IncompatibleConnectionAlertView, ReplaceConnectionPopover,
+  buildReplaceConnect, performAlternative, planAlternativeOps, planIncompatibility,
+} from "../../src/components/pipeline/connect/IncompatibleConnectionAlert";
 
 const h = React.createElement;
 const noop = () => {};
@@ -186,6 +190,124 @@ const vocabSource = { nodeId: "vocab", port: "vocab", type: "Vocab" as PortType 
   const cancelHost = { ...store.getState(), applyUserOps: async (ops: GraphOp[]) => { cancelled.push(...ops); return store.getState().applyUserOps(ops, "x"); } };
   assert.equal(cancelled.length, 0);
   void cancelHost;
+}
+
+// ---------------------------------------------------------------- 7. «Estas piezas no encajan»: expected/actual, alternative, no original edge
+const tensorSpec: NodeSpec = {
+  ...specOf(mockCatalog, "dataSource"), kind: "tensorSource", label: { es: "X", en: "X" },
+  outputs: [{ name: "arr", type: "NumpyArray", required: true, description: { es: "Puerto arr", en: "arr port" } }], suggestedNext: [],
+};
+const anyPythonCatalog: CatalogResponse = {
+  ...mockCatalog,
+  nodes: [
+    ...mockCatalog.nodes.map(n => n.kind === "trainNeuralNetwork"
+      ? { ...n, inputs: n.inputs.map(p => (p.type === "DataFrame" ? { ...p, type: "Any" as PortType } : p)) }
+      : n),
+    tensorSpec,
+  ],
+};
+const plainTensorCatalog: CatalogResponse = { ...mockCatalog, nodes: [...mockCatalog.nodes, tensorSpec] };
+const tensorNode = node("tensor", "tensorSource");
+const filterNode = node("filter", "filterRows");
+const incompatGraph: Graph = { nodes: [tensorNode, filterNode], edges: [] };
+const incompatibleTarget = { nodeId: "filter", port: "df" };
+const incompatibleSource = { nodeId: "tensor", port: "arr" };
+{
+  const plan = planIncompatibility(anyPythonCatalog, incompatGraph, incompatibleTarget, incompatibleSource);
+  assert.ok(plan, "the drop is explained");
+  assert.equal(plan.explanation.expected, "DataFrame");
+  assert.equal(plan.explanation.actual, "NumpyArray");
+  assert.equal(plan.alternativeLabel, "Entrenar red neuronal", "the first node that accepts a Tensor");
+  assert.equal(plan.segments.map(segment => segment.text).join(""),
+    "«Filtrar filas» trabaja con el tipo Tabla y «X» entrega el tipo Tensor (una matriz de números sin columnas).");
+  assert.ok(plan.segments.some(segment => segment.type === "NumpyArray"), "the delivered type keeps its colour");
+
+  const html = render(h(IncompatibleConnectionAlertView, {
+    segments: plan.segments, alternativeLabel: plan.alternativeLabel, onConnectAlternative: noop, onAskQuo: noop, onClose: noop,
+  }));
+  assert.match(html, /role="alert"/);
+  assert.ok(html.includes("Estas piezas no encajan"));
+  assert.ok(html.includes("Conectar a «Entrenar red neuronal»"));
+  assert.ok(html.includes("¿Por qué? Pregúntale a QUO"));
+  assert.match(html, /max-width: ?480px/, "480 px at most");
+
+  const noAlt = planIncompatibility(plainTensorCatalog, incompatGraph, incompatibleTarget, incompatibleSource);
+  assert.ok(noAlt);
+  assert.equal(noAlt.alternativeLabel, null, "nothing in the catalogue takes a Tensor");
+  const noAltHtml = render(h(IncompatibleConnectionAlertView, {
+    segments: noAlt.segments, alternativeLabel: noAlt.alternativeLabel, onConnectAlternative: noop, onAskQuo: noop, onClose: noop,
+  }));
+  assert.ok(!noAltHtml.includes("Conectar a"), "without an alternative the connect button is omitted");
+}
+
+// ---------------------------------------------------------------- 8. the alternative: add + connect, or connect only; never the original edge
+{
+  const plan = planIncompatibility(anyPythonCatalog, incompatGraph, incompatibleTarget, incompatibleSource);
+  assert.ok(plan);
+  const alternative = planAlternativeOps(anyPythonCatalog, incompatGraph, plan.explanation, incompatibleSource);
+  assert.ok(alternative);
+  assert.equal(alternative.ops[0].op, "add_node");
+  assert.equal((alternative.ops[0] as Extract<GraphOp, { op: "add_node" }>).node.kind, "trainNeuralNetwork");
+  assert.equal(alternative.ops[1].op, "connect");
+  const catalogueWire = alternative.ops[1] as Extract<GraphOp, { op: "connect" }>;
+  assert.equal(catalogueWire.edge.source, "tensor");
+  assert.equal(catalogueWire.edge.target, alternative.targetNodeId);
+  assert.equal(catalogueWire.edge.targetHandle, "df");
+  assert.ok(!alternative.ops.some(op => op.op === "connect" && op.edge.target === "filter"), "the original incompatible connection is never created");
+
+  // a free port already in the graph only needs the connection
+  const receiverNode = node("recv", "trainNeuralNetwork");
+  const graphAltGraph: Graph = { nodes: [tensorNode, filterNode, receiverNode], edges: [] };
+  const graphPlan = planIncompatibility(anyPythonCatalog, graphAltGraph, incompatibleTarget, incompatibleSource);
+  assert.ok(graphPlan);
+  assert.equal(graphPlan.explanation.alternative?.nodeId, "recv");
+  const graphAlternative = planAlternativeOps(anyPythonCatalog, graphAltGraph, graphPlan.explanation, incompatibleSource);
+  assert.ok(graphAlternative);
+  assert.equal(graphAlternative.ops.length, 1, "only the connection");
+  assert.equal(graphAlternative.ops[0].op, "connect");
+  assert.equal((graphAlternative.ops[0] as Extract<GraphOp, { op: "connect" }>).edge.target, "recv");
+
+  // ONE applyUserOps for the alternative (one undo entry)
+  const store = createPipelineStore(createMockPipelineApi({ catalog: anyPythonCatalog }));
+  await store.getState().loadCatalog();
+  await store.getState().createDocument({ graph: { nodes: [node("tensor", "tensorSource"), node("filter", "filterRows")], edges: [] } });
+  const calls: GraphOp[][] = [];
+  const host = {
+    ...store.getState(),
+    applyUserOps: async (ops: GraphOp[], label: string, opts?: { field?: string; nodeId?: string }) => {
+      calls.push(ops);
+      return store.getState().applyUserOps(ops, label, opts);
+    },
+  };
+  const undoBefore = store.getState().undo.length;
+  const performed = await performAlternative(host, plan.explanation, incompatibleSource, { label: "Conectar", position: { x: 520, y: 80 } });
+  assert.ok(performed && performed.outcome.applied);
+  assert.equal(calls.length, 1, "ONE applyUserOps call");
+  assert.equal(calls[0][0].op, "add_node");
+  assert.equal(calls[0][1].op, "connect");
+  assert.equal(store.getState().undo.length, undoBefore + 1);
+}
+
+// ---------------------------------------------------------------- 9. CycleNotice: a status, not an alert
+{
+  const html = render(h(CycleNotice, { onClose: noop }));
+  assert.match(html, /role="status"/);
+  assert.ok(html.includes("Esta conexión crearía un ciclo."));
+}
+
+// ---------------------------------------------------------------- 10. ReplaceConnectionPopover: keep first, replace with replace_edge_id
+{
+  const html = render(h(ReplaceConnectionPopover, { onReplace: noop, onKeep: noop }));
+  assert.ok(html.includes("Esta entrada ya está conectada. ¿Reemplazar?"));
+  assert.ok(html.includes("Reemplazar conexión") && html.includes("Mantener la actual"));
+  assert.match(html, /autofocus/, "«Mantener la actual» takes the initial focus");
+
+  const existing = { source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" };
+  const op = buildReplaceConnect(existing, "edge-old") as Extract<GraphOp, { op: "connect" }>;
+  assert.equal(op.op, "connect");
+  assert.equal(op.replace_edge_id, "edge-old");
+  assert.equal(op.edge.source, "vocab");
+  assert.equal(op.edge.target, "pad");
 }
 
 console.log("pipeline-connect: OK");

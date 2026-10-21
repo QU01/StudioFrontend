@@ -243,4 +243,147 @@ const ev = (seq: number, extra: Record<string, unknown> = {}) => ({ type: "log",
   assert.equal(FakeWebSocket.instances[0].closed, true);
 }
 
+// ---- 7. outbox -> Django index -------------------------------------------------------------------
+const { flushIndexOutbox, startIndexSync } = await import("../../src/lib/pipeline/indexSync");
+const { listLegacyPipelines, importLegacy } = await import("../../src/lib/pipeline/legacy");
+
+const pipelineEntry = (id: string, local: string, extra: Record<string, unknown> = {}) => ({
+  entry_id: id, kind: "pipeline", local_id: local, created_at: "t", attempts: 0,
+  payload: { local_id: local, name: "A", project: { remote_id: 5, name: "P" }, current_version: 2, sha256: "s", last_origin: "usuario", ...extra },
+});
+const runEntry = (id: string, runId: string, docId: string, extra: Record<string, unknown> = {}) => ({
+  entry_id: id, kind: "run", local_id: runId, created_at: "t", attempts: 0,
+  payload: { doc_id: docId, run_id: runId, status: "success", sha256: "rs", con_nodos_demo: true, run_number: 3, version: 2, draft: false, graph_sha256: "g", started_at: "2026-10-20T10:00:00Z", finished_at: "2026-10-20T10:00:05Z", duration_ms: 5000, started_by: "usuario", ...extra },
+});
+function syncWorld(entries: unknown[], opts: { djangoPipelines?: unknown[]; djangoDown?: boolean; pipelinePostStatus?: number; runPostStatus?: number; documents?: unknown[] } = {}) {
+  const f = makeFetch(call => {
+    if (call.url.startsWith(DJANGO) && opts.djangoDown) return "reject";
+    if (call.url === `${LOCAL}/api/pipeline/index/outbox` && call.method === "GET") return json(200, entries);
+    if (call.url === `${LOCAL}/api/pipeline/index/outbox/ack`) return json(200, { pending: 0 });
+    if (call.url === `${LOCAL}/api/pipeline/documents`) return json(200, opts.documents ?? []);
+    if (call.url === `${DJANGO}/pipelines/` && call.method === "GET") return json(200, opts.djangoPipelines ?? []);
+    if (call.url === `${DJANGO}/pipelines/` && call.method === "POST") return json(opts.pipelinePostStatus ?? 201, { id: 77 });
+    if (/\/pipelines\/\d+\/$/.test(call.url) && call.method === "PATCH") return json(200, { id: Number(call.url.match(/(\d+)\/$/)![1]) });
+    if (call.url === `${DJANGO}/runs/`) return json(opts.runPostStatus ?? 201, { id: 900 });
+    return json(404, {});
+  });
+  const api = createHttpPipelineApi({ apiBase: LOCAL, djangoBase: DJANGO, fetchImpl: f.impl });
+  return { f, api, opts: { djangoBase: DJANGO, fetchImpl: f.impl } };
+}
+const acksOf = (calls: FetchCall[]) => calls.filter(c => c.url.endsWith("/index/outbox/ack")).flatMap(c => (c.body as { acks: { entry_id: string; remote_id?: number }[] }).acks);
+{
+  // new pipeline -> POST with metadata only; the run that follows links to the returned pk
+  const w = syncWorld([
+    pipelineEntry("e1", "pl_1", { nodes: [{ id: "secret" }], edges: [], graph: { nodes: [] } }),
+    runEntry("e2", "run_1", "pl_1", { output_preview: { rows: [[1]] } }),
+  ]);
+  await flushIndexOutbox(w.api, w.opts);
+  const post = w.f.calls.find(c => c.url === `${DJANGO}/pipelines/` && c.method === "POST")!;
+  assert.deepEqual(post.body, { local_id: "pl_1", name: "A", project: 5, current_version: 2, sha256: "s", last_origin: "usuario" });
+  const run = w.f.calls.find(c => c.url === `${DJANGO}/runs/`)!;
+  assert.deepEqual(run.body, { run_id: "run_1", pipeline: 77, pipeline_version: 2, run_number: 3, status: "success", started_at: "2026-10-20T10:00:00Z", finished_at: "2026-10-20T10:00:05Z", sha256: "rs", graph_sha256: "g", started_by: "usuario", con_nodos_demo: true });
+  assert.ok(!JSON.stringify(w.f.calls.filter(c => c.url.startsWith(DJANGO)).map(c => c.body)).includes("secret"), "graph content never reaches Django");
+  assert.deepEqual(acksOf(w.f.calls), [{ entry_id: "e1", remote_id: 77 }, { entry_id: "e2", remote_id: 900 }]);
+}
+{
+  // known remote pipeline (found by local_id) -> PATCH; an existing run (200) is acknowledged too
+  const w = syncWorld([pipelineEntry("e1", "pl_2"), runEntry("e2", "run_2", "pl_2")], { djangoPipelines: [{ id: 88, local_id: "pl_2", nodes: [], edges: [] }], runPostStatus: 200 });
+  await flushIndexOutbox(w.api, w.opts);
+  assert.ok(w.f.calls.some(c => c.method === "PATCH" && c.url === `${DJANGO}/pipelines/88/`));
+  assert.ok(!w.f.calls.some(c => c.method === "POST" && c.url === `${DJANGO}/pipelines/`), "no duplicate row");
+  assert.equal((w.f.calls.find(c => c.url === `${DJANGO}/runs/`)!.body as { pipeline: number }).pipeline, 88);
+  assert.deepEqual(acksOf(w.f.calls).map(a => a.entry_id), ["e1", "e2"]);
+}
+{
+  // a run of a document never indexed (draft only) is sent without pipeline; a run behind a failed pipeline waits
+  const w = syncWorld([runEntry("e1", "run_3", "pl_draft")]);
+  await flushIndexOutbox(w.api, w.opts);
+  assert.equal((w.f.calls.find(c => c.url === `${DJANGO}/runs/`)!.body as { pipeline: unknown }).pipeline, null);
+  const failing = syncWorld([pipelineEntry("e1", "pl_4"), runEntry("e2", "run_4", "pl_4")], { pipelinePostStatus: 500 });
+  await flushIndexOutbox(failing.api, failing.opts);
+  assert.deepEqual(acksOf(failing.f.calls), [], "nothing acknowledged");
+  assert.ok(!failing.f.calls.some(c => c.url === `${DJANGO}/runs/`), "the run waits for its pipeline row");
+}
+{
+  // Django unreachable: no ack, no error towards the UI, one attempt only
+  const w = syncWorld([pipelineEntry("e1", "pl_5"), pipelineEntry("e5", "pl_6")], { djangoDown: true });
+  const warn = console.warn;
+  const warnings: unknown[] = [];
+  console.warn = (...args: unknown[]) => void warnings.push(args);
+  try { await flushIndexOutbox(w.api, w.opts); } finally { console.warn = warn; }
+  assert.deepEqual(acksOf(w.f.calls), []);
+  assert.ok(warnings.length >= 1);
+  assert.ok(w.f.calls.filter(c => c.url.startsWith(DJANGO)).length <= 2, "a dead index is not hammered entry by entry");
+}
+{
+  // a legacy-imported document whose Django row lacks local_id is found through legacy_remote_id
+  const w = syncWorld([pipelineEntry("e1", "pl_7")], { documents: [{ doc_id: "pl_7", legacy_remote_id: 41 }] });
+  await flushIndexOutbox(w.api, w.opts);
+  assert.ok(w.f.calls.some(c => c.method === "PATCH" && c.url === `${DJANGO}/pipelines/41/`));
+}
+
+// ---- 8. startIndexSync: one flush per event, never a polling loop ------------------------------
+{
+  const realSetInterval = globalThis.setInterval;
+  (globalThis as { setInterval: unknown }).setInterval = () => { throw new Error("setInterval is forbidden in index sync"); };
+  try {
+    let flushes = 0;
+    let handler: ((e: { type: string; doc_id: string }) => void) | null = null;
+    let unsubscribed = false;
+    const listeners = new Map<string, () => void>();
+    const target = { addEventListener: (name: string, fn: () => void) => void listeners.set(name, fn), removeEventListener: (name: string) => void listeners.delete(name) };
+    const api = {
+      subscribeDocuments: (fn: typeof handler) => { handler = fn; return () => { unsubscribed = true; }; },
+      getIndexOutbox: async () => { flushes += 1; return []; },
+      ackIndexOutbox: async () => ({ pending: 0 }),
+    };
+    const stop = startIndexSync(api as never, { target, initial: false });
+    assert.deepEqual([...listeners.keys()].sort(), ["focus", "online"]);
+    await tick(); assert.equal(flushes, 0, "nothing runs without an event");
+    handler!({ type: "doc.patched", doc_id: "x" });
+    await tick(); assert.equal(flushes, 0, "other document events do not flush");
+    handler!({ type: "index.pending", doc_id: "x" });
+    await tick(); await tick(); assert.equal(flushes, 1);
+    listeners.get("online")!(); await tick(); await tick(); assert.equal(flushes, 2);
+    listeners.get("focus")!(); await tick(); await tick(); assert.equal(flushes, 3);
+    stop();
+    assert.equal(unsubscribed, true);
+    assert.equal(listeners.size, 0);
+  } finally { (globalThis as { setInterval: unknown }).setInterval = realSetInterval; }
+}
+
+// ---- 9. legacy pipelines --------------------------------------------------------------------------
+{
+  const rows = [
+    { id: 41, name: "Viejo", nodes: [{ id: "a" }], edges: [], local_id: "", project: 5, updated_at: "2026-01-01T00:00:00Z" },
+    { id: 42, name: "Ya importado", nodes: [{ id: "a" }], edges: [], local_id: "pl_9", project: null },
+    { id: 43, name: "Vacío", nodes: [], edges: [], local_id: "", project: null },
+  ];
+  const doc = { doc_id: "pl_9", name: "Viejo", head_version: 1, base_version: 1, revision: 0 };
+  const f = makeFetch(call => {
+    if (call.url === `${DJANGO}/pipelines/` && call.method === "GET") return json(200, rows);
+    if (call.url === `${DJANGO}/projects/`) return json(200, [{ id: 5, name: "Proyecto" }]);
+    if (call.url === `${LOCAL}/api/pipeline/documents/import-legacy`) return json(200, doc);
+    if (call.url === `${LOCAL}/api/pipeline/documents/pl_9/versions?offset=0&limit=1`) return json(200, { items: [{ version: 1, sha256: "vh" }], total: 1 });
+    if (call.url === `${DJANGO}/pipelines/41/` && call.method === "PATCH") return json(200, { id: 41 });
+    return json(404, {});
+  });
+  const api = createHttpPipelineApi({ apiBase: LOCAL, djangoBase: DJANGO, fetchImpl: f.impl });
+  const legacy = await listLegacyPipelines({ djangoBase: DJANGO, fetchImpl: f.impl });
+  assert.deepEqual(legacy.map(r => r.id), [41], "only pipelines with nodes and no local_id are legacy");
+  const opened = await importLegacy(api, legacy[0], { djangoBase: DJANGO, fetchImpl: f.impl });
+  assert.equal(opened.doc_id, "pl_9");
+  const imp = f.calls.find(c => c.url.endsWith("/documents/import-legacy"))!;
+  assert.deepEqual(imp.body, { remote_id: 41, name: "Viejo", nodes: [{ id: "a" }], edges: [], project: { remote_id: 5, name: "Proyecto" } });
+  const patch = f.calls.find(c => c.method === "PATCH")!;
+  assert.deepEqual(patch.body, { local_id: "pl_9", current_version: 1, sha256: "vh", last_origin: "usuario" });
+  assert.ok(!f.calls.some(c => c.method === "DELETE"), "nothing is deleted on the server");
+  // Django offline after the import: the document still opens
+  const offline = makeFetch(call => call.url.startsWith(DJANGO) ? "reject" : call.url.endsWith("/import-legacy") ? json(200, doc) : json(404, {}));
+  const api2 = createHttpPipelineApi({ apiBase: LOCAL, djangoBase: DJANGO, fetchImpl: offline.impl });
+  const warn = console.warn; console.warn = () => {};
+  try { assert.equal((await importLegacy(api2, legacy[0], { djangoBase: DJANGO, fetchImpl: offline.impl })).doc_id, "pl_9"); } finally { console.warn = warn; }
+  assert.deepEqual(await listLegacyPipelines({ djangoBase: DJANGO, fetchImpl: offline.impl }), [], "an offline index lists no legacy pipelines");
+}
+
 console.log("pipeline-http: OK");

@@ -7,6 +7,9 @@ import type { CatalogResponse, NodeSpec } from "../../src/lib/pipeline/contracts
 import { mockCatalog, mockManifests } from "../../src/lib/pipeline/mocks";
 import { HowItWorksTab, outputFacts } from "../../src/components/pipeline/sheet/HowItWorksTab";
 import { LiveMetricChartView } from "../../src/components/pipeline/run/LiveMetricChart";
+import { DataTabView } from "../../src/components/pipeline/sheet/DataTab";
+import { NodeSheetView } from "../../src/components/pipeline/sheet/NodeSheet";
+import type { NodeSheetModel } from "../../src/components/pipeline/sheet/NodeSheet";
 
 const h = React.createElement;
 const noop = () => {};
@@ -94,6 +97,103 @@ const replaySpec = specOf(mockCatalog, "replayBuffer");
   const empty = render(h(LiveMetricChartView, { series: [{ name: "train", points: [] }], metric: "loss", unit: "epoch" }));
   assert.equal(count(empty, /<path /g), 0, "no metrics, no curve");
   assert.ok(empty.includes("Ejecuta el pipeline para ver aquí las métricas reales de entrenamiento."));
+}
+
+// ---------------------------------------------------------------- 7. DataTab: the persisted run's first rows (D-217)
+const NOW = Date.parse("2026-10-20T18:05:00Z");
+const sourcePreview = mockManifests.ok.nodes.find(n => n.node_id === "source")?.output_preview;
+assert.ok(sourcePreview, "the fixture run carries a preview");
+const previewRun = {
+  runId: "run_1",
+  runNumber: 3,
+  startedAt: "2026-10-20T18:00:00Z",
+  entry: { status: "success" as const, durationMs: 12_400, outputPreview: sourcePreview },
+};
+const tabProps = { onRunUpToHere: noop, onViewRun: noop, onViewAllData: noop };
+{
+  const table = render(h(DataTabView, { ...tabProps, nodeId: "source", spec: sourceSpec, run: previewRun, now: NOW }));
+  assert.ok(table.includes("Salida de la última corrida · primeras filas"));
+  assert.equal(count(table, /<tr/g), 6, "one header plus five rows, never more");
+  assert.ok(table.includes("Una turbina eficiente"), "the real cells are rendered as text");
+  assert.ok(table.includes("Corrida #3") && table.includes("hace 5 min") && table.includes("12,4 s"));
+  assert.ok(table.includes("Ver todos los datos"));
+}
+
+// ---------------------------------------------------------------- 8. DataTab: real training metrics, honest empty, last-run error
+{
+  const trainRun = {
+    runId: "run_2",
+    runNumber: 4,
+    startedAt: "2026-10-20T18:00:00Z",
+    entry: { status: "success" as const },
+    metrics: [
+      { name: "train_loss", step: 1, value: 0.9 },
+      { name: "train_loss", step: 2, value: 0.4 },
+      { name: "val_loss", step: 1, value: 0.8 },
+      { name: "val_loss", step: 2, value: 0.45 },
+    ],
+  };
+  const train = render(h(DataTabView, { ...tabProps, nodeId: "train", spec: specOf(mockCatalog, "trainingLoop"), run: trainRun, now: NOW }));
+  assert.equal(count(train, /<path /g), 2, "two real curves");
+  assert.match(train, /<svg/);
+  assert.ok(train.includes("entrenamiento") && train.includes("validación"), "the tiles name both series");
+  assert.ok(train.includes("0,4") && train.includes("0,45"), "tile values use the Spanish decimal separator");
+
+  const empty = render(h(DataTabView, { ...tabProps, nodeId: "vocab", spec: vocabSpec }));
+  assert.ok(empty.includes("Aún no hay resultados"));
+  assert.ok(empty.includes("Ejecuta el pipeline para ver aquí las primeras filas de su salida."));
+  assert.ok(empty.includes("Ejecutar hasta aquí"));
+
+  const emptyTraining = render(h(DataTabView, { ...tabProps, nodeId: "train", spec: specOf(mockCatalog, "trainingLoop") }));
+  assert.ok(emptyTraining.includes("métricas reales de entrenamiento"));
+
+  const errorRun = {
+    runId: "run_3",
+    runNumber: 5,
+    entry: {
+      status: "error" as const,
+      error: { code: "FILE_MISSING", message_es: "No se pudo leer el archivo.", message_en: "Could not read the file.", fix_steps_es: [], fix_steps_en: [], detail: "" },
+    },
+  };
+  const failed = render(h(DataTabView, { ...tabProps, nodeId: "vocab", spec: vocabSpec, run: errorRun }));
+  assert.ok(failed.includes("No se pudo leer el archivo.") && failed.includes("Ver la corrida"));
+}
+
+// ---------------------------------------------------------------- 9. NodeSheet: empty, node tabs, ConfigPanel, chips and id
+const sheetProps = {
+  onAddPreviewToCanvas: noop, onAskQuo: noop, onRunUpToHere: noop, onViewRun: noop, onViewAllData: noop,
+  configPanelProps: { columnNames: [], numericColumns: [], datasetInfo: null, onParamsChange: noop },
+};
+const vocabGraphNode = { id: "vocab", kind: "buildVocab", params: { column: "texto", min_freq: 2 }, position: { x: 0, y: 0 } };
+const nodeModel: NodeSheetModel = { mode: "node", tab: "how", spec: vocabSpec, node: vocabGraphNode, labels };
+{
+  const none = render(h(NodeSheetView, { ...sheetProps, model: null }));
+  assert.match(none, /<aside aria-label="Nodo seleccionado"/);
+  assert.ok(none.includes("Ningún nodo seleccionado") && none.includes("Selecciona un paso en el lienzo"));
+
+  const html = render(h(NodeSheetView, { ...sheetProps, model: nodeModel }));
+  assert.match(html, /<aside aria-label="Nodo seleccionado"/);
+  assert.match(html, /role="tablist" aria-label="Ficha del nodo"/);
+  assert.ok(/aria-selected="true"[^>]*>Cómo funciona</.test(html), "Cómo funciona is the default tab");
+  assert.ok(html.includes("Preparar"), "stage chip from the catalogue");
+  assert.ok(html.includes("Estable"), "maturity pill with the D-224 definition as tooltip");
+  assert.ok(html.includes(">vocab<"), "the node id in mono");
+  assert.ok(html.includes("Preguntar a QUO sobre este nodo"));
+
+  const config = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "config" } }));
+  assert.ok(config.includes("Build Vocabulary"), "the existing ConfigPanel is mounted");
+
+  const data = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "data", run: previewRun } }));
+  assert.ok(data.includes("Ver todos los datos"));
+}
+
+// ---------------------------------------------------------------- 10. NodeSheet preview mode: no Configurar/Datos tabs
+{
+  const preview = render(h(NodeSheetView, { ...sheetProps, model: { mode: "preview", tab: "how", spec: vocabSpec, labels } }));
+  assert.ok(preview.includes("Vista previa: este paso aún no está en el lienzo."));
+  assert.ok(preview.includes("Añadir al lienzo"));
+  assert.ok(!preview.includes('role="tablist"'), "no tabs while previewing");
+  assert.ok(!preview.includes("Configurar") && !preview.includes(">Datos<"), "no Configurar or Datos");
 }
 
 console.log("pipeline-sheet: OK");

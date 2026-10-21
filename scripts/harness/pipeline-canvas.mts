@@ -5,9 +5,11 @@ import { createRequire } from "node:module";
 import { LocaleProvider } from "../../src/lib/i18n/index";
 import type { Locale } from "../../src/lib/i18n/index";
 import type { Graph, GraphOp, GraphNode, NodeSpec, PortType } from "../../src/lib/pipeline/contracts";
-import { mockCatalog } from "../../src/lib/pipeline/mocks";
+import { mockCatalog, mockOpenDocument } from "../../src/lib/pipeline/mocks";
 import { createMockPipelineApi } from "../../src/lib/pipeline/api";
-import { arrangeByStage } from "../../src/lib/pipeline/layout";
+import { suggestedAfter } from "../../src/lib/pipeline/compat";
+import { toFlowEdges, toFlowNodes, toGraph } from "../../src/lib/pipeline/graphAdapter";
+import { COLUMN_GAP, NODE_CARD_WIDTH, arrangeByStage } from "../../src/lib/pipeline/layout";
 import type { NodeRunState } from "../../src/lib/pipeline/runReducer";
 import { createPipelineStore } from "../../src/stores/pipeline";
 import { IO_PORT_COLORS } from "../../src/components/pipeline/nodeTypes";
@@ -15,7 +17,9 @@ import { STAGE_COLORS } from "../../src/components/pipeline/stages";
 import { StageStrip, StageStripView, stageNodeIds, summarizeStages } from "../../src/components/pipeline/canvas/StageStrip";
 import { ZoomControls, ZoomControlsView, performArrange, type ArrangeHost } from "../../src/components/pipeline/canvas/ZoomControls";
 import { TypeLegend, TypeLegendView, presentPortTypes } from "../../src/components/pipeline/canvas/TypeLegend";
-import { CanvasEmptyState, CanvasEmptyStateView, showTemplates } from "../../src/components/pipeline/canvas/CanvasEmptyState";
+import type { AddHost } from "../../src/components/pipeline/library/NodeLibrary";
+import { GhostSuggestion, GhostSuggestionView, acceptGhost, hideSuggestion, planGhost, type GhostPlan } from "../../src/components/pipeline/canvas/GhostSuggestion";
+import { CanvasEmptyState,CanvasEmptyStateView, showTemplates } from "../../src/components/pipeline/canvas/CanvasEmptyState";
 
 // The components under test are loaded as CommonJS by tsx, so React Flow's context must come from the same
 // (CommonJS) copy; the ESM entry would be a second, unrelated context.
@@ -196,6 +200,128 @@ const stageGraph: Graph = {
   assert.equal(store.getState().tab, "canvas");
   showTemplates(store.getState());
   assert.equal(store.getState().tab, "templates", "«Ver plantillas» opens the Plantillas tab");
+}
+
+// ---------------------------------------------------------------- 6. GhostSuggestion: what is proposed, where, and when it does not appear
+const DOC = mockOpenDocument.doc_id;
+const vocabSpec = spec("buildVocab");
+const padLabel = spec("padSequences").label.es;
+const loadStore = async () => {
+  const store = createPipelineStore(createMockPipelineApi());
+  await store.getState().loadCatalog();
+  await store.getState().openDocument(DOC);
+  return store;
+};
+{
+  const store = await loadStore();
+  const { graph } = store.getState();
+  const plan = (over: Partial<Parameters<typeof planGhost>[0]> = {}) =>
+    planGhost({ graph, catalog: mockCatalog, selection: ["vocab"], hidden: new Set(), locked: false, ...over });
+
+  const first = plan();
+  assert.ok(first, "buildVocab selected suggests its next step");
+  assert.equal(first.anchor.id, "vocab");
+  assert.equal(first.step.spec.kind, suggestedAfter(vocabSpec, mockCatalog, graph, "vocab")[0].spec.kind);
+  assert.equal(first.step.spec.kind, "padSequences");
+  const vocabNode = graph.nodes.find(n => n.id === "vocab") as GraphNode;
+  assert.deepEqual(first.position, { x: vocabNode.position.x + NODE_CARD_WIDTH + COLUMN_GAP, y: vocabNode.position.y }, "48 px to the right of the anchor");
+
+  const html = render(h(GhostSuggestionView, { nodeName: padLabel, why: first.step.why.es, position: first.position, onAccept: noop, onHide: noop }));
+  assert.ok(html.includes(`aria-label="Sugerencia: añadir «${padLabel}»"`), "announced as a suggestion");
+  assert.ok(html.includes("Siguiente paso sugerido") && html.includes(`+ ${padLabel}`) && html.includes(first.step.why.es));
+  assert.ok(html.includes('aria-label="Ocultar sugerencia"'));
+  assert.equal(count(html, /<button[ >]/g), 2, "accept button and the X, never nested");
+  assert.match(html, /dashed/);
+  assert.match(html, /color-mix\(in srgb, var\(--cyan\) 50%/);
+  assert.match(html, /translate\(\d+(\.\d+)?px, ?\d+(\.\d+)?px\)/, "placed in flow coordinates");
+  assert.ok(html.includes(`width:${NODE_CARD_WIDTH}px`) || html.includes(`width: ${NODE_CARD_WIDTH}px`), "as wide as a card");
+  const english = render(h(GhostSuggestionView, { nodeName: "Pad sequences", why: "Continue with Pad sequences.", onAccept: noop, onHide: noop }), "en");
+  assert.ok(english.includes("Suggested next step") && english.includes('aria-label="Suggestion: add «Pad sequences»"') && english.includes("Hide suggestion"));
+
+  // no selection: the end of the main chain (here the only node nothing leaves from)
+  assert.equal(plan({ selection: [] })?.anchor.id, "vocab");
+  assert.equal(plan({ selection: ["source"] })?.step.spec.kind, "tokenize", "selecting another node follows that node");
+  assert.equal(plan({ selection: [], anchorNodeId: "source" })?.anchor.id, "source", "anchorNodeId wins");
+  assert.equal(plan({ selection: ["vocab", "source"] }), null, "several selected: no single anchor");
+  assert.equal(plan({ selection: ["nope"] }), null);
+  assert.equal(planGhost({ graph: { nodes: [], edges: [] }, catalog: mockCatalog, selection: [], hidden: new Set(), locked: false }), null, "empty canvas: no ghost");
+
+  // already downstream: the next one in the list; none left: nothing
+  const withPad: Graph = {
+    nodes: [...graph.nodes, { id: "pad", kind: "padSequences", params: {}, position: { x: 600, y: 0 } }],
+    edges: [...graph.edges, { id: "e-pad", source: "vocab", sourceHandle: "vocab", target: "pad", targetHandle: "vocab" }],
+  };
+  assert.equal(plan({ graph: withPad, selection: ["vocab"] }), null, "the only suggestion is already there");
+  const twoNext = { ...mockCatalog, nodes: mockCatalog.nodes.map(n => n.kind !== "buildVocab" ? n : {
+    ...n, suggestedNext: [...n.suggestedNext, { kind: "loadEmbeddings", viaOutput: "vocab", why: { es: "Calcula los vectores.", en: "Compute the vectors." } }],
+  }) };
+  assert.equal(planGhost({ graph, catalog: twoNext, selection: ["vocab"], hidden: new Set(), locked: false })?.step.spec.kind, "padSequences");
+  assert.equal(planGhost({ graph: withPad, catalog: twoNext, selection: ["vocab"], hidden: new Set(), locked: false })?.step.spec.kind, "loadEmbeddings", "skips what is already downstream");
+  // a kind the catalogue does not know proposes nothing
+  assert.equal(planGhost({ graph: { nodes: [node("x", "nope")], edges: [] }, catalog: mockCatalog, selection: ["x"], hidden: new Set(), locked: false }), null);
+
+  // hidden per type, locked (run in progress) and read-only views
+  assert.equal(plan({ hidden: new Set(["buildVocab"]) }), null, "hidden for that type");
+  assert.ok(plan({ hidden: new Set(["tokenize"]) }), "other types are unaffected");
+  assert.equal(plan({ locked: true }), null, "hidden while running or read-only");
+
+  // the connected component over the initial store (no catalogue, no document) renders nothing
+  assert.equal(render(h(GhostSuggestion, {})), "");
+}
+
+// ---------------------------------------------------------------- 7. accepting is ONE applyUserOps; the ghost never enters the graph
+{
+  const store = await loadStore();
+  const calls: { ops: GraphOp[]; label: string }[] = [];
+  const host = (): AddHost => ({
+    ...store.getState(),
+    applyUserOps: async (ops, label, opts) => { calls.push({ ops, label }); return store.getState().applyUserOps(ops, label, opts); },
+  });
+  const graphBefore = structuredClone(store.getState().graph);
+  assert.ok(!JSON.stringify(graphBefore).includes("ghost"), "no node with data.ghost before accepting");
+
+  const plan = planGhost({ graph: store.getState().graph, catalog: mockCatalog, selection: ["vocab"], hidden: new Set(), locked: false }) as GhostPlan;
+  // a ghost drawn as a React Flow node would be dropped by toGraph (T-11.5-16-01)
+  const realNodes = toFlowNodes(graphBefore, { catalog: mockCatalog });
+  const realEdges = toFlowEdges(graphBefore);
+  const flowNodes = [...realNodes, {
+    id: "ghost", type: "pipeline", position: { x: plan.position.x, y: plan.position.y },
+    data: { kind: plan.step.spec.kind, params: {}, status: "idle" as const, progressPct: null, touchedByQuo: false, ghost: true },
+  }];
+  const flowEdges = [...realEdges, { id: "ghost-edge", source: "vocab", target: "ghost", sourceHandle: "vocab", targetHandle: "vocab", data: { dashed: true, ghost: true } }];
+  assert.deepEqual(toGraph(flowNodes, flowEdges), toGraph(realNodes, realEdges), "toGraph ignores the ghost node and edge");
+  assert.equal(toGraph(flowNodes, flowEdges).nodes.length, graphBefore.nodes.length);
+  // the ghost is not part of the stage strip either
+  assert.deepEqual(summarizeStages(store.getState().graph, mockCatalog, {}).map(s => s.stage), ["data", "prepare"]);
+  assert.deepEqual(store.getState().graph, graphBefore, "planning and rendering changed nothing");
+
+  const undoBefore = store.getState().undo.length;
+  const result = await acceptGhost(host(), plan, "Añadir paso: Ajustar");
+  assert.ok(result && result.outcome.applied);
+  assert.equal(calls.length, 1, "ONE applyUserOps call");
+  const kinds = calls[0].ops.map(o => o.op);
+  assert.equal(kinds[0], "add_node");
+  assert.ok(kinds.length >= 2 && kinds.slice(1).every(k => k === "connect"), "then the connections");
+  const added = calls[0].ops[0] as Extract<GraphOp, { op: "add_node" }>;
+  assert.equal(added.node.kind, "padSequences");
+  assert.deepEqual(added.node.position, plan.position, "lands where the ghost was");
+  const wire = calls[0].ops[1] as Extract<GraphOp, { op: "connect" }>;
+  assert.equal(wire.edge.source, "vocab");
+  assert.equal(wire.edge.sourceHandle, "vocab");
+  assert.equal(store.getState().undo.length, undoBefore + 1, "one undo entry for node and connections");
+  assert.ok(!JSON.stringify(store.getState().graph).includes("ghost"));
+  assert.deepEqual(store.getState().selection, [added.node.id], "the new node is selected, so the next suggestion follows it");
+  assert.equal(await store.getState().performUndo(), true);
+  assert.deepEqual(store.getState().graph, graphBefore, "one Ctrl+Z removes node and wires");
+
+  // hiding is remembered per type for the session and sends nothing
+  const again = planGhost({ graph: store.getState().graph, catalog: mockCatalog, selection: ["vocab"], hidden: store.getState().ghostHidden, locked: false });
+  assert.ok(again);
+  hideSuggestion(store.getState(), again.anchor.kind);
+  assert.equal(store.getState().ghostHidden.has("buildVocab"), true);
+  assert.equal(planGhost({ graph: store.getState().graph, catalog: mockCatalog, selection: ["vocab"], hidden: store.getState().ghostHidden, locked: false }), null);
+  assert.equal(calls.length, 1, "hiding sends nothing");
+  assert.ok(!JSON.stringify(store.getState().graph).includes("ghost"));
 }
 
 console.log("pipeline-canvas: OK");

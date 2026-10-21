@@ -1,0 +1,165 @@
+// 11.5-31 (D-230, D-162, D-217): the four legacy pipeline modals/panels read their copy from the dictionaries
+// (es and en differ, no unresolved key) and the data view can page a persisted run output.
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider, type Locale } from "../../src/lib/i18n/index";
+import { en } from "../../src/lib/i18n/en";
+import { es } from "../../src/lib/i18n/es";
+import type { NodeResult } from "../../src/lib/api";
+import {
+  DataPreviewModal, OUTPUT_PAGE_SIZE, OutputView, loadOutputPage, type DataPreviewSource,
+} from "../../src/components/pipeline/DataPreviewModal";
+import { AutoMLPanel, AutoMLResults } from "../../src/components/pipeline/AutoMLPanel";
+
+const h = React.createElement;
+const noop = () => {};
+const render = (child: React.ReactNode, locale: Locale) =>
+  renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+type Element = React.ReactElement<Record<string, unknown>>;
+function inspect<P>(Component: (props: P) => React.ReactNode, props: P, locale: Locale = "es") {
+  let tree: React.ReactNode;
+  function Capture() { tree = Component(props); return tree; }
+  render(h(Capture), locale);
+  const elements: Element[] = [];
+  function visit(node: React.ReactNode) {
+    React.Children.forEach(node, child => {
+      if (!React.isValidElement(child)) return;
+      const element = child as Element;
+      elements.push(element);
+      visit(element.props.children as React.ReactNode);
+    });
+  }
+  visit(tree);
+  return elements;
+}
+const textOf = (node: React.ReactNode): string => {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  return textOf((node as Element).props.children as React.ReactNode);
+};
+
+/** Both locales must resolve every key and read differently; hostile cell/column text must come out escaped. */
+function bothLocales(name: string, make: () => React.ReactNode, spanish: string, english: string) {
+  const esHtml = render(make(), "es");
+  const enHtml = render(make(), "en");
+  assert.ok(esHtml.includes(spanish), `${name}: Spanish copy «${spanish}»`);
+  assert.ok(enHtml.includes(english), `${name}: English copy «${english}»`);
+  assert.notEqual(esHtml, enHtml, `${name}: locale changes the markup`);
+  for (const html of [esHtml, enHtml]) {
+    assert.ok(!html.includes("pipeline.modals."), `${name}: all keys resolve`);
+    assert.ok(!html.includes("<script>cell"), `${name}: cell text is escaped`);
+  }
+  return { esHtml, enHtml };
+}
+
+// ---- DataPreviewModal ------------------------------------------------------------------------------------
+const tableResult: NodeResult = {
+  status: "success", rows: 12345, cols: 2, columns: ["alpha", "<script>cell</script>"],
+  preview: [{ alpha: 1, "<script>cell</script>": "x" }, { alpha: null, "<script>cell</script>": "y" }],
+};
+bothLocales("data table", () => h(DataPreviewModal, { nodeKind: "dataSource", result: tableResult, onClose: noop }),
+  "12.345 filas", "12,345 rows");
+
+const splitResult: NodeResult = { ...tableResult, train_rows: 80, test_rows: 20, test_preview: [{ alpha: 9 }] };
+bothLocales("split tabs", () => h(DataPreviewModal, { nodeKind: "trainTestSplit", result: splitResult, onClose: noop }),
+  "Conjunto de entrenamiento (80)", "Train dataset (80)");
+
+const modelResult: NodeResult = {
+  status: "success",
+  metrics: { task: "classification", accuracy: 0.9, f1: 0.8, target: "y", algorithm: "random_forest" },
+  train_rows: 80, test_rows: 20,
+};
+bothLocales("model metrics", () => h(DataPreviewModal, { nodeKind: "trainModel", result: modelResult, onClose: noop }),
+  "Exactitud", "Accuracy");
+bothLocales("neural actions", () => h(DataPreviewModal, { nodeKind: "trainNeuralNetwork", result: modelResult, onClose: noop }),
+  "Exportar modelo ONNX", "Export ONNX model");
+
+bothLocales("error state", () => h(DataPreviewModal, { nodeKind: "dataSource", result: { status: "error" }, onClose: noop }),
+  "Se produjo un error.", "An error occurred.");
+
+const closeEs = render(h(DataPreviewModal, { nodeKind: "dataSource", result: tableResult, onClose: noop }), "es");
+assert.ok(closeEs.includes('aria-label="Cerrar"'), "close button is named");
+
+// ---- DataPreviewModal: persisted run source (D-217) -----------------------------------------------------
+const source: DataPreviewSource = { runId: "run_0123456789ab", nodeId: "source", port: "out" };
+const calls: unknown[][] = [];
+const fakeApi = {
+  async getNodeOutput(...args: unknown[]) {
+    calls.push(args);
+    const offset = Number(args[3] ?? 0);
+    return { columns: ["id", "name"], rows: [[offset + 1, "<script>cell</script>"]], total: 250 };
+  },
+};
+assert.equal(OUTPUT_PAGE_SIZE, 100);
+const firstPage = await loadOutputPage(fakeApi, source, 0);
+assert.deepEqual(calls[0], ["run_0123456789ab", "source", "out", 0, 100]);
+assert.equal(firstPage.total, 250);
+await loadOutputPage(fakeApi, { runId: "r", nodeId: "n" }, 200);
+assert.deepEqual(calls[1], ["r", "n", undefined, 200, 100], "port is optional");
+
+const ready = { kind: "ready" as const, page: firstPage, offset: 0 };
+const { esHtml: pageEs, enHtml: pageEn } = bothLocales("output page",
+  () => h(OutputView, { view: ready, onPrev: noop, onNext: noop }), "Filas 1–1 de 250", "Rows 1–1 of 250");
+assert.ok(pageEs.includes("&lt;script&gt;cell"), "page cell is escaped");
+assert.ok(pageEn.includes("Next"), "next control present");
+
+let nextClicks = 0, prevClicks = 0;
+const next = inspect(OutputView, { view: ready, onPrev: () => { prevClicks++; }, onNext: () => { nextClicks++; } })
+  .filter(e => e.type === "button");
+assert.equal(next.length, 2, "previous and next controls");
+assert.equal(next[0].props.disabled, true, "no previous page on the first page");
+assert.equal(next[1].props.disabled, false, "next page exists");
+(next[1].props.onClick as () => void)();
+assert.equal(nextClicks, 1);
+assert.equal(prevClicks, 0);
+
+const lastView = { kind: "ready" as const, page: { columns: ["id"], rows: [[201]], total: 201 }, offset: 200 };
+const last = inspect(OutputView, { view: lastView, onPrev: noop, onNext: noop }).filter(e => e.type === "button");
+assert.equal(last[0].props.disabled, false);
+assert.equal(last[1].props.disabled, true, "no next page at the end");
+
+bothLocales("output loading", () => h(OutputView, { view: { kind: "loading" }, onPrev: noop, onNext: noop }),
+  "Cargando datos…", "Loading data…");
+bothLocales("output error", () => h(OutputView, { view: { kind: "error", message: "boom" }, onPrev: noop, onNext: noop }),
+  "No se pudo cargar la salida: boom", "Could not load the output: boom");
+bothLocales("output empty", () => h(OutputView, { view: { kind: "ready", page: { columns: [], rows: [], total: 0 }, offset: 0 }, onPrev: noop, onNext: noop }),
+  "No hay filas que mostrar.", "No rows to display.");
+
+// With a source the modal shows the run output section (loading until the first page lands) and keeps the old
+// behaviour without one.
+const withSource = bothLocales("modal with source",
+  () => h(DataPreviewModal, { nodeKind: "dataSource", result: { status: "success" }, onClose: noop, source, api: fakeApi }),
+  "Cargando datos…", "Loading data…");
+assert.ok(withSource.esHtml.includes("Salida de la corrida"), "run output heading");
+assert.ok(!render(h(DataPreviewModal, { nodeKind: "dataSource", result: tableResult, onClose: noop }), "es").includes("Cargando datos"),
+  "no source, no run output section");
+
+// ---- AutoMLPanel -----------------------------------------------------------------------------------------
+bothLocales("automl", () => h(AutoMLPanel, { isOpen: true, onClose: noop, columnNames: ["a", "b"] }),
+  "Búsqueda AutoML", "AutoML search");
+bothLocales("automl without dataset", () => h(AutoMLPanel, { isOpen: true, onClose: noop, columnNames: [] }),
+  "Sin datos cargados", "No dataset loaded");
+assert.equal(render(h(AutoMLPanel, { isOpen: false, onClose: noop, columnNames: ["a"] }), "es"), "", "closed panel renders nothing");
+
+const automl = {
+  best_estimator: "lgbm", best_config: {}, best_loss: 0.1, metric: "accuracy", task: "classification",
+  models_tried: [{ model: "rf", metric_value: 0.8, duration: 1 }, { model: "lgbm", metric_value: 0.9, duration: 2 }, { model: "knn", metric_value: null, duration: null }],
+};
+const results = bothLocales("automl results", () => h(AutoMLResults, { result: automl }), "Modelos probados", "Models tried");
+const flat = results.enHtml.replace(/<[^>]*>/g, "");
+assert.ok(flat.indexOf("lgbm0.9000") >= 0 && flat.indexOf("lgbm0.9000") < flat.indexOf("rf0.8000") && flat.indexOf("rf0.8000") < flat.indexOf("knn—"),
+  "models are listed best first, missing scores last");
+
+// ---- copy parity -----------------------------------------------------------------------------------------
+function leaves(value: unknown, path: string): Record<string, string> {
+  if (typeof value === "string") { assert.ok(value.trim(), `${path} must not be empty`); return { [path]: value }; }
+  assert.ok(value && typeof value === "object", `${path} must contain copy`);
+  return Object.assign({}, ...Object.entries(value).map(([key, child]) => leaves(child, `${path}.${key}`)));
+}
+const english = leaves((en.pipeline as Record<string, unknown>).modals, "pipeline.modals");
+const spanish = leaves((es.pipeline as Record<string, unknown>).modals, "pipeline.modals");
+assert.deepEqual(Object.keys(spanish).sort(), Object.keys(english).sort(), "modals keys match in both locales");
+
+console.log("pipeline-modals-i18n: OK");

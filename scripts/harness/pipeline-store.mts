@@ -274,9 +274,10 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   assert.equal(s().graph.nodes.length, 2);
   assert.deepEqual(s().quoTurn?.nodeIds, ["vocab"]); // resaltado que trae el documento
   assert.equal(s().quoTurn?.summaryVisible, false);
-  await s().save();
+  const versionsBefore = (await api.listVersions(DOC, 0, 50)).total;
+  await s().saveVersion();
   assert.equal(s().save.state, "saved");
-  assert.equal((await api.listVersions(DOC, 0, 50)).total, 4);
+  assert.equal((await api.listVersions(DOC, 0, 50)).total, versionsBefore + 1); // la muestra difiere de su v4
   const out = await s().applyUserOps([addNode("tok1")], "Añadir paso");
   assert.equal(out.applied, true);
   assert.equal(s().graph.nodes.length, 3);
@@ -395,35 +396,44 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
 {
   // 4. guardado: sin cambios, en curso, tras la respuesta, 409 con el payload íntegro y sus salidas
   const { s, api } = await fresh();
-  await s().save();
+  // el documento de muestra difiere de su versión 4: el primer guardado crea la 5
+  await s().saveVersion();
   assert.equal(s().save.state, "saved");
-  assert.equal(s().save.version, 4);
-  assert.deepEqual(s().notice, { key: "pipeline.save.noChanges", vars: { version: 4 } });
-  assert.equal((await api.listVersions(DOC, 0, 50)).total, 4);
+  assert.equal(s().save.version, 5);
+  assert.deepEqual(s().notice, { key: "pipeline.save.savedToast", vars: { version: 5 } });
+  const total = (await api.listVersions(DOC, 0, 50)).total;
+  // sin cambios: sigue guardado, no crea versión y avisa
+  s().clearNotice();
+  await s().saveVersion();
+  assert.equal(s().save.state, "saved");
+  assert.equal(s().save.version, 5);
+  assert.deepEqual(s().notice, { key: "pipeline.save.noChanges", vars: { version: 5 } });
+  assert.equal((await api.listVersions(DOC, 0, 50)).total, total);
   s().clearNotice();
   await s().applyUserOps([addNode("tok1")], "Añadir");
   assert.equal(s().save.state, "dirty");
-  const pending = s().save();
+  const pending = s().saveVersion();
   assert.equal(s().save.state, "saving"); // todavía no hay respuesta del servidor
   await pending;
   assert.equal(s().save.state, "saved");
-  assert.equal(s().save.version, 5);
-  assert.equal(s().doc?.base_version, 5);
+  assert.equal(s().save.version, 6);
+  assert.equal(s().doc?.base_version, 6);
   assert.equal(typeof s().save.savedAt, "number");
-  assert.deepEqual(s().notice, { key: "pipeline.save.savedToast", vars: { version: 5 } });
+  assert.equal((await api.listVersions(DOC, 0, 50)).total, total + 1);
+  assert.deepEqual(s().notice, { key: "pipeline.save.savedToast", vars: { version: 6 } });
   // otro actor guarda mientras tanto
   await api.simulateExternalSave(DOC, "mcp:claude");
-  assert.equal(s().save.state, "dirty"); // el parche ajeno llegó al lienzo, la versión base sigue siendo la 5
-  await s().save();
+  assert.equal(s().save.state, "dirty"); // el parche ajeno llegó al lienzo, la versión base sigue siendo la 6
+  await s().saveVersion();
   assert.equal(s().save.state, "conflict");
   const conflict = s().save.conflict;
   assert.ok(conflict);
   assert.equal(conflict.conflict, "version");
-  assert.equal(conflict.base_version, 5);
-  assert.equal(conflict.current_version, 6);
+  assert.equal(conflict.base_version, 6);
+  assert.equal(conflict.current_version, 7);
   assert.equal(conflict.origin, "mcp:claude");
   assert.deepEqual(conflict.diff_sections.map(d => d.id), ["nodes", "edges", "params"]);
-  const direct = await api.saveVersion(DOC, 5);
+  const direct = await api.saveVersion(DOC, 6);
   assert.equal(direct.kind, "conflict");
   assert.deepEqual(conflict, direct.kind === "conflict" ? direct.payload : null);
   // «Seguir editando» no cambia nada, y seguir editando no esconde el aviso
@@ -432,10 +442,10 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   await s().applyUserOps([addNode("tok2")], "Añadir");
   assert.equal(s().save.state, "conflict");
   assert.deepEqual(s().save.conflict, conflict);
-  // guardar la mía encima de la 6
+  // guardar la mía encima de la 7
   await s().setConflictChoice("saveOnTop");
   assert.equal(s().save.state, "saved");
-  assert.equal(s().save.version, 7);
+  assert.equal(s().save.version, 8);
   assert.equal(s().save.conflict, undefined);
 }
 {
@@ -443,7 +453,7 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   const { s, api } = await fresh();
   await s().applyUserOps([addNode("tok1")], "Añadir");
   await api.simulateExternalSave(DOC, "quo");
-  await s().save();
+  await s().saveVersion();
   assert.equal(s().save.state, "conflict");
   const mine = s().graph.nodes.length;
   await s().setConflictChoice("reload", { label: "Recargar" });
@@ -456,7 +466,7 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   const other = await fresh();
   await other.s().applyUserOps([addNode("tok9")], "Añadir");
   await other.api.simulateExternalSave(DOC, "quo");
-  await other.s().save();
+  await other.s().saveVersion();
   const originalDoc = other.s().doc!.doc_id;
   await other.s().setConflictChoice("saveCopy", { copyName: "Clasificador de texto (copia)" });
   assert.notEqual(other.s().doc?.doc_id, originalDoc);
@@ -472,10 +482,10 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   await store.getState().openDocument(DOC);
   await store.getState().applyUserOps([addNode("tok1")], "Añadir");
   control.failSave = true;
-  await store.getState().save();
+  await store.getState().saveVersion();
   assert.equal(store.getState().save.state, "error");
   control.failSave = false;
-  await store.getState().save();
+  await store.getState().saveVersion();
   assert.equal(store.getState().save.state, "saved");
 }
 {
@@ -491,6 +501,10 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   assert.equal(s().save.state, "dirty");
   assert.equal(s().undo.length, 1);
   assert.equal(s().pendingOpen, null);
+  // volver a montar la vista y pedir «el activo» no recarga ni pierde la pila
+  assert.equal((await s().openDocument())?.doc_id, DOC);
+  assert.equal(s().undo.length, 1);
+  assert.equal(s().graph, graph);
   s().requestOpen("canvas", "pl_abc");
   assert.deepEqual(s().pendingOpen, { tab: "canvas", docId: "pl_abc" });
   assert.deepEqual(s().consumePendingOpen(), { tab: "canvas", docId: "pl_abc" });
@@ -541,11 +555,13 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
 }
 {
   // 6b. detener
-  const { s } = await fresh();
+  const { s, store } = await fresh();
   await s().startRun({});
-  const stopping = s().stopRun();
-  assert.equal(s().run.stopping, true);
-  await stopping;
+  const seen: boolean[] = [];
+  const unsubscribe = store.subscribe(state => seen.push(state.run.stopping));
+  await s().stopRun();
+  unsubscribe();
+  assert.equal(seen[0], true); // «Deteniendo…» se ve hasta que llega el evento de la corrida
   assert.equal(s().run.status, "stopped");
   assert.equal(s().run.stopping, false);
   assert.equal((await s().applyUserOps([addNode("tok1")], "Añadir")).applied, true);

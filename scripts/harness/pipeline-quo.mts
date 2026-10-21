@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../../src/lib/i18n/index";
@@ -8,6 +9,7 @@ import { useAgentStream } from "../../src/stores/agentStream";
 import { usePipelineStore } from "../../src/stores/pipeline";
 import { PipelineQuoComposer, PipelineQuoComposerView, sendPipelineMessage, type PipelineComposerSendOptions } from "../../src/components/pipeline/quo/PipelineQuoComposer";
 import { QuoReply } from "../../src/components/pipeline/quo/QuoReply";
+import { QuoTurnBanner } from "../../src/components/pipeline/quo/QuoTurnBanner";
 
 const h = React.createElement;
 const render = (child: React.ReactNode, locale: "es" | "en" = "es") => {
@@ -119,6 +121,32 @@ try {
   assert.ok(!render(h(PipelineQuoComposer)).includes("Respuesta visible"), "sending from the shared chat also hides old replies");
   const english = render(h(PipelineQuoComposer), "en");
   assert.ok(english.includes("Send to QUO") && !english.includes("Mensaje para QUO"));
+  let undos = 0;
+  let dismisses = 0;
+  const turn = { turnId: "turn-3", nodeIds: ["a", "b"], edgeIds: ["e"], changes: 3, editing: false, summaryVisible: true };
+  const undoCalls: (string | undefined)[] = [];
+  usePipelineStore.setState({ quoTurn: turn, notice: null,
+    undoQuoTurn: async (id) => { undos++; undoCalls.push(id); return true; },
+    dismissQuoTurn: () => { dismisses++; usePipelineStore.setState({ quoTurn: null }); },
+  });
+  html = render(h(QuoTurnBanner));
+  for (const text of ["QUO hizo 3 cambios en el pipeline.", "Deshacer los cambios de QUO", "Entendido", "border-radius:12px", "padding:8px 12px", "var(--cyan) 35%", chrome.composer]) assert.ok(html.includes(text), text);
+  let banner = inspect(QuoTurnBanner, {});
+  await click(banner.find(el => el.props["data-action"] === "undo-turn")!);
+  assert.equal(undos, 1); assert.deepEqual(undoCalls, ["turn-3"]);
+  await click(banner.find(el => el.props["data-action"] === "dismiss-turn")!);
+  assert.equal(dismisses, 1); assert.equal(render(h(QuoTurnBanner)), "");
+  usePipelineStore.setState({ quoTurn: { ...turn, changes: 1 } });
+  assert.ok(render(h(QuoTurnBanner)).includes("QUO hizo 1 cambio en el pipeline."));
+  usePipelineStore.setState({ quoTurn: { ...turn, summaryVisible: false, editing: true } });
+  assert.equal(render(h(QuoTurnBanner)), "");
+  usePipelineStore.setState({ quoTurn: null, notice: { key: "pipeline.quo.undoPartial", vars: { count: 1 } } });
+  assert.ok(render(h(QuoTurnBanner)).includes("Algunos cambios de QUO no se deshicieron porque los editaste después."), "partial undo notice survives the store clearing the turn");
+  usePipelineStore.setState({ notice: { key: "pipeline.save.noChanges", vars: { version: 1 } } });
+  assert.equal(render(h(QuoTurnBanner)), "", "unrelated notices are not turn summaries");
+  const css = readFileSync(new URL("../../src/app/globals.css", import.meta.url), "utf8");
+  assert.match(css, /\.quo-touched\s*\{[^}]*outline:\s*2px solid var\(--cyan\);[^}]*outline-offset:\s*2px;/s);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.quo-touched\s*\{[^}]*animation:\s*none\s*!important;/s);
   console.log("pipeline-quo: OK");
 } finally {
   useAgentStream.setState(agentBefore, true);

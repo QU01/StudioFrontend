@@ -7,8 +7,17 @@ import { LocaleProvider } from "../../src/lib/i18n/index";
 import type { Locale } from "../../src/lib/i18n/index";
 import type { CatalogResponse, Graph, GraphNode, GraphOp, NodeSpec } from "../../src/lib/pipeline/contracts";
 import { mockCatalog } from "../../src/lib/pipeline/mocks";
+import { createMockPipelineApi } from "../../src/lib/pipeline/api";
+import { toFlowNodes } from "../../src/lib/pipeline/graphAdapter";
 import { initialRunState } from "../../src/lib/pipeline/runReducer";
-import type { PipelineState } from "../../src/stores/pipeline";
+import { createPipelineStore, type PipelineState } from "../../src/stores/pipeline";
+import { PipelineNodeView } from "../../src/components/pipeline/nodes/PipelineNode";
+import { planGhost } from "../../src/components/pipeline/canvas/GhostSuggestion";
+import type { AddHost } from "../../src/components/pipeline/library/NodeLibrary";
+import {
+  CanvasTab, createSelectionReporter, deleteTargets, duplicateNodeOps, handleLibraryDrop, removeNodeOps,
+  resolveCanvasShortcut,
+} from "../../src/components/pipeline/canvas/CanvasTab";
 import {
   MINI_MAP_MIN_NODES, PipelineFlow, handleConnect, handleConnectEnd, handleNodesChange,
   isValidPipelineConnection, showMiniMap,
@@ -239,6 +248,130 @@ const pair: Graph = { nodes: [node("vocab", "buildVocab"), node("pad", "padSeque
   assert.ok(html.includes('aria-label="Zoom"'), "zoom overlay");
   assert.ok(html.includes('aria-label="Tipos de puerto"'), "type legend overlay");
   assert.equal(count(html, /useNodesState|useEdgesState/g), 0, "never a local copy of nodes or edges");
+}
+
+// ---------------------------------------------------------------- 8. the Canvas tab, empty: library · canvas · sheet + QUO composer
+const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/CanvasTab.tsx", import.meta.url), "utf8");
+{
+  readyStore({ graph: { nodes: [], edges: [] }, selection: [], sheet: null, quoTurn: null });
+  const html = render(h(CanvasTab, { onViewAllData: noop }));
+  assert.ok(html.includes('aria-label="Añadir pasos"'), "the library is the left column");
+  assert.match(html, /<main[^>]*aria-label="Lienzo"/);
+  assert.ok(html.includes("El lienzo está vacío"), "the empty state");
+  assert.ok(html.includes("Ningún nodo seleccionado"), "the sheet's empty state");
+  assert.ok(html.includes("Mensaje para QUO"), "the QUO composer stays visible");
+  assert.match(html, /<textarea/);
+  assert.ok(html.includes("QUO edita este mismo lienzo"), "the composer note");
+
+  // the tab is assembled from the pieces the plan names
+  assert.ok(canvasSource.includes("NodeLibrary"));
+  assert.ok(canvasSource.includes("PipelineQuoComposer"));
+  assert.ok(canvasSource.includes("reportSelection"));
+  assert.ok(canvasSource.includes("resolveShortcut"));
+}
+
+// ---------------------------------------------------------------- 9. with a node selected: «Encaja después de», ghost and «Cómo funciona»
+{
+  readyStore({ graph: pair, selection: ["vocab"], sheet: { mode: "node", tab: "how" }, quoTurn: null });
+  const html = render(h(CanvasTab, { onViewAllData: noop }));
+  assert.ok(html.includes("Encaja después de") && html.includes("Construir vocabulario"), "the library suggests what fits after the selection");
+  assert.ok(html.includes("Nodo seleccionado"), "the sheet is open");
+  assert.ok(html.includes("Cómo funciona"), "on its How it works tab");
+  assert.ok(html.includes("Qué hace"), "with the catalogue explanation");
+
+  const ghost = planGhost({ graph: pair, catalog: mockCatalog, selection: ["vocab"], hidden: new Set(), locked: false });
+  assert.equal(ghost?.step.spec.kind, "padSequences", "the ghost follows the selected node");
+}
+
+// ---------------------------------------------------------------- 10. canvas keyboard: /, Supr, Ctrl+D and Esc
+{
+  const key = (over: Partial<{ key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }>) =>
+    ({ key: "", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...over });
+  assert.equal(resolveCanvasShortcut(key({ key: "/" }), { inComposer: false, inText: false }), "addStep");
+  assert.equal(resolveCanvasShortcut(key({ key: "Delete" }), { inComposer: false, inText: false }), "delete");
+  assert.equal(resolveCanvasShortcut(key({ key: "Backspace" }), { inComposer: false, inText: false }), "delete");
+  assert.equal(resolveCanvasShortcut(key({ key: "d", ctrlKey: true }), { inComposer: false, inText: false }), "duplicate");
+  assert.equal(resolveCanvasShortcut(key({ key: "Escape" }), { inComposer: false, inText: false }), "escape");
+  assert.equal(resolveCanvasShortcut(key({ key: "/" }), { inComposer: true, inText: false }), null, "the composer keeps /");
+  assert.equal(resolveCanvasShortcut(key({ key: "/" }), { inComposer: false, inText: true }), null, "a text field keeps /");
+  assert.equal(resolveCanvasShortcut(key({ key: "d", ctrlKey: true }), { inComposer: false, inText: true }), null);
+
+  // Supr: one confirmation, then ONE applyUserOps with the remove_node of each selected node
+  const targets = deleteTargets(pair, mockCatalog, ["vocab", "pad"], "es");
+  assert.deepEqual(targets.names, ["Construir vocabulario", "Ajustar longitud de secuencias"]);
+  assert.equal(targets.edgeCount, 0);
+  const removed = removeNodeOps(pair, ["vocab", "pad"]);
+  assert.deepEqual(removed.map(op => op.op), ["remove_node", "remove_node"]);
+  assert.deepEqual(removeNodeOps(pair, ["nope"]), [], "unknown ids send nothing");
+
+  // Ctrl+D: add_node 24 px down-right, same params, no connections
+  const duplicated = duplicateNodeOps(pair, "vocab");
+  assert.equal(duplicated.length, 1, "only the add, never the wires");
+  const add = duplicated[0] as Extract<GraphOp, { op: "add_node" }>;
+  assert.equal(add.op, "add_node");
+  assert.equal(add.node.kind, "buildVocab");
+  assert.deepEqual(add.node.params, pair.nodes[0]?.params);
+  assert.deepEqual(add.node.position, { x: 24, y: 24 });
+  assert.notEqual(add.node.id, "vocab");
+  assert.deepEqual(duplicateNodeOps(pair, "nope"), []);
+}
+
+// ---------------------------------------------------------------- 11. dropping a kind from the library lands where it was dropped
+{
+  const calls: GraphOp[][] = [];
+  const host = (): AddHost => ({
+    catalog: { status: "ready", data: mockCatalog },
+    graph: { nodes: [], edges: [] },
+    applyUserOps: async ops => { calls.push(ops); return { applied: true, revision: 1, persisted: true }; },
+    select: noop,
+    openSheet: noop,
+  });
+  const result = await handleLibraryDrop(host(), "buildVocab", { x: 321, y: 123 }, "Añadir paso");
+  assert.ok(result?.outcome.applied);
+  assert.equal(calls.length, 1, "ONE applyUserOps call");
+  assert.equal(calls[0]?.[0]?.op, "add_node");
+  assert.deepEqual((calls[0]?.[0] as Extract<GraphOp, { op: "add_node" }>).node.position, { x: 321, y: 123 });
+
+  const before = calls.length;
+  assert.equal(await handleLibraryDrop(host(), "not-a-kind", { x: 1, y: 1 }, "x"), null, "a foreign payload is ignored");
+  assert.equal(calls.length, before, "and sends nothing");
+}
+
+// ---------------------------------------------------------------- 12. reporting the selection is debounced
+{
+  const reported: string[][] = [];
+  const reporter = createSelectionReporter(ids => reported.push(ids), 60);
+  reporter.schedule(["vocab"]);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  reporter.schedule(["vocab", "pad"]);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.deepEqual(reported, [["vocab", "pad"]], "two changes in 20 ms reach the backend once, with the last one");
+
+  reporter.schedule(["pad"]);
+  reporter.cancel();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(reported.length, 1, "cancelling sends nothing");
+}
+
+// ---------------------------------------------------------------- 13. a QUO turn: touched nodes and the banner
+{
+  const store = createPipelineStore(createMockPipelineApi());
+  await store.getState().loadCatalog();
+  await store.getState().createDocument({ graph: { nodes: [node("source", "dataSource"), node("vocab", "buildVocab", 240, 0), node("pad", "padSequences", 480, 0)], edges: [] } });
+  store.setState({ quoTurn: { turnId: "turn-1", nodeIds: ["source", "vocab", "pad"], edgeIds: [], changes: 3, editing: false, summaryVisible: true } });
+  const turn = store.getState().quoTurn;
+  assert.ok(turn);
+  const flow = toFlowNodes(store.getState().graph, { catalog: mockCatalog, touched: turn.nodeIds });
+  assert.deepEqual(flow.filter(n => n.data.touchedByQuo).map(n => n.id).sort(), ["pad", "source", "vocab"], "every node of the turn is marked");
+
+  const vocabNode = flow.find(n => n.id === "vocab");
+  assert.ok(vocabNode);
+  const html = render(h(PipelineNodeView, { id: "vocab", data: vocabNode.data as never, selected: false, catalog: mockCatalog, graph: store.getState().graph }));
+  assert.ok(html.includes("quo-touched"), "the card carries the class the glow is built on");
+
+  readyStore({ graph: pair, selection: [], sheet: null, quoTurn: turn });
+  const banner = render(h(CanvasTab, { onViewAllData: noop }));
+  assert.ok(banner.includes("QUO hizo 3 cambios en el pipeline."), "the turn band is visible over the canvas");
 }
 
 console.log("pipeline-canvas-tab: OK");

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider } from "../../src/lib/i18n/index";
 import { createPipelineStore, type SaveStateName } from "../../src/stores/pipeline";
-import { createLeaveGate, decideLeave, leaveSnapshot, watchPipelineOpen, type LeaveSnapshot } from "../../src/components/pipeline/leaveGuard";
+import { createLeaveGate, decideLeave, leaveSnapshot, watchCloseRequests, watchPipelineOpen, type LeaveSnapshot } from "../../src/components/pipeline/leaveGuard";
+import { WidgetRenderer } from "../../src/components/dashboard-builder/WidgetRenderer";
+import type { Widget } from "../../src/components/dashboard-builder/types";
 
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
@@ -126,6 +134,93 @@ const dirty: LeaveSnapshot = { saveState: "dirty", graphEmpty: false, name: "P1"
   assert.deepEqual(log, ["ask:P1"]);
   await gate.choose("discard");
   assert.deepEqual(applied, ["ventana"]);
+}
+
+// ---------------------------------------------------------------- S12: cierre de la ventana de Electron
+function closeBridge() {
+  let listener: (() => void) | null = null;
+  let confirmed = 0;
+  return {
+    bridge: {
+      onCloseRequested: (cb: () => void) => { listener = cb; return () => { listener = null; }; },
+      confirmClose: () => { confirmed++; },
+    },
+    ask: () => listener?.(),
+    confirmed: () => confirmed,
+    listening: () => listener !== null,
+  };
+}
+{
+  // sin cambios: confirmClose se llama sin diálogo
+  const clean = gateWith({ saveState: "saved", graphEmpty: false, name: "P" }, "saved");
+  const b = closeBridge();
+  const stop = watchCloseRequests(b.bridge, clean.gate);
+  assert.equal(b.listening(), true);
+  b.ask();
+  assert.equal(b.confirmed(), 1);
+  assert.deepEqual(clean.log, []);
+  stop();
+  assert.equal(b.listening(), false);
+}
+{
+  // con cambios: el diálogo leave va primero y confirmClose sólo llega tras la elección
+  for (const [choice, closes] of [["cancel", 0], ["discard", 1], ["save", 1]] as const) {
+    const g = gateWith(dirty, "saved");
+    const b = closeBridge();
+    watchCloseRequests(b.bridge, g.gate);
+    b.ask();
+    assert.equal(b.confirmed(), 0, "antes de la elección");
+    assert.deepEqual(g.log, ["ask:P1"]);
+    await g.gate.choose(choice);
+    assert.equal(b.confirmed(), closes, choice);
+  }
+  // guardar sin éxito no cierra
+  const failed = gateWith(dirty, "error");
+  const b = closeBridge();
+  watchCloseRequests(b.bridge, failed.gate);
+  b.ask();
+  await failed.gate.choose("save");
+  assert.equal(b.confirmed(), 0);
+  // fuera de Electron no hay puente: no se registra nada
+  const none = gateWith(dirty, "saved");
+  watchCloseRequests(undefined, none.gate)();
+  watchCloseRequests({ onCloseRequested: () => {} }, none.gate)();
+  assert.deepEqual(none.log, []);
+}
+
+// ---------------------------------------------------------------- Electron: IPC y preload (T-11.5-48-01/02)
+{
+  const electronDir = new URL("../../../electron/", import.meta.url);
+  for (const file of ["main.js", "preload.js"]) {
+    execFileSync(process.execPath, ["--check", fileURLToPath(new URL(file, electronDir))]);
+  }
+  const main = readFileSync(new URL("main.js", electronDir), "utf8");
+  const preload = readFileSync(new URL("preload.js", electronDir), "utf8");
+  assert.match(main, /quasar:close-requested/);
+  assert.match(main, /quasar:confirm-close/);
+  assert.match(main, /CLOSE_REPLY_TIMEOUT_MS\s*=\s*3000/);
+  assert.match(main, /fromMainWindow\(event\)/);
+  assert.match(preload, /onCloseRequested/);
+  assert.match(preload, /confirmClose/);
+  assert.match(preload, /quasar:close-requested/);
+  assert.match(preload, /quasar:confirm-close/);
+  // el puente sólo expone funciones propias: ni ipcRenderer ni argumentos arbitrarios hacia main
+  assert.doesNotMatch(preload, /^\s*ipcRenderer,?\s*$/m);
+  assert.match(preload, /confirmClose:\s*\(\)\s*=>/);
+}
+
+// ---------------------------------------------------------------- S13: marca Demo en los widgets
+{
+  const widget: Widget = { id: "w1", type: "MetricCard", binding: { run_id: null, node_id: "n1", field_path: "" }, config: { title: "Pérdida" } };
+  const render = (value: unknown) =>
+    renderToStaticMarkup(React.createElement(LocaleProvider, { defaultLocale: "es", children: React.createElement(WidgetRenderer, { widget, value }) }));
+  const demo = render({ run_id: "r1", con_nodos_demo: true, demo_nodes: ["Predictor demo"], value: 3 });
+  assert.match(demo, /Con nodos Demo/);
+  assert.match(demo, /Predictor demo/);
+  const real = render({ run_id: "r1", con_nodos_demo: false, demo_nodes: [], value: 3 });
+  assert.doesNotMatch(real, /Con nodos Demo/);
+  assert.doesNotMatch(render(42), /Con nodos Demo/);
+  assert.doesNotMatch(render(undefined), /Con nodos Demo/);
 }
 
 await tick();

@@ -86,12 +86,14 @@ for (const locale of ["en", "es"] as const) {
 }
 
 {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "harness-token", setItem() {}, removeItem() {} } });
   const api = createHttpPipelineApi({ apiBase: "http://local.test", fetchImpl: async (url, init) => {
     assert.equal(String(url), "http://local.test/api/pipeline/embeddings");
     assert.equal(init?.method, "POST");
     assert.ok(init?.body instanceof FormData);
     assert.equal(init.body.get("file"), file);
     assert.ok(!new Headers(init.headers).get("Content-Type"), "multipart boundary is owned by fetch");
+    assert.equal(new Headers(init.headers).get("Authorization"), "Bearer harness-token");
     return new Response(JSON.stringify(response), { status: 200 });
   } });
   const fixture = await setup(api.uploadEmbeddings);

@@ -2835,10 +2835,14 @@ export const es: Dictionary = {
         "connectABuildVocabularyNodeToTheVocabInputHandle": "Conecta un nodo Construir vocabulario al puerto de entrada “vocab”."
       },
       "loadEmbeddings": {
-        "embeddingFilePathServerSide": "Ruta del archivo de embeddings (en el servidor)",
-        "pathToGlove6B100dTxt": "/path/to/glove.6B.100d.txt",
+        "chooseFile": "Subir un archivo de vectores (.txt o .vec)",
+        "relativePath": "O usa una ruta relativa al workspace",
+        "relativePathExample": "embeddings/glove.6B.100d.txt",
         "embeddingDimension": "Dimensión del embedding",
-        "connectABuildVocabularyNodeToTheVocabInputHandle": "Conecta un nodo Construir vocabulario al puerto de entrada “vocab”. La matriz queda disponible para los nodos posteriores como modelo TorchTensor."
+        "uploading": "Subiendo vectores…",
+        "uploaded": "Archivo subido: {id}",
+        "fileMetadata": "{tokens} tokens · {dim} dimensiones · {format}",
+        "portHelp": "Conecta Construir vocabulario a la entrada “vocab”. La matriz alineada sale por el puerto “embeddings” como Tensor (NumpyArray)."
       },
       "tfidfVectorizer": {
         "textColumn": "Columna de texto",

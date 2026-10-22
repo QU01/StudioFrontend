@@ -20,6 +20,7 @@ import { DomainModelNodeConfig } from "./DomainModelNodeConfig";
 import { PhysicsNodeConfig } from "./PhysicsNodeConfig";
 import { PhycoreDesignNodeConfig } from "./PhycoreDesignNodeConfig";
 import { CadGeometryNodeConfig } from "./CadGeometryNodeConfig";
+import { LoadEmbeddingsConfig } from "./LoadEmbeddingsConfig";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -688,8 +689,10 @@ function InverseDesignSection({
 }
 
 function NodeConfig({
-  kind, params, columnNames, numericColumns, datasetInfo, onChange,
+  nodeId, running, kind, params, columnNames, numericColumns, datasetInfo, onChange,
 }: {
+  nodeId: string;
+  running: boolean;
   kind: NodeKind;
   params: Record<string, unknown>;
   columnNames: string[];
@@ -698,6 +701,7 @@ function NodeConfig({
   onChange: (p: Record<string, unknown>) => void;
 }) {
   const t = useT();
+  const field = useContext(FieldContext);
   const set = (key: string, value: unknown) => onChange({ ...params, [key]: value });
 
   switch (kind) {
@@ -1085,18 +1089,7 @@ function NodeConfig({
       );
 
     case "loadEmbeddings":
-      return (
-        <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.loadEmbeddings.embeddingFilePathServerSide")}>
-            <input type="text" className={inputClass} placeholder={t("pipeline.config.loadEmbeddings.pathToGlove6B100dTxt")} value={String(params.embedding_path ?? "")} onChange={(e) => set("embedding_path", e.target.value)} />
-          </LabeledRow>
-          <LabeledRow label={t("pipeline.config.loadEmbeddings.embeddingDimension")}>
-            <input type="number" className={inputClass} min={1} value={Number(params.dim ?? 100)} onChange={(e) => set("dim", Math.max(1, Number(e.target.value) || 100))} />
-          </LabeledRow>
-          <p className="text-[12px] text-[var(--ink-dim)] italic">
-            {t("pipeline.config.loadEmbeddings.connectABuildVocabularyNodeToTheVocabInputHandle")}</p>
-        </div>
-      );
+      return <LoadEmbeddingsConfig nodeId={nodeId} params={params} running={running} onChange={onChange} focusField={field.focusField} />;
 
     case "tfidfVectorizer":
       return (
@@ -1839,6 +1832,8 @@ export function ConfigPanel({
               {s6 ? (
                 <fieldset disabled={!!running} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                   <NodeConfig
+                    nodeId={node.id}
+                    running={!!running}
                     kind={kind}
                     params={params}
                     columnNames={effectiveColumns}
@@ -1849,6 +1844,8 @@ export function ConfigPanel({
                 </fieldset>
               ) : (
                 <NodeConfig
+                  nodeId={node.id}
+                  running={!!running}
                   kind={kind}
                   params={params}
                   columnNames={effectiveColumns}

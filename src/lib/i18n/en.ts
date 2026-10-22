@@ -2873,10 +2873,14 @@ export const en = {
         "connectABuildVocabularyNodeToTheVocabInputHandle": "Connect a Build Vocabulary node to the “vocab” input handle."
       },
       "loadEmbeddings": {
-        "embeddingFilePathServerSide": "Embedding file path (server-side)",
-        "pathToGlove6B100dTxt": "/path/to/glove.6B.100d.txt",
+        "chooseFile": "Upload a vector file (.txt or .vec)",
+        "relativePath": "Or use a path relative to the workspace",
+        "relativePathExample": "embeddings/glove.6B.100d.txt",
         "embeddingDimension": "Embedding dimension",
-        "connectABuildVocabularyNodeToTheVocabInputHandle": "Connect a Build Vocabulary node to the “vocab” input handle. The matrix becomes available downstream as a TorchTensor model."
+        "uploading": "Uploading vectors…",
+        "uploaded": "Uploaded file: {id}",
+        "fileMetadata": "{tokens} tokens · {dim} dimensions · {format}",
+        "portHelp": "Connect Build Vocabulary to the “vocab” input. The aligned matrix leaves through the “embeddings” port as a Tensor (NumpyArray)."
       },
       "tfidfVectorizer": {
         "textColumn": "Text column",

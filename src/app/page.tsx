@@ -7,7 +7,7 @@ import { Navbar } from "@/components/layout/navbar";
 import { DataView } from "@/components/data/DataView";
 import { PipelineView } from "@/components/pipeline/PipelineView";
 import { ConfirmDialog } from "@/components/pipeline/dialogs/ConfirmDialog";
-import { createLeaveGate, leaveSnapshot, watchPipelineOpen } from "@/components/pipeline/leaveGuard";
+import { createLeaveGate, leaveSnapshot, watchCloseRequests, watchPipelineOpen, type CloseBridge } from "@/components/pipeline/leaveGuard";
 import { usePipelineStore } from "@/stores/pipeline";
 import { DashboardBuilderView } from "@/components/dashboard-builder/DashboardBuilderView";
 import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
@@ -126,6 +126,13 @@ export default function Home() {
   useEffect(() => {
     return watchPipelineOpen(usePipelineStore, () => setActiveView("pipeline"));
   }, [setActiveView]);
+
+  // Cerrar la ventana de Electron (S12): main pregunta por IPC y sólo cierra tras la confirmación;
+  // la guarda decide si hay algo que perder. Sin el puente (navegador) no se registra nada.
+  useEffect(() => {
+    const bridge = (window as unknown as { __quasar__?: CloseBridge }).__quasar__;
+    return watchCloseRequests(bridge, leaveGate);
+  }, [leaveGate]);
 
   const drawerWidth = 420;
   const sidebarWidth = sidebarOpen ? 240 : 70;

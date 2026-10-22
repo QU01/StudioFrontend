@@ -72,3 +72,19 @@ export function createLeaveGate(deps: LeaveGateDeps): LeaveGate {
     },
   };
 }
+
+/** Puente de cierre de ventana de Electron (`window.__quasar__`, electron/preload.js). Opcional: sólo existe en el shell. */
+export interface CloseBridge {
+  onCloseRequested?: (cb: () => void) => (() => void) | void;
+  confirmClose?: () => void;
+}
+
+/** S12: al pedir cerrar la ventana se pasa por la misma guarda; el cierre real sólo se confirma tras la elección. */
+export function watchCloseRequests(bridge: CloseBridge | undefined, gate: Pick<LeaveGate, "request">): () => void {
+  const confirmClose = bridge?.confirmClose;
+  if (!bridge?.onCloseRequested || !confirmClose) return () => {};
+  const off = bridge.onCloseRequested(() => {
+    gate.request(() => confirmClose());
+  });
+  return typeof off === "function" ? off : () => {};
+}

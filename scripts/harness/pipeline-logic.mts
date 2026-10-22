@@ -20,9 +20,12 @@ const node = (id: string, kind: string, params: Record<string, unknown> = {}, x 
 const edge = (source: string, sourceHandle: string, target: string, targetHandle: string): GraphEdge => ({ id: `e-${source}-${sourceHandle}-${target}-${targetHandle}`, source, sourceHandle, target, targetHandle });
 const find = (issues: ValidationIssue[], code: string, nodeId?: string) => issues.filter(i => i.code === code && (nodeId === undefined || i.node_id === nodeId));
 
-// The shipped mock catalogue has no NumpyArray consumer and no Any-input node; a derived copy covers both rules.
+// The rules about a NumpyArray consumer and an Any input are exercised on a copy that adds them by hand, so the
+// shipped nodes that take those types are left out of it.
 const catalog: CatalogResponse = clone(mockCatalog);
-const synthetic: CatalogResponse = clone(mockCatalog);
+const takesTensor = (n: NodeSpec) => n.inputs.some(p => p.type === "NumpyArray" || p.type === "Any");
+const withoutTensorTakers: CatalogResponse = { ...catalog, nodes: clone(catalog.nodes.filter(n => !takesTensor(n))) };
+const synthetic: CatalogResponse = clone(withoutTensorTakers);
 const customPython = synthetic.nodes.find(n => n.kind === "customPython") as NodeSpec;
 customPython.inputs[0].type = "Any";
 const numpyTool: NodeSpec = clone(synthetic.nodes.find(n => n.kind === "trainModel") as NodeSpec);
@@ -39,7 +42,7 @@ const graph1: Graph = {
     node("src", "dataSource"),
     node("x", "doesNotExist"),
   ],
-  edges: [edge("src", "df", "p", "df")],
+  edges: [edge("src", "df", "p", "data")],
 };
 const issues1 = validateGraph(graph1, catalog);
 const requiredParam = find(issues1, "REQUIRED_PARAM", "t");
@@ -70,7 +73,7 @@ const selfLoop = validateGraph({ nodes: [node("S", "filterRows", { condition: "c
 assert.deepEqual(find(selfLoop, "CYCLE")[0].nodes, ["S"]);
 
 const typeGraph: Graph = {
-  nodes: [node("loop", "trainingLoop", { epochs: 2 }), node("f", "filterRows", { condition: "x" })],
+  nodes: [node("loop", "trainNeuralNetwork", { epochs: 2 }), node("f", "filterRows", { condition: "x" })],
   edges: [edge("loop", "model", "f", "df")],
 };
 const typeIssues = find(validateGraph(typeGraph, catalog), "PORT_TYPE");
@@ -136,8 +139,8 @@ const explainedGraph = explainIncompatible({ targetSpec: filterSpec, targetPort:
 assert.deepEqual(explainedGraph.alternative, { nodeId: "n1", port: "arr" }, "a free port of the open graph beats a new catalogue node");
 const busy: Graph = { nodes: [node("n1", "numpyTool"), node("s", "dataSource")], edges: [edge("s", "df", "n1", "arr")] };
 assert.deepEqual(explainIncompatible({ targetSpec: filterSpec, targetPort: "df", sourceSpec: numpySource, sourcePort: "arr" }, synthetic, busy).alternative, { kind: "numpyTool", port: "arr" });
-const noAlt = explainIncompatible({ targetSpec: filterSpec, targetPort: "df", sourceSpec: numpySource, sourcePort: "arr" }, catalog);
-assert.equal(noAlt.alternative, undefined, "no consumer of NumpyArray in the shipped mock catalogue");
+const noAlt = explainIncompatible({ targetSpec: filterSpec, targetPort: "df", sourceSpec: numpySource, sourcePort: "arr" }, withoutTensorTakers);
+assert.equal(noAlt.alternative, undefined, "no consumer of NumpyArray left in the catalogue");
 const text = incompatibleMessage(explained, filterSpec, numpySource, "es");
 assert.match(text, /«[^»]+» trabaja con el tipo Tabla y «[^»]+» entrega el tipo Tensor \(una matriz de números sin columnas\)\./);
 assert.match(incompatibleMessage(explained, filterSpec, numpySource, "en"), /works with type/);
@@ -163,12 +166,12 @@ assert.equal(wires.length, 2);
 const primary = wires.find(w => w.primary);
 assert.deepEqual([primary?.source, primary?.sourceHandle, primary?.targetHandle], ["v1", "vocab", "vocab"]);
 const second = wires.find(w => !w.primary);
-assert.deepEqual([second?.source, second?.sourceHandle, second?.targetHandle], ["v1", "df", "df"], "the other required input takes the anchor's compatible output");
+assert.deepEqual([second?.source, second?.sourceHandle, second?.targetHandle], ["v1", "df", "data"], "the other required input takes the anchor's compatible output");
 const lone = autoWirePlan(padSpec, catalog, { nodes: [node("d", "dataSource")], edges: [] }, { nodeId: "d", port: "df" });
-assert.deepEqual(lone.map(w => w.targetHandle), ["df"], "vocab has no producer, so it is not invented");
+assert.deepEqual(lone.map(w => w.targetHandle), ["data"], "vocab has no producer, so it is not invented");
 assert.deepEqual(autoWirePlan(padSpec, catalog, flow, null), []);
 const ancestor = autoWirePlan(padSpec, catalog, { nodes: [node("d", "dataSource"), node("v1", "buildVocab"), node("m", "trainNeuralNetwork")], edges: [edge("d", "df", "v1", "df"), edge("v1", "df", "m", "df")] }, { nodeId: "m", port: "df" });
-assert.deepEqual(ancestor.map(w => `${w.source}.${w.sourceHandle}>${w.targetHandle}`).sort(), ["m.df>df", "v1.vocab>vocab"], "required inputs may come from near ancestors");
+assert.deepEqual(ancestor.map(w => `${w.source}.${w.sourceHandle}>${w.targetHandle}`).sort(), ["m.df>data", "v1.vocab>vocab"], "required inputs may come from near ancestors");
 
 // 6. catalogue texts -----------------------------------------------------------
 const buildVocab = specOf(catalog, "buildVocab") as NodeSpec;

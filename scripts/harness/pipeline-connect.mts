@@ -22,7 +22,7 @@ const count = (haystack: string, needle: RegExp) => (haystack.match(needle) ?? [
 const specOf = (catalog: CatalogResponse, kind: string): NodeSpec => catalog.nodes.find(n => n.kind === kind) as NodeSpec;
 const node = (id: string, kind: string, x = 0, y = 0): GraphNode => ({ id, kind, params: {}, position: { x, y } });
 
-// The shipped mock has no `Any` input and its padSequences copy does not say «rellena». The picker rules are the
+// The shipped mock's custom Python input is not `Any` and its padSequences copy does not say «rellena». The picker rules are the
 // subject here, so the fixture mirrors the real catalogue: custom Python accepts any type and padSequences
 // describes that it pads (S5: «También compatibles», filtro «rellen»).
 const pickerCatalog: CatalogResponse = {
@@ -99,7 +99,7 @@ const vocabSource = { nodeId: "vocab", port: "vocab", type: "Vocab" as PortType 
   assert.ok(!none.includes("Ajustar longitud de secuencias"), "nothing matches");
 
   const empty = render(h(AddStepPickerView, {
-    open: true, catalog: mockCatalog, graph: pickerGraph, source: { ...vocabSource, type: "Theta" }, position: { x: 120, y: 80 },
+    open: true, catalog: { ...mockCatalog, nodes: mockCatalog.nodes.filter(n => !n.inputs.some(p => p.type === "Any")) }, graph: pickerGraph, source: { ...vocabSource, type: "Theta" }, position: { x: 120, y: 80 },
     onClose: noop, onConfirm: noop, onAskQuo: noop,
   }));
   assert.ok(empty.includes("Ningún nodo del catálogo acepta un Vector de diseño θ."), "nothing accepts a Theta");
@@ -182,7 +182,7 @@ const vocabSource = { nodeId: "vocab", port: "vocab", type: "Vocab" as PortType 
   assert.equal(connects[0].edge.source, "vocab");
   assert.equal(connects[0].edge.sourceHandle, "vocab");
   assert.equal(connects[0].edge.target, added.node.id);
-  assert.ok(connects.some(c => c.edge.source === "vocab" && c.edge.targetHandle === "df"), "the table input comes from the ancestor");
+  assert.ok(connects.some(c => c.edge.source === "vocab" && c.edge.targetHandle === "data"), "the table input comes from the ancestor");
   assert.equal(store.getState().undo.length, undoBefore + 1, "one undo entry for node and connections");
 
   // cancelling is just onClose: no API call is made
@@ -206,7 +206,8 @@ const anyPythonCatalog: CatalogResponse = {
     tensorSpec,
   ],
 };
-const plainTensorCatalog: CatalogResponse = { ...mockCatalog, nodes: [...mockCatalog.nodes, tensorSpec] };
+const takesTensor = (n: NodeSpec) => n.inputs.some(p => p.type === "NumpyArray" || p.type === "Any");
+const plainTensorCatalog: CatalogResponse = { ...mockCatalog, nodes: [...mockCatalog.nodes.filter(n => !takesTensor(n)), tensorSpec] };
 const tensorNode = node("tensor", "tensorSource");
 const filterNode = node("filter", "filterRows");
 const incompatGraph: Graph = { nodes: [tensorNode, filterNode], edges: [] };
@@ -252,7 +253,7 @@ const incompatibleSource = { nodeId: "tensor", port: "arr" };
   const catalogueWire = alternative.ops[1] as Extract<GraphOp, { op: "connect" }>;
   assert.equal(catalogueWire.edge.source, "tensor");
   assert.equal(catalogueWire.edge.target, alternative.targetNodeId);
-  assert.equal(catalogueWire.edge.targetHandle, "df");
+  assert.equal(catalogueWire.edge.targetHandle, "embeddings");
   assert.ok(!alternative.ops.some(op => op.op === "connect" && op.edge.target === "filter"), "the original incompatible connection is never created");
 
   // a free port already in the graph only needs the connection

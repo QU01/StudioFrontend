@@ -235,7 +235,7 @@ export const mockCatalog: CatalogResponse = {
       "inputs": [
         {
           "name": "model",
-          "type": "TorchModel",
+          "type": "Any",
           "required": true,
           "description": {
             "es": "Puerto model",
@@ -245,7 +245,7 @@ export const mockCatalog: CatalogResponse = {
         {
           "name": "data",
           "type": "DataFrame",
-          "required": true,
+          "required": false,
           "description": {
             "es": "Puerto data",
             "en": "data port"
@@ -255,11 +255,29 @@ export const mockCatalog: CatalogResponse = {
       "outputs": [
         {
           "name": "model",
-          "type": "TorchModel",
+          "type": "Any",
           "required": true,
           "description": {
             "es": "Puerto model",
             "en": "model port"
+          }
+        },
+        {
+          "name": "metrics",
+          "type": "Dict",
+          "required": true,
+          "description": {
+            "es": "Puerto metrics",
+            "en": "metrics port"
+          }
+        },
+        {
+          "name": "df",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -294,8 +312,8 @@ export const mockCatalog: CatalogResponse = {
     },
     {
       "kind": "replayBuffer",
-      "stage": "advanced",
-      "category": "advanced",
+      "stage": "model",
+      "category": "model",
       "icon": "Workflow",
       "maturity": "demo",
       "label": {
@@ -316,19 +334,19 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
-          "type": "Dict",
-          "required": true,
+          "name": "transitions",
+          "type": "DataFrame",
+          "required": false,
           "description": {
-            "es": "Puerto data",
-            "en": "data port"
+            "es": "Puerto transitions",
+            "en": "transitions port"
           }
         }
       ],
       "outputs": [
         {
           "name": "buffer",
-          "type": "Dict",
+          "type": "Any",
           "required": true,
           "description": {
             "es": "Puerto buffer",
@@ -534,21 +552,21 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "df",
-          "type": "DataFrame",
-          "required": true,
-          "description": {
-            "es": "Puerto df",
-            "en": "df port"
-          }
-        },
-        {
           "name": "vocab",
           "type": "Vocab",
           "required": true,
           "description": {
             "es": "Puerto vocab",
             "en": "vocab port"
+          }
+        },
+        {
+          "name": "data",
+          "type": "DataFrame",
+          "required": true,
+          "description": {
+            "es": "Puerto data",
+            "en": "data port"
           }
         }
       ],
@@ -605,7 +623,7 @@ export const mockCatalog: CatalogResponse = {
       "stage": "model",
       "category": "model",
       "icon": "Workflow",
-      "maturity": "stable",
+      "maturity": "beta",
       "label": {
         "es": "Cargar embeddings",
         "en": "Load embeddings"
@@ -624,15 +642,6 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "data",
-          "type": "DataFrame",
-          "required": true,
-          "description": {
-            "es": "Puerto data",
-            "en": "data port"
-          }
-        },
-        {
           "name": "vocab",
           "type": "Vocab",
           "required": true,
@@ -640,9 +649,27 @@ export const mockCatalog: CatalogResponse = {
             "es": "Puerto vocab",
             "en": "vocab port"
           }
+        },
+        {
+          "name": "data",
+          "type": "DataFrame",
+          "required": false,
+          "description": {
+            "es": "Puerto data",
+            "en": "data port"
+          }
         }
       ],
       "outputs": [
+        {
+          "name": "embeddings",
+          "type": "NumpyArray",
+          "required": true,
+          "description": {
+            "es": "Puerto embeddings",
+            "en": "embeddings port"
+          }
+        },
         {
           "name": "df",
           "type": "DataFrame",
@@ -686,7 +713,7 @@ export const mockCatalog: CatalogResponse = {
       "stage": "model",
       "category": "model",
       "icon": "Workflow",
-      "maturity": "stable",
+      "maturity": "beta",
       "label": {
         "es": "Entrenar red neuronal",
         "en": "Train neural network"
@@ -720,6 +747,15 @@ export const mockCatalog: CatalogResponse = {
           "description": {
             "es": "Puerto vocab",
             "en": "vocab port"
+          }
+        },
+        {
+          "name": "embeddings",
+          "type": "NumpyArray",
+          "required": false,
+          "description": {
+            "es": "Puerto embeddings",
+            "en": "embeddings port"
           }
         }
       ],
@@ -786,7 +822,7 @@ export const mockCatalog: CatalogResponse = {
       "stage": "model",
       "category": "model",
       "icon": "Workflow",
-      "maturity": "stable",
+      "maturity": "beta",
       "label": {
         "es": "Predecir con el modelo",
         "en": "Predict with model"
@@ -816,7 +852,7 @@ export const mockCatalog: CatalogResponse = {
         {
           "name": "data",
           "type": "DataFrame",
-          "required": true,
+          "required": false,
           "description": {
             "es": "Puerto data",
             "en": "data port"
@@ -967,12 +1003,12 @@ export const mockCatalog: CatalogResponse = {
       ],
       "outputs": [
         {
-          "name": "profile",
-          "type": "Dict",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Puerto profile",
-            "en": "profile port"
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -1026,23 +1062,23 @@ export const mockCatalog: CatalogResponse = {
       },
       "inputs": [
         {
-          "name": "report",
-          "type": "Dict",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Puerto report",
-            "en": "report port"
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
       "outputs": [
         {
-          "name": "file",
-          "type": "Scalar",
+          "name": "df",
+          "type": "DataFrame",
           "required": true,
           "description": {
-            "es": "Puerto file",
-            "en": "file port"
+            "es": "Puerto df",
+            "en": "df port"
           }
         }
       ],
@@ -3109,7 +3145,7 @@ export const mockTemplates: TemplateSpec[] = [
         "source": "source",
         "sourceHandle": "df",
         "target": "pad",
-        "targetHandle": "df"
+        "targetHandle": "data"
       },
       {
         "id": "pad-train",

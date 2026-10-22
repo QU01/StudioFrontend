@@ -518,13 +518,25 @@ function TrainNeuralNetworkSection({
   );
 }
 
-function DataSourceSection({ datasetInfo }: { datasetInfo: DatasetInfo | null }) {
+async function fetchActiveDatasetInfo(): Promise<DatasetInfo | null> {
+  const res = await fetchWithAuth(`${API_BASE}/api/data/session`);
+  if (!res.ok) return null;
+  const body = await res.json() as { has_df?: boolean; filename?: string | null; rows?: number; columns?: number } | null;
+  if (!body?.has_df || !body.filename) return null;
+  return { filename: body.filename, rows: Number(body.rows ?? 0), col_count: Number(body.columns ?? 0), columns: [], numericColumns: [] };
+}
+
+function DataSourceSection({ datasetInfo: initialInfo }: { datasetInfo: DatasetInfo | null }) {
   const t = useT();
   const [demos, setDemos] = useState<DemoDataset[]>([]);
   const [savedDatasets, setSavedDatasets] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [datasetInfo, setDatasetInfo] = useState<DatasetInfo | null>(initialInfo);
+
+  const refreshActive = () => fetchActiveDatasetInfo().then(info => { if (info) setDatasetInfo(info); }).catch(() => {});
 
   useEffect(() => {
+    void refreshActive();
     fetchDemoDatasets().then(setDemos).catch(() => {});
     fetchWithAuth(`${DJANGO_API_BASE}/datasets/`)
       .then(res => res.json())
@@ -561,6 +573,7 @@ function DataSourceSection({ datasetInfo }: { datasetInfo: DatasetInfo | null })
           }
         }
       }
+      await refreshActive();
     } catch (err) {
       console.error(err);
     } finally {

@@ -145,6 +145,11 @@ const tabProps = { onRunUpToHere: noop, onViewRun: noop, onViewAllData: noop };
   assert.ok(empty.includes("Aún no hay resultados"));
   assert.ok(empty.includes("Ejecuta el pipeline para ver aquí las primeras filas de su salida."));
   assert.ok(empty.includes("Ejecutar hasta aquí"));
+  assert.ok(!/<button[^>]*disabled/.test(empty), "idle: the button is live");
+
+  const busy = render(h(DataTabView, { ...tabProps, nodeId: "vocab", spec: vocabSpec, locked: true }));
+  assert.match(busy, /<button[^>]*disabled[^>]*>Ejecutar hasta aquí/, "with a run in progress the button is visibly disabled");
+  assert.ok(busy.includes("Ejecutando: la edición se reactiva al terminar o al detener."), "and the reason is written next to it");
 
   const emptyTraining = render(h(DataTabView, { ...tabProps, nodeId: "train", spec: specOf(mockCatalog, "trainingLoop") }));
   assert.ok(emptyTraining.includes("métricas reales de entrenamiento"));

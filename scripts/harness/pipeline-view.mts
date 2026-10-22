@@ -142,6 +142,19 @@ assert.equal(starts, 1);
 assert.equal(problems, 2);
 assert.deepEqual(actionStore.getState().issues.server, [issue]);
 actionStore.getState().setIssues({ server: [], client: [] });
+
+// «Ejecutar hasta aquí» from the node sheet answers like the header: Problemas on a 422, a toast on a failed request.
+let failures = 0;
+const sheetActions = moduleView.createPipelineActions(actionStore, () => { problems++; }, () => { failures++; });
+let target: string | undefined;
+actionApi.startRun = async request => { target = request.target_node_id; return { kind: "invalid", issues: [issue] }; };
+await sheetActions.runTo("source");
+assert.equal(target, "source", "the run stops at the node of the sheet");
+assert.equal(problems, 3, "an invalid graph opens Problemas instead of failing silently");
+actionApi.startRun = async () => { throw new Error("backend caido"); };
+await sheetActions.runTo("source");
+assert.equal(failures, 1, "a failed request is reported");
+actionStore.getState().setIssues({ server: [], client: [] });
 actionApi.startRun = async () => { starts++; return { kind: "started", run_id: "run_keyboard", run_number: 1 }; };
 actionApi.subscribeRun = () => () => {};
 await actions.run();

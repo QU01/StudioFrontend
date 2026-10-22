@@ -135,7 +135,7 @@ export function NodeSheetView({
           ]} />
       )}
 
-      <div ref={panelRef} className="min-h-0 flex-1">
+      <div ref={panelRef} className="flex-1 shrink-0">
         {model.mode === "preview" || model.tab === "how" ? (
           <HowItWorksTab spec={spec} params={node?.params} facts={facts} labels={model.labels}
             onOpenPreview={onOpenPreviewKind} onOpenTemplate={onOpenTemplate} />

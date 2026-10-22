@@ -84,6 +84,9 @@ export type StreamEntry =
       // el `output` de la entrada sigue siendo el íntegro.
       truncated?: boolean;
       resultHandle?: string;
+      // Resultado de dominio de la tool (D-219), calculado de su salida estructurada al cerrarla;
+      // el `status` sigue siendo sólo el estado del transporte.
+      outcome?: "success" | "failed" | "rejected" | "unknown";
     }
   // Razonamiento del modelo (thought parts de ADK, 05.1). Es una entrada SEPARADA del
   // `text`: 04-10 probó que mezclarlo con la respuesta rompe el markdown. Se acumula por

@@ -7,10 +7,10 @@ import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 // La MISMA lista de estados terminales que usa el reductor del store: con la
 // condición copiada a mano aquí, un estado nuevo del backend dejaría la entrada
 // "en curso" para siempre en el stream y terminada en el mini-panel.
-import { TERMINAL_RUN_STATUSES, useAgentStream } from "@/stores/agentStream";
+import { TERMINAL_RUN_STATUSES, toolOutcome, useAgentStream } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
 import { VisualizationArtifact, parseVisualizationSpec } from "../VisualizationArtifact";
-import { PipelineArtifact, parseAgentPipelineGraph } from "../PipelineArtifact";
+import { PipelineArtifact, parsePipelineArtifact } from "../PipelineArtifact";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
@@ -92,12 +92,16 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
   // Volcarlo en el <pre> del resultado enseñaba kilobytes de base64 en vez del gráfico:
   // el artefacto de esa tool ES la figura, así que se pinta como figura.
   const vizSpec = parseVisualizationSpec(entry.output);
-  // El pipeline que arma `run_pipeline_graph` sólo vivía en el JSON de los args, plegado
-  // bajo "Args": se ejecutaba y no quedaba nada que mirar ni que guardar. Se pinta como
-  // artefacto, con su cadena de nodos y la decisión de guardarlo.
-  const pipelineGraph =
-    entry.tool === "run_pipeline_graph" && entry.status === "done"
-      ? parseAgentPipelineGraph(entry.input)
+  // El pipeline que QUO crea o abre se pinta como artefacto a partir del RESULTADO de la tool con
+  // éxito de dominio (su doc_id), nunca de sus argumentos ni del estado «done» del transporte.
+  const pipelineArtifact =
+    entry.status === "done"
+      ? parsePipelineArtifact(
+          entry.tool,
+          entry.input,
+          entry.output,
+          entry.outcome ?? toolOutcome(entry.tool, entry.output, false),
+        )
       : null;
   // `compile_spec`/`propose_domain_model` devuelven el spec candidato INERTE que el humano
   // tiene que leer antes de confirmar nada. Volcado en el <pre> era una línea de miles de
@@ -271,7 +275,7 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
       {/* Gráfico, pipeline y spec van FUERA del colapsable: son el resultado que el
           ingeniero pidió ver, no un detalle de auditoría que haya que desplegar. */}
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
-      {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
+      {pipelineArtifact && <PipelineArtifact {...pipelineArtifact} />}
       {specResult && <SpecArtifact result={specResult} />}
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
       {meshRunId && <MeshRunChip runId={meshRunId} />}

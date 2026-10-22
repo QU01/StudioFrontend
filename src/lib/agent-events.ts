@@ -4,13 +4,9 @@
  * to agent tool calls without a shared state library.
  */
 
-// ── Payload types ─────────────────────────────────────────────────────────────
+import { usePipelineStore } from "@/stores/pipeline";
 
-export interface AgentAddPipelineNode {
-  kind: string;
-  params: Record<string, unknown>;
-  connectToLast?: boolean;
-}
+// ── Payload types ─────────────────────────────────────────────────────────────
 
 export interface AgentNNDesign {
   layers: Array<{ kind: string; params: Record<string, unknown> }>;
@@ -72,10 +68,6 @@ export function onAgentEvent<T>(
 
 // ── Typed dispatchers (called from AgentChatDrawer on tool_end) ───────────────
 
-export function agentAddPipelineNode(detail: AgentAddPipelineNode): void {
-  dispatchAgentEvent("pipeline:addNode", detail);
-}
-
 export function agentExecutePipeline(): void {
   dispatchAgentEvent("pipeline:execute", {});
 }
@@ -110,6 +102,15 @@ export function agentModelEvaluation(detail: AgentModelEvaluation): void {
 
 export function loadPipeline(detail: LoadPipelineEvent): void {
   dispatchAgentEvent("pipeline:load", detail);
+}
+
+/**
+ * Abre en el lienzo un documento del grafo compartido (D-220): PipelineView atiende la solicitud
+ * del store, así que el documento abierto es el MISMO que editan el usuario y QUO, no una copia.
+ */
+export function openPipelineDocument(docId: string): void {
+  usePipelineStore.getState().requestOpen("canvas", docId);
+  agentSwitchView("pipeline");
 }
 
 export function loadArchitecture(detail: LoadArchitectureEvent): void {

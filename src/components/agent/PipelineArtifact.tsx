@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { NODE_META, type NodeKind } from "@/components/pipeline/nodeTypes";
 import { DJANGO_API_BASE, fetchWithAuth, getAccessToken } from "@/lib/auth";
+import { parseToolResult, type ToolOutcomeKind } from "@/stores/agentStream";
 import { agentSwitchView, loadPipeline } from "@/lib/agent-events";
 import { useLocale, useT, type Translate } from "@/lib/i18n";
 
@@ -50,7 +51,11 @@ export function parseAgentPipelineGraph(
       return null;
     }
   }
-  const graph = parsed as { nodes?: unknown; edges?: unknown };
+  return normalizeAgentGraph(parsed);
+}
+
+function normalizeAgentGraph(parsed: unknown): AgentPipelineGraph | null {
+  const graph = parsed as { nodes?: unknown; edges?: unknown } | null;
   if (!Array.isArray(graph?.nodes) || graph.nodes.length === 0) return null;
   const nodes = (graph.nodes as AgentPipelineNode[]).filter(
     (n) => n && typeof n.id === "string" && typeof n.kind === "string",
@@ -60,6 +65,43 @@ export function parseAgentPipelineGraph(
     nodes,
     edges: Array.isArray(graph.edges) ? (graph.edges as AgentPipelineEdge[]) : [],
   };
+}
+
+/** De dónde sale el artefacto: un documento compartido (`docId`) o, en chats antiguos, sólo un grafo. */
+export interface PipelineArtifactSource {
+  docId?: string;
+  name?: string;
+  graph: AgentPipelineGraph | null;
+}
+
+/** Tools que devuelven un documento del grafo compartido y pintan artefacto. */
+const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(["pipeline_create", "pipeline_open"]);
+
+/**
+ * Artefacto de pipeline del RESULTADO de una tool con éxito de dominio (D-219): su `doc_id`, nunca
+ * sus argumentos ni el estado de transporte «done». `run_pipeline_graph` (anterior al grafo
+ * compartido) no devuelve documento: su grafo sólo existe en los argumentos y se pinta si la
+ * tool terminó bien.
+ */
+export function parsePipelineArtifact(
+  tool: string,
+  input: Record<string, unknown> | undefined,
+  output: string,
+  outcome: ToolOutcomeKind,
+): PipelineArtifactSource | null {
+  if (outcome !== "success") return null;
+  if (DOCUMENT_TOOLS.has(tool)) {
+    const result = parseToolResult(output);
+    if (!result || result.ok !== true || typeof result.doc_id !== "string" || !result.doc_id) return null;
+    const data = result.data as { document?: { name?: unknown; graph?: unknown } } | undefined;
+    const name = typeof data?.document?.name === "string" ? data.document.name : undefined;
+    return { docId: result.doc_id, ...(name ? { name } : {}), graph: normalizeAgentGraph(data?.document?.graph) };
+  }
+  if (tool === "run_pipeline_graph") {
+    const graph = parseAgentPipelineGraph(input);
+    return graph ? { graph } : null;
+  }
+  return null;
 }
 
 /** Posiciona en cadena vertical los nodos que el agente manda sin coordenadas. */
@@ -105,7 +147,7 @@ function paramSummary(params: Record<string, unknown> | undefined, t: Translate)
  * la que lista el cajón de datos y recarga la vista de Pipelines — y abrirlo en el
  * canvas. Ninguna de las dos cosas ocurre sola.
  */
-export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
+export function PipelineArtifact({ graph }: PipelineArtifactSource) {
   const t = useT();
   const { locale } = useLocale();
   const horaInicial = new Date().toLocaleTimeString(locale, {
@@ -117,7 +159,8 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
   const [guardando, setGuardando] = useState(false);
   const [savedId, setSavedId] = useState<number | null>(null);
 
-  const nodos = withPositions(graph.nodes);
+  const edges = graph?.edges ?? [];
+  const nodos = withPositions(graph?.nodes ?? []);
 
   async function guardar() {
     if (!getAccessToken()) {
@@ -137,7 +180,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
             name: nombre.trim() || t("cards.artifacts.pipeline.fallbackName"),
             description: "Construido por el agente",
             nodes: nodos,
-            edges: graph.edges,
+            edges,
           }),
         },
       );
@@ -163,7 +206,7 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
       id: savedId ?? 0,
       name: nombre.trim() || t("cards.artifacts.pipeline.fallbackName"),
       nodes: nodos,
-      edges: graph.edges,
+      edges,
     });
     agentSwitchView("pipeline");
   }
@@ -203,8 +246,8 @@ export function PipelineArtifact({ graph }: { graph: AgentPipelineGraph }) {
           {nodos.length === 1
             ? t("cards.artifacts.pipeline.nodeOne")
             : t("cards.artifacts.pipeline.nodeMany")}{" "}
-          · {graph.edges.length}{" "}
-          {graph.edges.length === 1
+          · {edges.length}{" "}
+          {edges.length === 1
             ? t("cards.artifacts.pipeline.edgeOne")
             : t("cards.artifacts.pipeline.edgeMany")}
         </span>

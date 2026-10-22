@@ -1,5 +1,4 @@
 import {
-  agentAddPipelineNode,
   agentDesignNN,
   agentDataLoaded,
   agentSwitchView,
@@ -7,10 +6,13 @@ import {
   agentModelEvaluation,
 } from "@/lib/agent-events";
 
-// `run_pipeline_graph` NO despacha nada a los canvases a propósito: el grafo que el
-// agente construye se pinta como artefacto en el stream (PipelineArtifact) y es el
-// ingeniero quien decide abrirlo o guardarlo. Volcarlo al canvas por su cuenta lo
-// habría autoguardado en la biblioteca sin preguntar.
+// Los nodos de pipeline NO se crean aquí (D-219): las tools de QUO aplican sus cambios sobre el
+// documento compartido en el backend y el lienzo los recibe por el canal de documentos. Este
+// puente tampoco despacha `run_pipeline_graph`: su grafo se pinta como artefacto en el stream
+// y es el ingeniero quien decide abrirlo.
+//
+// El llamador (agentStream) sólo invoca el puente con tools de resultado «success»: una tool
+// fallida o rechazada no llega hasta aquí.
 
 // ── Puente tool_end → canvases ──────────────────────────────────────────────────
 // Movido VERBATIM desde AgentView.tsx (04-x) al extraer el WS único a
@@ -35,35 +37,6 @@ export function dispatchCanvasEvent(
         filename: nameMatch?.[1] ?? "dataset",
         rows: parseInt(rowsMatch?.[1] ?? "0"),
         columns: parseInt(colsMatch?.[1] ?? "0"),
-      });
-    } else if (tool === "apply_transformation") {
-      const kind = (input.kind as string) ?? "";
-      let params: Record<string, unknown> = {};
-      try {
-        params =
-          typeof input.params === "string"
-            ? JSON.parse(input.params)
-            : ((input.params as Record<string, unknown>) ?? {});
-      } catch {
-        /* keep empty */
-      }
-      if (kind) {
-        agentAddPipelineNode({ kind, params, connectToLast: true });
-      }
-    } else if (tool === "train_ml_model") {
-      agentAddPipelineNode({
-        kind: "trainModel",
-        params: {
-          algorithm: input.algorithm ?? "logistic_regression",
-          target: input.target ?? "",
-          features: input.features
-            ? String(input.features)
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [],
-        },
-        connectToLast: true,
       });
     } else if (tool === "design_neural_network") {
       let layers: Array<{ kind: string; params: Record<string, unknown> }> = [];

@@ -100,6 +100,72 @@ function nanoid(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+/** Resultado de DOMINIO de una tool (D-219): lo que pasó, no si el transporte terminó. */
+export type ToolOutcomeKind = "success" | "failed" | "rejected" | "unknown";
+
+/**
+ * Objeto JSON de la salida de una tool: la salida entera o, si trae texto antes, su última línea
+ * (las tools de diseño terminan con `{ok, doc_id, run_id, node_ids}`). `null` si no es JSON.
+ */
+export function parseToolResult(output: string): Record<string, unknown> | null {
+  const text = output.trim();
+  if (!text) return null;
+  const objeto = (raw: string): Record<string, unknown> | null => {
+    try {
+      const value: unknown = JSON.parse(raw);
+      return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  if (text.startsWith("{")) {
+    const entero = objeto(text);
+    if (entero) return entero;
+  }
+  const ultima = text.split(/\r?\n/).pop()?.trim() ?? "";
+  return ultima.startsWith("{") ? objeto(ultima) : null;
+}
+
+/** Cabeceras de error de las tools heredadas, que devuelven prosa en vez de JSON. */
+const TEXTO_DE_ERROR =
+  /^\s*(error\b|traceback\b|training (failed|error)\b|validation error\b|visualization error\b|neural network is invalid\b)/i;
+
+/**
+ * Resultado de dominio de una tool a partir de su salida estructurada. `wasRejected`: el humano
+ * denegó su tarjeta HITL. Sólo `"success"` puede producir efectos en la UI; `"unknown"` (salida
+ * vacía o aprobación pendiente) tampoco los produce.
+ */
+export function toolOutcome(tool: string, output: string, wasRejected: boolean): ToolOutcomeKind {
+  void tool;
+  if (wasRejected) return "rejected";
+  if (!output.trim()) return "unknown";
+  const data = parseToolResult(output);
+  if (data) {
+    const outcome = typeof data.outcome === "string" ? data.outcome : "";
+    if (outcome === "rejected") return "rejected";
+    if (outcome === "pending_approval") return "unknown";
+    if (data.ok === false || outcome === "failed" || outcome === "conflict") return "failed";
+    if (data.ok !== true && ((typeof data.error === "string" && data.error) || data.status === "error")) return "failed";
+    return "success";
+  }
+  return TEXTO_DE_ERROR.test(output) ? "failed" : "success";
+}
+
+/** El humano denegó la tarjeta HITL de la tool que acaba de terminar (entradas posteriores a su inicio). */
+function tarjetaRechazada(entries: readonly StreamEntry[], tool: string | undefined): boolean {
+  if (!tool) return false;
+  let inicio = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "tool" && e.tool === tool && e.status === "running") {
+      inicio = i;
+      break;
+    }
+  }
+  if (inicio < 0) return false;
+  return entries.slice(inicio + 1).some((e) => e.kind === "hitl" && e.tool === tool && e.status === "rejected");
+}
+
 const AGENT_FALLBACK = "quo";
 
 /**
@@ -1087,7 +1153,9 @@ function reduce(
       // drawer; con un único consumidor de eventos se emite aquí una sola vez.
       // En REPLAY se suprime: releer un chat no puede repintar los canvases del
       // ingeniero con el resultado de una tool que corrió hace días.
-      if (!replay) dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
+      // Sólo un ÉXITO de dominio produce efectos (D-219): una tool fallida o rechazada no pinta nada.
+      const outcome = toolOutcome(event.tool ?? "", event.output ?? "", tarjetaRechazada(get().entries, event.tool));
+      if (!replay && outcome === "success") dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
       set((s) => {
         // entries: cerrar la última tool-call running que coincida por nombre
         let entries = [...s.entries];
@@ -1104,7 +1172,7 @@ function reduce(
         for (let i = entries.length - 1; i >= 0; i--) {
           const e = entries[i];
           if (e.kind === "tool" && e.tool === event.tool && e.status === "running") {
-            entries[i] = { ...e, output: event.output ?? "", status: "done", ...recorte };
+            entries[i] = { ...e, output: event.output ?? "", status: "done", outcome, ...recorte };
             closed = i;
             break;
           }

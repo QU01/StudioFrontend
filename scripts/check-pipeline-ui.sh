@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# C-1: existing S0–S14 files plus migrated legacy files marked @pipeline-ui-gate.
+# C-1: existing S0–S14 files plus migrated legacy files marked @pipeline-ui-gate; coverage fails on any pipeline file left out.
 # Usage: bash scripts/check-pipeline-ui.sh [--no-build] [--scope shell] [--harness pipeline-shell]
 # Full scope is intended for wave closure and later waves. Shell scope isolates S0.
 set -euo pipefail
@@ -85,6 +85,15 @@ out=$(scan '\b(EXP|Experimental)\b' | grep '^src/components/pipeline/' || true)
 [ -z "$out" ] && ok maturity-words || fail maturity-words "$out"
 out=$(scan '--magenta')
 [ -z "$out" ] && ok no-magenta || fail no-magenta "$out"
+
+# coverage: nothing under components/pipeline escapes the gate (new directory, or the @pipeline-ui-gate marker).
+if [ "$SCOPE" = full ]; then
+  uncovered=""
+  while IFS= read -r file; do
+    case " ${PIPELINE_FILES[*]} " in *" $file "*) ;; *) uncovered+="$file"$'\n' ;; esac
+  done < <(find src/components/pipeline -type f \( -name '*.ts' -o -name '*.tsx' \) | sort)
+  [ -z "$uncovered" ] && ok coverage || fail coverage "$uncovered"
+fi
 
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pipeline-ui.XXXXXX")
 trap 'rm -f "$LOG_DIR/lint.log" "$LOG_DIR/harness.log" "$LOG_DIR/tsc.log" "$LOG_DIR/build.log"; rmdir "$LOG_DIR"' EXIT

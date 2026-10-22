@@ -1,3 +1,4 @@
+// @pipeline-ui-gate
 import type { PipelineState, SaveStateName } from "@/stores/pipeline";
 
 /**

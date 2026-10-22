@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState, Suspense } from "react";
+import { useCallback, useEffect, useRef, useState, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Navbar } from "@/components/layout/navbar";
 import { DataView } from "@/components/data/DataView";
 import { PipelineView } from "@/components/pipeline/PipelineView";
+import { ConfirmDialog } from "@/components/pipeline/dialogs/ConfirmDialog";
+import { createLeaveGate, leaveSnapshot, watchPipelineOpen } from "@/components/pipeline/leaveGuard";
+import { usePipelineStore } from "@/stores/pipeline";
 import { DashboardBuilderView } from "@/components/dashboard-builder/DashboardBuilderView";
 import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
 import {
@@ -35,7 +38,35 @@ import { useDemoStore } from "@/store/demoStore";
 export default function Home() {
   // El Agente es la entrada de la app (rediseño 2026-09-29): el antiguo Dashboard vive
   // ahora en órbita alrededor de la mascota, en el inicio del chat.
-  const [activeView, setActiveView] = useState("agente");
+  const [activeView, setActiveViewRaw] = useState("agente");
+  // Salir del módulo Pipelines con cambios sin guardar pide confirmación (C-19, S12): toda
+  // navegación pasa por `setActiveView`, que consulta la guarda cuando la vista actual es Pipeline.
+  const [leaveVars, setLeaveVars] = useState<{ name: string } | null>(null);
+  const activeViewRef = useRef(activeView);
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
+  const [leaveGate] = useState(() =>
+    createLeaveGate({
+      snapshot: () => leaveSnapshot(usePipelineStore.getState()),
+      saveVersion: async () => {
+        await usePipelineStore.getState().saveVersion();
+        return usePipelineStore.getState().save.state;
+      },
+      onAsk: setLeaveVars,
+      onClose: () => setLeaveVars(null),
+    }),
+  );
+  const setActiveView = useCallback(
+    (view: string) => {
+      if (activeViewRef.current === "pipeline" && view !== "pipeline") {
+        leaveGate.request(() => setActiveViewRaw(view));
+      } else {
+        setActiveViewRaw(view);
+      }
+    },
+    [leaveGate],
+  );
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
   const { isDemoMode } = useDemoStore();
@@ -57,7 +88,7 @@ export default function Home() {
       return;
     }
     setActiveView(view);
-  }, []);
+  }, [setActiveView]);
 
   // Agent can request a view switch
   useEffect(() => {
@@ -77,7 +108,7 @@ export default function Home() {
         setActiveView("phy-models");
       }
     });
-  }, []);
+  }, [setActiveView]);
 
   // "Abrir en CAD" desde una corrida, un nodo del árbol o un generador publicado
   // (09-14, D-161): `openInCad(target)` deja el destino pendiente en el store; aquí
@@ -88,7 +119,13 @@ export default function Home() {
         setActiveView("cad");
       }
     });
-  }, []);
+  }, [setActiveView]);
+
+  // QUO crea o abre un pipeline (D-220): `requestOpen` deja el destino pendiente en el store; aquí
+  // sólo se activa la vista Pipeline. Quién lo consume es PipelineView.
+  useEffect(() => {
+    return watchPipelineOpen(usePipelineStore, () => setActiveView("pipeline"));
+  }, [setActiveView]);
 
   const drawerWidth = 420;
   const sidebarWidth = sidebarOpen ? 240 : 70;
@@ -195,6 +232,15 @@ export default function Home() {
       {/* Aprobaciones pedidas por agentes externos vía el servidor MCP local (ADR 0006):
           globales, no dentro del chat — el agente externo no sabe en qué vista está el usuario. */}
       <ExternalApprovalHost />
+
+      <ConfirmDialog
+        open={leaveVars !== null}
+        kind="leave"
+        vars={leaveVars ?? {}}
+        onPrimary={() => void leaveGate.choose("save")}
+        onSecondary={() => void leaveGate.choose("discard")}
+        onCancel={() => void leaveGate.choose("cancel")}
+      />
 
       {/* Demo mode: URL-based autoplay (needs Suspense for useSearchParams) */}
       <Suspense>

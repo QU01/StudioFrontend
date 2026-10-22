@@ -20,7 +20,7 @@ import {
 } from "../../src/components/pipeline/canvas/CanvasTab";
 import {
   MINI_MAP_MIN_NODES, PipelineFlow, handleConnect, handleConnectEnd, handleNodesChange,
-  isValidPipelineConnection, showMiniMap,
+  isValidPipelineConnection, keepSameIds, sameIds, showMiniMap,
   type FlowInteractionHost, type IncompatibleDropInfo, type AddStepRequest,
 } from "../../src/components/pipeline/canvas/PipelineFlow";
 
@@ -373,5 +373,22 @@ const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/
   const banner = render(h(CanvasTab, { onViewAllData: noop }));
   assert.ok(banner.includes("QUO hizo 3 cambios en el pipeline."), "the turn band is visible over the canvas");
 }
+
+// ---------------------------------------------------------------- 14. edge selection does not feed back into a render loop
+{
+  assert.equal(sameIds([], []), true);
+  assert.equal(sameIds(["a", "b"], ["b", "a"]), true, "same set, different order");
+  assert.equal(sameIds(["a"], ["a", "b"]), false);
+  assert.equal(sameIds(["a", "b"], ["a", "c"]), false);
+
+  const current = ["a", "b"];
+  assert.equal(keepSameIds(current, ["b", "a"]), current, "unchanged content keeps the same array, so setState bails out");
+  const changed = ["a"];
+  assert.equal(keepSameIds(current, changed), changed);
+
+  const flowSource = readFileSync(new URL("../../src/components/pipeline/canvas/PipelineFlow.tsx", import.meta.url), "utf8");
+  assert.ok(flowSource.includes("onSelectionChange={onSelectionChange}"), "React Flow re-fires onSelectionChange when its prop changes: hand it a stable useCallback, never an inline arrow");
+  assert.ok(!flowSource.includes("onSelectionChange={({"), "no inline arrow on onSelectionChange");
+  assert.ok(!canvasSource.includes("onEdgeSelectionChange={setSelectedEdges}"), "the consumer compares by content before setting state");}
 
 console.log("pipeline-canvas-tab: OK");

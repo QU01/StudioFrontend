@@ -16,6 +16,7 @@ import type { PipelineListItem, TemplateSpec } from "../../src/lib/pipeline/cont
 const h = React.createElement;
 const render = (child: React.ReactNode, locale: "es" | "en" = "es") => {
   Object.assign(usePipelineStore.getInitialState(), usePipelineStore.getState());
+  Object.assign(useAgentStream.getInitialState(), useAgentStream.getState());
   return renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
 };
 type Element = React.ReactElement<Record<string, unknown>>;
@@ -74,6 +75,17 @@ try {
   assert.ok(!render(h(TemplateCard, { ...card, catalog: { ...mockCatalog, nodes: mockCatalog.nodes.map(n => ({ ...n, maturity: "stable" as const })) } })).includes("Incluye nodos Beta"));
   assert.ok(render(h(TemplateCard, { ...card, template: { ...template, nodes: [...template.nodes, { ...template.nodes[0], id: "sixth" }] } })).includes("…"));
   assert.ok(render(h(HomeHero, hero), "en").includes("Build with QUO"));
+  assert.ok(!html.includes("data-quo-dots") && !html.includes('aria-busy="true"'));
+  useAgentStream.setState({ isStreaming: true });
+  const busyHero = { ...hero, value: "Clasifica reseñas" };
+  html = render(h(HomeHero, busyHero));
+  for (const text of ['aria-busy="true"', "data-quo-dots", "Construyendo con QUO", "prefers-reduced-motion"]) assert.ok(html.includes(text), text);
+  assert.match(html, /<button[^>]*disabled[^>]*aria-busy="true"|<button[^>]*aria-busy="true"[^>]*disabled/);
+  assert.ok(!html.includes("Construir con QUO"));
+  assert.ok(render(h(HomeHero, busyHero), "en").includes("Building with QUO"));
+  useAgentStream.setState({ isStreaming: false });
+  html = render(h(HomeHero, busyHero));
+  assert.ok(html.includes("Construir con QUO") && !html.includes("data-quo-dots"));
   const now = Date.parse("2026-10-21T20:00:00Z");
   const items: PipelineListItem[] = ["success", "error", "running", "interrupted", "none"].map((status, index) => ({
     doc_id: `doc${index}`, name: `Pipeline ${index}`, version: 4, updated_at: new Date(now - (index + 2) * 3600000).toISOString(), last_origins: ["usuario", "quo"],

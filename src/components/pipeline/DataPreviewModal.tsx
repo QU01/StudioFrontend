@@ -14,6 +14,7 @@ import { readPhyTrace } from "@/lib/phyTrace";
 import { OptimizerTree } from "@/components/phy/OptimizerTree";
 import type { CadArtifact } from "@/lib/cadGenerators";
 import { cadArtifactFilename } from "@/lib/cadGenerators";
+import { CadNodeView } from "@/components/pipeline/run/CadNodeView";
 import { Badge, Notice } from "@/components/phy/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import type { PipelineApi } from "@/lib/pipeline/api";
@@ -479,9 +480,9 @@ function ModelCharts({ result, nodeKind, runId, nodeId }: { result: NodeResult; 
 // ── Artefactos del nodo cadGeometry (09-13, D-156) ────────────────────────────
 // `extras.artifacts` (09-10) llega como `result.artifacts = {invocation_id, artifacts, fidelity,
 // origin, generator_ref, outputs, output_dir, …}`. Misma fila que S3 (icono por kind, nombre mono,
-// sha256[:12]) + `Badge dim` «geometría de pipeline — sin badge de campaña»; sin visor 3D.
-// Sin `Descargar`: no existe endpoint de descarga por invocation_id de pipeline (deferido en
-// 09-10) y un enlace roto violaría la regla dura del UI-SPEC; se muestra `output_dir` citable.
+// sha256[:12]) + `Badge dim` «geometría de pipeline — sin badge de campaña». Esta lista queda para el
+// resultado en memoria (sin corrida); con una corrida guardada `CadNodeView` pinta el visor 3D y las
+// descargas por `GET /runs/{run}/nodes/{node}/artifacts/{fichero}`.
 interface CadNodeArtifacts {
   invocation_id?: string;
   artifacts?: CadArtifact[];
@@ -489,10 +490,13 @@ interface CadNodeArtifacts {
   output_dir?: string;
   outputs?: string[];
   duration_s?: number | null;
+  params?: Record<string, unknown>;
 }
 
 function readCadNodeArtifacts(result: NodeResult): CadNodeArtifacts | null {
-  const raw = (result as unknown as Record<string, unknown>).artifacts;
+  // A persisted run keeps `artifacts` as named pickles; its JSON copy travels as `cad`.
+  const record = result as unknown as Record<string, unknown>;
+  const raw = record.cad ?? record.artifacts;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const out = raw as CadNodeArtifacts;
   return Array.isArray(out.artifacts) ? out : null;
@@ -613,6 +617,7 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
   const Icon = ICON_MAP[meta.iconName] ?? Database;
   const isModelNode = MODEL_KINDS.includes(nodeKind);
   const isChartNode = nodeKind === "visualizeOutput";
+  const isCadNode = nodeKind === "cadGeometry";
 
   // Which preview rows to display:
   //   • trainTestSplit → its hardcoded train/test tabs
@@ -748,8 +753,11 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
               <OptimizerTree trace={phyTrace} />
             </div>
           ) : null}
-          {cadArtifacts ? <CadNodeArtifactsList data={cadArtifacts} /> : null}
-          <div className={`flex flex-1 min-h-0 ${isModelNode ? "divide-x divide-white/5" : ""}`}>
+          {/* A cadGeometry node of a saved run shows the part in 3D and its files (STEP first) to download. */}
+          {isCadNode && source && cadArtifacts ? <CadNodeView data={cadArtifacts} runId={source.runId} nodeId={source.nodeId} />
+            : isCadNode && source && resultState && resultState.kind !== "ready" ? <NodeResultNotice state={resultState} expectsChart={false} />
+            : cadArtifacts ? <CadNodeArtifactsList data={cadArtifacts} /> : null}
+          <div className={`flex flex-1 min-h-0 ${isModelNode ? "divide-x divide-white/5" : ""} ${isCadNode && source ? "hidden" : ""}`}>
 
             {/* Left: model metrics + charts OR full chart for visualizeOutput */}
             {isChartNode && result.chart ? (
@@ -786,8 +794,8 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
               </div>
             )}
 
-            {/* Right: salida persistida de la corrida (D-217) */}
-            {source && (
+            {/* Right: salida persistida de la corrida (D-217). «Ver gráfico» y «Ver 3D» enseñan sólo su contenido. */}
+            {source && !isChartNode && !isCadNode && (
               <div className="flex-1 flex flex-col min-w-0">
                 <div className="px-4 pt-3 pb-2 shrink-0 border-b border-white/5">
                   <span className="text-[12px] text-[var(--ink-dim)] uppercase tracking-widest font-semibold">

@@ -246,6 +246,10 @@ export function PipelineView({ activeView = "pipeline" }: PipelineViewProps) {
     store.setTab("canvas"); store.select([nodeId]); store.openSheet({ mode: "node", tab });
     setFocusRequest(previous => ({ nodeId, serial: (previous?.serial ?? 0) + 1 }));
   };
+  /** «Ver …» of a node in the runs tab: its content in the run on screen (the latest one or a past one). */
+  const viewNodeContent = (nodeId: string) => {
+    if (run.runId) setPreview({ runId: run.runId, nodeId });
+  };
   const previewNode = preview ? graph.nodes.find(node => node.id === preview.nodeId) : undefined;
   const selectedTab = doc ? tab : "templates";
   return <section className="relative flex h-full min-h-0 flex-col" data-pipeline-module data-active={activeView === "pipeline"}>
@@ -259,7 +263,7 @@ export function PipelineView({ activeView = "pipeline" }: PipelineViewProps) {
         if (row) void lifecycle.current?.openLegacy(row).then(() => setLegacy(rows => rows.filter(candidate => candidate.id !== row.id))).catch(() => toast.error(t("pipeline.gallery.mineError")));
       }} />}
       {selectedTab === "canvas" && <ReactFlowProvider><CanvasTab onOpenTemplates={() => usePipelineStore.getState().setTab("templates")} onRunUpToHere={nodeId => { void actions.runTo(nodeId); }} onViewAllData={(runId, nodeId) => setPreview({ runId, nodeId })} /><FocusPipelineNode request={focusRequest} /></ReactFlowProvider>}
-      {selectedTab === "runs" && <ReactFlowProvider><RunsTab canvas={<PipelineFlow mode={run.readOnlyRunId ? "readonly" : "run"} />} onViewOnCanvas={nodeId => viewNode(nodeId)} onFixAction={nodeId => viewNode(nodeId)} onAskQuo={text => { void sendPipelineMessage(text, () => undefined); }} /></ReactFlowProvider>}
+      {selectedTab === "runs" && <ReactFlowProvider><RunsTab canvas={<PipelineFlow mode={run.readOnlyRunId ? "readonly" : "run"} onViewNode={viewNodeContent} />} onViewNode={viewNodeContent} onViewOnCanvas={nodeId => viewNode(nodeId)} onFixAction={nodeId => viewNode(nodeId)} onAskQuo={text => { void sendPipelineMessage(text, () => undefined); }} /></ReactFlowProvider>}
       {selectedTab === "versions" && <VersionsTab />}
     </div>
     <ConflictDialog />

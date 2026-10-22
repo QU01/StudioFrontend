@@ -1,10 +1,11 @@
 "use client";
 
 import { useId } from "react";
-import { Circle, CircleCheck, CircleX, Hourglass, LoaderCircle, RotateCcw, SkipForward, Square } from "lucide-react";
+import { Circle, CircleCheck, CircleX, Eye, Hourglass, LoaderCircle, RotateCcw, SkipForward, Square } from "lucide-react";
 import { formatDuration } from "@/components/pipeline/nodes/PipelineNode";
 import { useLocale, useT } from "@/lib/i18n";
 import type { RunManifest } from "@/lib/pipeline/contracts";
+import { nodeHasOutput, nodeViewLabel } from "@/lib/pipeline/nodeView";
 import type { NodeRunState } from "@/lib/pipeline/runReducer";
 import { chrome } from "@/lib/ui/chrome";
 
@@ -13,11 +14,13 @@ export interface NodeProgressTableProps {
   nodes: Record<string, NodeRunState & { label?: string }>;
   totalMs: number;
   onSelectNode: (nodeId: string) => void;
+  /** «Ver …» per row: the node's content in this run; rows without output keep the cell empty. */
+  onViewNode?: (nodeId: string) => void;
 }
 const ICONS = { queued: Circle, waiting: Hourglass, running: LoaderCircle, success: CircleCheck, cached: RotateCcw, error: CircleX, skipped: SkipForward, stopped: Square };
 
 /** Bars compare measured node durations to measured run time, never simulated completion. */
-export function NodeProgressTable({ manifest, nodes, totalMs, onSelectNode }: NodeProgressTableProps) {
+export function NodeProgressTable({ manifest, nodes, totalMs, onSelectNode, onViewNode }: NodeProgressTableProps) {
   const t = useT();
   const { locale } = useLocale();
   const id = useId();
@@ -42,11 +45,20 @@ export function NodeProgressTable({ manifest, nodes, totalMs, onSelectNode }: No
           const duration = pending ? statusLabel : validDuration ? formatDuration(durationMs, locale) : "—";
           const label = nodeLabel(nodeId);
           const Icon = ICONS[status];
-          return <div role="row" key={nodeId} data-node-id={nodeId} tabIndex={0} aria-label={t("pipeline.run.progressRow", { node: label, status: statusLabel, duration })} className="grid cursor-pointer items-center gap-2 rounded focus-visible:outline-2 focus-visible:outline-[var(--electric)]" style={{ height: 24, gridTemplateColumns: "16px minmax(0, 1fr) 112px 48px" }} onClick={() => onSelectNode(nodeId)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectNode(nodeId); } }}>
+          const viewable = onViewNode !== undefined && nodeHasOutput(status);
+          const viewHint = viewable ? `${t(`pipeline.node.${nodeViewLabel(entry?.kind ?? "")}`)} — ${label}` : "";
+          return <div role="row" key={nodeId} data-node-id={nodeId} tabIndex={0} aria-label={t("pipeline.run.progressRow", { node: label, status: statusLabel, duration })} className="grid cursor-pointer items-center gap-2 rounded focus-visible:outline-2 focus-visible:outline-[var(--electric)]" style={{ height: 24, gridTemplateColumns: onViewNode ? "16px minmax(0, 1fr) 112px 48px 24px" : "16px minmax(0, 1fr) 112px 48px" }} onClick={() => onSelectNode(nodeId)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectNode(nodeId); } }}>
             <div role="cell" title={statusLabel} style={{ color }}><Icon size={16} aria-hidden="true" /></div>
             <div role="cell" className="truncate text-sm" title={label} style={{ color: status === "error" || pending ? color : "var(--ink-primary)" }}>{label}</div>
             <div role="cell" style={{ width: 112 }}>{measured && <div data-duration-bar className="overflow-hidden rounded-full bg-[var(--surface-1)]" style={{ height: 4 }}><div style={{ width: `${fraction}%`, height: 4, background: color }} /></div>}</div>
             <div role="cell" className="whitespace-nowrap text-right font-mono text-xs text-[var(--ink-muted)]" title={duration}>{duration}</div>
+            {onViewNode && <div role="cell">{viewable && (
+              <button type="button" data-node-view aria-label={t("pipeline.node.viewAria", { node: label })} title={viewHint}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--electric-bright)] hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-[var(--electric)]"
+                onClick={event => { event.stopPropagation(); onViewNode(nodeId); }} onKeyDown={event => event.stopPropagation()}>
+                <Eye size={14} aria-hidden="true" />
+              </button>
+            )}</div>}
           </div>;
         })}
       </div>

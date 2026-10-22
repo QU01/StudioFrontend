@@ -142,4 +142,15 @@ const noManifest = render(h(NodeProgressTable, { nodes: { source: { status: "run
 assert.ok(noManifest.includes("Nombre vivo") && !noManifest.includes("data-duration-bar"));
 const manifestOnly = render(h(NodeProgressTable, { manifest, nodes: {}, totalMs: 4000, onSelectNode: noop }));
 assert.ok(manifestOnly.includes("width:50%"));
+
+// «Ver …» per row: only rows with output in this run get the button, and it opens the node without selecting the row.
+assert.ok(!table.includes("data-node-view"), "without onViewNode the table has no view column");
+const viewTable = render(h(NodeProgressTable, { ...tableProps, onViewNode: noop }));
+assert.equal((viewTable.match(/data-node-view/g) ?? []).length, 1, "only the finished node can be viewed");
+assert.ok(viewTable.includes('aria-label="Ver el contenido de «Cargar datos»"') && viewTable.includes("Ver datos — Cargar datos"));
+let viewedNode = "", reselected = "";
+const viewButton = inspect(NodeProgressTable, { ...tableProps, onSelectNode: (id: string) => { reselected = id; }, onViewNode: (id: string) => { viewedNode = id; } })
+  .find(element => element.type === "button" && element.props["data-node-view"] !== undefined)!;
+(viewButton.props.onClick as (event: unknown) => void)({ stopPropagation: noop });
+assert.equal(viewedNode, "source"); assert.equal(reselected, "");
 console.log("pipeline-run-parts: OK");

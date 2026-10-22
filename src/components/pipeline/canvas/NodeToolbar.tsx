@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent } from "react";
-import { CircleHelp, Copy, Trash2 } from "lucide-react";
+import { CircleHelp, Copy, Eye, Trash2 } from "lucide-react";
 import { QuoMark } from "@/components/agent/QuoMark";
 import { useT } from "@/lib/i18n";
 import { chrome } from "@/lib/ui/chrome";
@@ -12,6 +12,8 @@ export interface NodeToolbarProps {
   onDuplicate: () => void;
   onAskQuo: () => void;
   onDelete: () => void;
+  /** «Visualizar», primera acción, sólo cuando el nodo tiene salida en la corrida mostrada. */
+  onView?: () => void;
 }
 
 /** Toolbar pattern: arrows move between buttons (wrapping), Home and End jump to the ends; anything else is ignored. */
@@ -31,7 +33,7 @@ const BUTTON_CLASS = "nodrag nopan inline-flex h-8 w-8 items-center justify-cent
  * aligned) and when it is hidden (running, read-only views) belongs to whoever mounts it. With several nodes selected
  * the only action left is «Borrar {n} nodos».
  */
-export function NodeToolbar({ nodeIds, onHowItWorks, onDuplicate, onAskQuo, onDelete }: NodeToolbarProps) {
+export function NodeToolbar({ nodeIds, onHowItWorks, onDuplicate, onAskQuo, onDelete, onView }: NodeToolbarProps) {
   const t = useT();
   const [active, setActive] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
@@ -40,6 +42,7 @@ export function NodeToolbar({ nodeIds, onHowItWorks, onDuplicate, onAskQuo, onDe
 
   const actions = single
     ? [
+        ...(onView ? [{ key: "view", label: t("pipeline.node.view"), onClick: onView, icon: <Eye size={16} aria-hidden="true" />, color: undefined }] : []),
         { key: "how", label: t("pipeline.node.howItWorks"), onClick: onHowItWorks, icon: <CircleHelp size={16} aria-hidden="true" />, color: undefined },
         { key: "duplicate", label: t("pipeline.node.duplicate"), onClick: onDuplicate, icon: <Copy size={16} aria-hidden="true" />, color: undefined },
         { key: "quo", label: t("pipeline.node.askQuoExplain"), onClick: onAskQuo, icon: <QuoMark size={18} color="var(--cyan)" />, color: "var(--cyan)" },
@@ -71,11 +74,20 @@ export function NodeToolbar({ nodeIds, onHowItWorks, onDuplicate, onAskQuo, onDe
           {action.key === "delete" && single && (
             <span role="separator" aria-orientation="vertical" style={{ width: 1, height: 16, background: "rgba(255,255,255,0.10)" }} />
           )}
-          <button type="button" aria-label={action.label} title={action.label} tabIndex={index === active ? 0 : -1}
-            onFocus={() => setActive(index)} onClick={action.onClick} className={BUTTON_CLASS}
-            style={action.color ? { color: action.color } : undefined}>
-            {action.icon}
-          </button>
+          {action.key === "view" ? (
+            <button type="button" tabIndex={index === active ? 0 : -1} onFocus={() => setActive(index)} onClick={action.onClick}
+              className="nodrag nopan inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-semibold hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--electric-bright)]"
+              style={{ background: "var(--electric)", color: "var(--surface-0)" }}>
+              {action.icon}
+              {action.label}
+            </button>
+          ) : (
+            <button type="button" aria-label={action.label} title={action.label} tabIndex={index === active ? 0 : -1}
+              onFocus={() => setActive(index)} onClick={action.onClick} className={BUTTON_CLASS}
+              style={action.color ? { color: action.color } : undefined}>
+              {action.icon}
+            </button>
+          )}
         </span>
       ))}
     </div>

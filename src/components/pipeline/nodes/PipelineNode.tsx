@@ -1,11 +1,11 @@
 "use client";
 // @pipeline-ui-gate
 
-import { memo, type CSSProperties, type ElementType } from "react";
+import { createContext, memo, useContext, type CSSProperties, type ElementType } from "react";
 import { Handle, Position, useStore as useFlowStore, type NodeProps } from "@xyflow/react";
 import {
   AlignJustify, Atom, BarChart2, Binary, Book, BookOpen, Brain, Circle, CircleCheck, CircleDashed, CircleSlash, CircleX,
-  Code, Code2, Columns2, Compass, Cuboid, Database, Download, Eraser, Eye, FileText, Filter, Group, Hash, Hourglass, LineChart,
+  Code, Code2, Columns2, Compass, Cuboid, Database, Download, Eraser, Eye, EyeOff, FileText, Filter, Group, Hash, Hourglass, LineChart,
   LoaderCircle, Network, Play, RefreshCw, Repeat, RotateCcw, Save, Scissors, Sigma, Square, Trash2, TriangleAlert, Type, Waves,
   type LucideIcon,
 } from "lucide-react";
@@ -17,6 +17,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import type { NodeResult } from "@/lib/api";
 import { pickL10n, specOf } from "@/lib/pipeline/catalogText";
+import { nodeHasOutput, nodeViewLabel } from "@/lib/pipeline/nodeView";
 import type { CatalogResponse, Graph, L10n, Maturity, NodeSpec, NodeStatus, PortType, Progress, Stage } from "@/lib/pipeline/contracts";
 import { progressPercent, type NodeRunState } from "@/lib/pipeline/runReducer";
 import { chrome } from "@/lib/ui/chrome";
@@ -123,6 +124,9 @@ function missingFields(spec: NodeSpec | undefined, params: Record<string, unknow
 
 const LEGACY_STATUS: Record<string, NodeStatus | "idle"> = { idle: "idle", running: "running", success: "success", error: "error" };
 
+/** Abre el contenido de un nodo de la corrida mostrada; lo pone el lienzo (edición, corrida o sólo lectura). */
+export const NodeViewContext = createContext<((nodeId: string) => void) | null>(null);
+
 export interface PipelineNodeViewProps {
   id: string;
   data: PipelineNodeData;
@@ -137,6 +141,10 @@ export interface PipelineNodeViewProps {
   /** Entradas (por nombre de puerto) que ya tienen una conexión. */
   connectedInputs?: ReadonlySet<string>;
   halo?: boolean;
+  /** Pestaña «Ver …» sobre la tarjeta; sin ella la tarjeta no ofrece ver su contenido. */
+  onView?: () => void;
+  /** Hay una corrida en pantalla: un nodo sin salida enseña «Sin resultado» en vez de no enseñar nada. */
+  runShown?: boolean;
 }
 
 /** Ancho 220 (UI-SPEC S3: 200–240). */
@@ -161,7 +169,7 @@ function PortHandle({ port, side, incompatible, label, hint }: {
  * Vista pura de la tarjeta (S3): recibe todo por props para que el arnés SSR pueda pintar cada estado
  * (zustand en servidor lee el estado inicial, no el que se le inyecta). `PipelineNode` es el envoltorio con el store.
  */
-export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, graph, run: runProp, quoTouched = false, connectedInputs, halo = false }: PipelineNodeViewProps) {
+export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, graph, run: runProp, quoTouched = false, connectedInputs, halo = false, onView, runShown = false }: PipelineNodeViewProps) {
   const { locale } = useLocale();
   const t = useT();
   const spec = specProp ?? specOf(catalog, data.kind);
@@ -287,6 +295,11 @@ export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, 
   };
   const classes = [touched ? "quo-touched" : "", halo ? "node-halo" : ""].filter(Boolean).join(" ");
   const chip: CSSProperties = { ...labelStyle, display: "inline-flex", alignItems: "center", gap: 4, borderRadius: 999, padding: "2px 8px" };
+  const viewable = nodeHasOutput(runStatus);
+  const viewTab: CSSProperties = {
+    height: 28, display: "inline-flex", alignItems: "center", gap: 6, padding: "0 12px", borderRadius: "8px 8px 0 0",
+    borderBottom: 0, fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
+  };
 
   return (
     <div
@@ -309,6 +322,26 @@ export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, 
           }
         }
       `}</style>
+
+      {onView && (viewable || runShown) && (
+        <div data-node-view style={{ position: "absolute", left: 12, bottom: "100%", zIndex: 2 }}>
+          {viewable ? (
+            <button type="button" className="nodrag nopan hover:brightness-125 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--electric)]"
+              aria-label={t("pipeline.node.viewAria", { node: name })} title={t("pipeline.node.viewAria", { node: name })}
+              onClick={event => { event.stopPropagation(); onView(); }}
+              style={{ ...viewTab, border: `1px solid ${NEUTRAL_BORDER}`, background: "var(--surface-3)", color: "var(--electric-bright)", cursor: "pointer" }}>
+              <Eye size={14} aria-hidden="true" />
+              {t(`pipeline.node.${nodeViewLabel(data.kind)}`)}
+            </button>
+          ) : (
+            <button type="button" disabled title={t("pipeline.node.viewNoneHint")}
+              style={{ ...viewTab, border: "1px dashed rgba(255,255,255,0.16)", background: "transparent", color: "var(--ink-muted)" }}>
+              <EyeOff size={14} aria-hidden="true" />
+              {t("pipeline.node.viewNone")}
+            </button>
+          )}
+        </div>
+      )}
 
       {stale && (
         <span title={t("pipeline.node.staleHint")} style={{ ...chip, position: "absolute", top: -10, right: 12, zIndex: 2, background: "var(--surface-0)", border: "1px solid var(--warning)", color: "var(--warning)" }}>
@@ -391,6 +424,8 @@ function PipelineNodeInner({ id, data, selected }: NodeProps) {
   const quoTouched = usePipelineStore(s => s.quoTurn?.nodeIds.includes(id) ?? false);
   const graph = usePipelineStore(s => s.graph);
   const isHalo = useNodeHalo(id);
+  const openView = useContext(NodeViewContext);
+  const runShown = usePipelineStore(s => s.run.runId !== undefined);
   // Primitiva estable: las entradas con una arista, por nombre de puerto, para marcar las obligatorias sin conectar.
   const connectedKey = useFlowStore(s => s.edges.filter(e => e.target === id).map(e => e.targetHandle ?? "").sort().join("\u0000"));
   // Sólo se avisa de «sin conectar» cuando el grafo del store conoce este nodo; el lienzo antiguo lleva su propio estado.
@@ -398,7 +433,8 @@ function PipelineNodeInner({ id, data, selected }: NodeProps) {
   const connectedInputs = known ? new Set(connectedKey === "" ? [] : connectedKey.split("\u0000")) : undefined;
   return (
     <PipelineNodeView id={id} data={nodeData} selected={Boolean(selected)} catalog={catalog} graph={graph} run={run}
-      quoTouched={quoTouched} connectedInputs={connectedInputs} halo={isHalo} />
+      quoTouched={quoTouched} connectedInputs={connectedInputs} halo={isHalo}
+      onView={openView ? () => openView(id) : undefined} runShown={runShown} />
   );
 }
 

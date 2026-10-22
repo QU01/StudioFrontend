@@ -16,6 +16,8 @@ export interface RunsTabProps {
   onViewOnCanvas: (nodeId: string) => void;
   onAskQuo: (text: string) => void;
   onFixAction: (nodeId: string, code: string) => void;
+  /** Opens a node's content (chart, table, 3D…) from the run on screen. */
+  onViewNode?: (nodeId: string) => void;
 }
 
 export interface RunsTabViewProps extends RunsTabProps {
@@ -36,7 +38,7 @@ const chip = "pointer-events-auto flex items-center gap-2 rounded-full border bo
 const chipBackground = `color-mix(in srgb, ${chrome.aside} 92%, transparent)`;
 
 /** S8: canvas in run mode + floating chips + log drawer on the left, «Corrida #N» panel on the right. */
-export function RunsTabView({ canvas, run, runs, labels, nowMs, startRun, onSelectRun, onSelectNode, onViewResult, onBackToLatest, onViewOnCanvas, onAskQuo, onFixAction, defaultDrawerCollapsed = false }: RunsTabViewProps) {
+export function RunsTabView({ canvas, run, runs, labels, nowMs, startRun, onSelectRun, onSelectNode, onViewResult, onViewNode, onBackToLatest, onViewOnCanvas, onAskQuo, onFixAction, defaultDrawerCollapsed = false }: RunsTabViewProps) {
   const t = useT();
   const [collapsed, setCollapsed] = useState(defaultDrawerCollapsed);
   const manifest = run.manifest ?? runs.find(r => r.run_id === run.runId);
@@ -66,7 +68,8 @@ export function RunsTabView({ canvas, run, runs, labels, nowMs, startRun, onSele
         <RunLogDrawer logs={logs} problems={problems} collapsed={collapsed} onToggle={() => setCollapsed(value => !value)} onViewOnCanvas={onViewOnCanvas} />
       </div>
       <RunPanel run={run} runs={runs} labels={labels} nowMs={nowMs} startRun={startRun} onSelectRun={onSelectRun} onSelectNode={onSelectNode}
-        onViewOnCanvas={onViewOnCanvas} onViewResult={onViewResult} onAskQuo={onAskQuo} onFixAction={onFixAction} />
+        onViewOnCanvas={onViewOnCanvas} onViewResult={onViewResult} onAskQuo={onAskQuo} onFixAction={onFixAction}
+        {...(onViewNode ? { onViewNode } : {})} />
     </div>
   );
 }

@@ -15,6 +15,8 @@ import { AutoMLPanel, AutoMLResults } from "../../src/components/pipeline/AutoML
 import { CustomPythonEditorModal } from "../../src/components/pipeline/CustomPythonEditorModal";
 import { InverseDesignConfigModal } from "../../src/components/pipeline/InverseDesignConfigModal";
 import { IO_PORT_COLORS, type IOContract } from "../../src/components/pipeline/nodeTypes";
+import { CadNodeView, type CadNodeContent } from "../../src/components/pipeline/run/CadNodeView";
+import { nodeHasOutput } from "../../src/lib/pipeline/nodeView";
 
 const h = React.createElement;
 const noop = () => {};
@@ -214,6 +216,32 @@ function leaves(value: unknown, path: string): Record<string, string> {
   assert.ok(value && typeof value === "object", `${path} must contain copy`);
   return Object.assign({}, ...Object.entries(value).map(([key, child]) => leaves(child, `${path}.${key}`)));
 }
+// ---- «Ver gráfico» and «Ver 3D» show only their content; other nodes keep the run's output table ------------
+{
+  const run: DataPreviewSource = { runId: "run_0123456789ab", nodeId: "viz" };
+  const modal = (nodeKind: string) => render(h(DataPreviewModal, { nodeKind, result: { status: "success" }, onClose: noop, source: run, api: fakeApi } as never), "es");
+  assert.ok(modal("dataSource").includes("Salida de la corrida"), "a data node shows the run's table");
+  assert.ok(!modal("visualizeOutput").includes("Salida de la corrida"), "a chart node shows only the chart");
+  assert.ok(!modal("cadGeometry").includes("Salida de la corrida"), "a CAD node shows only the part and its files");
+
+  const cad: CadNodeContent = {
+    invocation_id: "abc12345ffff", generator_ref: "impeller@1.2", params: { blades: 7, tip_diameter_mm: 120 },
+    artifacts: [
+      { kind: "stl", path: "C:\\runs\\pipeline\\c\\abc\\part.stl", sha256: null, size_bytes: 4_400_000 },
+      { kind: "step", path: "/runs/pipeline/c/abc/part.step", sha256: null, size_bytes: 1_900_000 },
+    ],
+  };
+  const { esHtml, enHtml } = bothLocales("cad node view", () => h(CadNodeView, { data: cad, runId: "run_0123456789ab", nodeId: "c" }),
+    "Descargar STEP", "Download STEP");
+  assert.ok(esHtml.indexOf("Descargar STEP") < esHtml.indexOf("Descargar STL"), "the STEP comes first");
+  for (const text of ["Archivos", "Parámetros de entrada", "blades", "impeller@1.2 · abc12345", "4,2 MB"]) assert.ok(esHtml.includes(text), text);
+  assert.ok(enHtml.includes("Input parameters"));
+  assert.ok(!esHtml.includes("no hay vista 3D"), "with an STL the viewer is mounted");
+  const noStl = render(h(CadNodeView, { data: { ...cad, artifacts: [cad.artifacts![1]] }, runId: "r", nodeId: "c" }), "es");
+  assert.ok(noStl.includes("no hay vista 3D") && noStl.includes("Descargar STEP"));
+  assert.ok(nodeHasOutput("cached") && nodeHasOutput("success") && !nodeHasOutput("skipped") && !nodeHasOutput(undefined));
+}
+
 const english = leaves((en.pipeline as Record<string, unknown>).modals, "pipeline.modals");
 const spanish = leaves((es.pipeline as Record<string, unknown>).modals, "pipeline.modals");
 assert.deepEqual(Object.keys(spanish).sort(), Object.keys(english).sort(), "modals keys match in both locales");

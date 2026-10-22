@@ -405,6 +405,20 @@ export async function exportPipelineModel(runId: string, nodeId: string, format 
   await _downloadBlob(res, `model.${format}`);
 }
 
+/** Fichero (STEP, STL…) de un nodo cadGeometry de una corrida guardada; el visor 3D lo pide autenticado. */
+export function pipelineNodeArtifactUrl(runId: string, nodeId: string, filename: string): string {
+  return `${API_BASE}/api/pipeline/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/artifacts/${encodeURIComponent(filename)}`;
+}
+
+export async function downloadPipelineNodeArtifact(runId: string, nodeId: string, filename: string): Promise<void> {
+  const res = await fetchWithAuth(pipelineNodeArtifactUrl(runId, nodeId, filename));
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Download failed" }));
+    throw new Error(err.detail ?? "Download failed");
+  }
+  await _downloadBlob(res, filename);
+}
+
 export async function exportNNModel(format = "torchscript"): Promise<void> {
   const res = await fetchWithAuth(
     `${API_BASE}/api/nn/export?format=${encodeURIComponent(format)}`

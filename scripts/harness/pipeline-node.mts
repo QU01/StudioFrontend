@@ -342,6 +342,44 @@ const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, on
   assert.ok(edge({ data: { touchedByQuo: true } }).includes("var(--cyan)"), "QUO-touched edges are cyan");
 }
 
+// ---------------------------------------------------------------- «Ver …» tab above the card and «Visualizar» in the bar
+{
+  const viewTab = (raw: string) => raw.match(/<div data-node-view[\s\S]*?<\/div>/)?.[0] ?? "";
+  assert.equal(viewTab(card("dataSource", { runStatus: "success" })), "", "no handler, no tab (legacy canvas)");
+  const ok = viewTab(card("dataSource", { runStatus: "success" }, { onView: noop }));
+  assert.ok(ok.includes("Ver datos") && ok.includes("Ver el contenido de «") && !ok.includes("disabled"));
+  assert.ok(viewTab(card("visualizeOutput", { runStatus: "success" }, { onView: noop })).includes("Ver gráfico"));
+  assert.ok(viewTab(card("cadGeometry", { runStatus: "success" }, { onView: noop })).includes("Ver 3D"));
+  assert.ok(viewTab(card("trainModel", { runStatus: "cached" }, { onView: noop })).includes("Ver métricas"), "cached output is viewable");
+  assert.ok(viewTab(card("visualizeOutput", { runStatus: "success" }, { onView: noop }, "en")).includes("View chart"));
+  assert.equal(viewTab(card("dataSource", {}, { onView: noop })), "", "no run on screen: nothing to show yet");
+  const none = viewTab(card("dataSource", { runStatus: "skipped" }, { onView: noop, runShown: true }));
+  assert.ok(none.includes("Sin resultado") && none.includes("disabled") && none.includes("Ejecuta hasta aquí para ver su contenido"));
+
+  let opened = 0;
+  const tabButton = (() => {
+    let tree: React.ReactNode;
+    function Capture() { tree = PipelineNodeView({ id: "n1", data: data("dataSource", { runStatus: "success" }), selected: false, spec: spec("dataSource"), onView: () => { opened++; } }); return tree; }
+    render(h(Capture));
+    const found: React.ReactElement<Record<string, unknown>>[] = [];
+    const visit = (node: React.ReactNode) => React.Children.forEach(node, child => {
+      if (!React.isValidElement(child)) return;
+      found.push(child as React.ReactElement<Record<string, unknown>>);
+      visit((child.props as { children?: React.ReactNode }).children);
+    });
+    visit(tree);
+    return found.find(element => element.type === "button" && String(element.props["aria-label"] ?? "").startsWith("Ver el contenido"))!;
+  })();
+  let stopped = false;
+  (tabButton.props.onClick as (event: unknown) => void)({ stopPropagation: () => { stopped = true; } });
+  assert.equal(opened, 1); assert.ok(stopped, "the click does not reach React Flow's selection");
+
+  const bar = render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps, onView: noop }));
+  assert.ok(bar.indexOf("Visualizar") > -1 && bar.indexOf("Visualizar") < bar.indexOf("Cómo funciona este nodo"), "Visualizar is the first action");
+  assert.ok(!render(h(NodeToolbar, { nodeIds: ["a"], ...toolbarProps })).includes("Visualizar"), "no output, no Visualizar");
+  assert.ok(!render(h(NodeToolbar, { nodeIds: ["a", "b"], ...toolbarProps, onView: noop })).includes("Visualizar"), "several nodes: only delete");
+}
+
 console.error = originalError;
 console.warn = originalWarn;
 console.log("pipeline-node: OK");

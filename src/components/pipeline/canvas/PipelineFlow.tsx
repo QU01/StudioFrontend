@@ -5,7 +5,7 @@ import {
   Background, BackgroundVariant, MiniMap, ReactFlow, ViewportPortal,
   type Connection, type Edge, type EdgeChange, type NodeChange, type NodeTypes, type EdgeTypes, type OnSelectionChangeParams,
 } from "@xyflow/react";
-import { PipelineNode } from "@/components/pipeline/nodes/PipelineNode";
+import { NodeViewContext, PipelineNode } from "@/components/pipeline/nodes/PipelineNode";
 import { DeleteableEdge } from "@/components/pipeline/DeleteableEdge";
 import { NodeToolbar } from "@/components/pipeline/canvas/NodeToolbar";
 import { StageStrip } from "@/components/pipeline/canvas/StageStrip";
@@ -16,6 +16,7 @@ import { specOf } from "@/lib/pipeline/catalogText";
 import { explainIncompatible, portsFit, wouldCreateCycle } from "@/lib/pipeline/compat";
 import type { CatalogResponse, Graph, GraphOp, PortSpec, PortType, Position } from "@/lib/pipeline/contracts";
 import { connectionToOp, flowChangesToOps, toFlowEdges, toFlowNodes } from "@/lib/pipeline/graphAdapter";
+import { nodeHasOutput } from "@/lib/pipeline/nodeView";
 import { isPipelineLocked, usePipelineStore } from "@/stores/pipeline";
 
 export type FlowMode = "edit" | "run" | "readonly";
@@ -198,6 +199,8 @@ export interface PipelineFlowProps {
   onOpenHowItWorks?: (nodeId: string) => void;
   /** Edges selected on the canvas, so the surface can delete them with Supr. */
   onEdgeSelectionChange?: (ids: string[]) => void;
+  /** Opens a node's content from the run on screen: the card's «Ver …» tab and the bar's «Visualizar». */
+  onViewNode?: (nodeId: string) => void;
   children?: ReactNode;
 }
 
@@ -207,7 +210,7 @@ export interface PipelineFlowProps {
  */
 export function PipelineFlow({
   mode: modeProp, onSelect, onRequestAddStep, onAskQuo, onDuplicateNode, onDeleteNodes, onOpenHowItWorks,
-  onEdgeSelectionChange, children,
+  onEdgeSelectionChange, onViewNode, children,
 }: PipelineFlowProps) {
   const t = useT();
   const graph = usePipelineStore(s => s.graph);
@@ -320,9 +323,13 @@ export function PipelineFlow({
 
   const selected = selection.length > 0 ? nodes.find(node => node.id === selection[0]) : undefined;
   const readOnlyRun = mode === "readonly" ? run.readOnlyRunId : undefined;
+  const selectedViewable = selected !== undefined && nodeHasOutput(run.nodes[selected.id]?.status);
+  // The card's «Ver …» tab sits right above it, so the floating bar goes one tab higher.
+  const toolbarLift = onViewNode && (selectedViewable || run.runId !== undefined) ? 80 : 48;
 
   return (
     <div data-mode={mode} className="relative h-full w-full" style={{ background: "var(--surface-1)" }}>
+      <NodeViewContext.Provider value={onViewNode ?? null}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -350,15 +357,17 @@ export function PipelineFlow({
         )}
         {editable && selected && (
           <ViewportPortal>
-            <div style={{ position: "absolute", left: selected.position.x, top: Math.max(0, selected.position.y - 48) }}>
+            <div style={{ position: "absolute", left: selected.position.x, top: Math.max(0, selected.position.y - toolbarLift) }}>
               <NodeToolbar nodeIds={selection} onHowItWorks={() => onOpenHowItWorks?.(selected.id)}
                 onDuplicate={() => onDuplicateNode?.(selected.id)} onAskQuo={() => onAskQuo?.(t("pipeline.node.askQuoExplain"))}
-                onDelete={() => onDeleteNodes?.([...selection])} />
+                onDelete={() => onDeleteNodes?.([...selection])}
+                {...(onViewNode && selectedViewable ? { onView: () => onViewNode(selected.id) } : {})} />
             </div>
           </ViewportPortal>
         )}
         {children}
       </ReactFlow>
+      </NodeViewContext.Provider>
 
       <div className="absolute left-4 top-4 z-10"><StageStrip /></div>
       <div className="absolute right-4 top-4 z-10"><ZoomControls /></div>

@@ -26,6 +26,8 @@ export interface RunPanelProps {
   onSelectNode: (nodeId: string) => void;
   onViewOnCanvas: (nodeId: string) => void;
   onViewResult: (nodeId: string) => void;
+  /** Opens a node's content (chart, table, 3D…) in the dialog; with it «Ver resultado» opens the dialog too. */
+  onViewNode?: (nodeId: string) => void;
   onAskQuo: (text: string) => void;
   onFixAction: (nodeId: string, code: string) => void;
   defaultSelectorOpen?: boolean;
@@ -34,7 +36,7 @@ export interface RunPanelProps {
 const neutralStrong = "h-9 rounded-lg border border-[var(--border)] bg-[var(--surface-1)] px-3 text-sm text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--electric)]";
 
 /** S8 «Corrida #N»: who started it, errors, per-node progress, live chart, repeatability and how it ended. */
-export function RunPanel({ run, runs, labels, nowMs, startRun, onSelectRun, onSelectNode, onViewOnCanvas, onViewResult, onAskQuo, onFixAction, defaultSelectorOpen }: RunPanelProps) {
+export function RunPanel({ run, runs, labels, nowMs, startRun, onSelectRun, onSelectNode, onViewOnCanvas, onViewResult, onViewNode, onAskQuo, onFixAction, defaultSelectorOpen }: RunPanelProps) {
   const t = useT();
   const { locale } = useLocale();
   const manifest = run.manifest ?? runs.find(r => r.run_id === run.runId);
@@ -114,11 +116,11 @@ export function RunPanel({ run, runs, labels, nowMs, startRun, onSelectRun, onSe
       {status === "stopped" && stoppedId && <p className="text-sm text-[var(--ink-primary)]">{t("pipeline.run.stoppedBody", { node: nameOf(stoppedId) })}</p>}
       {status === "interrupted" && stoppedId && <p className="text-sm text-[var(--ink-primary)]">{t("pipeline.run.interruptedBody", { node: nameOf(stoppedId) })}</p>}
       {(status === "stopped" || status === "interrupted") && retry}
-      <NodeProgressTable manifest={entries} nodes={nodes} totalMs={ranMs} onSelectNode={onSelectNode} />
+      <NodeProgressTable manifest={entries} nodes={nodes} totalMs={ranMs} onSelectNode={onSelectNode} {...(onViewNode ? { onViewNode } : {})} />
       {built && liveId && <LiveMetricChart series={built.series} metric={built.metric} unit={built.unit} />}
       {manifest && !active && <RepeatableCard manifest={manifest} onRepeat={() => { void startRun({ repeat_of: manifest.run_id }); }} />}
       {status === "success" && lastDoneId && (
-        <button type="button" className={`${neutralStrong} w-full`} onClick={() => onViewResult(lastDoneId)}>{t("pipeline.run.viewResult", { node: nameOf(lastDoneId) })}</button>
+        <button type="button" className={`${neutralStrong} w-full`} onClick={() => (onViewNode ?? onViewResult)(lastDoneId)}>{t("pipeline.run.viewResult", { node: nameOf(lastDoneId) })}</button>
       )}
       <div aria-live="polite" role="status" className="sr-only">{announce}</div>
     </aside>

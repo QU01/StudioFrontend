@@ -300,6 +300,10 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
   }), [askQuo, onRunUpToHere, showRun, setTab, onViewAllData, onOpenTemplates, applyUserOps, selectedSpec, sheet, locked, selectedNode, graph, inputSchema, openSheet, t]);
 
   const empty = graph.nodes.length === 0;
+  const shownRunId = run.runId;
+  const viewNodeContent = useCallback((nodeId: string) => {
+    if (shownRunId) onViewAllData(shownRunId, nodeId);
+  }, [shownRunId, onViewAllData]);
 
   return (
     <div ref={containerRef} data-canvas-tab className="flex h-full min-h-0 w-full"
@@ -315,7 +319,7 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
         <div className="relative min-h-0 flex-1">
           <PipelineFlow mode={mode} onSelect={selectNodes} onRequestAddStep={requestAddStep} onAskQuo={askQuo}
             onDuplicateNode={duplicate} onDeleteNodes={requestDelete} onOpenHowItWorks={() => { if (selectedNode) openSheet({ mode: "node", tab: "how" }); }}
-            onEdgeSelectionChange={updateSelectedEdges}>
+            onEdgeSelectionChange={updateSelectedEdges} onViewNode={viewNodeContent}>
             <GhostSuggestion />
           </PipelineFlow>
 

@@ -179,6 +179,8 @@ assert.ok(listedRuns.length);
 const output = await mock.getNodeOutput(listedRuns[0].run_id, "source", undefined, 0, 1);
 assert.equal(output.rows.length, 1);
 assert.ok(output.total >= 1);
+assert.equal((await mock.getNodeResult(listedRuns[0].run_id, "source")).status, "success");
+await assert.rejects(() => mock.getNodeResult(listedRuns[0].run_id, "absent"));
 assert.ok((await mock.listDocuments()).some(d => d.doc_id === copy.doc_id));
 assert.ok((await mock.inferSchema(runDoc.doc_id)).nodes.source);
 const gallery = await mock.listGallery();

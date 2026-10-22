@@ -100,6 +100,16 @@ function newChannelDeps(route: (call: FetchCall) => Reply | Promise<Reply>) {
   assert.deepEqual(await api.startRun({ doc_id: "pl_1" }), { kind: "busy", run_id: "run_0" });
 }
 
+// ---- 2b. persisted node result: extras of one node of one run -----------------------------------
+{
+  const chart = { chart_type: "scatter", traces: [], layout: {} };
+  const f = makeFetch(call => call.url.endsWith("/runs/run_1/nodes/viz%2F1/result") ? json(200, { status: "success", chart }) : json(404, { detail: "Run not found" }));
+  const api = createHttpPipelineApi({ apiBase: LOCAL, djangoBase: DJANGO, fetchImpl: f.impl });
+  assert.deepEqual(await api.getNodeResult("run_1", "viz/1"), { status: "success", chart });
+  assert.equal(f.calls[0].method, "GET");
+  await assert.rejects(() => api.getNodeResult("run_other", "viz"), (e: { code?: string; status?: number }) => e.code === "not_found" && e.status === 404);
+}
+
 // ---- 3. applyOps body, error codes, misc endpoints ---------------------------------------------
 {
   const f = makeFetch(call => {

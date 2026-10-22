@@ -9,7 +9,7 @@ import { en } from "../../src/lib/i18n/en";
 import { es } from "../../src/lib/i18n/es";
 import type { NodeResult } from "../../src/lib/api";
 import {
-  DataPreviewModal, OUTPUT_PAGE_SIZE, OutputView, loadOutputPage, type DataPreviewSource,
+  DataPreviewModal, NodeResultNotice, OUTPUT_PAGE_SIZE, OutputView, loadOutputPage, type DataPreviewSource,
 } from "../../src/components/pipeline/DataPreviewModal";
 import { AutoMLPanel, AutoMLResults } from "../../src/components/pipeline/AutoMLPanel";
 import { CustomPythonEditorModal } from "../../src/components/pipeline/CustomPythonEditorModal";
@@ -96,6 +96,7 @@ const fakeApi = {
     const offset = Number(args[3] ?? 0);
     return { columns: ["id", "name"], rows: [[offset + 1, "<script>cell</script>"]], total: 250 };
   },
+  async getNodeResult() { return { status: "success" as const }; },
 };
 assert.equal(OUTPUT_PAGE_SIZE, 100);
 const firstPage = await loadOutputPage(fakeApi, source, 0);
@@ -140,6 +141,27 @@ const withSource = bothLocales("modal with source",
 assert.ok(withSource.esHtml.includes("Salida de la corrida"), "run output heading");
 assert.ok(!render(h(DataPreviewModal, { nodeKind: "dataSource", result: tableResult, onClose: noop }), "es").includes("Cargando datos"),
   "no source, no run output section");
+
+// The chart, metrics and other extras of a node come from the persisted run: the modal says so while they load, why
+// they are missing, and never leaves a chart node silently empty.
+bothLocales("result loading", () => h(NodeResultNotice, { state: { kind: "loading" }, expectsChart: true }),
+  "Cargando el resultado del nodo…", "Loading the node result…");
+bothLocales("result error", () => h(NodeResultNotice, { state: { kind: "error", message: "boom" }, expectsChart: true }),
+  "No se pudo cargar el resultado del nodo: boom", "Could not load the node result: boom");
+bothLocales("result without chart", () => h(NodeResultNotice, { state: { kind: "ready", result: { status: "success" } }, expectsChart: true }),
+  "Este nodo no guardó un gráfico en esta corrida.", "This node did not save a chart in this run.");
+assert.equal(render(h(NodeResultNotice, { state: { kind: "ready", result: { status: "success" } }, expectsChart: false }), "es"), "",
+  "a model node without a chart needs no notice");
+assert.equal(render(h(NodeResultNotice, { state: { kind: "ready", result: { status: "success", chart: { chart_type: "bar", traces: [], layout: {} } } }, expectsChart: true }), "es"), "",
+  "a chart node with its chart needs no notice");
+bothLocales("visualize node with a source loads its result",
+  () => h(DataPreviewModal, { nodeKind: "visualizeOutput", result: { status: "success" }, onClose: noop, source, api: fakeApi }),
+  "Cargando el resultado del nodo…", "Loading the node result…");
+const chartResult: NodeResult = { status: "success", chart: { chart_type: "scatter", traces: [], layout: { xaxis: {}, yaxis: {} } } };
+bothLocales("visualize node with its chart", () => h(DataPreviewModal, { nodeKind: "visualizeOutput", result: chartResult, onClose: noop }),
+  "Gráfico Scatter", "Scatter chart");
+assert.ok(!render(h(DataPreviewModal, { nodeKind: "dataSource", result: { status: "success" }, onClose: noop, source, api: fakeApi }), "es").includes("Cargando el resultado"),
+  "a table node asks for no extras");
 
 // ---- AutoMLPanel -----------------------------------------------------------------------------------------
 bothLocales("automl", () => h(AutoMLPanel, { isOpen: true, onClose: noop, columnNames: ["a", "b"] }),

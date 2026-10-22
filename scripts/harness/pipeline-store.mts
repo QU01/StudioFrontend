@@ -592,6 +592,15 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   assert.deepEqual(s().issues.server, downstream, "los problemas de los nodos posteriores siguen visibles como aviso");
 }
 {
+  // 6d. el esquema inferido por el servidor llega al store y se descarta al cambiar de documento
+  const { s } = await fresh();
+  assert.deepEqual(s().schema, {});
+  await s().refreshSchema();
+  assert.deepEqual(s().schema.source?.columns.map(c => c.name), ["texto", "clase"]);
+  await s().createDocument({ name: "Otro" });
+  assert.deepEqual(s().schema, {}, "el esquema de otro documento no se muestra");
+}
+{
   // 7. catálogo
   const { s } = await fresh();
   assert.equal(s().catalog.status, "idle");

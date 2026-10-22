@@ -397,4 +397,31 @@ const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/
   assert.ok(!flowSource.includes("onSelectionChange={({"), "no inline arrow on onSelectionChange");
   assert.ok(!canvasSource.includes("onEdgeSelectionChange={setSelectedEdges}"), "the consumer compares by content before setting state");}
 
+// ---------------------------------------------------------------- 15. Configurar offers the columns of the table that reaches the node
+{
+  const flow: Graph = {
+    nodes: [node("source", "dataSource"), node("train", "trainModel", 240)],
+    edges: [{ id: "e1", source: "source", sourceHandle: "df", target: "train", targetHandle: "df" }],
+  };
+  const names = ["sepal_length", "sepal_width", "species"];
+  const sheet = { mode: "node" as const, tab: "config" as const };
+  const target = `<option value="species">species</option>`;
+  const open = () => render(h(CanvasTab, { onRunUpToHere: noop, onViewAllData: noop }));
+
+  readyStore({ graph: flow, selection: ["train"], sheet, schema: { train: { status: "known", columns: names.map(name => ({ name, dtype: name === "species" ? "object" : "float64" })) } } } as Partial<PipelineState>);
+  let html = open();
+  assert.ok(html.includes(target), "before running, the inferred schema feeds «Columna objetivo»");
+  assert.ok(!html.includes("Carga un dataset primero"), "and the features list");
+
+  const ran = { ...initialRunState(), runId: "run_1", nodes: { source: { status: "success" as const, outputPreview: { columns: names, rows: [[5.1, 3.5, "setosa"]] } } } };
+  readyStore({ graph: flow, selection: ["train"], sheet, run: ran, schema: { train: { status: "unknown", columns: [], unknown_until: "source" } } } as Partial<PipelineState>);
+  html = open();
+  assert.ok(html.includes(target), "with an unknown schema the columns come from the previous node's last run");
+  assert.ok(!html.includes("Columnas desconocidas"), "so the selectors are not locked");
+
+  readyStore({ graph: flow, selection: ["train"], sheet, schema: { train: { status: "unknown", columns: [], unknown_until: "source" } } } as Partial<PipelineState>);
+  html = open();
+  assert.ok(!html.includes(target) && html.includes("Columnas desconocidas"), "with neither, the sheet still says why");
+}
+
 console.log("pipeline-canvas-tab: OK");

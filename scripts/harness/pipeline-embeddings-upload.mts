@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConfigPanel } from "../../src/components/pipeline/ConfigPanel";
 import { LocaleProvider, translate, type Locale } from "../../src/lib/i18n/index";
 import { createMockPipelineApi, type PipelineApi } from "../../src/lib/pipeline/api";
-import { createHttpPipelineApi } from "../../src/lib/pipeline/http";
+import { createHttpPipelineApi, PipelineHttpError } from "../../src/lib/pipeline/http";
 import { createPipelineStore } from "../../src/stores/pipeline";
 import { newOpId } from "../../src/lib/pipeline/undo";
 
@@ -50,17 +50,19 @@ async function setup(upload?: PipelineApi["uploadEmbeddings"], locale: Locale = 
     },
   };
   const controller = createEmbeddingUploadController({ getState: store.getState, binding });
+  // The mounted controller observes transitions, including away-and-back before completion.
+  const connect = () => (controller as typeof controller & { connect: (subscribe: typeof store.subscribe) => () => void }).connect(store.subscribe);
   const params = () => store.getState().graph.nodes.find(n => n.id === "vectors")!.params;
-  const view = (running = false) => LoadEmbeddingsConfigView({ nodeId: "vectors", params: params(), running, state: controller.getSnapshot(), onFile: controller.choose, onPath: controller.editPath, onDim: controller.editDim, t: (key, vars) => translate(locale, key, vars) });
-  async function choose(chosen: File | undefined = file) {
+  const view = (running = false) => LoadEmbeddingsConfigView({ nodeId: "vectors", params: params(), running, state: controller.getSnapshot(), onFile: controller.choose, onPath: controller.editPath, onDim: controller.editDim, onCancel: () => (controller as typeof controller & { cancel: () => void }).cancel(), t: (key, vars) => translate(locale, key, vars), focusField: "embedding_id" } as Parameters<typeof LoadEmbeddingsConfigView>[0]);
+  async function choose(chosen: File | undefined = file, absent = false) {
     const input = find(view(), e => e.type === "input" && e.props.type === "file");
-    const target = { files: chosen ? [chosen] : [], value: "chosen" };
+    const target = { files: chosen && !absent ? [chosen] : [], value: "chosen" };
     await (input.props.onChange as (e: unknown) => Promise<void>)({ currentTarget: target });
     assert.equal(target.value, "", "input resets so the same file can be retried");
     await Promise.all(outcomes);
     await store.getState().settle();
   }
-  return { store, calls, outcomes, binding, controller, params, view, choose, locale };
+  return { store, calls, outcomes, binding, controller, params, view, choose, locale, connect };
 }
 
 for (const locale of ["en", "es"] as const) {
@@ -108,4 +110,195 @@ for (const locale of ["en", "es"] as const) {
   assert.equal(fixture.controller.getSnapshot().metadata?.tokens, 2);
   assert.equal(fixture.controller.getSnapshot().metadata?.format, "glove");
 }
-console.log("pipeline-embeddings-upload: OK (file callback → API → set_params → store + SSR en/es)");
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const clickCancel = (tree: React.ReactNode) => {
+  const button = find(tree, e => e.type === "button");
+  (button.props.onClick as () => void)();
+};
+const editPath = (tree: React.ReactNode, value: string) => {
+  const input = find(tree, e => e.type === "input" && e.props["data-field"] === "path");
+  (input.props.onChange as (event: unknown) => void)({ currentTarget: { value } });
+};
+
+for (const locale of ["en", "es"] as const) {
+  // No File preserves both an existing source and its locally known metadata.
+  const empty = await setup(async () => response, locale);
+  empty.connect();
+  await empty.choose();
+  const before = { ...empty.params() };
+  const metadata = empty.controller.getSnapshot().metadata;
+  await empty.choose(undefined, true);
+  assert.equal(empty.calls.length, 1);
+  assert.deepEqual(empty.params(), before);
+  assert.deepEqual(empty.controller.getSnapshot().metadata, metadata);
+
+  for (const error of [
+    new PipelineHttpError("http_error", "unsafe", 413, "<script>size</script>"),
+    new PipelineHttpError("invalid", "unsafe", 422, "<img src=x>"),
+    new PipelineHttpError("invalid", "unsafe", 422, { secret: "do not render" }),
+    new PipelineHttpError("backend_down", "unsafe"),
+    new PipelineHttpError("session_expired", "unsafe", 401),
+    new Error("private transport detail"),
+  ]) {
+    let fail = false;
+    const fixture = await setup(async () => { if (fail) throw error; return response; }, locale);
+    fixture.connect();
+    await fixture.choose();
+    const previous = { ...fixture.params() };
+    fail = true;
+    await fixture.choose();
+    assert.deepEqual(fixture.params(), previous);
+    assert.equal(fixture.outcomes.length, 1);
+    const html = render(fixture.view(), locale);
+    assert.match(html, /role="alert"/);
+    const errorKey = error instanceof PipelineHttpError
+      ? error.code === "backend_down" ? "backendDown" : error.code === "session_expired" ? "sessionExpired" : error.status === 413 ? "tooLarge" : "invalidFile"
+      : "uploadFailed";
+    assert.ok(html.includes(translate(locale, `pipeline.config.loadEmbeddings.${errorKey}` as Parameters<typeof translate>[1])));
+    assert.ok(html.includes("tiny.txt"), "failed replacement preserves previous metadata");
+    assert.ok(!html.includes("<script>") && !html.includes("<img") && !html.includes("unsafe") && !html.includes("do not render") && !html.includes("private transport detail"));
+    if (typeof (error as PipelineHttpError).detail === "string") assert.match(html, /&lt;/);
+    fail = false;
+    await fixture.choose();
+    assert.equal(fixture.calls.length, 3, "the same File is retryable");
+    assert.equal(fixture.outcomes.length, 2);
+    assert.ok(!render(fixture.view(), locale).includes('role="alert"'));
+  }
+
+  const pending = deferred<typeof response>();
+  const busy = await setup(() => pending.promise, locale);
+  busy.connect();
+  const upload = busy.choose();
+  const html = render(busy.view(), locale);
+  assert.match(html, /aria-busy="true"/);
+  assert.match(html, /role="status"/);
+  assert.ok(html.includes(translate(locale, "pipeline.config.loadEmbeddings.uploading")));
+  const cancel = find(busy.view(), e => e.type === "button");
+  assert.equal(cancel.props.children, translate(locale, "pipeline.config.loadEmbeddings.cancelUpload" as Parameters<typeof translate>[1]));
+  assert.match(String(cancel.props.className), /focus-visible/);
+  clickCancel(busy.view());
+  assert.ok(render(busy.view(), locale).includes(translate(locale, "pipeline.config.loadEmbeddings.cancelled" as Parameters<typeof translate>[1])));
+  pending.resolve(response);
+  await upload;
+  assert.equal(busy.outcomes.length, 0);
+
+  const running = await setup(async () => response, locale);
+  running.connect();
+  running.controller.setBinding({ ...running.binding, running: true });
+  await running.choose();
+  assert.equal(running.calls.length, 0);
+  const locked = render(running.view(true), locale);
+  assert.ok(locked.includes(translate(locale, "pipeline.config.loadEmbeddings.running" as Parameters<typeof translate>[1])));
+  for (const input of elements(running.view(true)).filter(e => e.type === "input")) assert.equal(input.props.disabled, true);
+  assert.match(String(find(running.view(), e => e.props.type === "file").props.className), /focus-visible/);
+  assert.equal(find(running.view(), e => e.props.type === "file").props["data-autofocus"], "true");
+  assert.equal(find(running.view(), e => e.props["data-field"] === "path").props.value, "old.txt");
+}
+
+// All transitions must invalidate even if the original selection/doc/source returns.
+for (const transition of ["bindingNode", "bindingDoc", "selection", "doc", "delete", "kind", "unmount", "manual", "source", "run", "docRun", "propRun"] as const) {
+  const pending = deferred<typeof response>();
+  const fixture = await setup(() => pending.promise);
+  const dispose = fixture.connect();
+  const upload = fixture.choose();
+  const store = fixture.store;
+  if (transition === "bindingNode" || transition === "bindingDoc") {
+    fixture.controller.setBinding({ ...fixture.binding, ...(transition === "bindingNode" ? { nodeId: "other" } : { docId: "other" }) });
+    fixture.controller.setBinding(fixture.binding);
+  } else if (transition === "selection") {
+    store.setState({ selection: ["other"] });
+    store.setState({ selection: [] });
+  } else if (transition === "doc") {
+    const original = store.getState().doc!;
+    store.setState({ doc: { ...original, doc_id: "document-B-same-node-id" } });
+    store.setState({ doc: original });
+  } else if (transition === "delete" || transition === "kind") {
+    const original = store.getState().graph;
+    store.setState({ graph: { ...original, nodes: transition === "delete" ? [] : original.nodes.map(node => ({ ...node, kind: "loadData" })) } });
+    store.setState({ graph: original });
+  } else if (transition === "unmount") dispose();
+  else if (transition === "manual") {
+    editPath(fixture.view(), "embeddings/manual.vec");
+    await store.getState().settle();
+  } else if (transition === "source") {
+    const original = store.getState().graph;
+    store.setState({ graph: { ...original, nodes: original.nodes.map(node => ({ ...node, params: { ...node.params, embedding_id: "another" } })) } });
+    store.setState({ graph: original });
+  } else if (transition === "run") {
+    const original = store.getState().run;
+    store.setState({ run: { ...original, runId: "run-pending", status: "running" } });
+    store.setState({ run: original });
+  } else if (transition === "docRun") {
+    const original = store.getState().doc!;
+    store.setState({ doc: { ...original, running_run_id: "run-pending" } });
+    store.setState({ doc: original });
+  } else {
+    fixture.controller.setBinding({ ...fixture.binding, running: true });
+    fixture.controller.setBinding(fixture.binding);
+  }
+  pending.resolve(response);
+  await upload;
+  assert.equal(fixture.outcomes.length, transition === "manual" ? 1 : 0, transition);
+  assert.ok(!fixture.params().embedding_id, transition);
+  assert.equal(fixture.controller.getSnapshot().busy, false, transition);
+}
+
+{
+  const older = deferred<typeof response>();
+  const newer = deferred<typeof response>();
+  let calls = 0;
+  const fixture = await setup(() => ++calls === 1 ? older.promise : newer.promise);
+  fixture.connect();
+  const first = fixture.choose();
+  const second = fixture.choose();
+  newer.resolve({ ...response, embedding_id: "newest" });
+  await second;
+  older.resolve({ ...response, embedding_id: "oldest" });
+  await first;
+  assert.equal(fixture.params().embedding_id, "newest");
+  assert.equal(fixture.outcomes.length, 1);
+  assert.equal(fixture.controller.getSnapshot().metadata?.embedding_id, "newest");
+}
+{
+  const older = deferred<typeof response>();
+  const newer = deferred<typeof response>();
+  let calls = 0;
+  const fixture = await setup(() => ++calls === 1 ? older.promise : newer.promise);
+  fixture.connect();
+  const first = fixture.choose();
+  const second = fixture.choose();
+  older.reject(new PipelineHttpError("backend_down", "old failure"));
+  await first;
+  assert.equal(fixture.controller.getSnapshot().busy, true, "stale finally cannot clear the newer upload");
+  assert.ok(!render(fixture.view()).includes('role="alert"'));
+  newer.resolve(response);
+  await second;
+  assert.equal(fixture.outcomes.length, 1);
+}
+{
+  const pending = deferred<typeof response>();
+  const fixture = await setup(() => pending.promise);
+  fixture.connect();
+  const upload = fixture.choose();
+  await fixture.store.getState().applyUserOps([{ op: "set_params", op_id: newOpId("other"), node_id: "vectors", params: { unrelated: "changed while uploading", another: 42 } }], "Other parameters");
+  pending.resolve(response);
+  await upload;
+  assert.equal(fixture.params().unrelated, "changed while uploading");
+  assert.equal(fixture.params().another, 42);
+  assert.equal(fixture.outcomes.length, 1);
+}
+{
+  const fixture = await setup(async () => response);
+  fixture.connect();
+  await fixture.store.getState().applyUserOps([{ op: "set_params", op_id: newOpId("legacy"), node_id: "vectors", params: { embedding_path: "legacy.txt", dim: 100 }, replace: true }], "Legacy source");
+  assert.equal(find(fixture.view(), e => e.props["data-field"] === "path").props.value, "legacy.txt");
+  editPath(fixture.view(), "embeddings/relative.vec");
+  await fixture.store.getState().settle();
+  assert.deepEqual(fixture.params(), { path: "embeddings/relative.vec", dim: 100 });
+}
+console.log("pipeline-embeddings-upload: OK (real file/cancel callbacks → API → set_params/store; stale transitions, retry, latest params, multipart, SSR en/es)");

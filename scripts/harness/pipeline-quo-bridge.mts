@@ -40,6 +40,8 @@ Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: Fake
 
 const realSetTimeout = globalThis.setTimeout;
 const longTimers: { ms: number; run: () => void }[] = [];
+// El tope de 5 s del envío en espera no es una reconexión: se descarta del recuento.
+const reconnects = () => longTimers.filter(t => t.ms !== 5000);
 globalThis.setTimeout = ((fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => {
   if (ms >= 500) { longTimers.push({ ms, run: () => fn(...args) }); return 0 as unknown as ReturnType<typeof setTimeout>; }
   return realSetTimeout(fn, ms, ...args);
@@ -279,8 +281,8 @@ const errors = () => agent().entries.filter(e => e.kind === "error").map(e => (e
   const envio = agent().sendMessage("durante la caída", { pipeline_target: { doc_id: "A", revision: 7 } });
   await envio;
   assert.equal(ws.sent.length, 0);
-  assert.equal(longTimers.length, 1, "un único reintento programado");
-  longTimers.shift()!.run();
+  assert.equal(reconnects().length, 1, "un único reintento programado");
+  reconnects()[0].run();
   const nuevo = latest();
   assert.notEqual(nuevo, ws);
   assert.ok(nuevo.url.includes("token=tok-1-renovado"), "reconecta con el token renovado");
@@ -295,8 +297,8 @@ const errors = () => agent().entries.filter(e => e.kind === "error").map(e => (e
   longTimers.length = 0;
   nuevo.drop(4401);
   await tick(30);
-  assert.equal(longTimers.length, 1);
-  assert.ok(longTimers[0].ms >= 5000, "backoff largo cuando no se pudo renovar");
+  assert.equal(reconnects().length, 1);
+  assert.ok(reconnects()[0].ms >= 5000, "backoff largo cuando no se pudo renovar");
 }
 
 {

@@ -1,4 +1,5 @@
-import { fetchWithAuth } from "./auth";
+import { fetchWithAuth, getAccessToken, renewAccessToken } from "./auth";
+import type { PipelineTurnTarget } from "./pipeline/contracts";
 // Sólo tipos (se borra en compilación): el cliente de tareas importa `API_BASE`/`_detail` de
 // aquí, así que un import de valor en sentido contrario sería un ciclo en runtime.
 import type { TaskSnapshot } from "./agentTasks";
@@ -321,6 +322,17 @@ export interface SendMessageOptions {
    * activo no tiene visión, D-119) en vez de como bytes. Sin él: multimodal ("inline").
    */
   attachments_mode?: "inline" | "text";
+  /**
+   * Identificador del mensaje, generado UNA vez al escribirlo: los reintentos y la cola lo
+   * conservan para que el servidor deduplique. Nunca es una prueba de autoridad.
+   */
+  client_message_id?: string;
+  /**
+   * Documento de pipeline al que se refería el mensaje al escribirlo ({doc_id, revision}); `null`
+   * explícito = no había ninguno. Es una REFERENCIA: el owner y el origen los deriva el backend
+   * del JWT del handshake, no de este campo ni de ningún otro del cliente.
+   */
+  pipeline_target?: PipelineTurnTarget | null;
 }
 
 export interface AgentWebSocket {
@@ -356,13 +368,20 @@ export function createAgentWebSocket(
 
   function connect() {
     if (closed) return;
-    ws = new WebSocket(`${WS_BASE}/api/agent/ws`);
+    // Handshake autenticado: el owner del chat sale SIEMPRE del JWT (authenticate_websocket), nunca
+    // de un campo del mensaje. El token se lee en cada (re)conexión para usar el renovado.
+    const token = getAccessToken();
+    ws = new WebSocket(
+      `${WS_BASE}/api/agent/ws${token ? `?token=${encodeURIComponent(token)}` : ""}`,
+    );
 
     ws.onopen = () => {
       onStatus?.(true);
     };
 
     ws.onmessage = (e) => {
+      // Un socket cerrado por el cliente (cambio de cuenta) ya no entrega eventos a nadie.
+      if (closed) return;
       try {
         const event = JSON.parse(e.data) as AgentEvent;
         onEvent(event);
@@ -371,12 +390,17 @@ export function createAgentWebSocket(
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (e) => {
+      if (closed) return;
       onStatus?.(false);
-      if (!closed) {
-        // Single reconnect attempt after 1s
-        setTimeout(connect, 1000);
+      if (e?.code === 4401) {
+        // Token caducado: se intenta renovar el de la MISMA cuenta; si no se puede, se espera más
+        // en vez de martillear el handshake cada segundo con un token que el servidor rechaza.
+        void renewAccessToken().then((renewed) => setTimeout(connect, renewed ? 1000 : 30000));
+        return;
       }
+      // Single reconnect attempt after 1s
+      setTimeout(connect, 1000);
     };
 
     ws.onerror = () => {
@@ -404,6 +428,13 @@ export function createAgentWebSocket(
         message_.attachment_ids = opts.attachment_ids;
       }
       if (opts?.attachments_mode === "text") message_.attachments_mode = "text";
+      // Lista permitida: sólo estos dos campos del binding viajan, y nunca owner ni origen.
+      if (typeof opts?.client_message_id === "string") message_.client_message_id = opts.client_message_id;
+      if (opts?.pipeline_target !== undefined) {
+        message_.pipeline_target = opts.pipeline_target
+          ? { doc_id: opts.pipeline_target.doc_id, revision: opts.pipeline_target.revision }
+          : null;
+      }
       const payload = JSON.stringify(message_);
 
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -411,7 +442,9 @@ export function createAgentWebSocket(
       } else {
         // Queue send after connection opens
         const interval = setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
+          if (closed) {
+            clearInterval(interval);
+          } else if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(payload);
             clearInterval(interval);
           }

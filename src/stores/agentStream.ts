@@ -45,6 +45,9 @@ import {
   scheduleAttentionReminder,
 } from "@/lib/attention";
 import { readStoredLocale, translate } from "@/lib/i18n";
+import { getAccessToken, getAuthGeneration, subscribeAuthGeneration } from "@/lib/auth";
+import type { PipelineTurnTarget } from "@/lib/pipeline/contracts";
+import { getAgentTarget } from "@/stores/pipeline";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
@@ -72,6 +75,20 @@ let socket: AgentWebSocket | null = null;
  * adjunto quedaría en el workspace de uno mientras el turno sale por el otro.
  */
 let creandoSesion: Promise<string | null> | null = null;
+
+/**
+ * Contador de selecciones de chat: sube cada vez que el usuario cambia o reinicia el chat activo
+ * (`setSessionId`, `switchSession`, `clear`) y NO cuando `ensureSession` adopta el chat recién
+ * creado. Un envío que esperaba su sesión compara el valor capturado al escribir: si cambió, el
+ * usuario eligió otro chat y el mensaje no debe aterrizar en él.
+ */
+let seleccionChat = 0;
+
+/** Generación de login con la que se abrió el socket vigente (null = sin socket). */
+let generacionSocket: string | null = null;
+
+/** El oyente de cambio de cuenta se instala una vez con el primer `connect()`. */
+let oyenteCuentaInstalado = false;
 
 /**
  * Oyente del clic en la notificación del SO (11-25 · D-187). Se instala UNA vez con el primer
@@ -178,6 +195,15 @@ export interface QueuedMessage {
   id: string;
   content: string;
   refs: AttachmentRef[];
+  /**
+   * Opciones del envío congeladas al escribir el mensaje (`client_message_id`, `pipeline_target`):
+   * la cola las reenvía tal cual, sin recapturar el documento abierto al drenar.
+   */
+  options: Readonly<SendMessageOptions>;
+  /** Chat en el que se escribió. Al drenar el activo debe seguir siendo éste. */
+  sessionId: string;
+  /** Generación de login (cuenta) con la que se escribió. */
+  generation: string;
 }
 
 export interface AgentStreamState {
@@ -318,6 +344,11 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       clicAtencionInstalado = true;
       onAttentionClick((id) => abrirConfirmacion(get, id));
     }
+    if (!oyenteCuentaInstalado) {
+      oyenteCuentaInstalado = true;
+      subscribeAuthGeneration(() => alCambiarCuenta(set, get));
+    }
+    generacionSocket = getAuthGeneration();
     socket = createAgentWebSocket(
       (event) => reduce(set, get, event),
       // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
@@ -334,6 +365,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   disconnect: () => {
     socket?.close();
     socket = null;
+    generacionSocket = null;
     set({ connected: false });
   },
 
@@ -341,8 +373,11 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     const actual = get().sessionId;
     if (actual) return actual;
     if (!creandoSesion) {
+      const generacion = getAuthGeneration();
       creandoSesion = createAgentSession()
         .then((creada) => {
+          // El chat creado para otra cuenta no se adopta: pertenece a la identidad anterior.
+          if (getAuthGeneration() !== generacion) return null;
           // Si mientras tanto alguien fijó un chat (SessionPicker), gana ése.
           if (get().sessionId) return get().sessionId;
           if (!creada) return null;
@@ -365,17 +400,42 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // en silencio (los `error` sí se descartan: el usuario los vio en rojo y envió).
     const listos = get().pendingAttachments.filter((a) => a.status === "ready" && a.ref);
     const refs = listos.map((a) => a.ref as AttachmentRef);
+    // Todo lo que identifica el mensaje (destino de pipeline, chat, cuenta, id) se captura AQUÍ,
+    // de forma síncrona y antes de cualquier await: lo que cambie después (otro documento, otro
+    // chat, otra cuenta) no redirige un mensaje ya escrito.
+    const captura = capturarEnvio(get, opts);
+    // Chat REAL antes de hablar (D-163). Si no se pudo crear, el turno no sale.
+    const chat = captura.chat ?? (await crearChatDelEnvio(set, get, captura.generation));
+    if (getAuthGeneration() !== captura.generation) {
+      avisarEnvioCancelado(set, "cuenta");
+      return "sent";
+    }
+    if (!chat) return "sent";
+    if (get().sessionId !== chat || seleccionChat !== captura.seleccion) {
+      avisarEnvioCancelado(set, "chat");
+      return "sent";
+    }
+    const envio: Envio = {
+      text,
+      refs,
+      options: congelar({ ...captura.options, session_id: chat }),
+      sessionId: chat,
+      generation: captura.generation,
+    };
     // Turno en curso → a la cola (D-170). El backend rechaza dos turnos solapados en
     // el mismo chat; en vez de bloquear el compositor, el mensaje espera y sale solo.
     // Los adjuntos listos se van CON él: la barra queda libre para el siguiente.
     if (get().isStreaming) {
       set((s) => ({
-        queuedMessages: [...s.queuedMessages, { id: nanoid(), content: text, refs }],
+        queuedMessages: [
+          ...s.queuedMessages,
+          { id: nanoid(), content: text, refs, options: envio.options, sessionId: chat, generation: envio.generation },
+        ],
         pendingAttachments: [],
       }));
       return "queued";
     }
-    await dispatchMessage(set, get, text, refs, opts);
+    dispatchMessage(set, get, envio);
     return "sent";
   },
 
@@ -404,6 +464,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   },
 
   sendConfirmation: (id, approved, payload) => {
+    // Un socket de otra cuenta no responde confirmaciones de la identidad anterior.
+    if (generacionSocket !== null && generacionSocket !== getAuthGeneration()) return;
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
     // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
     socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
@@ -434,7 +496,10 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   },
 
   // Cambiar de sesión NO reconecta el WS: mismo socket, distinto session_id.
-  setSessionId: (id) => set({ sessionId: id }),
+  setSessionId: (id) => {
+    seleccionChat++;
+    set({ sessionId: id });
+  },
 
   // ── Alternar de chat (D-122/D-123) ──────────────────────────────────────────
   // Ni una línea de esta acción toca `socket`: el WS es el MISMO, sólo cambia el
@@ -448,6 +513,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   // y le cambiaría la vista al ingeniero a Neural sin que él pidiera nada.
   switchSession: async (id) => {
     if (!id || get().sessionId === id) return;
+    // Lo que esperaba en la cola del chat anterior no se envía al nuevo: se descarta con aviso.
+    const descartados = get().queuedMessages.length;
     get().clear();
     set({ sessionId: id, loadingSession: true });
 
@@ -465,6 +532,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
         if (isAgentEvent(raw)) reduce(set, get, raw, true);
       }
     }
+    if (descartados > 0) avisarEnvioCancelado(set, "chat");
     // El historial no tiene por qué cerrar con `done` (`_adapt_event` no lo emite: lo
     // añade `stream_events` al cerrar el turno). Sin sellar aquí, el input quedaría
     // bloqueado en "enviando" por un turno que terminó hace días.
@@ -530,7 +598,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   setActiveModel: (provider, modelId, vision) =>
     set({ activeProvider: provider, activeModelId: modelId, activeVision: vision }),
 
-  clear: () =>
+  clear: () => {
+    seleccionChat++;
     set({
       entries: [],
       messages: [],
@@ -551,7 +620,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       // descarta — el agente no vería los ficheros y el usuario no sabría por qué.
       pendingAttachments: [],
       queuedMessages: [],
-    }),
+    });
+  },
 }));
 
 type SetState = (
@@ -574,19 +644,64 @@ function withTaskUpdate(
 
 // ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──
 
-async function dispatchMessage(
+/** Mensaje listo para salir: todo lo que lo identifica ya está capturado (inmutable). */
+interface Envio {
+  text: string;
+  refs: AttachmentRef[];
+  options: Readonly<SendMessageOptions>;
+  sessionId: string;
+  generation: string;
+}
+
+interface Captura {
+  options: SendMessageOptions;
+  chat: string | null;
+  generation: string;
+  seleccion: number;
+}
+
+function nuevoMensajeId(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `m-${Date.now().toString(36)}-${nanoid()}${nanoid()}`;
+}
+
+function copiarTarget(target: PipelineTurnTarget | null): PipelineTurnTarget | null {
+  return target ? Object.freeze({ doc_id: target.doc_id, revision: target.revision }) : null;
+}
+
+function congelar(options: SendMessageOptions): Readonly<SendMessageOptions> {
+  return Object.freeze({
+    ...options,
+    ...(options.attachment_ids ? { attachment_ids: Object.freeze([...options.attachment_ids]) as string[] } : {}),
+  });
+}
+
+/**
+ * Captura síncrona del envío. Propiedad `pipeline_target` AUSENTE → se completa una sola vez con el
+ * documento abierto ahora (`getAgentTarget`); `null` EXPLÍCITO → «sin documento al escribir» y así
+ * se queda aunque luego se active uno.
+ */
+function capturarEnvio(get: () => AgentStreamState, opts?: SendMessageOptions): Captura {
+  const { session_id: _chatAjeno, ...resto } = opts ?? {};
+  void _chatAjeno;
+  const target = copiarTarget(opts?.pipeline_target !== undefined ? opts.pipeline_target : getAgentTarget());
+  return {
+    options: { ...resto, pipeline_target: target, client_message_id: opts?.client_message_id ?? nuevoMensajeId() },
+    chat: get().sessionId,
+    generation: getAuthGeneration(),
+    seleccion: seleccionChat,
+  };
+}
+
+async function crearChatDelEnvio(
   set: SetState,
   get: () => AgentStreamState,
-  text: string,
-  refs: AttachmentRef[],
-  opts?: SendMessageOptions,
-): Promise<void> {
-  // Chat REAL antes de hablar (D-163). Si no se pudo crear, el turno no sale: el
-  // backend lo habría creado igual, pero el store se quedaría sin saber en qué chat
-  // aterrizó el mensaje hasta el `session_created` — y los adjuntos ya subidos
-  // vivirían en otro workspace.
+  generation: string,
+): Promise<string | null> {
   const sessionId = await get().ensureSession();
-  if (!sessionId) {
+  // Con la cuenta cambiada no es un fallo del backend: lo explica el aviso de cancelación.
+  if (!sessionId && getAuthGeneration() === generation) {
     set((s) => ({
       entries: [
         ...s.entries,
@@ -598,16 +713,66 @@ async function dispatchMessage(
         },
       ],
     }));
-    return;
+  }
+  return sessionId;
+}
+
+/** Un envío que ya no corresponde al chat o a la cuenta actuales se cancela a la vista. */
+function avisarEnvioCancelado(set: SetState, motivo: "chat" | "cuenta"): void {
+  set((s) => ({
+    entries: [
+      ...s.entries,
+      {
+        kind: "error",
+        id: nanoid(),
+        message:
+          motivo === "cuenta"
+            ? "El mensaje no se envió porque cambiaste de cuenta antes de que saliera."
+            : "El mensaje no se envió porque cambiaste de chat antes de que saliera.",
+        ts: Date.now(),
+      },
+    ],
+  }));
+}
+
+/**
+ * Identidad nueva (login/logout propio o de otra ventana): se cierra el socket de la anterior, se
+ * descartan su cola, confirmaciones y chat, y se reabre el transporte con el JWT nuevo si había uno.
+ */
+function alCambiarCuenta(set: SetState, get: () => AgentStreamState): void {
+  const habiaSocket = socket !== null;
+  socket?.close();
+  socket = null;
+  generacionSocket = null;
+  creandoSesion = null;
+  for (const id of Object.keys(get().confirmations)) clearAttention(id);
+  get().clear();
+  set({ connected: false, sessionId: null, loadingSession: false });
+  if (habiaSocket && getAccessToken()) get().connect();
+}
+
+/**
+ * Sale el mensaje ya capturado. Revalida cuenta y chat justo antes de enviar —también en el tick
+ * diferido de la cola—, sin recapturar documento ni revisión. `false` = cancelado con aviso.
+ */
+function dispatchMessage(set: SetState, get: () => AgentStreamState, envio: Envio): boolean {
+  if (getAuthGeneration() !== envio.generation || (generacionSocket !== null && generacionSocket !== envio.generation)) {
+    avisarEnvioCancelado(set, "cuenta");
+    return false;
+  }
+  if (get().sessionId !== envio.sessionId) {
+    avisarEnvioCancelado(set, "chat");
+    return false;
   }
   const { messages, activeVision } = get();
+  const { refs, text } = envio;
   const userMsg: ChatMessage = {
     id: nanoid(),
     role: "user",
     content: text,
     timestamp: Date.now(),
   };
-  const opciones: SendMessageOptions = { session_id: sessionId, ...opts };
+  const opciones: SendMessageOptions = { ...envio.options, session_id: envio.sessionId };
   // `attachment_ids` sólo viaja si hay adjuntos (extensión aditiva, Pitfall 9):
   // sin ellos el JSON del WS es bit-idéntico al de antes de esta fase.
   if (refs.length > 0) {
@@ -636,6 +801,7 @@ async function dispatchMessage(
     pendingAttachments: [],
   }));
   socket?.send(text, messages, opciones);
+  return true;
 }
 
 /**
@@ -678,7 +844,15 @@ function flushQueue(set: SetState, get: () => AgentStreamState): void {
   const [siguiente, ...resto] = queuedMessages;
   set({ queuedMessages: resto });
   setTimeout(() => {
-    void dispatchMessage(set, get, siguiente.content, siguiente.refs);
+    const enviado = dispatchMessage(set, get, {
+      text: siguiente.content,
+      refs: siguiente.refs,
+      options: siguiente.options,
+      sessionId: siguiente.sessionId,
+      generation: siguiente.generation,
+    });
+    // Un mensaje cancelado no bloquea a los siguientes de la cola: cada uno se revalida solo.
+    if (!enviado) flushQueue(set, get);
   }, 0);
 }
 

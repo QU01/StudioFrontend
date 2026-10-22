@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider } from "../../src/lib/i18n/index";
+import { HitlCard } from "../../src/components/agent/cockpit/HitlCard";
+import { PipelineSaveConflictNotice, PipelineSaveHitlContent, readPipelineSavePayload } from "../../src/components/agent/cockpit/PipelineSaveHitlContent";
 import { clearTokens, getAccessToken, getAuthGeneration, setTokens, subscribeAuthGeneration } from "../../src/lib/auth";
 import { mockOpenDocument } from "../../src/lib/pipeline/mocks";
 import { toolOutcome, useAgentStream } from "../../src/stores/agentStream";
 import { openPipelineDocument } from "../../src/lib/agent-events";
-import { parsePipelineArtifact } from "../../src/components/agent/PipelineArtifact";
+import { PipelineArtifact, createArtifactOpener, parsePipelineArtifact } from "../../src/components/agent/PipelineArtifact";
 import { usePipelineStore } from "../../src/stores/pipeline";
 import type { SendMessageOptions } from "../../src/lib/agent-api";
 
@@ -425,6 +430,166 @@ const toolEntries = () => agent().entries.filter(e => e.kind === "tool") as (Ext
   assert.deepEqual(usePipelineStore.getState().pendingOpen, { tab: "canvas", docId: "doc-9" });
   const source = (await import("node:fs")).readFileSync(new URL("../../src/lib/agent-canvas-bridge.ts", import.meta.url), "utf8");
   assert.ok(!source.includes("agentAddPipelineNode"));
+}
+
+// ── Tarea 3: HITL del guardado de QUO y «Abrir en canvas» sobre el grafo compartido ───────
+const h = React.createElement;
+const renderEs = (child: React.ReactNode, locale: "es" | "en" = "es") =>
+  renderToStaticMarkup(h(LocaleProvider, { defaultLocale: locale, children: child }));
+type Element = React.ReactElement<Record<string, unknown>>;
+function elementsOf(component: (props: never) => React.ReactNode, props: unknown): Element[] {
+  let tree: React.ReactNode;
+  function Capture() { tree = (component as (p: unknown) => React.ReactNode)(props); return tree; }
+  renderEs(h(Capture));
+  const found: Element[] = [];
+  function visit(node: React.ReactNode) {
+    React.Children.forEach(node, child => {
+      if (!React.isValidElement(child)) return;
+      const el = child as Element;
+      found.push(el); visit(el.props.children as React.ReactNode);
+    });
+  }
+  visit(tree); return found;
+}
+
+const diffNodes = { id: "nodes", status: "changed", diff: "@@ -1,2 +1,3 @@\n a\n+csvSource\n b\n", added: 1, removed: 0, fullContent: "[\"a\", \"csvSource\", \"b\"]", fullContentKind: "json" };
+const diffEdges = { id: "edges", status: "unchanged", diff: "" };
+const diffParams = { id: "params", status: "changed", diff: "@@ -1 +1 @@\n-x\n+y\n", added: 1, removed: 1, fullContent: "{\"x\": \"y\"}", fullContentKind: "json" };
+const savePayload = { doc_id: "doc-5", name: "Reseñas", base_version: 4, next_version: 5, graph_sha256: "abc123", diff_sections: [diffNodes, diffEdges, diffParams] };
+
+{
+  const responses: [boolean, Record<string, unknown> | undefined][] = [];
+  const card = (payload: Record<string, unknown> | undefined) => ({
+    confirmId: "c1", tool: "pipeline_save_version", hint: "Guardar «Reseñas» como versión 5; elimina el nodo antiguo", status: "pending" as const,
+    verdicts: {}, payload, onRespond: (approved: boolean, answer?: Record<string, unknown>) => { responses.push([approved, answer]); },
+  });
+  const html = renderEs(h(HitlCard, card(savePayload)));
+  for (const text of ["QUO quiere guardar la versión 5 de «Reseñas»", "versión 4", "Nodos", "Conexiones", "Parámetros", "Guardar versión 5", "Rechazar", "csvSource", "data-full-block"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.ok(!/autofocus/i.test(html) && !/accesskey/i.test(html), "sin foco inicial ni atajo");
+  const buttons = elementsOf(HitlCard as never, card(savePayload)).filter(el => el.type === "button");
+  const [approve, reject] = buttons;
+  const style = (el: Element) => el.props.style as Record<string, string>;
+  assert.equal(approve.props.disabled, false);
+  assert.equal(style(approve).background, "var(--surface-3)", "aprobar neutro (D-117)");
+  assert.equal(style(approve).boxShadow, "none");
+  assert.equal(approve.props.autoFocus, undefined);
+  assert.equal(style(reject).background, "transparent");
+  assert.equal(style(reject).color, "var(--error)");
+  (approve.props.onClick as () => void)();
+  assert.deepEqual(responses[0], [true, savePayload], "devuelve el payload aprobado");
+  (reject.props.onClick as () => void)();
+  assert.deepEqual(responses[1], [false, undefined]);
+  // Inglés: mismo contrato con el copy del diccionario.
+  const en = renderEs(h(HitlCard, card(savePayload)), "en");
+  assert.ok(en.includes("QUO wants to save version 5 of «Reseñas»") && en.includes("Save version 5"));
+
+  // 2. Sección ilegible: aprobar deshabilitado desde el primer render.
+  const broken = { ...savePayload, diff_sections: [diffNodes, { id: "edges" }, diffParams] };
+  const [blocked] = elementsOf(HitlCard as never, card(broken)).filter(el => el.type === "button");
+  assert.equal(blocked.props.disabled, true);
+  assert.ok(renderEs(h(HitlCard, card(broken))).includes("disabled"));
+  const [missing] = elementsOf(HitlCard as never, card(undefined)).filter(el => el.type === "button");
+  assert.equal(missing.props.disabled, true, "sin payload tampoco se aprueba");
+  const wrongTypes = { ...savePayload, next_version: "5" };
+  assert.equal(readPipelineSavePayload(wrongTypes), null);
+
+  // 3. El 409 posterior a la aprobación avisa sin haber guardado.
+  const conflict = JSON.stringify({ ok: false, outcome: "conflict", doc_id: "doc-5", revision: 6, message_es: "x", data: { current_version: 6 } });
+  const withConflict = renderEs(h(PipelineSaveHitlContent, { payload: savePayload, result: conflict }));
+  assert.ok(withConflict.includes("Mientras tanto se guardó la versión 6. QUO tiene que repetir el guardado sobre ella."));
+  assert.ok(withConflict.includes("245,158,11"), "aviso en tono warn");
+  assert.equal(renderEs(h(PipelineSaveConflictNotice, { output: JSON.stringify({ ok: true, outcome: "applied", revision: 5 }) })), "");
+  assert.equal(renderEs(h(PipelineSaveConflictNotice, { output: "texto libre" })), "");
+}
+
+{
+  // 4. «Abrir en canvas» sobre el grafo compartido.
+  const calls: unknown[][] = [];
+  const created: unknown[] = [];
+  let saves = 0;
+  let saveOutcome: "saved" | "conflict" = "saved";
+  const canvas = (dirty: boolean, docId = "A") => usePipelineStore.setState({
+    doc: { ...mockOpenDocument, doc_id: docId, name: "Lienzo", dirty }, graph: { nodes: [], edges: [] },
+    save: dirty ? { state: "dirty", version: 1 } : { state: "saved", version: 1 },
+  });
+  usePipelineStore.setState({
+    requestOpen: (tab, id) => { calls.push(["open", tab, id]); },
+    createDocument: async req => { created.push(req); return { ...mockOpenDocument, doc_id: "new-1" }; },
+    saveVersion: async () => { saves++; usePipelineStore.setState({ save: { state: saveOutcome, version: 2 } }); },
+  });
+  const shared = () => createArtifactOpener({ docId: "doc-9", graph: null, getName: () => "x" });
+
+  canvas(false);
+  let opener = shared();
+  await opener.open();
+  assert.deepEqual(calls, [["open", "canvas", "doc-9"]], "lienzo sin cambios: abre directamente");
+  assert.equal(opener.getSnapshot().confirming, false);
+
+  calls.length = 0;
+  canvas(true);
+  opener = shared();
+  await opener.open();
+  assert.equal(opener.getSnapshot().confirming, true, "cambios sin guardar: diálogo replace");
+  assert.deepEqual(calls, [], "no abre hasta decidir");
+  opener.cancel();
+  assert.equal(opener.getSnapshot().confirming, false);
+  assert.deepEqual(calls, []);
+  await opener.open();
+  await opener.confirm(false);
+  assert.deepEqual(calls, [["open", "canvas", "doc-9"]], "Continuar sin guardar");
+  assert.equal(saves, 0);
+  assert.equal(opener.getSnapshot().confirming, false);
+
+  calls.length = 0;
+  canvas(true);
+  opener = shared();
+  await opener.open();
+  await opener.confirm(true);
+  assert.equal(saves, 1, "Guardar versión y continuar");
+  assert.deepEqual(calls, [["open", "canvas", "doc-9"]]);
+
+  calls.length = 0;
+  canvas(true);
+  saveOutcome = "conflict";
+  opener = shared();
+  await opener.open();
+  await opener.confirm(true);
+  assert.deepEqual(calls, [], "un guardado fallido no abre ni cierra el diálogo");
+  assert.equal(opener.getSnapshot().confirming, true);
+  assert.equal(opener.getSnapshot().failed, true);
+  saveOutcome = "saved";
+
+  calls.length = 0;
+  canvas(true, "doc-9");
+  opener = shared();
+  await opener.open();
+  assert.deepEqual(calls, [["open", "canvas", "doc-9"]], "el mismo documento no pierde nada");
+
+  // Artefacto antiguo con sólo un grafo: documento nuevo tras la misma confirmación.
+  calls.length = 0;
+  canvas(true);
+  const graph = { nodes: [{ id: "n1", kind: "csvSource", params: { path: "a.csv" } }, { id: "n2", kind: "dropna" }], edges: [{ source: "n1", target: "n2" }] };
+  opener = createArtifactOpener({ docId: undefined, graph, getName: () => "Antiguo" });
+  await opener.open();
+  assert.equal(opener.getSnapshot().confirming, true);
+  assert.deepEqual(created, []);
+  await opener.confirm(false);
+  assert.equal(created.length, 1);
+  const request = created[0] as { name: string; graph: { nodes: { id: string; position: unknown }[]; edges: { source: string; target: string }[] } };
+  assert.equal(request.name, "Antiguo");
+  assert.deepEqual(request.graph.nodes.map(n => n.id), ["n1", "n2"]);
+  assert.ok(request.graph.nodes.every(n => typeof n.position === "object"));
+  assert.deepEqual(request.graph.edges.map(e => [e.source, e.target]), [["n1", "n2"]]);
+  assert.deepEqual(calls, [["open", "canvas", "new-1"]]);
+
+  // El componente: documento compartido sin guardar-en-biblioteca; artefacto antiguo con ambos.
+  const compartido = renderEs(h(PipelineArtifact, { docId: "doc-9", name: "Reseñas", graph: null }));
+  assert.ok(compartido.includes("Abrir en el canvas") && compartido.includes("Reseñas"));
+  assert.ok(!compartido.includes("Nombre del pipeline"));
+  const antiguo = renderEs(h(PipelineArtifact, { graph }));
+  assert.ok(antiguo.includes("Abrir en el canvas") && antiguo.includes("Nombre del pipeline"));
 }
 
 console.log("pipeline-quo-bridge: OK");

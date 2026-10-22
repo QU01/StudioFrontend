@@ -64,7 +64,7 @@ export function NodeToolbar({ nodeIds, onHowItWorks, onDuplicate, onAskQuo, onDe
   return (
     <div ref={ref} role="toolbar" aria-label={t("pipeline.node.toolbarAria")} aria-orientation="horizontal" onKeyDown={onKeyDown}
       className="nodrag nopan"
-      style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: 4, borderRadius: 12, background: chrome.composer,
+      style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: 4, borderRadius: 12, background: chrome.composer, pointerEvents: "all",
         border: "1px solid rgba(255,255,255,0.10)", boxShadow: "0 10px 24px rgba(0,0,0,0.4)" }}>
       {all.map((action, index) => (
         <span key={action.key} style={{ display: "contents" }}>

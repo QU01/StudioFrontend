@@ -3612,6 +3612,11 @@ export const en = {
           next: "Next",
           pagination: "Output pages",
         },
+        result: {
+          loading: "Loading the node result…",
+          loadError: "Could not load the node result: {message}",
+          noChart: "This node did not save a chart in this run.",
+        },
       },
       autoML: {
         title: "AutoML search",

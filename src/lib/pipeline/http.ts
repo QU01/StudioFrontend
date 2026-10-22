@@ -142,6 +142,7 @@ export function createHttpPipelineApi(opts: HttpPipelineOptions = {}): HttpPipel
     },
     getNodeOutput: (runId, nodeId, port, offset, limit) =>
       local("GET", `/runs/${enc(runId)}/nodes/${enc(nodeId)}/output${query({ port, offset, limit })}`),
+    getNodeResult: (runId, nodeId) => local("GET", `/runs/${enc(runId)}/nodes/${enc(nodeId)}/result`),
     subscribeDocuments(onEvent) {
       return openDocumentsChannel(onEvent, status => emitStatus({ channel: "documents", status }), {
         apiBase, authedFetch: authed, getActiveDocument: () => api.getActiveDocument(), ...opts.channelDeps,

@@ -4,6 +4,7 @@ import type {
   RunEvent, RunManifest, SchemaResponse, StartRunRequest, TemplateSpec,
   ValidationIssue, VersionEntry,
 } from "./contracts";
+import type { NodeResult } from "@/lib/api";
 import { ancestorsOf } from "./compat";
 import { mockCatalog,mockManifests, mockOpenDocument, mockRunScenario, mockSchema, mockTemplates, mockVersions } from "./mocks";
 
@@ -36,6 +37,7 @@ export interface PipelineApi {
   getRun(runId: string): Promise<RunManifest>;
   listRuns(docId: string): Promise<RunManifest[]>;
   getNodeOutput(runId: string, nodeId: string, port?: string, offset?: number, limit?: number): Promise<{ columns: string[]; rows: unknown[][]; total: number }>;
+  getNodeResult(runId: string, nodeId: string): Promise<Partial<NodeResult>>;
   subscribeDocuments(onEvent: (e: DocEvent) => void): () => void;
   subscribeRun(runId: string, onEvent: (e: RunSubscriptionEvent) => void): () => void;
   uploadEmbeddings(file: File): Promise<{ embedding_id: string; sha256: string; dim: number; tokens: number; format: string }>;
@@ -396,6 +398,11 @@ export function createMockPipelineApi(opts?: { catalog?: CatalogResponse; origin
       const preview = node.output_preview;
       if (!preview) throw new Error("Este nodo no tiene una salida tabular guardada.");
       return clone({ columns: preview.columns, rows: preview.rows.slice(Math.max(0, offset), Math.max(0, offset) + Math.max(0, limit)), total: preview.rows.length });
+    },
+    async getNodeResult(runId, nodeId) {
+      const node = runState(runId).manifest.nodes.find(n => n.node_id === nodeId);
+      if (!node) throw new Error("El nodo no forma parte de la corrida.");
+      return clone({ status: "success" as const, ...(node.output_preview ? { columns: node.output_preview.columns } : {}) });
     },
     subscribeDocuments(onEvent) { listeners.add(onEvent); return () => { listeners.delete(onEvent); }; },
     subscribeRun(runId, onEvent) { const run = runState(runId); run.subscribers.add(onEvent); onEvent({ type: "snapshot", manifest: clone(run.manifest), last_seq: run.last_seq }); return () => { run.subscribers.delete(onEvent); }; },

@@ -3574,6 +3574,11 @@ export const es: Dictionary = {
           next: "Siguiente",
           pagination: "Páginas de la salida",
         },
+        result: {
+          loading: "Cargando el resultado del nodo…",
+          loadError: "No se pudo cargar el resultado del nodo: {message}",
+          noChart: "Este nodo no guardó un gráfico en esta corrida.",
+        },
       },
       autoML: {
         title: "Búsqueda AutoML",

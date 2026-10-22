@@ -46,7 +46,7 @@ interface DataPreviewModalProps {
   /** Con `source` la tabla sale de `getNodeOutput` (corrida persistida), nunca de la memoria del navegador. */
   source?: DataPreviewSource;
   /** Cliente del pipeline; por defecto el del store. */
-  api?: Pick<PipelineApi, "getNodeOutput">;
+  api?: Pick<PipelineApi, "getNodeOutput" | "getNodeResult">;
 }
 
 // Un valor nulo se muestra con su nombre técnico, igual que en el dataset original.
@@ -180,6 +180,26 @@ export function OutputView({ view, onPrev, onNext }: { view: OutputViewState; on
       <GridTable columns={page.columns} rows={page.rows} startIndex={offset} />
     </>
   );
+}
+
+export type NodeResultState =
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "ready"; result: Partial<NodeResult> };
+
+/** Gráfico, métricas y demás extras que la corrida guardó para el nodo; sólo viajan los que el modal pinta. */
+export function NodeResultNotice({ state, expectsChart }: { state: NodeResultState; expectsChart: boolean }) {
+  const t = useT();
+  if (state.kind === "loading") {
+    return <p role="status" className="text-[var(--ink-muted)] text-[12px] p-4">{t("pipeline.modals.dataPreview.result.loading")}</p>;
+  }
+  if (state.kind === "error") {
+    return <div className="p-4"><Notice tone="err">{t("pipeline.modals.dataPreview.result.loadError", { message: state.message })}</Notice></div>;
+  }
+  if (expectsChart && !state.result.chart) {
+    return <div className="p-4"><Notice tone="info">{t("pipeline.modals.dataPreview.result.noChart")}</Notice></div>;
+  }
+  return null;
 }
 
 function RunOutputPanel({ source, api }: { source: DataPreviewSource; api: Pick<PipelineApi, "getNodeOutput"> }) {
@@ -554,12 +574,35 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 // ── Main modal ────────────────────────────────────────────────────────────────
 const MODEL_KINDS: NodeKind[] = ["trainModel", "clusterModel", "trainNeuralNetwork", "trainTestSplit", "visualizeOutput"];
 
-export function DataPreviewModal({ nodeKind, result, onClose, source, api }: DataPreviewModalProps) {
+const RESULT_KINDS: NodeKind[] = [...MODEL_KINDS, "phycoreDesign", "cadGeometry"];
+
+export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source, api }: DataPreviewModalProps) {
   const t = useT();
   const { locale } = useLocale();
   const storeApi = usePipelineStore((s) => s.api);
   const outputApi = api ?? storeApi;
   const [activeTab, setActiveTab] = useState<"train" | "test">("train");
+
+  // Con `source` los extras del nodo (gráfico, métricas…) se piden a la corrida guardada, no a la memoria del navegador.
+  const resultRunId = RESULT_KINDS.includes(nodeKind) ? source?.runId : undefined;
+  const resultNodeId = source?.nodeId;
+  const resultKey = `${resultRunId}|${resultNodeId}`;
+  const [loadedResult, setLoadedResult] = useState<{ key: string; result?: Partial<NodeResult>; error?: string } | null>(null);
+  useEffect(() => {
+    if (!resultRunId || !resultNodeId) return;
+    let cancelled = false;
+    outputApi.getNodeResult(resultRunId, resultNodeId).then(
+      (loaded) => { if (!cancelled) setLoadedResult({ key: resultKey, result: loaded }); },
+      (e: unknown) => { if (!cancelled) setLoadedResult({ key: resultKey, error: e instanceof Error ? e.message : String(e) }); },
+    );
+    return () => { cancelled = true; };
+  }, [outputApi, resultRunId, resultNodeId, resultKey]);
+  const resultState: NodeResultState | null =
+    !resultRunId ? null
+    : !loadedResult || loadedResult.key !== resultKey ? { kind: "loading" }
+    : loadedResult.result ? { kind: "ready", result: loadedResult.result }
+    : { kind: "error", message: loadedResult.error ?? "" };
+  const result: NodeResult = resultState?.kind === "ready" ? { ...resultState.result, ...baseResult } : baseResult;
 
   // Multi-output custom Python: list of output names (in declaration order), or [] when not applicable
   const outputNames = result.outputs_meta ? Object.keys(result.outputs_meta) : [];
@@ -730,9 +773,14 @@ export function DataPreviewModal({ nodeKind, result, onClose, source, api }: Dat
                   style={{ width: "100%" }}
                 />
               </div>
+            ) : isChartNode && resultState ? (
+              <div className="flex-1 flex flex-col">
+                <NodeResultNotice state={resultState} expectsChart />
+              </div>
             ) : isModelNode && (
               <div className="flex-1 flex justify-center p-4 overflow-y-auto custom-scrollbar">
                 <div className="w-full max-w-2xl">
+                  {resultState && <NodeResultNotice state={resultState} expectsChart={false} />}
                   <ModelCharts result={result} nodeKind={nodeKind} runId={source?.runId} nodeId={source?.nodeId ?? ((result as { id?: string }).id || "")} />
                 </div>
               </div>

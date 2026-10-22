@@ -4,7 +4,8 @@ import type {
   RunEvent, RunManifest, SchemaResponse, StartRunRequest, TemplateSpec,
   ValidationIssue, VersionEntry,
 } from "./contracts";
-import { mockCatalog, mockManifests, mockOpenDocument, mockRunScenario, mockSchema, mockTemplates, mockVersions } from "./mocks";
+import { ancestorsOf } from "./compat";
+import { mockCatalog,mockManifests, mockOpenDocument, mockRunScenario, mockSchema, mockTemplates, mockVersions } from "./mocks";
 
 export type SaveResult = { kind: "saved"; entry: VersionEntry } | { kind: "no_changes"; version: number } | { kind: "conflict"; payload: ConflictPayload };
 export type StartRunResult = { kind: "started"; run_id: string; run_number: number } | { kind: "invalid"; issues: ValidationIssue[] } | { kind: "busy"; run_id: string };
@@ -362,7 +363,8 @@ export function createMockPipelineApi(opts?: { catalog?: CatalogResponse; origin
     async startRun(req) {
       const state = stored(req.doc_id), document = state.document;
       if (document.running_run_id) return { kind: "busy", run_id: document.running_run_id };
-      const issues = await api.validate(document.graph);
+      const upstream = req.target_node_id ? ancestorsOf(document.graph, req.target_node_id).add(req.target_node_id) : undefined;
+      const issues = (await api.validate(document.graph)).filter(issue => !upstream || !issue.node_id || upstream.has(issue.node_id));
       if (issues.length) return { kind: "invalid", issues };
       if (document.running_run_id) return { kind: "busy", run_id: document.running_run_id };
       const runId = id("run"), runNumber = [...runs.values()].filter(r => r.manifest.pipeline_id === req.doc_id).length + 1;

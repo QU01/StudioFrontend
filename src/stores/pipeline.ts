@@ -596,7 +596,7 @@ export function createPipelineStore(initialApi: PipelineApi = createMockPipeline
           set(st => ({
             run: result.kind === "started" ? queuedRunState(runId, st.graph, Date.now()) : st.run,
             tab: "runs", doc: st.doc ? { ...st.doc, running_run_id: runId } : st.doc,
-            issues: { ...st.issues, server: [] },
+            issues: opts.target_node_id ? st.issues : { ...st.issues, server: [] },
           }));
           followRun(runId);
         }

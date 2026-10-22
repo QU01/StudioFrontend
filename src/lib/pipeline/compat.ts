@@ -35,6 +35,21 @@ export function descendantsOf(graph: Graph, from: string): Set<string> {
   return seen;
 }
 
+/** Ids that feed `to` following edges backwards (`to` itself is included only when a cycle returns to it). */
+export function ancestorsOf(graph: Graph, to: string): Set<string> {
+  const previous = new Map<string, string[]>();
+  for (const e of graph.edges) previous.set(e.target, [...(previous.get(e.target) ?? []), e.source]);
+  const seen = new Set<string>();
+  const stack = [...(previous.get(to) ?? [])];
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(previous.get(id) ?? []));
+  }
+  return seen;
+}
+
 /** Adding `source -> target` closes a cycle when `source` is `target` or already downstream of it. */
 export function wouldCreateCycle(graph: Graph, source: string, target: string): boolean {
   return source === target || descendantsOf(graph, target).has(source);

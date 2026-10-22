@@ -34,6 +34,9 @@ seed(store);
 let html = render();
 for (const text of ["PIPELINES", "Lienzo", "Corridas", "Versiones", "Plantillas"]) assert.ok(html.includes(text), text);
 assert.ok(html.includes("data-pipeline-tab=\"templates\""));
+// jsdom/SSR compute no layout: this pins the structure that makes the home scroll (a bounded flex child that owns the overflow).
+const tabClass = (markup: string, tabName: string) => markup.match(new RegExp(`<div class="([^"]*)" data-pipeline-tab="${tabName}"`))?.[1].split(" ") ?? [];
+for (const cls of ["min-h-0", "flex-1", "overflow-y-auto"]) assert.ok(tabClass(html, "templates").includes(cls), `templates home scrolls inside its bounded tab container (${cls})`);
 
 const doc = await store.getState().createDocument({ name: "Integration", graph: { nodes: [], edges: [] } });
 await store.getState().loadCatalog();

@@ -1,13 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowDown, Check, ExternalLink, Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/pipeline/dialogs/ConfirmDialog";
 import { NODE_META, type NodeKind } from "@/components/pipeline/nodeTypes";
+import type { Graph } from "@/lib/pipeline/contracts";
+import { usePipelineStore } from "@/stores/pipeline";
 import { DJANGO_API_BASE, fetchWithAuth, getAccessToken } from "@/lib/auth";
 import { parseToolResult, type ToolOutcomeKind } from "@/stores/agentStream";
-import { agentSwitchView, loadPipeline } from "@/lib/agent-events";
+import { agentSwitchView } from "@/lib/agent-events";
 import { useLocale, useT, type Translate } from "@/lib/i18n";
 
 // ── Modelo del artefacto ──────────────────────────────────────────────────────
@@ -136,6 +139,120 @@ function paramSummary(params: Record<string, unknown> | undefined, t: Translate)
   return partes.join(" · ");
 }
 
+// ── «Abrir en canvas» sobre el grafo compartido (D-220) ───────────────────────
+
+type PipelineStoreHandle = Pick<typeof usePipelineStore, "getState">;
+
+/** El lienzo tiene trabajo que abrir otro documento destruiría (misma regla que la portada de Pipelines). */
+function replacesUnsavedWork(state: ReturnType<PipelineStoreHandle["getState"]>, docId: string | undefined): boolean {
+  const { doc, save, graph } = state;
+  if (!doc || (docId !== undefined && doc.doc_id === docId)) return false;
+  return Boolean(
+    doc.dirty ||
+      save.state === "dirty" ||
+      save.state === "error" ||
+      save.state === "conflict" ||
+      save.state === "saving" ||
+      (save.state === "new" && graph.nodes.length > 0),
+  );
+}
+
+/** Grafo del artefacto antiguo (sin documento) con la forma del grafo compartido. */
+function toSharedGraph(graph: AgentPipelineGraph): Graph {
+  return {
+    nodes: withPositions(graph.nodes).map((n) => ({
+      id: n.id,
+      kind: n.kind,
+      params: n.params ?? {},
+      position: n.position ?? { x: 0, y: 0 },
+    })),
+    edges: graph.edges.map((e, i) => ({
+      id: `e${i + 1}`,
+      source: e.source,
+      sourceHandle: e.sourceHandle ?? "",
+      target: e.target,
+      targetHandle: e.targetHandle ?? "",
+    })),
+  };
+}
+
+export interface ArtifactOpenerState {
+  /** El diálogo «¿Reemplazar el pipeline del lienzo?» (S12) está abierto. */
+  confirming: boolean;
+  busy: boolean;
+  failed: boolean;
+}
+
+/**
+ * Abre el artefacto en el lienzo. Con `docId` abre ESE documento del grafo compartido; un artefacto
+ * antiguo con sólo un grafo crea un documento nuevo con él. Si el lienzo tiene cambios sin guardar
+ * pide confirmar antes y no toca nada hasta que el usuario decide; un guardado fallido o en conflicto
+ * deja el diálogo abierto y el borrador intacto.
+ */
+export function createArtifactOpener(
+  source: { docId?: string; graph: AgentPipelineGraph | null; getName(): string },
+  store: PipelineStoreHandle = usePipelineStore,
+) {
+  let state: ArtifactOpenerState = { confirming: false, busy: false, failed: false };
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<ArtifactOpenerState>) => {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener();
+  };
+
+  async function openNow(): Promise<void> {
+    const shared = store.getState();
+    if (source.docId) {
+      shared.requestOpen("canvas", source.docId);
+    } else if (source.graph) {
+      const created = await shared.createDocument({ name: source.getName(), graph: toSharedGraph(source.graph) });
+      store.getState().requestOpen("canvas", created.doc_id);
+    } else {
+      throw new Error("empty artifact");
+    }
+    agentSwitchView("pipeline");
+  }
+
+  async function run(save: boolean): Promise<void> {
+    if (state.busy) return;
+    set({ busy: true, failed: false });
+    try {
+      if (save) {
+        await store.getState().saveVersion();
+        if (store.getState().save.state !== "saved") {
+          set({ failed: true });
+          return;
+        }
+      }
+      await openNow();
+      set({ confirming: false });
+    } catch {
+      set({ failed: true });
+    } finally {
+      set({ busy: false });
+    }
+  }
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    getSnapshot: () => state,
+    async open(): Promise<void> {
+      if (state.busy) return;
+      if (replacesUnsavedWork(store.getState(), source.docId)) {
+        set({ confirming: true, failed: false });
+        return;
+      }
+      await run(false);
+    },
+    /** «Guardar versión y continuar» (`true`) o «Continuar sin guardar» (`false`). */
+    confirm: (save: boolean) => run(save),
+    cancel: () => set({ confirming: false, failed: false }),
+  };
+}
+
 // ── Componente ────────────────────────────────────────────────────────────────
 
 /**
@@ -147,7 +264,7 @@ function paramSummary(params: Record<string, unknown> | undefined, t: Translate)
  * la que lista el cajón de datos y recarga la vista de Pipelines — y abrirlo en el
  * canvas. Ninguna de las dos cosas ocurre sola.
  */
-export function PipelineArtifact({ graph }: PipelineArtifactSource) {
+export function PipelineArtifact({ graph, docId, name }: PipelineArtifactSource) {
   const t = useT();
   const { locale } = useLocale();
   const horaInicial = new Date().toLocaleTimeString(locale, {
@@ -161,6 +278,21 @@ export function PipelineArtifact({ graph }: PipelineArtifactSource) {
 
   const edges = graph?.edges ?? [];
   const nodos = withPositions(graph?.nodes ?? []);
+  // Un documento del grafo compartido ya vive en el backend: no hay copia que guardar en la biblioteca.
+  const compartido = docId !== undefined;
+  const nombreRef = useRef(nombre);
+  nombreRef.current = nombre;
+  const opener = useMemo(
+    () =>
+      createArtifactOpener({
+        docId,
+        graph: graph ?? null,
+        getName: () => nombreRef.current.trim() || t("cards.artifacts.pipeline.fallbackName"),
+      }),
+    [docId, graph, t],
+  );
+  const apertura = useSyncExternalStore(opener.subscribe, opener.getSnapshot, opener.getSnapshot);
+  const abierto = usePipelineStore((s) => s.doc);
 
   async function guardar() {
     if (!getAccessToken()) {
@@ -201,14 +333,7 @@ export function PipelineArtifact({ graph }: PipelineArtifactSource) {
   }
 
   function abrirEnCanvas() {
-    // Con id guardado, el canvas actualiza ESE registro en vez de crear otro.
-    loadPipeline({
-      id: savedId ?? 0,
-      name: nombre.trim() || t("cards.artifacts.pipeline.fallbackName"),
-      nodes: nodos,
-      edges,
-    });
-    agentSwitchView("pipeline");
+    void opener.open();
   }
 
   return (
@@ -241,6 +366,9 @@ export function PipelineArtifact({ graph }: PipelineArtifactSource) {
         >
           {t("cards.artifacts.pipeline.built")}
         </span>
+        {compartido && name ? (
+          <span style={{ fontSize: "12px", color: "var(--ink-primary)", fontWeight: 600 }}>{name}</span>
+        ) : null}
         <span style={{ fontSize: "12px", color: "var(--ink-muted)" }}>
           {nodos.length}{" "}
           {nodos.length === 1
@@ -319,48 +447,52 @@ export function PipelineArtifact({ graph }: PipelineArtifactSource) {
           flexWrap: "wrap",
         }}
       >
-        <input
-          value={nombre}
-          onChange={(e) => setNombre(e.target.value)}
-          aria-label={t("cards.artifacts.pipeline.nameAria")}
-          style={{
-            flex: 1,
-            minWidth: 160,
-            padding: "6px 10px",
-            borderRadius: "var(--radius-sm)",
-            background: "var(--surface-2)",
-            border: "1px solid rgba(255,255,255,0.08)",
-            color: "var(--ink-primary)",
-            fontSize: "12px",
-          }}
-        />
-        <button
-          onClick={guardar}
-          disabled={guardando}
-          className="hitl-focusable"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "6px 12px",
-            borderRadius: "var(--radius-sm)",
-            background: savedId ? "var(--surface-2)" : "var(--electric)",
-            color: savedId ? "var(--ink-muted)" : "#0b0e13",
-            border: "1px solid rgba(255,255,255,0.08)",
-            fontSize: "12px",
-            fontWeight: 600,
-            cursor: guardando ? "default" : "pointer",
-          }}
-        >
-          {guardando ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : savedId ? (
-            <Check size={12} />
-          ) : (
-            <Save size={12} />
-          )}
-          {savedId ? t("cards.artifacts.pipeline.savedButton") : t("cards.artifacts.pipeline.save")}
-        </button>
+        {!compartido ? (
+          <>
+            <input
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              aria-label={t("cards.artifacts.pipeline.nameAria")}
+              style={{
+                flex: 1,
+                minWidth: 160,
+                padding: "6px 10px",
+                borderRadius: "var(--radius-sm)",
+                background: "var(--surface-2)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                color: "var(--ink-primary)",
+                fontSize: "12px",
+              }}
+            />
+            <button
+              onClick={guardar}
+              disabled={guardando}
+              className="hitl-focusable"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "6px 12px",
+                borderRadius: "var(--radius-sm)",
+                background: savedId ? "var(--surface-2)" : "var(--electric)",
+                color: savedId ? "var(--ink-muted)" : "#0b0e13",
+                border: "1px solid rgba(255,255,255,0.08)",
+                fontSize: "12px",
+                fontWeight: 600,
+                cursor: guardando ? "default" : "pointer",
+              }}
+            >
+              {guardando ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : savedId ? (
+                <Check size={12} />
+              ) : (
+                <Save size={12} />
+              )}
+              {savedId ? t("cards.artifacts.pipeline.savedButton") : t("cards.artifacts.pipeline.save")}
+            </button>
+          </>
+        ) : null}
         <button
           onClick={abrirEnCanvas}
           className="hitl-focusable"
@@ -380,6 +512,19 @@ export function PipelineArtifact({ graph }: PipelineArtifactSource) {
           <ExternalLink size={12} />
           {t("cards.artifacts.pipeline.openInCanvas")}
         </button>
+        {apertura.failed && !apertura.confirming ? (
+          <span role="alert" style={{ fontSize: "12px", color: "var(--error)" }}>
+            {t("cards.artifacts.pipeline.openFailed")}
+          </span>
+        ) : null}
+        <ConfirmDialog
+          open={apertura.confirming}
+          kind="replace"
+          vars={{ name: abierto?.name ?? "" }}
+          onPrimary={() => void opener.confirm(true)}
+          onSecondary={() => void opener.confirm(false)}
+          onCancel={opener.cancel}
+        />
       </div>
     </div>
   );

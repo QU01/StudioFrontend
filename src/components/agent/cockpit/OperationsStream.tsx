@@ -15,6 +15,7 @@ import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
+import { PIPELINE_SAVE_TOOL, PipelineSaveConflictNotice } from "./PipelineSaveHitlContent";
 import { PendingConfirmCard } from "./PendingConfirmCard";
 import { TaskCard } from "./TaskCard";
 import { TaskNotice } from "./TaskNotice";
@@ -276,6 +277,10 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
           ingeniero pidió ver, no un detalle de auditoría que haya que desplegar. */}
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
       {pipelineArtifact && <PipelineArtifact {...pipelineArtifact} />}
+      {/* Guardado de QUO aprobado pero ganado por otra versión: se dice, no se guardó nada (D-221). */}
+      {entry.tool === PIPELINE_SAVE_TOOL && entry.status === "done" ? (
+        <PipelineSaveConflictNotice output={entry.output} />
+      ) : null}
       {specResult && <SpecArtifact result={specResult} />}
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
       {meshRunId && <MeshRunChip runId={meshRunId} />}

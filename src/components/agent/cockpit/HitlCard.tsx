@@ -60,6 +60,12 @@ import { CommandDiff } from "./CommandDiff";
 import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
 import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
 import { EDIT_HITL_TOOLS, EditHitlContent, editHitlApproveLabel, editHitlBlockedReason } from "./EditHitlContent";
+import {
+  PIPELINE_SAVE_TOOL,
+  PipelineSaveHitlContent,
+  pipelineSaveApproveLabel,
+  pipelineSaveBlockedReason,
+} from "./PipelineSaveHitlContent";
 
 type HitlVariant =
   | "destructive"
@@ -139,6 +145,9 @@ function classify(tool: string, hint: string): HitlVariant {
   // Edición con diff (11-32 · UI-SPEC §S2/§S3): propuesta con aprobación NEUTRA, por el NOMBRE. Un
   // borrador llamado «elimina_soporte» no convierte «Guardar script» en un botón destructivo.
   if (EDIT_HITL_TOOLS.has(t)) return "costly";
+  // `pipeline_save_version` (11.5-47 · D-221): propuesta con aprobación NEUTRA, por el NOMBRE.
+  // El hint cita el nombre del documento, que no puede volver el botón «destructivo».
+  if (t === PIPELINE_SAVE_TOOL) return "costly";
   if (t.includes("session_mode") || t.includes("research")) return "research";
   if (t.includes("residual")) return "residual";
   if (t.includes("recommend")) return "recommend";
@@ -523,9 +532,11 @@ export function HitlCard({
   const isPackageInstall = tool === "install_python_package";
   // Edición con diff de modelos de dominio y scripts CAD (11-32): el material lo pinta EditHitlContent.
   const isEdit = EDIT_HITL_TOOLS.has(tool);
+  // Guardado de versión de QUO (11.5-47): el diff completo lo pinta PipelineSaveHitlContent.
+  const isPipelineSave = tool === PIPELINE_SAVE_TOOL;
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const editRef =
-    isEdit && payload
+    (isEdit || isPipelineSave) && payload
       ? typeof payload.next_ref === "string"
         ? payload.next_ref
         : typeof payload.name === "string"
@@ -609,7 +620,13 @@ export function HitlCard({
   const editBlocked = isEdit
     ? editHitlBlockedReason(payload, t, tool) ?? (editUnreadable ? t("agent.diff.unreadable") : null)
     : null;
-  const approveLabel = isEdit
+  // Guardado de QUO (11.5-47): un diff ilegible deshabilita aprobar (D-115); no hay otro motivo.
+  const saveBlocked = isPipelineSave
+    ? pipelineSaveBlockedReason(payload, t) ?? (editUnreadable ? t("agent.diff.unreadable") : null)
+    : null;
+  const approveLabel = isPipelineSave
+    ? pipelineSaveApproveLabel(payload, t)
+    : isEdit
     ? editHitlApproveLabel(tool, payload, t)
     : isPackage
     ? isPackageInstall
@@ -626,14 +643,19 @@ export function HitlCard({
         : t("cards.hitl.approve");
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
-  const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || variant === "mcp_call";
+  const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || isPipelineSave || variant === "mcp_call";
   // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
-  const approveDisabled = recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null;
+  const approveDisabled =
+    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || saveBlocked !== null;
   // La aprobación de `install_python_package` devuelve el plan con `allow_build` según la casilla
   // (11-17: el backend compila sólo si llega `true`); el resto responde sólo con la decisión.
+  // El guardado de QUO devuelve el MISMO payload aprobado (hash del grafo incluido): el backend escribe
+  // exactamente lo que se vio y rechaza con conflicto si el borrador cambió.
   const approve = () =>
     isPackageInstall
       ? onRespond(true, Object.assign({}, payload, { allow_build: allowBuild }))
+      : isPipelineSave
+      ? onRespond(true, Object.assign({}, payload))
       : onRespond(true);
 
   return (
@@ -681,7 +703,7 @@ export function HitlCard({
                   {" — "}
                   {t("cards.hitl.mcpCallSubtitle")}
                 </>
-              ) : isCad || isAdmin || isPackage || isEdit ? (
+              ) : isCad || isAdmin || isPackage || isEdit || isPipelineSave ? (
                 // Las tools CAD no repiten el hint: CadHitlContent pinta la propuesta entera.
                 <span style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--electric)" }}>{tool}</span>
               ) : (
@@ -699,6 +721,8 @@ export function HitlCard({
             {isAdmin ? <SkillHitlContent tool={tool} payload={payload} /> : null}
             {/* Edición con diff (11-32, D-207/D-115): diff por sección, prueba, hallazgos y geometría. */}
             {isEdit ? <EditHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
+            {/* Guardado de versión de QUO (11.5-47, D-221/D-115): diff completo de nodos, conexiones y parámetros. */}
+            {isPipelineSave ? <PipelineSaveHitlContent payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Paquetes de Python (11-28, D-198): la lista COMPLETA antes de instalar nada. */}
             {isPackageInstall ? (
               <PackageInstallCard
@@ -801,7 +825,7 @@ export function HitlCard({
         <button
           onClick={() => !approveDisabled && approve()}
           disabled={approveDisabled}
-          title={packageBlocked ?? editBlocked ?? undefined}
+          title={packageBlocked ?? editBlocked ?? saveBlocked ?? undefined}
           className="hitl-focusable"
           style={{
             flex: 1,
@@ -852,7 +876,7 @@ export function HitlCard({
         >
           {/* El rechazo del comando lleva sustantivo: en el diálogo de seguridad
               crítico, un verbo suelto es ambiguo justo donde no puede serlo. */}
-          <XCircle size={15} /> {isCommand ? t("cards.hitl.rejectCommand") : isEdit ? t("agent.edit.reject") : t("cards.hitl.reject")}
+          <XCircle size={15} /> {isCommand ? t("cards.hitl.rejectCommand") : isPipelineSave ? t("pipeline.quo.saveReject") : isEdit ? t("agent.edit.reject") : t("cards.hitl.reject")}
         </button>
       </div>
     </div>

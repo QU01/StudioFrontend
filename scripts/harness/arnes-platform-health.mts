@@ -366,8 +366,8 @@ const GROUP_LABELS_EN = [
   check("6 en vivo: resultHandle", big?.resultHandle === "res_0123456789ab");
   check("6 en vivo: salida íntegra", big?.output.length === 30_000);
   check(
-    "6 sin marcas la entrada es la de hoy",
-    !!small && Object.keys(small).sort().join(",") === "agent,id,input,kind,output,status,tool,ts",
+    "6 sin marcas la entrada es la de hoy (más el resultado de dominio)",
+    !!small && Object.keys(small).sort().join(",") === "agent,id,input,kind,outcome,output,status,tool,ts",
     small ? Object.keys(small).sort().join(",") : "sin entrada",
   );
 

@@ -5,8 +5,10 @@ import { Database } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale, useT } from "@/lib/i18n";
 import { chrome } from "@/lib/ui/chrome";
+import { useAgentStream } from "@/stores/agentStream";
 import { usePipelineStore } from "@/stores/pipeline";
 import { sendPipelineMessage } from "../quo/PipelineQuoComposer";
+import { QuoTypingDots } from "../quo/QuoTypingDots";
 
 export type ActiveDataset = { filename: string; rows: number } | null;
 
@@ -27,8 +29,10 @@ export function HomeHero({ value, onValueChange, dataset, onSubmit = submitHomeP
   const t = useT();
   const { locale } = useLocale();
   const id = useId();
+  const busy = useAgentStream(s => s.isStreaming);
   const empty = !value.trim();
-  const submit = () => { if (!empty) onSubmit(value); };
+  const blocked = empty || busy;
+  const submit = () => { if (!blocked) onSubmit(value); };
   return (
     <section className="relative flex flex-col items-center gap-4 text-center">
       <div aria-hidden="true" data-orbit="outer" style={{ position: "absolute", top: -32, left: "50%", transform: "translateX(-50%)", width: 720, height: 260, borderRadius: "50%", border: "1px solid color-mix(in srgb, var(--electric) 13%, transparent)", pointerEvents: "none" }} />
@@ -48,9 +52,12 @@ export function HomeHero({ value, onValueChange, dataset, onSubmit = submitHomeP
             {dataset ? t("pipeline.gallery.datasetChip", { dataset: dataset.filename, rows: new Intl.NumberFormat(locale).format(dataset.rows) }) : t("pipeline.gallery.noDatasetChip")}
           </span>
           <span className="flex-1" />
-          <button type="button" className="hitl-focusable h-10 rounded-xl px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-            style={{ background: "var(--electric)", color: "var(--surface-0)" }} disabled={empty} aria-disabled={empty} aria-describedby={empty ? `${id}-hint` : undefined}
-            title={empty ? t("pipeline.gallery.quoEmpty") : undefined} onClick={submit}>{t("pipeline.gallery.quoCta")}</button>
+          <button type="button" className="hitl-focusable inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ background: "var(--electric)", color: "var(--surface-0)" }} disabled={blocked} aria-disabled={blocked} aria-busy={busy || undefined} aria-describedby={empty ? `${id}-hint` : undefined}
+            title={empty ? t("pipeline.gallery.quoEmpty") : undefined} onClick={submit}>
+            {busy && <QuoTypingDots color="var(--surface-0)" />}
+            {busy ? t("pipeline.gallery.quoCtaBusy") : t("pipeline.gallery.quoCta")}
+          </button>
         </div>
         {empty && <p id={`${id}-hint`} className="m-0 text-xs text-[var(--ink-dim)]">{t("pipeline.gallery.quoEmpty")}</p>}
       </div>

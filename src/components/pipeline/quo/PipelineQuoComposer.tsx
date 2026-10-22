@@ -11,6 +11,7 @@ import { chrome } from "@/lib/ui/chrome";
 import { useAgentStream } from "@/stores/agentStream";
 import { getAgentTarget, usePipelineStore } from "@/stores/pipeline";
 import { QuoReply } from "./QuoReply";
+import { QuoTypingDots } from "./QuoTypingDots";
 
 export type PipelineComposerSendOptions = SendMessageOptions & {
   pipeline_target: { doc_id: string; revision: number } | null;
@@ -81,9 +82,11 @@ export function PipelineQuoComposerView({ value, onValueChange, onSend, onStop, 
           {chip.text}
         </button>)}
         <span className="flex-1" />
-        <span className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }} aria-live="polite">
-          {editing ? <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} /> : <QuoMark size={20} color="var(--cyan)" />}
-          {editing ? t("pipeline.quo.editing") : t("pipeline.quo.composerNote")}
+        <span role="status" className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }} aria-live="polite">
+          {isStreaming ? <QuoTypingDots />
+            : editing ? <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} />
+            : <QuoMark size={20} color="var(--cyan)" />}
+          {editing ? t("pipeline.quo.editing") : isStreaming ? t("pipeline.quo.responding") : t("pipeline.quo.composerNote")}
         </span>
         {isStreaming ? <button type="button" data-action="stop" className="hitl-focusable" style={buttonStyle} aria-label={t("pipeline.quo.stop")} title={t("pipeline.quo.stop")} onClick={onStop}><Square size={16} aria-hidden="true" /></button>
           : <button type="button" data-action="send" className="hitl-focusable disabled:opacity-50" style={buttonStyle} disabled={!value.trim()} aria-label={t("pipeline.quo.send")} title={t("pipeline.quo.send")} onClick={() => send(value)}><ArrowUp size={16} aria-hidden="true" /></button>}

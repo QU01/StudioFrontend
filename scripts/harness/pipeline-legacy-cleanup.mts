@@ -31,14 +31,14 @@ console.warn = () => {};
 
 // ---------------------------------------------------------------- 2. the node card reads ports from the catalogue only
 {
-  const withCatalog = render(h(PipelineNodeView, { id: "n1", data: data("trainTestSplit"), selected: false, spec: spec("trainTestSplit") } as never));
+  const withCatalog = render(h(PipelineNodeView, { id: "n1", data: data("filterRows"), selected: false, spec: spec("filterRows") } as never));
   assert.ok(withCatalog.includes('aria-label="Puerto de entrada'), "catalogue input ports are drawn");
   assert.ok(withCatalog.includes('aria-label="Puerto de salida'), "catalogue output ports are drawn");
 
-  const without = render(h(PipelineNodeView, { id: "n1", data: data("trainTestSplit"), selected: false } as never));
+  const without = render(h(PipelineNodeView, { id: "n1", data: data("filterRows"), selected: false } as never));
   assert.ok(!without.includes("Puerto de entrada") && !without.includes("Puerto de salida"), "no port fallback without a catalogue");
   assert.ok(without.includes('role="status"') && without.includes("Cargando"), "loading state without a catalogue");
-  assert.ok(!without.includes("Train/Test Split"), "no NODE_META label fallback on the card");
+  assert.ok(!without.includes("Filter Rows"), "no NODE_META label fallback on the card");
 
   const unknown = render(h(PipelineNodeView, { id: "n1", data: data("noSuchKind"), selected: false } as never));
   assert.ok(unknown.includes("noSuchKind"), "an unknown kind does not crash");

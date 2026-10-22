@@ -21,7 +21,7 @@ import type { CatalogResponse, Graph, L10n, Maturity, NodeSpec, NodeStatus, Port
 import { progressPercent, type NodeRunState } from "@/lib/pipeline/runReducer";
 import { chrome } from "@/lib/ui/chrome";
 import { usePipelineStore } from "@/stores/pipeline";
-import { NODE_META, IO_PORT_COLORS, contractFor, type NodeKind, type DatasetInfo, type IOPortType } from "../nodeTypes";
+import { IO_PORT_COLORS, type NodeKind, type DatasetInfo, type IOContract, type IOPortType } from "../nodeTypes";
 
 /** Lucide names the catalogue may send. Anything else falls back to the icon of the node's stage. */
 const ICON_MAP: Record<string, ElementType> = {
@@ -30,12 +30,6 @@ const ICON_MAP: Record<string, ElementType> = {
   Type, Book, BookOpen, AlignJustify, Download, Atom, Sigma, Waves, Compass, Repeat, FileText,
   // cadGeometry (09-13): sin registrar, el icono caería al de la etapa.
   Cuboid,
-};
-
-/** Respaldo sin catálogo (11.5-46 lo retira): la categoría heredada de NODE_META decide la etapa de la tesela. */
-const FALLBACK_STAGE: Record<string, Stage> = {
-  Input: "data", Transform: "prepare", Clean: "prepare", "Feature Eng.": "prepare", Encoding: "prepare", Prepare: "prepare", NLP: "prepare",
-  ML: "model", RL: "model", Optimize: "model", "Física": "physics", Viz: "results", Analyze: "results", Export: "results", Custom: "advanced",
 };
 
 export interface PipelineNodeData extends Record<string, unknown> {
@@ -103,17 +97,18 @@ const percentText = (pct: number, locale: Locale) => new Intl.NumberFormat(local
 interface ResolvedPort { name: string; type: IOPortType; required: boolean; description: string }
 
 function resolvePorts(spec: NodeSpec | undefined, data: PipelineNodeData, locale: Locale): { inputs: ResolvedPort[]; outputs: ResolvedPort[] } {
-  // customPython declara sus puertos en params.io_contract: manda sobre el catálogo estático.
-  const dynamic = data.kind === "customPython" ? data.params?.io_contract : undefined;
-  if (spec && !dynamic) {
-    const map = (ports: NodeSpec["inputs"]): ResolvedPort[] =>
-      ports.map(p => ({ name: p.name, type: p.type as PortType, required: p.required, description: pickL10n(p.description, locale) }));
-    return { inputs: map(spec.inputs), outputs: map(spec.outputs) };
+  // Sin ficha del catálogo no hay puertos que pintar: la tarjeta enseña el estado de carga.
+  if (!spec) return { inputs: [], outputs: [] };
+  // customPython declara sus puertos en params.io_contract: manda sobre los del catálogo.
+  const dynamic = data.kind === "customPython" ? (data.params?.io_contract as IOContract | undefined) : undefined;
+  if (dynamic && Array.isArray(dynamic.inputs) && Array.isArray(dynamic.outputs)) {
+    const map = (ports: IOContract["inputs"]): ResolvedPort[] =>
+      ports.map(p => ({ name: p.name, type: p.type, required: false, description: p.description ?? "" }));
+    return { inputs: map(dynamic.inputs), outputs: map(dynamic.outputs) };
   }
-  const contract = contractFor(data.kind, data.params);
-  const map = (ports: NonNullable<typeof contract>["inputs"] | undefined): ResolvedPort[] =>
-    (ports ?? []).map(p => ({ name: p.name, type: p.type, required: false, description: p.description ?? "" }));
-  return { inputs: map(contract?.inputs), outputs: map(contract?.outputs) };
+  const map = (ports: NodeSpec["inputs"]): ResolvedPort[] =>
+    ports.map(p => ({ name: p.name, type: p.type as PortType, required: p.required, description: pickL10n(p.description, locale) }));
+  return { inputs: map(spec.inputs), outputs: map(spec.outputs) };
 }
 
 const isEmptyValue = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
@@ -132,7 +127,7 @@ export interface PipelineNodeViewProps {
   id: string;
   data: PipelineNodeData;
   selected: boolean;
-  /** Ficha del catálogo; si falta se busca en `catalog` y, sin catálogo, se usa NODE_META/contractFor. */
+  /** Ficha del catálogo; si falta se busca en `catalog` y, sin catálogo, la tarjeta enseña el estado de carga. */
   spec?: NodeSpec;
   catalog?: CatalogResponse | null;
   /** Para resolver ids de `waitingOn` / `skippedBecause` a nombres. */
@@ -170,19 +165,18 @@ export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, 
   const { locale } = useLocale();
   const t = useT();
   const spec = specProp ?? specOf(catalog, data.kind);
-  const meta = NODE_META[data.kind] as (typeof NODE_META)[NodeKind] | undefined;
   const run = data.run ?? runProp;
 
-  const nameOfSpec = (s: NodeSpec | undefined, kind: string) => (s ? pickL10n(s.label, locale) : "") || NODE_META[kind as NodeKind]?.label || kind;
+  const nameOfSpec = (s: NodeSpec | undefined, kind: string) => (s ? pickL10n(s.label, locale) : "") || kind;
   const name = data.label?.trim() || nameOfSpec(spec, data.kind);
   const nameOfRef = (ref: string) => {
     const node = graph?.nodes.find(n => n.id === ref);
     return node ? node.label?.trim() || nameOfSpec(specOf(catalog, node.kind), node.kind) : ref;
   };
 
-  const stage: Stage | undefined = spec?.stage ?? data.stage ?? (meta ? FALLBACK_STAGE[meta.category] : undefined);
+  const stage: Stage | undefined = spec?.stage ?? data.stage;
   const stageColor = stage ? STAGE_COLORS[stage] : STAGE_COLORS.advanced;
-  const Icon = (spec ? ICON_MAP[spec.icon] : undefined) ?? (meta ? ICON_MAP[meta.iconName] : undefined) ?? (stage ? STAGE_ICONS[stage] : STAGE_ICONS.advanced);
+  const Icon = (spec ? ICON_MAP[spec.icon] : undefined) ?? (stage ? STAGE_ICONS[stage] : STAGE_ICONS.advanced);
   const maturity = spec?.maturity ?? data.maturity;
 
   // ── estado efectivo ──
@@ -358,6 +352,11 @@ export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, 
       </div>
 
       {/* Filas de puerto 24 px: entradas a la izquierda, salidas a la derecha, etiquetadas por tipo. */}
+      {!spec && (
+        <div role="status" data-port-row style={{ height: 24, display: "flex", alignItems: "center", padding: "0 14px", fontSize: 12, color: "var(--ink-muted)" }}>
+          {t("common.loading")}
+        </div>
+      )}
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} data-port-row style={{ position: "relative", height: 24, display: "flex", alignItems: "center", gap: 8, padding: "0 14px" }}>
           {renderPort(inputs[index], "input")}

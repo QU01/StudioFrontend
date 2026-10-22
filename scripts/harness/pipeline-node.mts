@@ -206,15 +206,14 @@ const footer = (raw: string) => {
   assert.ok(card("padSequences").includes(`color:${IO_PORT_COLORS.Vocab}`));
 }
 
-// ---------------------------------------------------------------- 5. fallback without catalogue (connected component)
+// ---------------------------------------------------------------- 5. without catalogue (connected component): loading state, no port fallback
 {
   const props = { id: "n1", type: "pipeline", data: data("dataSource"), selected: false, dragging: false, zIndex: 0, isConnectable: true, positionAbsoluteX: 0, positionAbsoluteY: 0, draggable: true, selectable: true, deletable: true };
   const html = render(h(PipelineNode, props as never));
-  assert.ok(html.includes(NODE_META.dataSource.label), "NODE_META label as fallback");
-  assert.ok(html.includes('aria-label="Puerto de salida df: Tabla"'), "contract ports as fallback");
+  assert.ok(html.includes("dataSource"), "the kind names the card while the catalogue loads");
+  assert.ok(!html.includes("Puerto de salida"), "no contract ports without the catalogue");
+  assert.ok(html.includes("Cargando"), "loading state");
   assert.ok(!html.includes("Falta"), "no catalogue, no required-field warning");
-  const view = render(h(PipelineNodeView, { id: "n1", data: data("dataSource"), selected: false } as never));
-  assert.ok(view.includes(NODE_META.dataSource.label));
   const unknown = render(h(PipelineNodeView, { id: "n1", data: data("noSuchKind"), selected: false } as never));
   assert.ok(unknown.includes("noSuchKind"), "an unknown kind does not crash");
 }

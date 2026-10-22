@@ -51,13 +51,15 @@ async function setup(upload?: PipelineApi["uploadEmbeddings"], locale: Locale = 
   };
   const controller = createEmbeddingUploadController({ getState: store.getState, binding });
   // The mounted controller observes transitions, including away-and-back before completion.
-  const connect = () => (controller as typeof controller & { connect: (subscribe: typeof store.subscribe) => () => void }).connect(store.subscribe);
+  const connect = () => controller.connect(store.subscribe);
   const params = () => store.getState().graph.nodes.find(n => n.id === "vectors")!.params;
-  const view = (running = false) => LoadEmbeddingsConfigView({ nodeId: "vectors", params: params(), running, state: controller.getSnapshot(), onFile: controller.choose, onPath: controller.editPath, onDim: controller.editDim, onCancel: () => (controller as typeof controller & { cancel: () => void }).cancel(), t: (key, vars) => translate(locale, key, vars), focusField: "embedding_id" } as Parameters<typeof LoadEmbeddingsConfigView>[0]);
+  const view = (running = false) => LoadEmbeddingsConfigView({ nodeId: "vectors", params: params(), running, state: controller.getSnapshot(), onFile: controller.choose, onPath: controller.editPath, onDim: controller.editDim, onCancel: controller.cancel, t: (key, vars) => translate(locale, key, vars), focusField: "embedding_id" });
   async function choose(chosen: File | undefined = file, absent = false) {
     const input = find(view(), e => e.type === "input" && e.props.type === "file");
     const target = { files: chosen && !absent ? [chosen] : [], value: "chosen" };
-    await (input.props.onChange as (e: unknown) => Promise<void>)({ currentTarget: target });
+    const pending = (input.props.onChange as (e: unknown) => Promise<void>)({ currentTarget: target });
+    assert.equal(target.value, "", "input resets immediately, including after cancelling a pending upload");
+    await pending;
     assert.equal(target.value, "", "input resets so the same file can be retried");
     await Promise.all(outcomes);
     await store.getState().settle();
@@ -136,6 +138,8 @@ for (const locale of ["en", "es"] as const) {
   assert.equal(empty.calls.length, 1);
   assert.deepEqual(empty.params(), before);
   assert.deepEqual(empty.controller.getSnapshot().metadata, metadata);
+  const staleMetadata = LoadEmbeddingsConfigView({ nodeId: "vectors", params: { embedding_id: "another-id", dim: 2 }, running: false, state: empty.controller.getSnapshot(), onFile: empty.controller.choose, onPath: empty.controller.editPath, onDim: empty.controller.editDim, onCancel: empty.controller.cancel, t: (key, vars) => translate(locale, key, vars) });
+  assert.ok(!render(staleMetadata, locale).includes("tiny.txt"), "metadata never belongs to a different embedding id");
 
   for (const error of [
     new PipelineHttpError("http_error", "unsafe", 413, "<script>size</script>"),
@@ -198,6 +202,17 @@ for (const locale of ["en", "es"] as const) {
   assert.match(String(find(running.view(), e => e.props.type === "file").props.className), /focus-visible/);
   assert.equal(find(running.view(), e => e.props.type === "file").props["data-autofocus"], "true");
   assert.equal(find(running.view(), e => e.props["data-field"] === "path").props.value, "old.txt");
+}
+
+for (const lockedBy of ["selection", "run", "docRun"] as const) {
+  const fixture = await setup(async () => response);
+  fixture.connect();
+  const state = fixture.store.getState();
+  if (lockedBy === "selection") fixture.store.setState({ selection: ["other-node"] });
+  if (lockedBy === "run") fixture.store.setState({ run: { ...state.run, runId: "active", status: "running" } });
+  if (lockedBy === "docRun") fixture.store.setState({ doc: { ...state.doc!, running_run_id: "active" } });
+  await fixture.choose();
+  assert.equal(fixture.calls.length, 0, `store ${lockedBy} blocks starting an upload even before props catch up`);
 }
 
 // All transitions must invalidate even if the original selection/doc/source returns.

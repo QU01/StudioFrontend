@@ -50,6 +50,7 @@ console.warn = () => {};
 
 // ---------------------------------------------------------------- 3. export, PDF and model list go through persisted runs
 const requests: { url: string; body?: string }[] = [];
+(globalThis as Record<string, unknown>).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   requests.push({ url: String(url), body: typeof init?.body === "string" ? init.body : undefined });

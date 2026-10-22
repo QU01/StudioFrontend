@@ -27,6 +27,7 @@ import type { Node } from "@xyflow/react";
 import { NODE_META, IO_PORT_COLORS, type NodeKind, type DatasetInfo, type IOPort, type IOContract, type IOPortType } from "./nodeTypes";
 import type { PipelineNodeData } from "./nodes/PipelineNode";
 import type { NodeResult } from "@/lib/api";
+import { usePipelineStore } from "@/stores/pipeline";
 
 interface ConfigPanelProps {
   node: Node<PipelineNodeData> | null;
@@ -1184,6 +1185,7 @@ function ExportPDFResult({ metrics }: { metrics: Record<string, unknown> }) {
 
 function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKind: string, nodeId: string }) {
   const t = useT();
+  const runId = usePipelineStore(s => s.run.manifest?.run_id ?? s.run.runId);
   if (result.status === "error") {
     return (
       <div className="flex items-center gap-2 p-4 text-[var(--error)] text-sm">
@@ -1603,8 +1605,10 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
                 {t("pipeline.config.results.savePyTorchCheckpoint")}</button>
             )}
             <button
-              onClick={() => exportPipelineModel(nodeId, "onnx").catch((e) => alert(t("pipeline.config.results.exportFailedMessage", { message: e.message })))}
-              className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-lg text-[12px] font-semibold transition-all"
+              disabled={!runId}
+              title={runId ? undefined : t("pipeline.run.noRunsTitle")}
+              onClick={() => runId && exportPipelineModel(runId, nodeId, "onnx").catch((e) => alert(t("pipeline.config.results.exportFailedMessage", { message: e.message })))}
+              className="flex items-center justify-center gap-2 w-full px-3 py-2 rounded-lg text-[12px] font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               style={{
                 background: "color-mix(in oklch, var(--cyan) 12%, var(--surface-2))",
                 border: "1px solid color-mix(in oklch, var(--cyan) 30%, transparent)",

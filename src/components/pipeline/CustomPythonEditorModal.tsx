@@ -7,11 +7,20 @@ import dynamic from "next/dynamic";
 import { X, Play, Square, ChevronDown, ChevronRight, Plus, Trash2, RefreshCw } from "lucide-react";
 import { IO_PORT_COLORS, type IOContract, type IOPort, type IOPortType } from "./nodeTypes";
 import { pipelineWsUrl } from "@/lib/pipeline/ws";
+import type { PipelineApi } from "@/lib/pipeline/api";
+import { pipelineStore } from "@/stores/pipeline";
 import { useT } from "@/lib/i18n";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+/** Nodos con un modelo guardado en la última corrida del documento; sus ids son los `model_refs` que acepta el nodo. */
+export async function loadRunModelNodes(api: Pick<PipelineApi, "listRuns">, docId: string): Promise<string[]> {
+  const runs = await api.listRuns(docId);
+  const latest = runs.reduce<(typeof runs)[number] | undefined>((best, run) => (!best || run.run_number > best.run_number ? run : best), undefined);
+  return (latest?.nodes ?? [])
+    .filter(node => node.status === "success" && Object.values(node.refs ?? {}).some(ref => ref.kind === "model"))
+    .map(node => node.node_id);
+}
 
 const PORT_TYPES: IOPortType[] = ["DataFrame", "NumpyArray", "TorchModel", "Dict", "Scalar", "Any"];
 
@@ -54,7 +63,7 @@ export function CustomPythonEditorModal({
   const [contractOpen, setContractOpen] = useState(true);
   // For TorchModel inputs: user can specify upstream node ID to pull the model from
   const [modelRefs, setModelRefs] = useState<Record<string, string>>({});
-  const [cachedModelIds, setCachedModelIds] = useState<string[]>([]);
+  const [runModelIds, setRunModelIds] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -71,17 +80,11 @@ export function CustomPythonEditorModal({
     };
   }, []);
 
-  const fetchCachedModels = useCallback(async () => {
+  const fetchRunModels = useCallback(async () => {
     setLoadingModels(true);
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("quasar_access_token") ?? "" : "";
-      const res = await fetch(`${API_BASE}/api/pipeline/cached-models`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (res.ok) {
-        const data = await res.json() as { node_ids: string[] };
-        setCachedModelIds(data.node_ids ?? []);
-      }
+      const { api, doc } = pipelineStore();
+      setRunModelIds(doc ? await loadRunModelNodes(api, doc.doc_id) : []);
     } catch {
       // ignore
     } finally {
@@ -92,7 +95,7 @@ export function CustomPythonEditorModal({
   // Fetch on open
   useEffect(() => {
     const hasTorchInput = contract.inputs.some((p) => p.type === "TorchModel");
-    if (hasTorchInput) fetchCachedModels();
+    if (hasTorchInput) fetchRunModels();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -331,11 +334,11 @@ export function CustomPythonEditorModal({
                                 <Trash2 size={12} />
                               </button>
                             </div>
-                            {/* TorchModel input: dropdown of cached model node IDs */}
+                            {/* TorchModel input: dropdown of model node IDs from the latest run */}
                             {side === "inputs" && port.type === "TorchModel" && (
                               <div className="flex items-center gap-1 pl-4">
                                 <span className="text-[12px] text-[var(--ink-dim)] shrink-0">{t("pipeline.modals.customPython.modelSource")}</span>
-                                {cachedModelIds.length > 0 ? (
+                                {runModelIds.length > 0 ? (
                                   <select
                                     className={`flex-1 min-w-0 ${FIELD} text-[var(--ink-muted)] font-mono`}
                                     value={modelRefs[port.name] ?? ""}
@@ -343,7 +346,7 @@ export function CustomPythonEditorModal({
                                     aria-label={t("pipeline.modals.customPython.modelSource")}
                                   >
                                     <option value="">{t("pipeline.modals.customPython.pickNode")}</option>
-                                    {cachedModelIds.map((id) => (
+                                    {runModelIds.map((id) => (
                                       <option key={id} value={id}>{id}</option>
                                     ))}
                                   </select>
@@ -357,7 +360,7 @@ export function CustomPythonEditorModal({
                                   />
                                 )}
                                 <button
-                                  onClick={fetchCachedModels}
+                                  onClick={fetchRunModels}
                                   title={t("pipeline.modals.customPython.refreshModels")}
                                   aria-label={t("pipeline.modals.customPython.refreshModels")}
                                   className="text-[var(--ink-dim)] hover:text-[var(--electric)] transition-colors shrink-0"

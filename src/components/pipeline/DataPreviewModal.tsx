@@ -222,7 +222,7 @@ function MetricCard({ label, value, color = "var(--electric)" }: { label: string
 }
 
 // ── Charts section ────────────────────────────────────────────────────────────
-function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKind: string; nodeId: string }) {
+function ModelCharts({ result, nodeKind, runId, nodeId }: { result: NodeResult; nodeKind: string; runId?: string; nodeId: string }) {
   const t = useT();
   const { metrics, confusion_matrix, roc_curve, feature_importance, residuals, train_rows, test_rows } = result;
   const theme = plotTheme();
@@ -254,8 +254,10 @@ function ModelCharts({ result, nodeKind, nodeId }: { result: NodeResult; nodeKin
             {t("pipeline.modals.dataPreview.saveCheckpoint")}
           </button>
           <button
-            onClick={() => exportPipelineModel(nodeId, "onnx").catch((e) => alert(t("pipeline.modals.dataPreview.exportFailed", { message: e.message })))}
-            className={`${actionClass} text-[var(--electric)] hover:bg-[var(--electric)]/20`}
+            disabled={!runId || !nodeId}
+            title={runId ? undefined : t("pipeline.run.noRunsTitle")}
+            onClick={() => runId && exportPipelineModel(runId, nodeId, "onnx").catch((e) => alert(t("pipeline.modals.dataPreview.exportFailed", { message: e.message })))}
+            className={`${actionClass} text-[var(--electric)] hover:bg-[var(--electric)]/20 disabled:opacity-50 disabled:cursor-not-allowed`}
             style={{ background: "color-mix(in oklch, var(--electric) 10%, transparent)", border: "1px solid color-mix(in oklch, var(--electric) 30%, transparent)" }}
           >
             {t("pipeline.modals.dataPreview.exportOnnx")}
@@ -731,7 +733,7 @@ export function DataPreviewModal({ nodeKind, result, onClose, source, api }: Dat
             ) : isModelNode && (
               <div className="flex-1 flex justify-center p-4 overflow-y-auto custom-scrollbar">
                 <div className="w-full max-w-2xl">
-                  <ModelCharts result={result} nodeKind={nodeKind} nodeId={(result as { id?: string }).id || ""} />
+                  <ModelCharts result={result} nodeKind={nodeKind} runId={source?.runId} nodeId={source?.nodeId ?? ((result as { id?: string }).id || "")} />
                 </div>
               </div>
             )}

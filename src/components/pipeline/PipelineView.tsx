@@ -253,7 +253,7 @@ export function PipelineView({ activeView = "pipeline" }: PipelineViewProps) {
       usePipelineStore.getState().setTab("canvas");
       setFocusRequest(previous => ({ nodeId, serial: (previous?.serial ?? 0) + 1 }));
     }} />
-    <div className="min-h-0 flex-1" data-pipeline-tab={selectedTab}>
+    <div className={selectedTab === "templates" ? "min-h-0 flex-1 overflow-y-auto" : "min-h-0 flex-1"} data-pipeline-tab={selectedTab}>
       {selectedTab === "templates" && <PipelinesHome legacyItems={legacy.map(row => ({ remote_id: row.id, name: row.name, updated_at: row.updated_at ?? "" }))} onOpenLegacy={item => {
         const row = legacy.find(candidate => candidate.id === item.remote_id);
         if (row) void lifecycle.current?.openLegacy(row).then(() => setLegacy(rows => rows.filter(candidate => candidate.id !== row.id))).catch(() => toast.error(t("pipeline.gallery.mineError")));

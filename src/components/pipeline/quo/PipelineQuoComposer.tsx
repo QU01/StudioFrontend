@@ -1,10 +1,12 @@
 "use client";
 
 import { useId, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Hourglass, Square } from "lucide-react";
 import { QuoMark } from "@/components/agent/QuoMark";
 import { Textarea } from "@/components/ui/textarea";
 import type { SendMessageOptions } from "@/lib/agent-api";
+import { agentOpenChat } from "@/lib/agent-events";
+import { goToCardWhenReady } from "@/lib/attention";
 import { useLocale, useT } from "@/lib/i18n";
 import { pickL10n } from "@/lib/pipeline/catalogText";
 import { chrome } from "@/lib/ui/chrome";
@@ -35,10 +37,13 @@ interface ComposerViewProps {
   onStop(): void;
   isStreaming: boolean;
   editing: boolean;
+  /** Set while QUO waits for the user's confirmation; `save` is the version-save diff. */
+  approval: "save" | "other" | null;
+  onReview(): void;
   selectedNodeName: string | null;
 }
 
-export function PipelineQuoComposerView({ value, onValueChange, onSend, onStop, isStreaming, editing, selectedNodeName }: ComposerViewProps) {
+export function PipelineQuoComposerView({ value, onValueChange, onSend, onStop, isStreaming, editing, approval, onReview, selectedNodeName }: ComposerViewProps) {
   const t = useT();
   const id = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -82,12 +87,17 @@ export function PipelineQuoComposerView({ value, onValueChange, onSend, onStop, 
           {chip.text}
         </button>)}
         <span className="flex-1" />
-        <span role="status" className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }} aria-live="polite">
-          {isStreaming ? <QuoTypingDots />
+        <span role="status" className="flex items-center gap-2 text-[12px]" style={{ color: approval ? "var(--ink-primary)" : "var(--ink-muted)" }} aria-live="polite">
+          {approval ? <Hourglass size={14} aria-hidden="true" className="shrink-0" style={{ color: "var(--cyan)" }} />
+            : isStreaming ? <QuoTypingDots />
             : editing ? <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} />
             : <QuoMark size={20} color="var(--cyan)" />}
-          {editing ? t("pipeline.quo.editing") : isStreaming ? t("pipeline.quo.responding") : t("pipeline.quo.composerNote")}
+          {approval ? t(approval === "save" ? "pipeline.quo.awaitingSave" : "pipeline.quo.awaitingApproval")
+            : editing ? t("pipeline.quo.editing") : isStreaming ? t("pipeline.quo.responding") : t("pipeline.quo.composerNote")}
         </span>
+        {approval && <button type="button" data-action="review" className="hitl-focusable rounded-full px-3 text-[12px] font-semibold underline underline-offset-2"
+          style={{ height: 32, border: "1px solid color-mix(in oklch, var(--cyan) 35%, transparent)", color: "var(--cyan)", background: "transparent" }}
+          aria-label={t("pipeline.quo.reviewLabel")} onClick={onReview}>{t("pipeline.quo.review")}</button>}
         {isStreaming ? <button type="button" data-action="stop" className="hitl-focusable" style={buttonStyle} aria-label={t("pipeline.quo.stop")} title={t("pipeline.quo.stop")} onClick={onStop}><Square size={16} aria-hidden="true" /></button>
           : <button type="button" data-action="send" className="hitl-focusable disabled:opacity-50" style={buttonStyle} disabled={!value.trim()} aria-label={t("pipeline.quo.send")} title={t("pipeline.quo.send")} onClick={() => send(value)}><ArrowUp size={16} aria-hidden="true" /></button>}
       </div>
@@ -101,6 +111,8 @@ export function PipelineQuoComposer() {
   const isStreaming = useAgentStream(s => s.isStreaming);
   const cancelTurn = useAgentStream(s => s.cancelTurn);
   const messages = useAgentStream(s => s.messages);
+  const pendingConfirmation = useAgentStream(s => s.pendingConfirmation);
+  const approval = pendingConfirmation?.status !== "pending" ? null : pendingConfirmation.tool === "pipeline_save_version" ? "save" : "other";
   const editing = usePipelineStore(s => s.quoTurn?.editing ?? false);
   const graph = usePipelineStore(s => s.graph);
   const selection = usePipelineStore(s => s.selection);
@@ -115,10 +127,14 @@ export function PipelineQuoComposer() {
   const submit = (text: string) => {
     void sendPipelineMessage(text, () => { setValue(""); setClosedReply(reply?.id ?? null); });
   };
+  const review = () => {
+    agentOpenChat();
+    if (pendingConfirmation) goToCardWhenReady({ confirmId: pendingConfirmation.id });
+  };
   return (
     <div className="pointer-events-auto flex w-full flex-col gap-2" style={{ maxWidth: 760, margin: "16px auto" }}>
       {reply && reply.id !== closedReply && <QuoReply content={reply.content} onClose={() => setClosedReply(reply.id)} />}
-      <PipelineQuoComposerView value={value} onValueChange={setValue} onSend={submit} onStop={cancelTurn} isStreaming={isStreaming} editing={editing} selectedNodeName={selectedNodeName} />
+      <PipelineQuoComposerView value={value} onValueChange={setValue} onSend={submit} onStop={cancelTurn} isStreaming={isStreaming} editing={editing} approval={approval} onReview={review} selectedNodeName={selectedNodeName} />
     </div>
   );
 }

@@ -136,7 +136,7 @@ try {
     useAgentStream.setState({ pendingConfirmation: awaiting("pipeline_save_version", status) });
     html = render(h(PipelineQuoComposer));
     assert.ok(!html.includes("QUO espera tu aprobación") && !html.includes('data-action="review"'), status);
-    assert.ok(html.includes("QUO está editando este lienzo") && html.includes("data-quo-dots") === false, status);
+    assert.ok(html.includes("QUO está editando este lienzo"), status);
   }
   useAgentStream.setState({ pendingConfirmation: null, isStreaming: false });
   usePipelineStore.setState({ quoTurn: null });

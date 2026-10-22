@@ -97,6 +97,9 @@ export default function Home() {
     });
   }, [navigateTo]);
 
+  // Un módulo pide ver el chat lateral (p. ej. QUO espera una aprobación) sin salir de su vista.
+  useEffect(() => onAgentEvent("openChat", () => setChatOpen(true)), []);
+
   // "Abrir en Phy Models" desde un Modelo de Dominio derivado de Phy (08-28,
   // S4.2): `openPhyModel(id)` deja el id pendiente en el store; aquí sólo se
   // cambia la vista activa (suscripción al store externo, no setState en el

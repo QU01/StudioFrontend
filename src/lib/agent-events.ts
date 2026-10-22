@@ -84,6 +84,11 @@ export function agentSwitchView(view: string): void {
   dispatchAgentEvent("switchView", { view });
 }
 
+/** Opens the side chat drawer without leaving the current view. */
+export function agentOpenChat(): void {
+  dispatchAgentEvent("openChat", {});
+}
+
 export function agentNNTrainComplete(detail: AgentNNTrainComplete): void {
   dispatchAgentEvent("nn:trainComplete", detail);
 }

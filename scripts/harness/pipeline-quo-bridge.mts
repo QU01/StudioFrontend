@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { clearTokens, getAccessToken, getAuthGeneration, setTokens, subscribeAuthGeneration } from "../../src/lib/auth";
 import { mockOpenDocument } from "../../src/lib/pipeline/mocks";
-import { useAgentStream } from "../../src/stores/agentStream";
+import { toolOutcome, useAgentStream } from "../../src/stores/agentStream";
+import { openPipelineDocument } from "../../src/lib/agent-events";
+import { parsePipelineArtifact } from "../../src/components/agent/PipelineArtifact";
 import { usePipelineStore } from "../../src/stores/pipeline";
 import type { SendMessageOptions } from "../../src/lib/agent-api";
 
@@ -318,6 +320,111 @@ const errors = () => agent().entries.filter(e => e.kind === "error").map(e => (e
   assert.equal(called, 0);
   assert.equal(ws.sent.length, 0);
   assert.equal(usePipelineStore.getState().doc?.doc_id, "A");
+}
+
+// ── Tarea 2: resultado de dominio antes de efectos y artefacto desde el resultado ──────────
+const dispatched: string[] = [];
+const dispatchOriginal = win.dispatchEvent.bind(win);
+win.dispatchEvent = (event: Event) => { dispatched.push(event.type); return dispatchOriginal(event); };
+const canvasEvents = () => dispatched.filter(t => t.startsWith("agent:") && t !== "agent:activity");
+const json = (value: unknown) => JSON.stringify(value);
+function toolRun(ws: FakeWS, tool: string, input: Record<string, unknown>, output: string) {
+  ws.emit({ type: "tool_start", tool, input });
+  ws.emit({ type: "tool_end", tool, input, output });
+}
+const toolEntries = () => agent().entries.filter(e => e.kind === "tool") as (Extract<(typeof agent extends () => infer S ? S : never)["entries"][number], { kind: "tool" }>)[];
+
+{
+  assert.equal(toolOutcome("pipeline_add_node", json({ ok: true, outcome: "applied", doc_id: "A" }), false), "success");
+  assert.equal(toolOutcome("pipeline_run", json({ ok: true, outcome: "started", run_id: "r" }), false), "success");
+  assert.equal(toolOutcome("pipeline_add_node", json({ ok: false, outcome: "rejected", message_es: "no" }), false), "rejected");
+  assert.equal(toolOutcome("pipeline_add_node", json({ ok: true, outcome: "applied" }), true), "rejected", "la denegación del humano manda");
+  assert.equal(toolOutcome("pipeline_save_version", json({ ok: false, outcome: "conflict" }), false), "failed");
+  assert.equal(toolOutcome("pipeline_save_version", json({ ok: true, outcome: "pending_approval" }), false), "unknown");
+  assert.equal(toolOutcome("train_ml_model", "Entrenando...\n" + json({ ok: false, error: "x" }), false), "failed", "última línea JSON");
+  assert.equal(toolOutcome("design_candidate", "log\n" + json({ ok: true, doc_id: "A", run_id: "r", node_ids: ["n1"] }), false), "success");
+  assert.equal(toolOutcome("load_dataset", "Dataset loaded: 'a.csv' Rows: 3, Columns: 2", false), "success");
+  assert.equal(toolOutcome("load_dataset", "Error: file not found at 'x'", false), "failed");
+  assert.equal(toolOutcome("train_neural_network", "Training failed: boom", false), "failed");
+  assert.equal(toolOutcome("anything", "", false), "unknown");
+}
+
+{
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  dispatched.length = 0;
+  // 1. Tool fallida: la entrada queda "failed" y nada llega al lienzo.
+  toolRun(ws, "train_ml_model", { algorithm: "svm", target: "y", features: "a,b" }, "Entrenando\n" + json({ ok: false, error: "sin datos" }));
+  assert.equal(toolEntries().at(-1)!.outcome, "failed");
+  assert.deepEqual(canvasEvents(), []);
+  // 2. apply_transformation con éxito ya no pinta nodos: llegan por el canal de documentos.
+  toolRun(ws, "apply_transformation", { kind: "dropna", params: "{}" }, json({ ok: true, node_id: "n1" }));
+  assert.equal(toolEntries().at(-1)!.outcome, "success");
+  assert.ok(!canvasEvents().includes("agent:pipeline:addNode"));
+  toolRun(ws, "train_ml_model", { algorithm: "svm", target: "y", features: "a" }, json({ ok: true, model: "m" }));
+  assert.ok(!canvasEvents().includes("agent:pipeline:addNode"));
+  // Otras tools con éxito siguen despachando; con fallo no.
+  toolRun(ws, "load_dataset", { file_path: "a.csv" }, "Dataset loaded: 'a.csv' Rows: 3, Columns: 2");
+  assert.deepEqual(canvasEvents(), ["agent:dataLoaded"]);
+  toolRun(ws, "load_dataset", { file_path: "b.csv" }, "Error: file not found at 'b.csv'");
+  assert.equal(canvasEvents().length, 1);
+  assert.equal(toolEntries().at(-1)!.outcome, "failed");
+  dispatched.length = 0;
+  toolRun(ws, "design_neural_network", { layers_json: json([{ kind: "dense", params: { units: 4 } }]) }, "Neural network designed and ready");
+  assert.deepEqual(canvasEvents(), ["agent:nn:design", "agent:switchView"]);
+  // 3. Rechazo: salida estructurada o denegación humana en la tarjeta.
+  toolRun(ws, "pipeline_add_node", { kind: "csvSource" }, json({ ok: false, outcome: "rejected", message_es: "no" }));
+  assert.equal(toolEntries().at(-1)!.outcome, "rejected");
+  ws.emit({ type: "tool_start", tool: "pipeline_run", input: {} });
+  ws.emit({ type: "tool_confirmation", id: "c9", tool: "pipeline_run", hint: "¿Ejecutar?", payload: {} });
+  agent().sendConfirmation("c9", false);
+  ws.emit({ type: "tool_end", tool: "pipeline_run", input: {}, output: json({ ok: true, outcome: "started" }) });
+  assert.equal(toolEntries().at(-1)!.outcome, "rejected", "la tarjeta rechazada manda sobre una salida ambigua");
+}
+
+{
+  // 4. Replay: sin efectos, pero con el resultado de dominio de cada entrada.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  histories.R = [
+    { type: "tool_start", tool: "load_dataset", input: { file_path: "a.csv" } },
+    { type: "tool_end", tool: "load_dataset", input: { file_path: "a.csv" }, output: "Dataset loaded: 'a.csv' Rows: 3, Columns: 2" },
+    { type: "tool_start", tool: "train_ml_model", input: {} },
+    { type: "tool_end", tool: "train_ml_model", input: {}, output: json({ ok: false }) },
+  ];
+  dispatched.length = 0;
+  await agent().switchSession("R");
+  await tick();
+  assert.deepEqual(canvasEvents(), []);
+  assert.deepEqual(toolEntries().map(e => e.outcome), ["success", "failed"]);
+  assert.equal(ws.sent.length, 0);
+}
+
+{
+  // 5. Artefacto desde el RESULTADO con éxito, nunca de los argumentos ni del estado "done".
+  const grafo = json({ nodes: [{ id: "n1", kind: "csvSource", params: {} }], edges: [] });
+  const ok = json({ ok: true, outcome: "applied", doc_id: "doc-7", revision: 1, message_es: "creado", data: { document: { doc_id: "doc-7", name: "Reseñas", graph: { nodes: [], edges: [] } } } });
+  const creado = parsePipelineArtifact("pipeline_create", { graph_json: grafo }, ok, "success");
+  assert.equal(creado?.docId, "doc-7");
+  assert.equal(creado?.name, "Reseñas");
+  const fallo = json({ ok: false, outcome: "failed", message_es: "no", doc_id: "doc-7" });
+  assert.equal(parsePipelineArtifact("pipeline_create", { graph_json: grafo }, fallo, "failed"), null);
+  assert.equal(parsePipelineArtifact("pipeline_create", { graph_json: grafo }, ok, "unknown"), null, "sólo un éxito de dominio produce artefacto");
+  assert.equal(parsePipelineArtifact("pipeline_add_node", {}, ok, "success"), null, "las tools de edición no crean artefacto");
+  assert.equal(parsePipelineArtifact("run_pipeline_graph", { graph_json: grafo }, "Pipeline executed successfully!", "failed"), null);
+  const antiguo = parsePipelineArtifact("run_pipeline_graph", { graph_json: grafo }, "Pipeline executed successfully!", "success");
+  assert.equal(antiguo?.docId, undefined);
+  assert.equal(antiguo?.graph?.nodes.length, 1);
+}
+
+{
+  // El puente abre el documento compartido con el store de pipeline.
+  openPipelineDocument("doc-9");
+  assert.deepEqual(usePipelineStore.getState().pendingOpen, { tab: "canvas", docId: "doc-9" });
+  const source = (await import("node:fs")).readFileSync(new URL("../../src/lib/agent-canvas-bridge.ts", import.meta.url), "utf8");
+  assert.ok(!source.includes("agentAddPipelineNode"));
 }
 
 console.log("pipeline-quo-bridge: OK");

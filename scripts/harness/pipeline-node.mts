@@ -251,6 +251,7 @@ const toolbarProps = { onHowItWorks: noop, onDuplicate: noop, onAskQuo: noop, on
   assert.equal(count(html, /tabindex="-1"/g), 3);
   assert.ok(html.includes("var(--error)"), "delete is drawn in the error colour");
   assert.ok(html.includes("var(--cyan)"), "the QUO explain button is cyan");
+  assert.match(html, /role="toolbar"[^>]*style="[^"]*pointer-events:all/, "React Flow's viewport lets no pointer through: without its own pointer-events the click lands on the pane and deselects the node");
 
   const many = render(h(NodeToolbar, { nodeIds: ["a", "b", "c"], ...toolbarProps }));
   assert.ok(many.includes('aria-label="Borrar 3 nodos"') && many.includes('aria-label="Acciones del nodo seleccionado"'));

@@ -579,6 +579,19 @@ function controllable(inner: ReturnType<typeof createMockPipelineApi>) {
   assert.ok(s().issues.server.length > 0);
 }
 {
+  // 6c. «Ejecutar hasta aquí» valida sólo el nodo y sus ancestros: un problema aguas abajo no lo bloquea
+  const { s } = await fresh();
+  await s().applyUserOps([addNode("untrained", "trainNeuralNetwork")], "Añadir");
+  await s().applyUserOps([{ op: "connect", op_id: newOpId("t"), edge: { id: "to-untrained", source: "source", sourceHandle: "df", target: "untrained", targetHandle: "df" } }], "Conectar");
+  assert.equal((await s().startRun({})).kind, "invalid", "la corrida completa sigue exigiendo todo el grafo");
+  const downstream = s().issues.server;
+  assert.ok(downstream.length > 0 && downstream.every(i => i.node_id === "untrained"));
+  assert.equal((await s().startRun({ target_node_id: "untrained" })).kind, "invalid", "el propio nodo sí se valida");
+  const upTo = await s().startRun({ target_node_id: "source" });
+  assert.equal(upTo.kind, "started", "los problemas aguas abajo no impiden ejecutar hasta un nodo anterior");
+  assert.deepEqual(s().issues.server, downstream, "los problemas de los nodos posteriores siguen visibles como aviso");
+}
+{
   // 7. catálogo
   const { s } = await fresh();
   assert.equal(s().catalog.status, "idle");

@@ -53,6 +53,7 @@ try {
     onSend: (text: string) => sendPipelineMessage(text, () => { submitted++; props.value = ""; }),
     onStop: () => useAgentStream.getState().cancelTurn(),
     isStreaming: false, editing: false, selectedNodeName: null as string | null,
+    approval: null as "save" | "other" | null, onReview: () => {},
   };
   let html = render(h(PipelineQuoComposer));
   for (const text of ["Mensaje para QUO", "Pídele un cambio a QUO", "Explícame este pipeline", "¿Qué le falta?", "Mejora el nodo seleccionado", "Selecciona un nodo primero", "QUO edita este mismo lienzo · Ctrl+Z deshace su turno", 'aria-label="Enviar a QUO"', 'aria-disabled="true"', "width:32px;height:32px", "max-width:760px", "padding:12px 12px 10px 14px", "gap:10px", "border-radius:14px", chrome.composer, chrome.composerLine, chrome.composerShadow]) assert.ok(html.includes(text), text);
@@ -117,8 +118,47 @@ try {
   html = render(h(PipelineQuoComposer));
   assert.ok(!html.includes("data-quo-dots") && !html.includes("QUO está respondiendo"));
   assert.ok(html.includes("QUO edita este mismo lienzo"));
-  useAgentStream.setState({ isStreaming: true });
-  usePipelineStore.setState({ quoTurn: { turnId: "turn", nodeIds: [], edgeIds: [], changes: 0, editing: true, summaryVisible: false } });
+  const awaiting = (tool: string, status: "pending" | "approved" | "rejected" | "expired" = "pending") => ({ id: "confirm-1", tool, hint: "", status });
+  const editingTurn = { turnId: "turn", nodeIds: [], edgeIds: [], changes: 0, editing: true, summaryVisible: false };
+  for (const streaming of [false, true]) {
+    useAgentStream.setState({ isStreaming: streaming, pendingConfirmation: awaiting("pipeline_save_version") });
+    usePipelineStore.setState({ quoTurn: editingTurn });
+    html = render(h(PipelineQuoComposer));
+    for (const text of ["QUO espera tu aprobación para guardar la versión", 'data-action="review"', ">Revisar<", 'role="status"', 'aria-live="polite"', 'aria-label="Revisar la aprobación pendiente de QUO en el chat"']) assert.ok(html.includes(text), `${streaming}: ${text}`);
+    for (const text of ["data-quo-dots", "QUO está editando este lienzo", "QUO está respondiendo", "QUO edita este mismo lienzo"]) assert.ok(!html.includes(text), `${streaming}: no ${text}`);
+  }
+  html = render(h(PipelineQuoComposer), "en");
+  for (const text of ["QUO is waiting for your approval to save the version", ">Review<", 'aria-label="Review QUO&#x27;s pending approval in the chat"']) assert.ok(html.includes(text), text);
+  useAgentStream.setState({ pendingConfirmation: awaiting("run_workspace_command") });
+  html = render(h(PipelineQuoComposer));
+  assert.ok(html.includes("QUO espera tu aprobación para continuar") && html.includes('data-action="review"') && !html.includes("guardar la versión"));
+  for (const status of ["approved", "rejected", "expired"] as const) {
+    useAgentStream.setState({ pendingConfirmation: awaiting("pipeline_save_version", status) });
+    html = render(h(PipelineQuoComposer));
+    assert.ok(!html.includes("QUO espera tu aprobación") && !html.includes('data-action="review"'), status);
+    assert.ok(html.includes("QUO está editando este lienzo") && html.includes("data-quo-dots") === false, status);
+  }
+  useAgentStream.setState({ pendingConfirmation: null, isStreaming: false });
+  usePipelineStore.setState({ quoTurn: null });
+  html = render(h(PipelineQuoComposer));
+  assert.ok(!html.includes("QUO espera tu aprobación") && html.includes("QUO edita este mismo lienzo"));
+  let reviews = 0;
+  const approvalProps = { ...props, isStreaming: false, approval: "save" as const, onReview: () => { reviews++; } };
+  await click(inspect(PipelineQuoComposerView, approvalProps).find(el => el.props["data-action"] === "review")!);
+  assert.equal(reviews, 1);
+  useAgentStream.setState({ pendingConfirmation: awaiting("pipeline_save_version") });
+  const reviewEvents: { type: string; detail: unknown }[] = [];
+  const windowBeforeReview = globalThis.window;
+  const customEventBeforeReview = globalThis.CustomEvent;
+  Object.assign(globalThis, { window: { dispatchEvent: (event: { type: string; detail: unknown }) => { reviewEvents.push(event); } }, CustomEvent: class { constructor(public type: string, public detailOptions: { detail: unknown }) {} get detail() { return this.detailOptions.detail; } } });
+  try {
+    const liveProps = inspect(PipelineQuoComposer, {}).find(el => el.type === PipelineQuoComposerView)!.props;
+    assert.equal(liveProps.approval, "save");
+    await (liveProps.onReview as () => unknown)();
+  } finally { Object.assign(globalThis, { window: windowBeforeReview, CustomEvent: customEventBeforeReview }); }
+  assert.deepEqual(reviewEvents.map(({ type, detail }) => ({ type, detail })), [{ type: "agent:openChat", detail: {} }]);
+  useAgentStream.setState({ pendingConfirmation: null, isStreaming: true });
+  usePipelineStore.setState({ quoTurn: editingTurn });
   let closed = 0;
   const replyProps = { content: "**Respuesta** <script>alert(1)</script>", onClose: () => { closed++; } };
   html = render(h(QuoReply, replyProps));

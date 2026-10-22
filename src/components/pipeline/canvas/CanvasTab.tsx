@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { NodeLibrary, performAdd, resolveDroppedKind, type AddHost } from "@/components/pipeline/library/NodeLibrary";
 import { NODE_KIND_DRAG_TYPE } from "@/components/pipeline/library/LibraryRow";
-import { PipelineFlow, type AddStepRequest, type FlowMode } from "@/components/pipeline/canvas/PipelineFlow";
+import { PipelineFlow, keepSameIds, type AddStepRequest, type FlowMode } from "@/components/pipeline/canvas/PipelineFlow";
 import { GhostSuggestion } from "@/components/pipeline/canvas/GhostSuggestion";
 import { CanvasEmptyState } from "@/components/pipeline/canvas/CanvasEmptyState";
 import { AddStepPicker, type PickerSource } from "@/components/pipeline/connect/AddStepPicker";
@@ -135,6 +135,7 @@ export function CanvasTab({ onOpenTemplates, onViewAllData }: CanvasTabProps) {
   const [picker, setPicker] = useState<{ source?: PickerSource; position: Position } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTargets | null>(null);
   const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
+  const updateSelectedEdges = useCallback((ids: string[]) => setSelectedEdges(current => keepSameIds(current, ids)), []);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
 
@@ -298,7 +299,7 @@ export function CanvasTab({ onOpenTemplates, onViewAllData }: CanvasTabProps) {
         <div className="relative min-h-0 flex-1">
           <PipelineFlow mode={mode} onSelect={selectNodes} onRequestAddStep={requestAddStep} onAskQuo={askQuo}
             onDuplicateNode={duplicate} onDeleteNodes={requestDelete} onOpenHowItWorks={() => { if (selectedNode) openSheet({ mode: "node", tab: "how" }); }}
-            onEdgeSelectionChange={setSelectedEdges}>
+            onEdgeSelectionChange={updateSelectedEdges}>
             <GhostSuggestion />
           </PipelineFlow>
 

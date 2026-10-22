@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Background, BackgroundVariant, MiniMap, ReactFlow, ViewportPortal,
-  type Connection, type Edge, type EdgeChange, type NodeChange, type NodeTypes, type EdgeTypes,
+  type Connection, type Edge, type EdgeChange, type NodeChange, type NodeTypes, type EdgeTypes, type OnSelectionChangeParams,
 } from "@xyflow/react";
 import { PipelineNode } from "@/components/pipeline/nodes/PipelineNode";
 import { DeleteableEdge } from "@/components/pipeline/DeleteableEdge";
@@ -24,6 +24,13 @@ export type FlowMode = "edit" | "run" | "readonly";
 /** MiniMap only from ten nodes on (C-10, UI-SPEC S4). */
 export const MINI_MAP_MIN_NODES = 10;
 export const showMiniMap = (nodeCount: number): boolean => nodeCount >= MINI_MAP_MIN_NODES;
+
+/** Same members, whatever the order. */
+export const sameIds = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every(id => b.includes(id));
+
+/** For `setState(current => keepSameIds(current, ids))`: an unchanged selection keeps its array, so React bails out. */
+export const keepSameIds = (current: string[], ids: string[]): string[] => (sameIds(current, ids) ? current : ids);
 
 export interface Endpoint { nodeId: string; port: string }
 export interface IncompatibleDropInfo { source: Endpoint; target: Endpoint }
@@ -220,6 +227,9 @@ export function PipelineFlow({
   const [cycle, setCycle] = useState(false);
   const [replace, setReplace] = useState<ReplaceRequest | null>(null);
   const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
+  const selectedEdgesRef = useRef<string[]>([]);
+  const edgeSelectionHandler = useRef(onEdgeSelectionChange);
+  useEffect(() => { edgeSelectionHandler.current = onEdgeSelectionChange; }, [onEdgeSelectionChange]);
 
   const nodes = useMemo(
     () => toFlowNodes(graph, { catalog, run, touched: quoTurn?.nodeIds, selection }),
@@ -247,19 +257,24 @@ export function PipelineFlow({
   const moveHost = useMemo<FlowInteractionHost>(() => ({ ...host, label: moveLabel }), [host, moveLabel]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => { void handleNodesChange(changes, moveHost); }, [moveHost]);
+  const publishEdgeSelection = useCallback((ids: string[]) => {
+    if (sameIds(selectedEdgesRef.current, ids)) return;
+    selectedEdgesRef.current = ids;
+    setSelectedEdges(ids);
+    edgeSelectionHandler.current?.(ids);
+  }, []);
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
     const selects = changes.filter((change): change is EdgeSelectChange => change.type === "select");
     if (selects.length > 0) {
-      setSelectedEdges(current => {
-        const next = new Set(current);
-        for (const change of selects) { if (change.selected) next.add(change.id); else next.delete(change.id); }
-        const ids = [...next];
-        onEdgeSelectionChange?.(ids);
-        return ids;
-      });
+      const next = new Set(selectedEdgesRef.current);
+      for (const change of selects) { if (change.selected) next.add(change.id); else next.delete(change.id); }
+      publishEdgeSelection([...next]);
     }
     void handleNodesChange(changes, moveHost);
-  }, [moveHost, onEdgeSelectionChange]);
+  }, [moveHost, publishEdgeSelection]);
+  const onSelectionChange = useCallback(({ edges: selectedNow }: OnSelectionChangeParams) => {
+    publishEdgeSelection(selectedNow.map(edge => edge.id));
+  }, [publishEdgeSelection]);
 
   const onConnect = useCallback((connection: Connection) => { void handleConnect(connection, host); }, [host]);
   const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: unknown) => {
@@ -319,7 +334,7 @@ export function PipelineFlow({
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
         isValidConnection={isValidConnection}
-        onSelectionChange={({ edges: selectedEdgesNow }) => onEdgeSelectionChange?.(selectedEdgesNow.map(edge => edge.id))}
+        onSelectionChange={onSelectionChange}
         nodesDraggable={mode !== "readonly"}
         nodesConnectable={editable}
         nodesFocusable

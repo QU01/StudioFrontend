@@ -28,14 +28,14 @@ import type { Node } from "@xyflow/react";
 import { NODE_META, IO_PORT_COLORS, type NodeKind, type DatasetInfo, type IOPort, type IOContract, type IOPortType } from "./nodeTypes";
 import type { PipelineNodeData } from "./nodes/PipelineNode";
 import type { NodeResult } from "@/lib/api";
-import { usePipelineStore } from "@/stores/pipeline";
+import { usePipelineStore, type UserOpsOutcome } from "@/stores/pipeline";
 
 interface ConfigPanelProps {
   node: Node<PipelineNodeData> | null;
   columnNames: string[];
   numericColumns: string[];
   datasetInfo: DatasetInfo | null;
-  onParamsChange: (nodeId: string, params: Record<string, unknown>) => void;
+  onParamsChange: (nodeId: string, params: Record<string, unknown>) => void | Promise<UserOpsOutcome>;
   /** S6 (11.5-30): catálogo del nodo; marca los parámetros obligatorios. */
   spec?: NodeSpec;
   /** S6: esquema inferido de la entrada del nodo (POST /api/pipeline/schema), sin ejecutar. */
@@ -698,7 +698,7 @@ function NodeConfig({
   columnNames: string[];
   numericColumns: string[];
   datasetInfo: DatasetInfo | null;
-  onChange: (p: Record<string, unknown>) => void;
+  onChange: (p: Record<string, unknown>) => void | Promise<UserOpsOutcome>;
 }) {
   const t = useT();
   const field = useContext(FieldContext);

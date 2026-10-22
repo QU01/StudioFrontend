@@ -8,7 +8,7 @@ import { useT, type Translate } from "@/lib/i18n";
 import type { PipelineApi } from "@/lib/pipeline/api";
 import { PipelineHttpError, type PipelineErrorCode } from "@/lib/pipeline/http";
 import { chrome } from "@/lib/ui/chrome";
-import { isPipelineLocked, usePipelineStore, type PipelineState } from "@/stores/pipeline";
+import { isPipelineLocked, usePipelineStore, type PipelineState, type UserOpsOutcome } from "@/stores/pipeline";
 
 type Params = Record<string, unknown>;
 type Metadata = Awaited<ReturnType<PipelineApi["uploadEmbeddings"]>> & { filename: string };
@@ -22,7 +22,7 @@ interface Binding {
   docId: string | null;
   nodeId: string;
   running: boolean;
-  onChange: (params: Params) => void | Promise<unknown>;
+  onChange: (params: Params) => void | Promise<UserOpsOutcome>;
 }
 
 /** Shared by the mounted control and the callback harness; all edits use the sheet callback. */
@@ -87,7 +87,7 @@ export function createEmbeddingUploadController({ getState, binding: initial }: 
         request.applying = true;
         const outcome = await binding.onChange(params);
         if (!valid(request)) return;
-        if (outcome && typeof outcome === "object" && "applied" in outcome && !outcome.applied) {
+        if (!outcome || !outcome.applied) {
           publish({ busy: false, metadata: state.metadata, error: { code: "http_error" } });
         } else if (current()?.params.embedding_id === result.embedding_id) {
           publish({ busy: false, metadata: { ...result, filename: file.name } });
@@ -156,7 +156,7 @@ export function LoadEmbeddingsConfigView({ nodeId, params, running, state, onFil
             await onFile(file);
           }} />
         <div role="status" aria-live="polite" className="text-[12px] text-[var(--ink-muted)]">
-          {running ? t("pipeline.config.loadEmbeddings.running") : state.busy ? t("pipeline.config.loadEmbeddings.uploading") : state.cancelled ? t("pipeline.config.loadEmbeddings.cancelled") : params.embedding_id ? t("pipeline.config.loadEmbeddings.uploaded", { id: String(params.embedding_id) }) : null}
+          {running ? t("pipeline.config.loadEmbeddings.running") : state.busy ? t("pipeline.config.loadEmbeddings.uploading") : state.cancelled ? t("pipeline.config.loadEmbeddings.cancelled") : !state.error && params.embedding_id ? t("pipeline.config.loadEmbeddings.uploaded", { id: String(params.embedding_id) }) : null}
           {metadata && <p className="m-0 break-words">{metadata.filename} · {t("pipeline.config.loadEmbeddings.fileMetadata", metadata)}</p>}
         </div>
         {state.busy && <button type="button" disabled={running} onClick={onCancel} className={controlClass} style={controlStyle}>{t("pipeline.config.loadEmbeddings.cancelUpload")}</button>}

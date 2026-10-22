@@ -20,13 +20,12 @@ import type { CatalogResponse, Graph, GraphOp, Position } from "@/lib/pipeline/c
 import { inputSchemaOf } from "@/lib/pipeline/inputSchema";
 import { resolveShortcut, type ShortcutAction, type ShortcutEvent, type ShortcutFocus } from "@/lib/pipeline/shortcuts";
 import { newOpId } from "@/lib/pipeline/undo";
-import { isPipelineLocked, usePipelineStore, type PipelineState } from "@/stores/pipeline";
+import { isPipelineLocked, usePipelineStore, type PipelineState, type UserOpsOutcome } from "@/stores/pipeline";
 
 /** The sheet and callback harness share the canvas parameter-edit adapter. */
 export function createParamsChangeHandler(applyUserOps: PipelineState["applyUserOps"], label: string) {
-  return (nodeId: string, params: Record<string, unknown>) => {
-    void applyUserOps([{ op: "set_params", op_id: newOpId("params"), node_id: nodeId, params, replace: true }], label);
-  };
+  return (nodeId: string, params: Record<string, unknown>): Promise<UserOpsOutcome> =>
+    applyUserOps([{ op: "set_params", op_id: newOpId("params"), node_id: nodeId, params, replace: true }], label);
 }
 
 /** C-11: editing locks while a run is active; an old run is shown read-only. */

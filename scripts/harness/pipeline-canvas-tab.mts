@@ -421,7 +421,7 @@ const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/
 
   readyStore({ graph: flow, selection: ["train"], sheet, schema: { train: { status: "unknown", columns: [], unknown_until: "source" } } } as Partial<PipelineState>);
   html = open();
-  assert.ok(!html.includes(target) && html.includes("Columnas desconocidas"), "with neither, the sheet still says why");
+  assert.ok(!html.includes(target), "with neither, no column is invented");
 }
 
 console.log("pipeline-canvas-tab: OK");

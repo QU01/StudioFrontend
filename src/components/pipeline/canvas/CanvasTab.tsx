@@ -17,6 +17,7 @@ import type { Locale } from "@/lib/i18n";
 import { pickL10n, specOf } from "@/lib/pipeline/catalogText";
 import { descendantsOf } from "@/lib/pipeline/compat";
 import type { CatalogResponse, Graph, GraphOp, Position } from "@/lib/pipeline/contracts";
+import { inputSchemaOf } from "@/lib/pipeline/inputSchema";
 import { resolveShortcut, type ShortcutAction, type ShortcutEvent, type ShortcutFocus } from "@/lib/pipeline/shortcuts";
 import { newOpId } from "@/lib/pipeline/undo";
 import { isPipelineLocked, usePipelineStore, type PipelineState } from "@/stores/pipeline";
@@ -123,11 +124,13 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
   const selection = usePipelineStore(s => s.selection);
   const sheet = usePipelineStore(s => s.sheet);
   const run = usePipelineStore(s => s.run);
+  const schema = usePipelineStore(s => s.schema);
   const doc = usePipelineStore(s => s.doc);
   const applyUserOps = usePipelineStore(s => s.applyUserOps);
   const openSheet = usePipelineStore(s => s.openSheet);
   const showRun = usePipelineStore(s => s.showRun);
   const setTab = usePipelineStore(s => s.setTab);
+  const refreshSchema = usePipelineStore(s => s.refreshSchema);
 
   const mode = deriveFlowMode({ run, doc });
   const locked = mode !== "edit";
@@ -257,6 +260,16 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
   const selectedNode = selection.length === 1 ? graph.nodes.find(node => node.id === selection[0]) : undefined;
   const selectedSpec = catalog && selectedNode ? specOf(catalog, selectedNode.kind) : undefined;
 
+  const configOpen = sheet?.mode === "node" && sheet.tab === "config";
+  useEffect(() => {
+    if (configOpen) void refreshSchema();
+  }, [configOpen, selectedNode?.id, graph, doc?.doc_id, refreshSchema]);
+
+  const inputSchema = useMemo(
+    () => (selectedNode ? inputSchemaOf(graph, selectedNode.id, schema[selectedNode.id], run.nodes) : undefined),
+    [graph, selectedNode, schema, run.nodes],
+  );
+
   const nodeSheet = useMemo(() => ({
     onAddPreviewToCanvas: (kind: string) => {
       void (async () => {
@@ -281,9 +294,10 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
       ...(sheet?.focusField ? { focusField: sheet.focusField } : {}),
       running: locked,
       ...(selectedNode ? { dependentsCount: descendantsOf(graph, selectedNode.id).size } : {}),
+      ...(inputSchema ? { schema: inputSchema } : {}),
       ...(selectedNode ? { onRunUpToHere: () => onRunUpToHere(selectedNode.id) } : {}),
     },
-  }), [askQuo, onRunUpToHere, showRun, setTab, onViewAllData, onOpenTemplates, applyUserOps, selectedSpec, sheet, locked, selectedNode, graph, openSheet, t]);
+  }), [askQuo, onRunUpToHere, showRun, setTab, onViewAllData, onOpenTemplates, applyUserOps, selectedSpec, sheet, locked, selectedNode, graph, inputSchema, openSheet, t]);
 
   const empty = graph.nodes.length === 0;
 

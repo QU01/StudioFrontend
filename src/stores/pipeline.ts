@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type {
   CatalogResponse, ConflictPayload, DocEvent, Graph, GraphOp, OpConflict, OpenDocument, OpResult, Origin, PipelineTurnTarget,
-  SkippedOp, StartRunRequest, ValidationIssue,
+  NodeSchema, SkippedOp, StartRunRequest, ValidationIssue,
 } from "../lib/pipeline/contracts";
 import { createMockPipelineApi, type PipelineApi, type SaveResult, type StartRunResult } from "../lib/pipeline/api";
 import { applyOpsToGraph, touchedEntities } from "../lib/pipeline/graphAdapter";
@@ -49,6 +49,8 @@ export interface PipelineState {
   redo: UndoEntry[];
   quoTurn: QuoTurnState | null;
   issues: { client: ValidationIssue[]; server: ValidationIssue[] };
+  /** Columnas de la tabla de entrada de cada nodo, inferidas por el servidor sin ejecutar. */
+  schema: Record<string, NodeSchema>;
   run: RunState;
   ghostHidden: Set<string>;
   notice: PipelineNotice | null;
@@ -74,6 +76,7 @@ export interface PipelineState {
   select(ids: readonly string[]): void;
   openSheet(sheet: SheetState | null): void;
   setIssues(patch: Partial<PipelineState["issues"]>): void;
+  refreshSchema(): Promise<void>;
   startRun(opts?: Omit<StartRunRequest, "doc_id">): Promise<StoreStartRunResult>;
   stopRun(): Promise<void>;
   applyRunEvent(event: RunSubscriptionEvent): void;
@@ -114,6 +117,7 @@ export function createPipelineStore(initialApi: PipelineApi = createMockPipeline
   const inflight = new Set<Promise<unknown>>();
   let adopting = 0;
   let resyncing: Promise<void> | null = null;
+  let schemaRequest = 0;
 
   const baseState = (api: PipelineApi) => ({
     api,
@@ -128,6 +132,7 @@ export function createPipelineStore(initialApi: PipelineApi = createMockPipeline
     redo: [] as UndoEntry[],
     quoTurn: null as QuoTurnState | null,
     issues: { client: [], server: [] } as PipelineState["issues"],
+    schema: {} as PipelineState["schema"],
     run: initialRunState(),
     ghostHidden: new Set<string>(),
     notice: null as PipelineNotice | null,
@@ -183,7 +188,7 @@ export function createPipelineStore(initialApi: PipelineApi = createMockPipeline
         doc, graph: doc.graph, revision: doc.revision, save: saveFromDoc(doc),
         selection: [...doc.selected_node_ids], sheet: null, undo: [], redo: [],
         quoTurn: touched ? { turnId: touched.turn_id, nodeIds: [...touched.node_ids], edgeIds: [...touched.edge_ids], changes: touched.node_ids.length + touched.edge_ids.length, editing: false, summaryVisible: false } : null,
-        issues: { client: [], server: [] }, run: initialRunState(), ghostHidden: new Set(), notice: null,
+        issues: { client: [], server: [] }, schema: {}, run: initialRunState(), ghostHidden: new Set(), notice: null,
       });
       ensureSubscribed();
       if (doc.running_run_id) followRun(doc.running_run_id);
@@ -580,6 +585,19 @@ export function createPipelineStore(initialApi: PipelineApi = createMockPipeline
       },
       openSheet(sheet) { set({ sheet }); },
       setIssues(patch) { set(s => ({ issues: { ...s.issues, ...patch } })); },
+
+      async refreshSchema() {
+        const request = ++schemaRequest;
+        await get().settle();
+        const { doc, api } = get();
+        if (!doc) return;
+        try {
+          const { nodes } = await api.inferSchema(doc.doc_id);
+          if (request === schemaRequest && get().doc?.doc_id === doc.doc_id) set({ schema: nodes });
+        } catch {
+          return;
+        }
+      },
 
       async startRun(opts = {}) {
         await get().settle();

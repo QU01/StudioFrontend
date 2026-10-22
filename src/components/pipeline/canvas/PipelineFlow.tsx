@@ -9,7 +9,6 @@ import { PipelineNode } from "@/components/pipeline/nodes/PipelineNode";
 import { DeleteableEdge } from "@/components/pipeline/DeleteableEdge";
 import { NodeToolbar } from "@/components/pipeline/canvas/NodeToolbar";
 import { StageStrip } from "@/components/pipeline/canvas/StageStrip";
-import { TypeLegend } from "@/components/pipeline/canvas/TypeLegend";
 import { ZoomControls } from "@/components/pipeline/canvas/ZoomControls";
 import { CycleNotice, IncompatibleConnectionAlert, ReplaceConnectionPopover, buildReplaceConnect, performAlternative } from "@/components/pipeline/connect/IncompatibleConnectionAlert";
 import { useT } from "@/lib/i18n";
@@ -363,7 +362,6 @@ export function PipelineFlow({
 
       <div className="absolute left-4 top-4 z-10"><StageStrip /></div>
       <div className="absolute right-4 top-4 z-10"><ZoomControls /></div>
-      <div className="absolute left-4 z-10" style={{ bottom: 112 }}><TypeLegend /></div>
 
       {mode === "run" && (
         <div role="status" data-chip="locked"

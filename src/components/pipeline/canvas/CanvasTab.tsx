@@ -6,6 +6,7 @@ import { NODE_KIND_DRAG_TYPE } from "@/components/pipeline/library/LibraryRow";
 import { PipelineFlow, keepSameIds, type AddStepRequest, type FlowMode } from "@/components/pipeline/canvas/PipelineFlow";
 import { GhostSuggestion } from "@/components/pipeline/canvas/GhostSuggestion";
 import { CanvasEmptyState } from "@/components/pipeline/canvas/CanvasEmptyState";
+import { TypeLegend } from "@/components/pipeline/canvas/TypeLegend";
 import { AddStepPicker, type PickerSource } from "@/components/pipeline/connect/AddStepPicker";
 import { DeleteNodePopover } from "@/components/pipeline/dialogs/DeleteNodePopover";
 import { NodeSheet } from "@/components/pipeline/sheet/NodeSheet";
@@ -317,6 +318,7 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
         </div>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center px-4">
+          <div className="pointer-events-auto max-w-full self-start"><TypeLegend /></div>
           <div ref={composerRef} className="pointer-events-auto w-full">
             <QuoTurnBanner />
             <PipelineQuoComposer />

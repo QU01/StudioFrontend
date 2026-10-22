@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import { clearTokens, getAccessToken, getAuthGeneration, setTokens, subscribeAuthGeneration } from "../../src/lib/auth";
+import { mockOpenDocument } from "../../src/lib/pipeline/mocks";
+import { useAgentStream } from "../../src/stores/agentStream";
+import { usePipelineStore } from "../../src/stores/pipeline";
+import type { SendMessageOptions } from "../../src/lib/agent-api";
+
+// ── Entorno simulado: almacenamiento, ventana, socket, relojes y red ─────────────────────────
+const storage = new Map<string, string>();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, String(v)),
+    removeItem: (k: string) => void storage.delete(k),
+  },
+});
+const win = new EventTarget() as EventTarget & { location: { pathname: string } };
+win.location = { pathname: "/" };
+Object.defineProperty(globalThis, "window", { configurable: true, value: win });
+
+class FakeWS {
+  static OPEN = 1;
+  static instances: FakeWS[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) { FakeWS.instances.push(this); }
+  send(data: string) { this.sent.push(data); }
+  close() { this.readyState = 3; this.onclose?.({ code: 1000 }); }
+  open() { this.readyState = 1; this.onopen?.(); }
+  drop(code = 1006) { this.readyState = 3; this.onclose?.({ code }); }
+  emit(event: Record<string, unknown>) { this.onmessage?.({ data: JSON.stringify(event) }); }
+  payloads(): Record<string, unknown>[] { return this.sent.map(s => JSON.parse(s) as Record<string, unknown>); }
+}
+Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: FakeWS });
+
+const realSetTimeout = globalThis.setTimeout;
+const longTimers: { ms: number; run: () => void }[] = [];
+globalThis.setTimeout = ((fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+  if (ms >= 500) { longTimers.push({ ms, run: () => fn(...args) }); return 0 as unknown as ReturnType<typeof setTimeout>; }
+  return realSetTimeout(fn, ms, ...args);
+}) as typeof setTimeout;
+const tick = (ms = 8) => new Promise<void>(resolve => realSetTimeout(resolve, ms));
+
+const jsonResponse = (body: unknown) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+const sessionCreations: { resolve: (id: string) => void }[] = [];
+const histories: Record<string, unknown[]> = {};
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input);
+  const method = init?.method ?? "GET";
+  if (url.endsWith("/api/agent/sessions") && method === "POST") {
+    return new Promise<Response>(resolve => sessionCreations.push({ resolve: id => resolve(jsonResponse({ id })) }));
+  }
+  const history = url.match(/\/api\/agent\/sessions\/([^/?]+)$/);
+  if (history && method === "GET" && histories[history[1]]) return jsonResponse({ id: history[1], entries: histories[history[1]] });
+  return new Response("{}", { status: 404 });
+}) as typeof fetch;
+
+const agent = () => useAgentStream.getState();
+const openDoc = (doc_id: string, revision: number) =>
+  usePipelineStore.setState({ doc: { ...mockOpenDocument, doc_id, revision }, revision });
+const latest = () => FakeWS.instances[FakeWS.instances.length - 1];
+function reset(token = "tok-1") {
+  agent().disconnect();
+  setTokens(token, "ref-" + token);
+  FakeWS.instances.length = 0;
+  sessionCreations.length = 0;
+  longTimers.length = 0;
+  useAgentStream.setState(useAgentStream.getInitialState(), true);
+}
+function connected(sessionId: string | null = "S") {
+  useAgentStream.setState({ sessionId });
+  agent().connect();
+  const ws = latest();
+  ws.open();
+  return ws;
+}
+const errors = () => agent().entries.filter(e => e.kind === "error").map(e => (e as { message: string }).message);
+
+// ── Tarea 1: destino conservado en envío inmediato, cola, reconexión y cambio de cuenta ─────
+{
+  // Generación de autenticación: login/logout la rotan, la renovación de la misma cuenta no.
+  setTokens("tok-0", "ref-0");
+  const g0 = getAuthGeneration();
+  assert.ok(typeof g0 === "string" && g0.length >= 8);
+  const seen: string[] = [];
+  const stop = subscribeAuthGeneration(g => seen.push(g));
+  storage.set("quasar_access_token", "tok-0-renovado");
+  assert.equal(getAuthGeneration(), g0, "la renovación del access token no cambia la generación");
+  setTokens("tok-0b", "ref-0b");
+  const g1 = getAuthGeneration();
+  assert.notEqual(g1, g0);
+  clearTokens();
+  const g2 = getAuthGeneration();
+  assert.notEqual(g2, g1);
+  assert.deepEqual(seen, [g1, g2]);
+  storage.set("quasar_auth_generation", "otra-ventana-0001");
+  win.dispatchEvent(Object.assign(new Event("storage"), { key: "quasar_auth_generation" }));
+  assert.equal(seen[seen.length - 1], "otra-ventana-0001", "el evento storage de otra ventana también avisa");
+  stop();
+  setTokens("tok-0c", "ref-0c");
+  assert.equal(seen.length, 3, "tras darse de baja no se notifica");
+  assert.equal(getAccessToken(), "tok-0c");
+}
+
+{
+  // Envío inmediato: A/7/S/M salen en el JSON real del socket autenticado.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  assert.ok(ws.url.includes("token=tok-1"), "el handshake lleva el JWT por query");
+  const target = { doc_id: "A", revision: 7 };
+  const opts: SendMessageOptions = { pipeline_target: target };
+  assert.equal(await agent().sendMessage("hola", opts), "sent");
+  target.revision = 99;
+  const [p] = ws.payloads();
+  assert.deepEqual(p.pipeline_target, { doc_id: "A", revision: 7 }, "copia síncrona, no la referencia");
+  assert.equal(p.session_id, "S");
+  assert.ok(typeof p.client_message_id === "string" && (p.client_message_id as string).length >= 8);
+  assert.ok(!("owner" in p) && !("origin" in p), "owner/origin no viajan nunca");
+  // Sin opciones: sendMessage completa el destino una sola vez con getAgentTarget().
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws2 = connected("S");
+  await agent().sendMessage("sin opciones");
+  assert.deepEqual(ws2.payloads()[0].pipeline_target, { doc_id: "A", revision: 7 });
+  // Un campo que no está en la lista permitida no se serializa.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws3 = connected("S");
+  await agent().sendMessage("intruso", { owner: "otro", origin: "mcp:x" } as unknown as SendMessageOptions);
+  const q = ws3.payloads()[0];
+  assert.ok(!("owner" in q) && !("origin" in q));
+}
+
+{
+  // Cola: el mensaje escrito con A/7 sale con A/7/S/M aunque B/2 esté activo al drenar.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  await agent().sendMessage("primero");
+  assert.equal(agent().isStreaming, true);
+  assert.equal(await agent().sendMessage("segundo"), "queued");
+  openDoc("B", 2);
+  const [queued] = agent().queuedMessages;
+  assert.deepEqual(queued.options.pipeline_target, { doc_id: "A", revision: 7 });
+  assert.equal(queued.sessionId, "S");
+  assert.ok(Object.isFrozen(queued.options), "las opciones encoladas son inmutables");
+  ws.emit({ type: "done" });
+  await tick();
+  assert.equal(ws.sent.length, 2, "el segundo mensaje salió por el flushQueue real");
+  const second = ws.payloads()[1];
+  assert.equal(second.content, "segundo");
+  assert.deepEqual(second.pipeline_target, { doc_id: "A", revision: 7 });
+  assert.equal(second.session_id, "S");
+  assert.equal(second.client_message_id, queued.options.client_message_id);
+  assert.notEqual(second.client_message_id, ws.payloads()[0].client_message_id);
+}
+
+{
+  // Opciones explícitas, null explícito y propiedad ausente frente a ensureSession diferido.
+  reset("tok-1");
+  openDoc("B", 2);
+  const ws = connected("S");
+  await agent().sendMessage("explícito", { pipeline_target: { doc_id: "A", revision: 7 } });
+  assert.deepEqual(ws.payloads()[0].pipeline_target, { doc_id: "A", revision: 7 });
+
+  reset("tok-1");
+  openDoc("A", 7);
+  const wsNull = connected(null);
+  const pendienteNull = agent().sendMessage("sin documento", { pipeline_target: null });
+  assert.equal(sessionCreations.length, 1);
+  openDoc("B", 2);
+  sessionCreations[0].resolve("S9");
+  await pendienteNull;
+  assert.equal(wsNull.payloads()[0].pipeline_target, null, "null explícito sigue null");
+  assert.equal(wsNull.payloads()[0].session_id, "S9");
+
+  reset("tok-1");
+  openDoc("A", 7);
+  const wsAusente = connected(null);
+  const pendienteAusente = agent().sendMessage("capturado");
+  openDoc("B", 2);
+  sessionCreations[0].resolve("S9");
+  await pendienteAusente;
+  assert.deepEqual(wsAusente.payloads()[0].pipeline_target, { doc_id: "A", revision: 7 }, "propiedad ausente: se captura al entrar");
+}
+
+{
+  // Cambiar de chat mientras se crea la sesión: no se usa el chat recién seleccionado.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected(null);
+  const pendiente = agent().sendMessage("para el chat nuevo");
+  agent().setSessionId("T");
+  sessionCreations[0].resolve("S10");
+  await pendiente;
+  assert.equal(ws.sent.length, 0);
+  assert.ok(errors().some(m => m.includes("cambiaste de chat")), "aviso visible");
+
+  // Cambiar de chat en el tick entre sacar de la cola y despachar: no se drena en T.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws2 = connected("S");
+  await agent().sendMessage("uno");
+  await agent().sendMessage("dos");
+  ws2.emit({ type: "done" });
+  useAgentStream.setState({ sessionId: "T" });
+  await tick();
+  assert.equal(ws2.sent.length, 1, "el mensaje de S no sale al chat T");
+  assert.ok(errors().some(m => m.includes("cambiaste de chat")));
+}
+
+{
+  // Cambio de cuenta: invalida cola, socket y confirmaciones de la identidad anterior.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  await agent().sendMessage("uno");
+  await agent().sendMessage("dos");
+  useAgentStream.setState({
+    confirmations: { c1: { id: "c1", tool: "pipeline_save_version", agent: "quo", taskId: null, mode: "foreground", createdAt: null, expiresAt: null, status: "pending" } },
+    pendingConfirmation: { id: "c1", tool: "pipeline_save_version", hint: "", status: "pending" },
+  });
+  const sockets = FakeWS.instances.length;
+  setTokens("tok-2", "ref-2");
+  assert.equal(agent().queuedMessages.length, 0);
+  assert.equal(agent().pendingConfirmation, null);
+  assert.deepEqual(agent().confirmations, {});
+  assert.equal(agent().sessionId, null);
+  assert.equal(ws.readyState, 3, "el socket de la cuenta anterior se cierra");
+  assert.equal(FakeWS.instances.length, sockets + 1, "se recrea con la identidad nueva");
+  assert.ok(latest().url.includes("token=tok-2"));
+  latest().open();
+  ws.emit({ type: "done" });
+  await tick();
+  assert.equal(latest().sent.length, 0, "nada de la cuenta anterior se envía a la nueva");
+  assert.equal(ws.sent.length, 1);
+
+  // Cuenta cambiada durante el tick del flush.
+  reset("tok-1");
+  openDoc("A", 7);
+  const wsTick = connected("S");
+  await agent().sendMessage("uno");
+  await agent().sendMessage("dos");
+  wsTick.emit({ type: "done" });
+  setTokens("tok-3", "ref-3");
+  latest().open();
+  await tick();
+  assert.equal(wsTick.sent.length, 1);
+  assert.equal(latest().sent.length, 0);
+
+  // Cuenta cambiada mientras se espera ensureSession.
+  reset("tok-1");
+  openDoc("A", 7);
+  connected(null);
+  const pendiente = agent().sendMessage("pendiente");
+  setTokens("tok-4", "ref-4");
+  latest().open();
+  sessionCreations[0].resolve("SX");
+  await pendiente;
+  assert.equal(latest().sent.length, 0);
+  assert.ok(errors().some(m => m.includes("cambiaste de cuenta")), "aviso visible");
+}
+
+{
+  // Reconexión: la renovación de la misma cuenta no cambia el destino; el mensaje espera al socket.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  storage.set("quasar_access_token", "tok-1-renovado");
+  ws.drop(1006);
+  openDoc("B", 2);
+  const envio = agent().sendMessage("durante la caída", { pipeline_target: { doc_id: "A", revision: 7 } });
+  await envio;
+  assert.equal(ws.sent.length, 0);
+  assert.equal(longTimers.length, 1, "un único reintento programado");
+  longTimers.shift()!.run();
+  const nuevo = latest();
+  assert.notEqual(nuevo, ws);
+  assert.ok(nuevo.url.includes("token=tok-1-renovado"), "reconecta con el token renovado");
+  nuevo.open();
+  await tick(150);
+  const [p] = nuevo.payloads();
+  assert.deepEqual(p.pipeline_target, { doc_id: "A", revision: 7 });
+  assert.equal(p.session_id, "S");
+  assert.equal(nuevo.payloads().length, 1);
+
+  // Token rechazado (4401): se intenta renovar y no se reintenta en bucle de 1 s.
+  longTimers.length = 0;
+  nuevo.drop(4401);
+  await tick(30);
+  assert.equal(longTimers.length, 1);
+  assert.ok(longTimers[0].ms >= 5000, "backoff largo cuando no se pudo renovar");
+}
+
+{
+  // Replay de un historial con tools de pipeline: ningún envío ni documento nuevo.
+  reset("tok-1");
+  openDoc("A", 7);
+  const ws = connected("S");
+  histories.T = [
+    { type: "tool_start", tool: "pipeline_add_node", input: { kind: "csvSource" } },
+    { type: "tool_end", tool: "pipeline_add_node", input: { kind: "csvSource" }, output: JSON.stringify({ ok: true, outcome: "applied", doc_id: "A", message_es: "ok" }) },
+  ];
+  const sentMessage = agent().sendMessage;
+  let called = 0;
+  useAgentStream.setState({ sendMessage: async (...a) => { called++; return sentMessage(...a); } });
+  await agent().switchSession("T");
+  await tick();
+  assert.equal(called, 0);
+  assert.equal(ws.sent.length, 0);
+  assert.equal(usePipelineStore.getState().doc?.doc_id, "A");
+}
+
+console.log("pipeline-quo-bridge: OK");

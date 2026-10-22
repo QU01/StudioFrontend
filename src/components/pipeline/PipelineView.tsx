@@ -127,6 +127,11 @@ export function createPipelineActions(store: PipelineStore, openProblems: () => 
         if ((await state.startRun()).kind === "invalid") openProblems();
       } catch (error) { onError(error); }
     },
+    async runTo(nodeId: string) {
+      try {
+        if ((await store.getState().startRun({ target_node_id: nodeId })).kind === "invalid") openProblems();
+      } catch (error) { onError(error); }
+    },
   };
   return actions;
 }
@@ -253,7 +258,7 @@ export function PipelineView({ activeView = "pipeline" }: PipelineViewProps) {
         const row = legacy.find(candidate => candidate.id === item.remote_id);
         if (row) void lifecycle.current?.openLegacy(row).then(() => setLegacy(rows => rows.filter(candidate => candidate.id !== row.id))).catch(() => toast.error(t("pipeline.gallery.mineError")));
       }} />}
-      {selectedTab === "canvas" && <ReactFlowProvider><CanvasTab onOpenTemplates={() => usePipelineStore.getState().setTab("templates")} onViewAllData={(runId, nodeId) => setPreview({ runId, nodeId })} /><FocusPipelineNode request={focusRequest} /></ReactFlowProvider>}
+      {selectedTab === "canvas" && <ReactFlowProvider><CanvasTab onOpenTemplates={() => usePipelineStore.getState().setTab("templates")} onRunUpToHere={nodeId => { void actions.runTo(nodeId); }} onViewAllData={(runId, nodeId) => setPreview({ runId, nodeId })} /><FocusPipelineNode request={focusRequest} /></ReactFlowProvider>}
       {selectedTab === "runs" && <ReactFlowProvider><RunsTab canvas={<PipelineFlow mode={run.readOnlyRunId ? "readonly" : "run"} />} onViewOnCanvas={nodeId => viewNode(nodeId)} onFixAction={nodeId => viewNode(nodeId)} onAskQuo={text => { void sendPipelineMessage(text, () => undefined); }} /></ReactFlowProvider>}
       {selectedTab === "versions" && <VersionsTab />}
     </div>

@@ -254,7 +254,7 @@ const pair: Graph = { nodes: [node("vocab", "buildVocab"), node("pad", "padSeque
 const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/CanvasTab.tsx", import.meta.url), "utf8");
 {
   readyStore({ graph: { nodes: [], edges: [] }, selection: [], sheet: null, quoTurn: null });
-  const html = render(h(CanvasTab, { onViewAllData: noop }));
+  const html = render(h(CanvasTab, { onRunUpToHere: noop, onViewAllData: noop }));
   assert.ok(html.includes('aria-label="Añadir pasos"'), "the library is the left column");
   assert.match(html, /<main[^>]*aria-label="Lienzo"/);
   assert.ok(html.includes("El lienzo está vacío"), "the empty state");
@@ -273,7 +273,7 @@ const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/
 // ---------------------------------------------------------------- 9. with a node selected: «Encaja después de», ghost and «Cómo funciona»
 {
   readyStore({ graph: pair, selection: ["vocab"], sheet: { mode: "node", tab: "how" }, quoTurn: null });
-  const html = render(h(CanvasTab, { onViewAllData: noop }));
+  const html = render(h(CanvasTab, { onRunUpToHere: noop, onViewAllData: noop }));
   assert.ok(html.includes("Encaja después de") && html.includes("Construir vocabulario"), "the library suggests what fits after the selection");
   assert.ok(html.includes("Nodo seleccionado"), "the sheet is open");
   assert.ok(html.includes("Cómo funciona"), "on its How it works tab");
@@ -370,7 +370,7 @@ const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/
   assert.ok(html.includes("quo-touched"), "the card carries the class the glow is built on");
 
   readyStore({ graph: pair, selection: [], sheet: null, quoTurn: turn });
-  const banner = render(h(CanvasTab, { onViewAllData: noop }));
+  const banner = render(h(CanvasTab, { onRunUpToHere: noop, onViewAllData: noop }));
   assert.ok(banner.includes("QUO hizo 3 cambios en el pipeline."), "the turn band is visible over the canvas");
 }
 

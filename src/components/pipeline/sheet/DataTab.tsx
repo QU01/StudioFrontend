@@ -8,7 +8,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import type { L10n, Metric, NodeSpec } from "@/lib/pipeline/contracts";
 import type { NodeRunState } from "@/lib/pipeline/runReducer";
-import { usePipelineStore } from "@/stores/pipeline";
+import { isPipelineLocked, usePipelineStore } from "@/stores/pipeline";
 
 /** D-217: the last persisted run of the open pipeline, as the sheet reads it. */
 export interface DataTabRun {
@@ -25,6 +25,8 @@ export interface DataTabViewProps {
   run?: DataTabRun;
   /** Injected clock, so the harness can assert the relative line without waiting. */
   now?: number;
+  /** A run is in progress: the pipeline accepts no second one until it ends. */
+  locked?: boolean;
   onRunUpToHere: (nodeId: string) => void;
   onViewRun: (runId: string) => void;
   onViewAllData: (runId: string, nodeId: string) => void;
@@ -128,7 +130,7 @@ function PreviewTable({ columns, rows }: { columns: string[]; rows: unknown[][] 
 }
 
 /** S6 · «Datos»: the last persisted run's output (≤ 5 rows) or its real training metrics; honest empty otherwise. */
-export function DataTabView({ nodeId, spec, run, now = Date.now(), onRunUpToHere, onViewRun, onViewAllData, loadOutput }: DataTabViewProps) {
+export function DataTabView({ nodeId, spec, run, now = Date.now(), locked = false, onRunUpToHere, onViewRun, onViewAllData, loadOutput }: DataTabViewProps) {
   const t = useT();
   const { locale } = useLocale();
   const entry = run?.entry;
@@ -198,11 +200,12 @@ export function DataTabView({ nodeId, spec, run, now = Date.now(), onRunUpToHere
     <div className="flex flex-col gap-2 rounded-xl p-4" style={{ border: "1px dashed rgba(255,255,255,0.16)" }}>
       <span className="text-sm font-semibold text-[var(--ink-primary)]">{t("pipeline.sheet.dataEmptyTitle")}</span>
       <span className="text-xs text-[var(--ink-muted)]">{training ? t("pipeline.sheet.dataEmptyMetrics") : t("pipeline.sheet.dataEmptyRows")}</span>
-      <button type="button" onClick={() => onRunUpToHere(nodeId)}
-        className="inline-flex h-10 w-fit items-center rounded-xl border px-4 text-sm font-semibold text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+      <button type="button" onClick={() => onRunUpToHere(nodeId)} disabled={locked}
+        className="inline-flex h-10 w-fit items-center rounded-xl border px-4 text-sm font-semibold text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] disabled:opacity-50"
         style={{ background: "var(--surface-3)", borderColor: "rgba(255,255,255,0.10)" }}>
         {t("pipeline.sheet.runUpToHere")}
       </button>
+      {locked && <span className="text-xs text-[var(--ink-muted)]">{t("pipeline.sheet.readOnlyRunning")}</span>}
     </div>
   );
 }
@@ -230,8 +233,9 @@ function MetricsBlock({ built, locale }: { built: BuiltSeries; locale: Locale })
 /** Connected «Datos»: reads the persisted output by run_id through the API adapter. */
 export function DataTab({ nodeId, spec, run, onRunUpToHere, onViewRun, onViewAllData }: DataTabProps) {
   const api = usePipelineStore(s => s.api);
+  const locked = usePipelineStore(isPipelineLocked);
   return (
-    <DataTabView nodeId={nodeId} spec={spec} run={run} onRunUpToHere={onRunUpToHere} onViewRun={onViewRun}
+    <DataTabView nodeId={nodeId} spec={spec} run={run} locked={locked} onRunUpToHere={onRunUpToHere} onViewRun={onViewRun}
       onViewAllData={onViewAllData} loadOutput={(runId, id) => api.getNodeOutput(runId, id)} />
   );
 }

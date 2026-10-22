@@ -100,6 +100,8 @@ export function createSelectionReporter(report: (ids: string[]) => void, delay =
 export interface CanvasTabProps {
   /** Opens the Plantillas tab (the empty state's second way in). */
   onOpenTemplates?: () => void;
+  /** Starts a run that stops at the node; the owner reports invalid graphs and failed requests. */
+  onRunUpToHere: (nodeId: string) => void;
   /** Data of a node of the run, from the sheet's Datos tab. */
   onViewAllData: (runId: string, nodeId: string) => void;
   onPublish?: () => void;
@@ -112,7 +114,7 @@ const CENTERED_PICKER = 720;
  * edits the ONE shared graph (D-219): React Flow is a controlled view and the keyboard, the drag from the
  * library and the sheet's parameters all go through `applyUserOps`.
  */
-export function CanvasTab({ onOpenTemplates, onViewAllData }: CanvasTabProps) {
+export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: CanvasTabProps) {
   const t = useT();
   const { locale } = useLocale();
   const graph = usePipelineStore(s => s.graph);
@@ -123,7 +125,6 @@ export function CanvasTab({ onOpenTemplates, onViewAllData }: CanvasTabProps) {
   const doc = usePipelineStore(s => s.doc);
   const applyUserOps = usePipelineStore(s => s.applyUserOps);
   const openSheet = usePipelineStore(s => s.openSheet);
-  const startRun = usePipelineStore(s => s.startRun);
   const showRun = usePipelineStore(s => s.showRun);
   const setTab = usePipelineStore(s => s.setTab);
 
@@ -263,7 +264,7 @@ export function CanvasTab({ onOpenTemplates, onViewAllData }: CanvasTabProps) {
       })();
     },
     onAskQuo: askQuo,
-    onRunUpToHere: (nodeId: string) => { void startRun({ target_node_id: nodeId }); },
+    onRunUpToHere,
     onViewRun: (runId: string) => { void showRun(runId); setTab("runs"); },
     onViewAllData,
     onOpenPreviewKind: (kind: string) => openSheet({ mode: "preview", kind, tab: "how" }),
@@ -279,9 +280,9 @@ export function CanvasTab({ onOpenTemplates, onViewAllData }: CanvasTabProps) {
       ...(sheet?.focusField ? { focusField: sheet.focusField } : {}),
       running: locked,
       ...(selectedNode ? { dependentsCount: descendantsOf(graph, selectedNode.id).size } : {}),
-      ...(selectedNode ? { onRunUpToHere: () => { void startRun({ target_node_id: selectedNode.id }); } } : {}),
+      ...(selectedNode ? { onRunUpToHere: () => onRunUpToHere(selectedNode.id) } : {}),
     },
-  }), [askQuo, startRun, showRun, setTab, onViewAllData, onOpenTemplates, applyUserOps, selectedSpec, sheet, locked, selectedNode, graph, openSheet, t]);
+  }), [askQuo, onRunUpToHere, showRun, setTab, onViewAllData, onOpenTemplates, applyUserOps, selectedSpec, sheet, locked, selectedNode, graph, openSheet, t]);
 
   const empty = graph.nodes.length === 0;
 

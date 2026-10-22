@@ -246,7 +246,7 @@ const pair: Graph = { nodes: [node("vocab", "buildVocab"), node("pad", "padSeque
   assert.ok(html.includes("react-flow"), "React Flow renders");
   assert.ok(html.includes("Etapas del pipeline"), "stage strip overlay");
   assert.ok(html.includes('aria-label="Zoom"'), "zoom overlay");
-  assert.ok(html.includes('aria-label="Tipos de puerto"'), "type legend overlay");
+  assert.ok(!html.includes('aria-label="Tipos de puerto"'), "the legend lives with the composer, not inside the canvas");
   assert.equal(count(html, /useNodesState|useEdgesState/g), 0, "never a local copy of nodes or edges");
 }
 
@@ -278,6 +278,12 @@ const canvasSource = readFileSync(new URL("../../src/components/pipeline/canvas/
   assert.ok(html.includes("Nodo seleccionado"), "the sheet is open");
   assert.ok(html.includes("Cómo funciona"), "on its How it works tab");
   assert.ok(html.includes("Qué hace"), "with the catalogue explanation");
+
+  const dock = html.slice(html.indexOf("absolute inset-x-0 bottom-0"));
+  assert.ok(dock.includes('aria-label="Tipos de puerto"'), "the type legend sits in the bottom dock");
+  assert.ok(dock.indexOf('aria-label="Tipos de puerto"') < dock.indexOf("Mensaje para QUO"), "the legend stacks above the composer in the same flow");
+  const flowSource = readFileSync(new URL("../../src/components/pipeline/canvas/PipelineFlow.tsx", import.meta.url), "utf8");
+  assert.ok(!flowSource.includes("TypeLegend"), "the canvas no longer pins the legend at a fixed offset");
 
   const ghost = planGhost({ graph: pair, catalog: mockCatalog, selection: ["vocab"], hidden: new Set(), locked: false });
   assert.equal(ghost?.step.spec.kind, "padSequences", "the ghost follows the selected node");

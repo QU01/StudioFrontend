@@ -187,6 +187,12 @@ const nodeModel: NodeSheetModel = { mode: "node", tab: "how", spec: vocabSpec, n
   assert.ok(html.includes(">vocab<"), "the node id in mono");
   assert.ok(html.includes("Preguntar a QUO sobre este nodo"));
 
+  const panelClass = html.match(/<div class="([^"]*)"><div class="flex flex-col gap-4"><p /)?.[1] ?? "";
+  assert.ok(panelClass.split(" ").includes("shrink-0") && !panelClass.split(" ").includes("min-h-0"), "the tab panel grows with its content instead of collapsing under the QUO button");
+  const askButton = html.match(/<button[^>]*class="([^"]*)"[^>]*>Preguntar a QUO sobre este nodo/)?.[1] ?? "";
+  assert.ok(askButton && !/\b(absolute|fixed|sticky)\b/.test(askButton), "the QUO button flows after the panel");
+  assert.ok(html.indexOf("Preguntar a QUO sobre este nodo") > html.indexOf("Suele ir después de"), "the QUO button comes after the neighbour chips");
+
   const config = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "config" } }));
   assert.ok(config.includes(es.pipeline.config.nodeNames.buildVocabulary), "the existing ConfigPanel is mounted in Spanish");
   const englishConfig = render(h(NodeSheetView, { ...sheetProps, model: { ...nodeModel, tab: "config" } }), "en");

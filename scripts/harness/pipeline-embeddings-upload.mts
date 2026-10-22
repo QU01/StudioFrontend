@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConfigPanel } from "../../src/components/pipeline/ConfigPanel";
+import { createParamsChangeHandler } from "../../src/components/pipeline/canvas/CanvasTab";
 import { LocaleProvider, translate, type Locale } from "../../src/lib/i18n/index";
 import { createMockPipelineApi, type PipelineApi } from "../../src/lib/pipeline/api";
 import { createHttpPipelineApi, PipelineHttpError } from "../../src/lib/pipeline/http";
@@ -41,13 +42,18 @@ async function setup(upload?: PipelineApi["uploadEmbeddings"], locale: Locale = 
   const store = createPipelineStore(api);
   await store.getState().createDocument({ graph: { nodes: [{ id: "vectors", kind: "loadEmbeddings", params: { dim: 100, path: "old.txt", embedding_path: "legacy.txt", unrelated: "keep" }, position: { x: 0, y: 0 } }], edges: [] } });
   const outcomes: ReturnType<ReturnType<typeof store.getState>["applyUserOps"]>[] = [];
+  const onParamsChange = createParamsChangeHandler((ops, label) => {
+    assert.equal(ops.length, 1);
+    assert.equal(ops[0].op, "set_params");
+    assert.equal(ops[0].op === "set_params" && ops[0].replace, true);
+    assert.equal(label, translate(locale, "pipeline.sheet.tabConfig"));
+    const outcome = store.getState().applyUserOps(ops, label);
+    outcomes.push(outcome);
+    return outcome;
+  }, translate(locale, "pipeline.sheet.tabConfig"));
   const binding = {
     docId: store.getState().doc!.doc_id, nodeId: "vectors", running: false,
-    onChange(params: Record<string, unknown>) {
-      const outcome = store.getState().applyUserOps([{ op: "set_params", op_id: newOpId("params"), node_id: "vectors", params, replace: true }], translate(locale, "pipeline.sheet.tabConfig"));
-      outcomes.push(outcome);
-      return outcome;
-    },
+    onChange: (params: Record<string, unknown>) => onParamsChange("vectors", params),
   };
   const controller = createEmbeddingUploadController({ getState: store.getState, binding });
   // The mounted controller observes transitions, including away-and-back before completion.
@@ -65,6 +71,67 @@ async function setup(upload?: PipelineApi["uploadEmbeddings"], locale: Locale = 
     await store.getState().settle();
   }
   return { store, calls, outcomes, binding, controller, params, view, choose, locale, connect };
+}
+
+const unhandled: unknown[] = [];
+const onUnhandled = (error: unknown) => { unhandled.push(error); };
+process.on("unhandledRejection", onUnhandled);
+
+// Delay the edit acknowledgement, not the upload: optimistic params are not success.
+for (const locale of ["en", "es"] as const) {
+  for (const rejectEdit of [false, true]) {
+    const fixture = await setup(async () => response, locale);
+    fixture.connect();
+    const previous = { ...fixture.params() };
+    const api = fixture.store.getState().api;
+    const applyOps = api.applyOps.bind(api);
+    const entered = deferred<void>();
+    const acknowledgement = deferred<void>();
+    api.applyOps = async (...args) => {
+      entered.resolve();
+      await acknowledgement.promise;
+      return applyOps(...args);
+    };
+    let successes = 0;
+    const unsubscribe = fixture.controller.subscribe(() => {
+      const state = fixture.controller.getSnapshot();
+      if (!state.busy && state.metadata?.embedding_id === response.embedding_id) successes++;
+    });
+    const upload = fixture.choose();
+    await entered.promise;
+    await Promise.resolve();
+    assert.equal(fixture.params().embedding_id, response.embedding_id, "the store has already applied optimistic params");
+    assert.equal(fixture.controller.getSnapshot().busy, true, "upload stays busy until the canvas edit is acknowledged");
+    assert.equal(fixture.controller.getSnapshot().metadata, undefined, "optimistic params cannot publish success metadata");
+    assert.equal(successes, 0, "no success before the server acknowledgement");
+    const pendingHtml = render(fixture.view(), locale);
+    assert.ok(pendingHtml.includes(translate(locale, "pipeline.config.loadEmbeddings.uploading")));
+    assert.ok(!pendingHtml.includes(translate(locale, "pipeline.config.loadEmbeddings.uploaded", { id: response.embedding_id })));
+
+    if (rejectEdit) acknowledgement.reject(new Error("edit acknowledgement rejected"));
+    else acknowledgement.resolve();
+    await upload;
+    assert.equal(fixture.outcomes.length, 1, "one edit for one chosen file");
+    assert.equal((await fixture.outcomes[0]).applied, !rejectEdit);
+    assert.equal(fixture.controller.getSnapshot().busy, false);
+    if (rejectEdit) {
+      assert.deepEqual(fixture.params(), previous, "rejected edit restores the previous source and parameters");
+      assert.equal(successes, 0);
+      assert.equal(fixture.controller.getSnapshot().metadata, undefined);
+      const failedHtml = render(fixture.view(), locale);
+      assert.match(failedHtml, /role="alert"/);
+      assert.ok(failedHtml.includes(translate(locale, "pipeline.config.loadEmbeddings.uploadFailed")));
+      assert.ok(!failedHtml.includes("tiny.txt"));
+      api.applyOps = applyOps;
+      await fixture.choose();
+      assert.equal(fixture.outcomes.length, 2, "rejected edit allows the same File to be retried");
+      assert.ok(!render(fixture.view(), locale).includes('role="alert"'));
+    }
+    assert.equal(successes, 1, "only the confirmed edit publishes success, exactly once");
+    assert.equal(fixture.controller.getSnapshot().metadata?.embedding_id, response.embedding_id);
+    assert.ok(render(fixture.view(), locale).includes("tiny.txt"));
+    unsubscribe();
+  }
 }
 
 for (const locale of ["en", "es"] as const) {
@@ -316,4 +383,7 @@ for (const transition of ["bindingNode", "bindingDoc", "selection", "doc", "dele
   await fixture.store.getState().settle();
   assert.deepEqual(fixture.params(), { path: "embeddings/relative.vec", dim: 100 });
 }
-console.log("pipeline-embeddings-upload: OK (real file/cancel callbacks → API → set_params/store; stale transitions, retry, latest params, multipart, SSR en/es)");
+await new Promise<void>(resolve => setImmediate(resolve));
+assert.deepEqual(unhandled, [], "upload and edit failures do not leave unhandled promises");
+process.off("unhandledRejection", onUnhandled);
+console.log("pipeline-embeddings-upload: OK (canvas edit acknowledgement/rejection/retry; real file/cancel callbacks → API → set_params/store; stale transitions, latest params, multipart, SSR en/es)");

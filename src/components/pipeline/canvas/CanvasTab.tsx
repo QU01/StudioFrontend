@@ -22,6 +22,13 @@ import { resolveShortcut, type ShortcutAction, type ShortcutEvent, type Shortcut
 import { newOpId } from "@/lib/pipeline/undo";
 import { isPipelineLocked, usePipelineStore, type PipelineState } from "@/stores/pipeline";
 
+/** The sheet and callback harness share the canvas parameter-edit adapter. */
+export function createParamsChangeHandler(applyUserOps: PipelineState["applyUserOps"], label: string) {
+  return (nodeId: string, params: Record<string, unknown>) => {
+    void applyUserOps([{ op: "set_params", op_id: newOpId("params"), node_id: nodeId, params, replace: true }], label);
+  };
+}
+
 /** C-11: editing locks while a run is active; an old run is shown read-only. */
 export function deriveFlowMode(state: Pick<PipelineState, "run" | "doc">): FlowMode {
   if (state.run.readOnlyRunId) return "readonly";
@@ -287,9 +294,7 @@ export function CanvasTab({ onOpenTemplates, onRunUpToHere, onViewAllData }: Can
       columnNames: [],
       numericColumns: [],
       datasetInfo: null,
-      onParamsChange: (nodeId: string, params: Record<string, unknown>) => {
-        void applyUserOps([{ op: "set_params", op_id: newOpId("params"), node_id: nodeId, params, replace: true }], t("pipeline.sheet.tabConfig"));
-      },
+      onParamsChange: createParamsChangeHandler(applyUserOps, t("pipeline.sheet.tabConfig")),
       ...(selectedSpec && sheet?.mode !== "preview" ? { spec: selectedSpec } : {}),
       ...(sheet?.focusField ? { focusField: sheet.focusField } : {}),
       running: locked,

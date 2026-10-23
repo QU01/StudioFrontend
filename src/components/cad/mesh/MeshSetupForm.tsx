@@ -1,6 +1,6 @@
 "use client";
 
-// MeshSetupForm — formulario CONTROLADO de una petición `cfd-mesh/1.0`.
+// MeshSetupForm — formulario CONTROLADO de una petición `cfd-mesh/1.1`.
 //
 // Mismo vocabulario que un mallador CFD de propósito general: dominio (interno / externo con
 // recinto), selecciones con nombre por ubicación, dimensionado global y en paredes, capas de
@@ -8,7 +8,8 @@
 // de `POST /meshing/yplus`) y formatos de salida. Los números vacíos viajan como `null` (el
 // backend aplica sus defaults medidos sobre la geometría). Copy por `t` bajo `cad.mesh.*`.
 // Las piezas pequeñas (Section, Field, NumberInput, Toggle, SelectionRow) las reutiliza
-// `FemSetupForm`.
+// `FemSetupForm`. En el caso CFD el dominio lo edita `CfdDomainInspector` (paso «Dominio»): quien
+// lo monta pasa `domainSlot` y aquí sólo quedan las unidades del STL.
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -34,6 +35,8 @@ export interface MeshSetupFormProps {
   disabled?: boolean;
   /** Longitud característica conocida (m) para el y+ si el usuario no da una. */
   bodyLength?: number | null;
+  /** Sustituye la sección «Dominio» (`null` la oculta); sin él se muestra la de siempre. */
+  domainSlot?: ReactNode | null;
 }
 
 const FLOW_DIRS: FlowDirection[] = ["+x", "-x", "+y", "-y", "+z", "-z"];
@@ -277,7 +280,7 @@ export function SelectionRow<S extends SelectionLike>({
   );
 }
 
-export function MeshSetupForm({ value, onChange, disabled, bodyLength }: MeshSetupFormProps) {
+export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlot }: MeshSetupFormProps) {
   const t = useT();
   const req = value;
   const set = (patch: Partial<CfdMeshRequest>) => onChange({ ...req, ...patch });
@@ -323,62 +326,84 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength }: MeshSet
 
   return (
     <div className="flex flex-col gap-3">
-      <Section title={t("cad.mesh.setup.domain")}>
-        <div className="flex flex-wrap gap-2">
-          <Toggle on={req.domain.mode === "external"} disabled={disabled} onClick={() => setDomain({ mode: "external" })}>
-            {t("cad.mesh.setup.external")}
-          </Toggle>
-          <Toggle on={req.domain.mode === "internal"} disabled={disabled} onClick={() => setDomain({ mode: "internal" })}>
-            {t("cad.mesh.setup.internal")}
-          </Toggle>
-        </div>
-        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
-          {req.domain.mode === "external" ? t("cad.mesh.setup.externalHint") : t("cad.mesh.setup.internalHint")}
-        </span>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label={t("cad.mesh.setup.flowDir")}>
-            <select
-              value={req.domain.flow_direction}
-              disabled={disabled}
-              onChange={(e) => setDomain({ flow_direction: e.target.value as FlowDirection })}
-              style={smallInput}
-            >
-              {FLOW_DIRS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {req.geometry.path.toLowerCase().endsWith(".stl") ? (
-            <Field label={t("cad.mesh.setup.stlUnits")}>
+      {domainSlot === undefined ? (
+        <Section title={t("cad.mesh.setup.domain")}>
+          <div className="flex flex-wrap gap-2">
+            <Toggle on={req.domain.mode === "external"} disabled={disabled} onClick={() => setDomain({ mode: "external" })}>
+              {t("cad.mesh.setup.external")}
+            </Toggle>
+            <Toggle on={req.domain.mode === "internal"} disabled={disabled} onClick={() => setDomain({ mode: "internal" })}>
+              {t("cad.mesh.setup.internal")}
+            </Toggle>
+          </div>
+          <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
+            {req.domain.mode === "external" ? t("cad.mesh.setup.externalHint") : t("cad.mesh.setup.internalHint")}
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label={t("cad.mesh.setup.flowDir")}>
               <select
-                value={req.geometry.stl_units}
+                value={typeof req.domain.flow_direction === "string" ? req.domain.flow_direction : ""}
                 disabled={disabled}
-                onChange={(e) => set({ geometry: { ...req.geometry, stl_units: e.target.value as "mm" | "m" | "in" } })}
+                onChange={(e) => setDomain({ flow_direction: e.target.value as FlowDirection })}
                 style={smallInput}
               >
-                <option value="mm">mm</option>
-                <option value="m">m</option>
-                <option value="in">in</option>
+                {FLOW_DIRS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
               </select>
             </Field>
-          ) : null}
-        </div>
-        {req.domain.mode === "external" ? (
-          <div className="grid grid-cols-3 gap-2">
-            {(["upstream", "downstream", "lateral"] as const).map((k) => (
-              <Field key={k} label={t(`cad.mesh.setup.${k}`)} hint={t("cad.mesh.setup.enclosureHint")}>
-                <NumberInput
-                  value={req.domain.enclosure[k]}
+            {req.geometry.path.toLowerCase().endsWith(".stl") ? (
+              <Field label={t("cad.mesh.setup.stlUnits")}>
+                <select
+                  value={req.geometry.stl_units}
                   disabled={disabled}
-                  onChange={(v) => v !== null && v > 0 && setDomain({ enclosure: { ...req.domain.enclosure, [k]: v } })}
-                />
+                  onChange={(e) => set({ geometry: { ...req.geometry, stl_units: e.target.value as "mm" | "m" | "in" } })}
+                  style={smallInput}
+                >
+                  <option value="mm">mm</option>
+                  <option value="m">m</option>
+                  <option value="in">in</option>
+                </select>
               </Field>
-            ))}
+            ) : null}
           </div>
-        ) : null}
-      </Section>
+          {req.domain.mode === "external" ? (
+            <div className="grid grid-cols-3 gap-2">
+              {(["upstream", "downstream", "lateral"] as const).map((k) => (
+                <Field key={k} label={t(`cad.mesh.setup.${k}`)} hint={t("cad.mesh.setup.enclosureHint")}>
+                  <NumberInput
+                    value={req.domain.enclosure[k]}
+                    disabled={disabled}
+                    onChange={(v) => v !== null && v > 0 && setDomain({ enclosure: { ...req.domain.enclosure, [k]: v } })}
+                  />
+                </Field>
+              ))}
+            </div>
+          ) : null}
+        </Section>
+      ) : (
+        <>
+          {domainSlot}
+          {req.geometry.path.toLowerCase().endsWith(".stl") ? (
+            <Section title={t("cad.mesh.setup.stlUnits")}>
+              <Field label={t("cad.mesh.setup.stlUnits")}>
+                <select
+                  value={req.geometry.stl_units}
+                  disabled={disabled}
+                  onChange={(e) => set({ geometry: { ...req.geometry, stl_units: e.target.value as "mm" | "m" | "in" } })}
+                  style={smallInput}
+                >
+                  <option value="mm">mm</option>
+                  <option value="m">m</option>
+                  <option value="in">in</option>
+                </select>
+              </Field>
+            </Section>
+          ) : null}
+        </>
+      )}
 
       <Section
         title={t("cad.mesh.setup.selections")}

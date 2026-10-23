@@ -15,6 +15,7 @@ import { confirmEn } from "./cards/confirm";
 import { planEn } from "./cards/plan";
 import { cockpitEn } from "./cards/cockpit";
 import { composerEn } from "./cards/composer";
+import { cfdEn } from "./cfd";
 
 export const en = {
   common: {
@@ -743,6 +744,8 @@ export const en = {
   // Blocks home/editor/tree/ops/params/selector/viewer/script/export/publish/
   // explore/node/hitl/diff/picking are added by the plans that build them.
   cad: {
+    // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
+    cfd: cfdEn,
     nav: {
       label: "CAD",
     },

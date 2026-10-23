@@ -1,6 +1,6 @@
 "use client";
 
-// MeshStudio — mallado CFD (`cfd-mesh/1.0`) o estructural FEM (`fem-mesh/1.0`) y simulación FEM.
+// MeshStudio — mallado CFD (`cfd-mesh/1.1`) o estructural FEM (`fem-mesh/1.0`) y simulación FEM.
 //
 // Dos montajes: dentro del editor CAD (`embedded`), como etapas «Mallado» (`focus="mesh"`) y
 // «Simulación» (`focus="solve"`) del borrador abierto — una sola instancia para las dos, así la
@@ -32,7 +32,7 @@
 // En la etapa Simulación el contexto es la malla y el caso abiertos: si QUO lanza `fem_solve`, la
 // corrida `f-…` nueva se detecta igual (sondeo de `GET /fem/runs` de esa malla) y abre sus resultados.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Activity, ArrowLeft, Layers, Loader2, Move3d, Send, Sparkles, Target } from "lucide-react";
 import {
   defaultFemRequest,
@@ -45,6 +45,7 @@ import {
   getMeshRequest,
   getMeshRun,
   getMeshSection,
+  inspectMeshDomain,
   listMeshRuns,
   startCfdMesh,
   startFemMesh,
@@ -53,6 +54,7 @@ import {
   type FemQuality,
   type MeshAnalysis,
   type MeshAvailability,
+  type MeshDomainReport,
   type MeshQuality,
   type MeshPreview as MeshPreviewData,
   type MeshReport,
@@ -79,8 +81,27 @@ import { groupsOf, targetPatch, toggleFace, useFemSelections, useSectionAliases 
 import { MeshPreview } from "./MeshPreview";
 import { MeshResults } from "./MeshResults";
 import { MeshSetupForm } from "./MeshSetupForm";
+import { CfdWorkspace, CfdWorkspaceHeader, cfdSlot } from "../cfd/CfdWorkspace";
+import { CfdCaseSteps, buildCaseSteps, type CfdStepId } from "../cfd/CfdCaseSteps";
+import { CfdDomainInspector } from "../cfd/CfdDomainInspector";
+import { CfdDomainViewer } from "../cfd/CfdDomainViewer";
+import {
+  applyDomain,
+  domainSummary,
+  domainWarnings,
+  flowVector,
+  matchTemplate,
+  readFlow,
+  type CfdEngine,
+  type CfdTemplate,
+} from "@/lib/cfdDomain";
 import { blockingIssue, useFemSolve, type FemFaceGroup } from "./useFemSolve";
 import { listFemRuns, type FemField } from "@/lib/fem";
+
+/** Cuerpo del estudio: en el caso CFD, el armazón de tres columnas (`CfdWorkspace`); si no, dos. */
+function StudioBody({ cfd, steps, children }: { cfd: boolean; steps: ReactNode; children: ReactNode }) {
+  return cfd ? <CfdWorkspace steps={steps}>{children}</CfdWorkspace> : <div className="flex min-h-0 flex-1">{children}</div>;
+}
 
 export type MeshStudioTarget =
   | { kind: "mesh"; runId: string }
@@ -202,6 +223,10 @@ export function MeshStudio({
   const draftId = target.kind === "mesh_new" ? target.draftId : undefined;
   const draftName = target.kind === "mesh_new" ? target.draftName : undefined;
   const loadSeq = useRef(0);
+  // Caso CFD (plan CFD nativo, fase 4): motor elegido, paso abierto y cuerpo medido antes de mallar.
+  const [engine, setEngine] = useState<CfdEngine>("quasar");
+  const [cfdStep, setCfdStep] = useState<CfdStepId | null>(null);
+  const [measuredBody, setMeasuredBody] = useState<{ path: string; domain: MeshDomainReport } | null>(null);
 
   // Disponibilidad de Gmsh (causa y remedio literales si falta).
   useEffect(() => {
@@ -603,6 +628,59 @@ export function MeshStudio({
   const geometryText = draftId ? t("cad.mesh.studio.fromDraft", { name: draftName ?? draftId }) : geometryLabel(req.geometry.path);
   const unavailable = avail !== null && !avail.available;
   const exportBlocked = exportBlockedReason !== null;
+
+  // ── Caso CFD: pasos, pantalla «Dominio» y su visor ─────────────────────────
+  const cfdCase = !isFem && focus !== "solve";
+  const cfdFlow = readFlow(cfdReq.domain.flow_direction);
+  const cfdOrientation = cfdReq.domain.enclosure.orientation ?? "axis";
+  const cfdMargins = {
+    upstream: cfdReq.domain.enclosure.upstream,
+    downstream: cfdReq.domain.enclosure.downstream,
+    lateral: cfdReq.domain.enclosure.lateral,
+  };
+  const step: CfdStepId = cfdStep ?? (runId ? "mesh" : "domain");
+  const domainStep = cfdCase && step === "domain";
+  const cfdWarnings = domainWarnings({
+    kind: cfdReq.domain.mode,
+    engine,
+    axis: cfdFlow.axis,
+    v: flowVector(cfdFlow.axis, cfdFlow.alpha, cfdFlow.beta),
+    orientation: cfdOrientation,
+  });
+  const cfdPath = cfdReq.geometry.path;
+  const cfdStlUnits = cfdReq.geometry.stl_units;
+  // La longitud L del cuerpo se mide en el CAD con una inspección (sin mallar ni recinto).
+  useEffect(() => {
+    if (!active || !cfdCase || !cfdPath || measuredBody?.path === cfdPath) return;
+    let cancelled = false;
+    const probe = defaultMeshRequest(cfdPath);
+    void inspectMeshDomain({ ...probe, geometry: { ...probe.geometry, stl_units: cfdStlUnits }, domain: { ...probe.domain, mode: "internal" } }).then((out) => {
+      if (!cancelled && "domain" in out) setMeasuredBody({ path: cfdPath, domain: out.domain });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, cfdCase, cfdPath, cfdStlUnits, measuredBody?.path]);
+  const body = report?.domain?.body_box ? report.domain : measuredBody?.path === cfdPath ? measuredBody.domain : null;
+  const meshDisabled = busy || unavailable || (!draftId && !req.geometry.path) || (draftId !== undefined && exportBlocked);
+  const caseSteps = buildCaseSteps(
+    {
+      active: step,
+      geometry: draftId || cfdPath ? geometryText : null,
+      domainSummary: domainSummary(cfdReq.domain.mode, cfdFlow, { external: t("cad.cfd.domain.external"), internal: t("cad.cfd.domain.internal") }),
+      domainWarnings: cfdWarnings.filter((w) => w.tone !== "info").length,
+      mesh: {
+        status: busy ? "running" : run?.status === "ok" && report ? "ok" : run?.status === "error" ? "error" : "none",
+        cells: report?.elements?.total ?? null,
+        verdict: (report?.quality as MeshQuality | undefined)?.verdict ?? null,
+      },
+    },
+    t,
+  );
+  const applyTemplate = (tp: CfdTemplate) => {
+    setCfdReq((r) => applyDomain(r, { kind: tp.kind, flow: readFlow(r.domain.flow_direction), orientation: r.domain.enclosure.orientation ?? "axis", margins: tp.margins }));
+    setCfdStep("domain");
+  };
   const since = phase.kind === "exporting" || phase.kind === "running" ? phase.since : null;
   const elapsed = since !== null ? Math.max(0, Math.round((now - since) / 1000)) : 0;
 
@@ -647,17 +725,36 @@ export function MeshStudio({
           ))}
         </div>
         )}
-        <span className="truncate" style={{ ...monoStyle, fontSize: "12px" }} title={req.geometry.path}>
-          {geometryText}
-        </span>
+        {cfdCase ? (
+          <CfdWorkspaceHeader part={draftId || cfdPath ? geometryText : null} engine={engine} onEngine={setEngine} disabled={busy} />
+        ) : (
+          <span className="truncate" style={{ ...monoStyle, fontSize: "12px" }} title={req.geometry.path}>
+            {geometryText}
+          </span>
+        )}
         <span className="flex-1" />
         {runId ? <Badge tone="dim">{runId}</Badge> : null}
         {avail?.available ? <Badge tone="ok">{`Gmsh ${avail.gmsh_version ?? ""}`}</Badge> : null}
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        {/* Configuración + QUO */}
-        <aside className="flex min-h-0 shrink-0 flex-col gap-3 overflow-y-auto p-3" style={{ width: 400, borderRight: "1px solid rgba(255,255,255,0.08)" }}>
+      <StudioBody
+        cfd={cfdCase}
+        steps={
+          <CfdCaseSteps
+            steps={caseSteps}
+            active={step}
+            onSelect={setCfdStep}
+            template={matchTemplate(cfdReq.domain.mode, cfdMargins)}
+            onTemplate={applyTemplate}
+            disabled={busy}
+          />
+        }
+      >
+        {/* Configuración + QUO (en el caso CFD, el inspector de la derecha) */}
+        <aside
+          className={`flex min-h-0 shrink-0 flex-col gap-3 overflow-y-auto p-3 ${cfdCase ? "w-full lg:w-[400px]" : ""}`}
+          style={{ width: cfdCase ? undefined : 400, borderRight: "1px solid rgba(255,255,255,0.08)", ...(cfdCase ? cfdSlot("inspector") : null) }}
+        >
           {unavailable ? (
             <Notice tone="err">
               {t("cad.mesh.studio.unavailable", { reason: avail?.reason ?? "—" })}
@@ -668,9 +765,30 @@ export function MeshStudio({
             <>
               {isFem ? (
                 <FemSetupForm value={femReq} onChange={setFemReq} disabled={busy} />
+              ) : domainStep ? (
+                <CfdDomainInspector
+                  req={cfdReq}
+                  onChange={setCfdReq}
+                  engine={engine}
+                  bodyLength={body?.body_length ?? null}
+                  disabled={busy}
+                  meshDisabled={meshDisabled}
+                  meshTitle={draftId && exportBlockedReason ? exportBlockedReason : undefined}
+                  onMesh={() => {
+                    setCfdStep("mesh");
+                    void startMesh();
+                  }}
+                />
               ) : (
-                <MeshSetupForm value={cfdReq} onChange={setCfdReq} disabled={busy} bodyLength={report?.domain?.body_length ?? null} />
+                <MeshSetupForm
+                  value={cfdReq}
+                  onChange={setCfdReq}
+                  disabled={busy}
+                  bodyLength={report?.domain?.body_length ?? null}
+                  domainSlot={cfdCase ? null : undefined}
+                />
               )}
+              {domainStep ? null : (
               <button
                 type="button"
                 onClick={() => void startMesh()}
@@ -682,6 +800,7 @@ export function MeshStudio({
                 {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
                 {draftId ? t("cad.mesh.studio.exportAndMesh") : t("cad.mesh.studio.mesh")}
               </button>
+              )}
               {draftId && exportBlockedReason ? (
                 <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{exportBlockedReason}</span>
               ) : null}
@@ -864,9 +983,19 @@ export function MeshStudio({
         </aside>
 
         {/* Visor + resultados */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={cfdCase ? cfdSlot("viewer") : undefined}>
           <div className="relative min-h-0" style={{ flex: "3 1 0" }}>
-            {showResults && resultPreview ? (
+            {domainStep ? (
+              <CfdDomainViewer
+                active={active}
+                kind={cfdReq.domain.mode}
+                flow={cfdFlow}
+                orientation={cfdOrientation}
+                margins={cfdMargins}
+                bodyBox={body?.body_box ?? null}
+                bodyLength={body?.body_length ?? null}
+              />
+            ) : showResults && resultPreview ? (
               <FemResultViewer
                 active={active}
                 preview={resultPreview}
@@ -1080,7 +1209,7 @@ export function MeshStudio({
             </div>
           ) : null}
         </div>
-      </div>
+      </StudioBody>
     </div>
   );
 }

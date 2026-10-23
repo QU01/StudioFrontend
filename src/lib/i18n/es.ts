@@ -11,6 +11,7 @@ import { confirmEs } from "./cards/confirm";
 import { planEs } from "./cards/plan";
 import { cockpitEs } from "./cards/cockpit";
 import { composerEs } from "./cards/composer";
+import { cfdEs } from "./cfd";
 
 export const es: Dictionary = {
   common: {
@@ -738,6 +739,8 @@ export const es: Dictionary = {
   },
   // Fase 09 — generadores CAD (CadQuery). Copy español VERBATIM del 09-UI-SPEC §Copywriting.
   cad: {
+    // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
+    cfd: cfdEs,
     nav: {
       label: "CAD",
     },

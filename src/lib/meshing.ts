@@ -1,7 +1,7 @@
 // Cliente del mallado CFD y estructural FEM (`/api/meshing`, Gmsh en proceso aparte en el backend).
 //
 // Mismo patrón que `cadGenerators.ts`: todo por `fetchWithAuth`, lecturas tolerantes (null / [])
-// para estados y sondeo, y los tipos son ESPEJO de los contratos `cfd-mesh/1.0` y `fem-mesh/1.0`
+// para estados y sondeo, y los tipos son ESPEJO de los contratos `cfd-mesh/1.1` (acepta 1.0) y `fem-mesh/1.0`
 // del backend (`services/meshing/contract.py`) y de su `report.json` — el frontend no los redefine.
 
 import { fetchWithAuth, getAccessToken } from "./auth";
@@ -9,10 +9,19 @@ import { API_BASE } from "./api";
 
 const BASE = `${API_BASE}/api/meshing`;
 
-// ── Contrato `cfd-mesh/1.0` ───────────────────────────────────────────────────
+// ── Contrato `cfd-mesh/1.1` ───────────────────────────────────────────────────
 
 export type MeshMode = "internal" | "external";
 export type FlowDirection = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
+/** Ángulos de ataque (α) y derrape (β) respecto a un eje base (`cfd-mesh/1.1`, ver `lib/cfdDomain.ts`). */
+export interface FlowAngles {
+  axis: FlowDirection;
+  alpha_deg: number;
+  beta_deg: number;
+  up?: FlowDirection | null;
+}
+/** Eje, vector unitario [vx, vy, vz] o ángulos. Un eje solo sigue siendo válido en `cfd-mesh/1.0`. */
+export type FlowDirectionSpec = FlowDirection | [number, number, number] | FlowAngles;
 export type PatchType = "wall" | "inlet" | "outlet" | "farfield" | "symmetry" | "patch";
 export type PlaneSelector = "xmin" | "xmax" | "ymin" | "ymax" | "zmin" | "zmax";
 export type CfdOutput = "fluent" | "openfoam" | "su2" | "cgns" | "msh" | "unv" | "vtk";
@@ -46,13 +55,14 @@ export interface YPlusSpec {
 }
 
 export interface CfdMeshRequest {
-  contract?: "cfd-mesh/1.0";
+  contract?: "cfd-mesh/1.0" | "cfd-mesh/1.1";
   /** `path` del workspace o `cad_invocation_id` (el STEP de una corrida CAD; exactamente uno). */
   geometry: { path: string; stl_units: "mm" | "m" | "in"; cad_invocation_id?: string | null };
   domain: {
     mode: MeshMode;
-    flow_direction: FlowDirection;
-    enclosure: { upstream: number; downstream: number; lateral: number };
+    flow_direction: FlowDirectionSpec;
+    /** `orientation` (1.1): `axis` deja la caja alineada con el eje base; `flow` la gira con el flujo. */
+    enclosure: { upstream: number; downstream: number; lateral: number; orientation?: "axis" | "flow" };
   };
   named_selections: NamedSelection[];
   sizing: {
@@ -79,9 +89,9 @@ export interface CfdMeshRequest {
 /** Petición por defecto (los mismos defaults que el contrato del backend). */
 export function defaultMeshRequest(path = ""): CfdMeshRequest {
   return {
-    contract: "cfd-mesh/1.0",
+    contract: "cfd-mesh/1.1",
     geometry: { path, stl_units: "mm" },
-    domain: { mode: "external", flow_direction: "+x", enclosure: { upstream: 5, downstream: 10, lateral: 5 } },
+    domain: { mode: "external", flow_direction: "+x", enclosure: { upstream: 5, downstream: 10, lateral: 5, orientation: "axis" } },
     named_selections: [],
     sizing: {
       max_size: null,
@@ -284,7 +294,7 @@ export interface MeshReport {
   status: "ok" | "error";
   kind?: MeshAnalysis;
   gmsh_version?: string;
-  domain?: { mode: MeshMode | "solid"; body_box: number[]; domain_box: number[]; body_length: number; units: string };
+  domain?: MeshDomainReport;
   faces?: MeshFace[];
   selections?: { name: string; type: PatchType | FaceGroupType | "free" | "interface"; faces: number[]; mesh_faces: number; nodes?: number }[];
   /** FEM */
@@ -369,6 +379,36 @@ function errorText(body: unknown, fallback: string): string {
   }
   if (typeof detail === "string") return detail;
   return fallback;
+}
+
+export interface MeshDomainReport {
+  mode: MeshMode | "solid";
+  body_box: number[];
+  domain_box: number[];
+  body_length: number;
+  units: string;
+  /** `cfd-mesh/1.1`: eje base y recinto (vacío en interno). */
+  flow_axis?: FlowDirection;
+  enclosure?: {
+    orientation?: "axis" | "flow";
+    flow_vector?: [number, number, number];
+    frame?: number[][];
+    frame_lo?: number[];
+    frame_hi?: number[];
+  };
+}
+
+/** `POST /meshing/inspect`: construye el dominio sin mallar (aquí sólo interesa el cuerpo medido). */
+export async function inspectMeshDomain(req: CfdMeshRequest): Promise<{ domain: MeshDomainReport } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${BASE}/inspect`, { method: "POST", body: JSON.stringify(req) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) return { error: errorText(data, `HTTP ${res.status}`) };
+    const domain = (data as { domain?: MeshDomainReport } | null)?.domain;
+    return domain ? { domain } : { error: "sin dominio" };
+  } catch (e) {
+    return { error: String(e) };
+  }
 }
 
 export function getMeshAvailability(refresh = false): Promise<MeshAvailability | null> {

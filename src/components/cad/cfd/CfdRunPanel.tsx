@@ -50,6 +50,7 @@ const SERIES = [
   { key: "continuity", color: "#3AA0FF" },
   { key: "momentum", color: "#5CC8E8" },
   { key: "energy", color: "#F59E0B" },
+  { key: "sa", color: "#B0BEC5" },
 ] as const;
 
 /** Gráfica log₁₀ de residuos escalados (1 en las primeras iteraciones) con la línea del criterio. */
@@ -59,9 +60,10 @@ export function ResidualChart({ history, criterion, maxIterations }: { history: 
   const H = 240;
   const pad = { l: 44, r: 12, t: 10, b: 26 };
   const data = residualSeries(history);
+  const series = SERIES.filter((s) => s.key !== "sa" || history.some((h) => h.drop_orders.sa !== undefined));
   const last = data.length ? data[data.length - 1].iteration : 0;
   const xmax = Math.max(10, Math.min(maxIterations, Math.ceil(Math.max(last, 1) * 1.15)));
-  const lows = data.flatMap((d) => [d.continuity, d.momentum, d.energy]).filter((v) => v > 0);
+  const lows = data.flatMap((d) => series.map((s) => d[s.key])).filter((v) => v > 0);
   const ymin = Math.floor(Math.min(-criterion - 0.5, ...lows.map((v) => Math.log10(v))));
   const ymax = 1;
   const x = (it: number) => pad.l + ((W - pad.l - pad.r) * it) / xmax;
@@ -83,7 +85,7 @@ export function ResidualChart({ history, criterion, maxIterations }: { history: 
         <text x={W - pad.r} y={y(-criterion) - 4} textAnchor="end" fontSize="10" fill="#B0BEC5" fontFamily="var(--quasar-font-mono)">
           {t("cad.cfd.run.criterionLine", { orders: fmt(criterion, 3) })}
         </text>
-        {SERIES.map((s) =>
+        {series.map((s) =>
           data.length > 1 ? (
             <polyline
               key={s.key}
@@ -99,7 +101,7 @@ export function ResidualChart({ history, criterion, maxIterations }: { history: 
         </text>
       </svg>
       <figcaption className="flex flex-wrap gap-3">
-        {SERIES.map((s) => (
+        {series.map((s) => (
           <span key={s.key} className="flex items-center gap-1" style={mono(11, "var(--ink-muted)")}>
             <span aria-hidden="true" style={{ width: 14, height: 2, background: s.color, display: "inline-block" }} />
             {t(`cad.cfd.run.res_${s.key}`)}
@@ -201,7 +203,7 @@ export function CfdRunSide({ run, history }: CfdRunSideProps) {
     run?.started_at ? `${run.started_at.slice(11, 19)} ${t("cad.cfd.run.logQueued")}` : null,
     run?.stage ? t("cad.cfd.run.logStage", { stage: run.stage }) : null,
     ...(run?.warnings ?? []).map((w) => `⚠ ${w.message}`),
-    ...history.slice(-6).map((h) => `it ${h.iteration} · Δ ${fmt(Math.min(h.drop_orders.continuity, h.drop_orders.momentum, h.drop_orders.energy), 3)} · CFL ${fmt(h.cfl, 3)}`),
+    ...history.slice(-6).map((h) => `it ${h.iteration} · Δ ${fmt(Math.min(h.drop_orders.continuity, h.drop_orders.momentum, h.drop_orders.energy, h.drop_orders.sa ?? Infinity), 3)} · CFL ${fmt(h.cfl, 3)}`),
     run?.finished_at ? `${run.finished_at.slice(11, 19)} ${t(`cad.cfd.run.logEnd_${run.status}`)}` : null,
     run?.error ? `✕ ${run.error.message}` : null,
   ].filter(Boolean) as string[];

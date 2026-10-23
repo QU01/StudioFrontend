@@ -339,10 +339,15 @@ export function CfdResultsInspector({ runId, report, surface, view, fluent, onCo
           <dd style={mono(11.5)}>{report.mesh.quality_verdict ?? "—"}</dd>
         </dl>
         {quality.reasons.map((r) => (
-          <Note key={r} tone={r === "notConverged" || r === "massImbalance" || r === "meshFail" ? "warn" : "info"}>
+          <Note key={r} tone={r === "notConverged" || r === "massImbalance" || r === "meshFail" || r === "saYplus" ? "warn" : "info"}>
             {t(`cad.cfd.results.reason_${r}`)}
           </Note>
         ))}
+        {report.turbulence ? (
+          <Note tone={report.turbulence.yplus.max > 2 ? "warn" : "info"} testId="cfd-sa-yplus">
+            {t("cad.cfd.results.saYplus", { max: fmt(report.turbulence.yplus.max, 3), mean: fmt(report.turbulence.yplus.mean, 3) })}
+          </Note>
+        ) : null}
       </Block>
 
       <div className="flex flex-wrap gap-2">

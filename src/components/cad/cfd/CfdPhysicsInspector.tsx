@@ -293,9 +293,8 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
           {PHYSICS_MODELS.map((m) => {
             const lim = engineModelLimit(engine, m);
             return (
-              <Pill key={m} on={form.physics === m} disabled={m === "sa"} title={lim ? t(lim) : undefined} onClick={() => setForm((f) => ({ ...f, physics: m }))}>
+              <Pill key={m} on={form.physics === m} disabled={m === "sa" && lim !== null} title={lim ? t(lim) : undefined} onClick={() => setForm((f) => ({ ...f, physics: m }))}>
                 {t(`cad.cfd.physics.model_${m}`)}
-                {m === "sa" ? ` · ${t("cad.cfd.physics.soon")}` : ""}
               </Pill>
             );
           })}

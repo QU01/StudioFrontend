@@ -18,9 +18,8 @@ export type Vec3 = [number, number, number];
 
 // ── Contrato `cfd-native/1.0` ────────────────────────────────────────────────
 
-export type NativePhysics = "euler" | "laminar";
-/** Modelo elegido en la pantalla: `sa` (RANS Spalart-Allmaras) llega con la fase 7. */
-export type PhysicsModel = NativePhysics | "sa";
+export type NativePhysics = "euler" | "laminar" | "sa";
+export type PhysicsModel = NativePhysics;
 export const PHYSICS_MODELS: PhysicsModel[] = ["euler", "laminar", "sa"];
 
 export type BoundaryType =
@@ -99,6 +98,7 @@ export interface CfdNativeRequest {
   title?: string | null;
   mesh_run_id: string;
   physics: NativePhysics;
+  sa_freestream_ratio?: number;
   fluid: FluidSpec;
   freestream: { mach?: number | null; velocity?: number | null; pressure: number; temperature: number; direction?: string | number[] | null };
   boundaries: Record<string, BoundarySpec>;
@@ -134,7 +134,7 @@ export type NativeRunState = "queued" | "running" | "ok" | "error" | "cancelled"
 export interface LiveMonitor {
   iteration: number;
   residuals: Record<string, number>;
-  drop_orders: { continuity: number; momentum: number; energy: number };
+  drop_orders: { continuity: number; momentum: number; energy: number; sa?: number };
   cfl: number;
   cd: number | null;
   cl: number | null;
@@ -164,6 +164,7 @@ export interface NativeRunStatus {
 
 export interface NativeReport {
   physics: NativePhysics;
+  turbulence?: { model: string; variant: string; prandtl_t: number; wall_functions: boolean; yplus: { min: number; max: number; mean: number; fraction_above_2: number }; mu_t_max: number };
   convergence: { status: string; converged: boolean; iterations: number; criterion_orders: number; drop_orders: Record<string, number> | null; wall_time_s: number };
   freestream: { pressure: number; temperature: number; speed: number; density: number; mach: number; dynamic_pressure: number; reynolds?: number; mu?: number };
   reference: { area: number; length: number; moment_center: number[]; zones: string[] };
@@ -368,6 +369,7 @@ export async function downloadNative(id: string, format: "vtu" | "csv" | "report
 
 export interface CfdCaseForm {
   physics: PhysicsModel;
+  saFreestreamRatio?: number;
   speedMode: "velocity" | "mach";
   velocity: number;
   mach: number;
@@ -427,7 +429,7 @@ export function engineLimit(engine: CfdEngine, type: BoundaryType, physics: Phys
 }
 
 export function engineModelLimit(engine: CfdEngine, physics: PhysicsModel): string | null {
-  if (physics === "sa") return "cad.cfd.physics.limit.saSoon";
+  if (physics === "sa" && engine === "fluent") return "cad.cfd.physics.limit.fluentSa";
   if (engine === "fluent" && physics === "euler") return "cad.cfd.physics.limit.fluentEuler";
   return null;
 }
@@ -466,7 +468,7 @@ export function freestream(form: CfdCaseForm, bodyLength: number | null): Freest
 export const LOW_MACH = 0.3;
 export const LAMINAR_RE_LIMIT = 5e5;
 
-export type CaseWarningCode = "lowMach" | "lowMachNoPrecond" | "supersonic" | "laminarHighRe" | "meshFail" | "secondOrderTets" | "fluentCompressible";
+export type CaseWarningCode = "lowMach" | "lowMachNoPrecond" | "supersonic" | "laminarHighRe" | "saYplus" | "meshFail" | "secondOrderTets" | "fluentCompressible";
 
 export interface CaseWarning {
   code: CaseWarningCode;
@@ -486,6 +488,7 @@ export function caseWarnings(form: CfdCaseForm, fs: Freestream, opts: { engine: 
   }
   if (fs.mach > 1) out.push({ code: "supersonic", tone: "warn", vars: M });
   if (form.physics === "laminar" && fs.reynolds !== null && fs.reynolds > LAMINAR_RE_LIMIT) out.push({ code: "laminarHighRe", tone: "warn", vars: { re: fmt3(fs.reynolds) } });
+  if (form.physics === "sa") out.push({ code: "saYplus", tone: "warn" });
   if (opts.engine === "quasar" && opts.tetMesh && form.numerics.order === 2) out.push({ code: "secondOrderTets", tone: "warn" });
   if (opts.engine === "fluent" && fs.mach > LOW_MACH) out.push({ code: "fluentCompressible", tone: "warn", vars: M });
   return out;
@@ -506,6 +509,7 @@ export function formIssues(form: CfdCaseForm, zones: MeshZone[], engine: CfdEngi
   if (model) out.push({ key: model });
   if (engine === "fluent") return out;
   const fs = freestream(form, null);
+  if (form.physics === "sa" && !zones.some((z) => zoneCondition(form, z).type === "no_slip_wall")) out.push({ key: "cad.cfd.physics.issue.saWall" });
   const outletP = zones.map((z) => zoneCondition(form, z)).filter((b) => b.type === "pressure_outlet").map((b) => b.pressure ?? form.pressure);
   for (const z of zones) {
     const b = zoneCondition(form, z);
@@ -537,7 +541,8 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
   return {
     contract: "cfd-native/1.0",
     mesh_run_id: meshRunId,
-    physics: form.physics === "laminar" ? "laminar" : "euler",
+    physics: form.physics,
+    ...(form.physics === "sa" ? { sa_freestream_ratio: form.saFreestreamRatio ?? 3 } : {}),
     fluid: { ...form.fluid },
     freestream: {
       ...(form.speedMode === "velocity" ? { velocity: form.velocity } : { mach: form.mach }),
@@ -560,6 +565,7 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
   return {
     ...base,
     physics: req.physics,
+    saFreestreamRatio: req.sa_freestream_ratio ?? 3,
     speedMode: fs.mach !== null && fs.mach !== undefined ? "mach" : "velocity",
     velocity: fs.velocity ?? base.velocity,
     mach: fs.mach ?? base.mach,
@@ -605,7 +611,7 @@ export function runIndicators(live: LiveMonitor | null | undefined, conv: Conver
   return {
     iteration: live?.iteration ?? 0,
     maxIterations: conv.max_iterations,
-    drop: d ? Math.min(d.continuity, d.momentum, d.energy) : null,
+    drop: d ? Math.min(d.continuity, d.momentum, d.energy, d.sa ?? Infinity) : null,
     criterion: conv.orders,
     cfl: live?.cfl ?? null,
     sPerIter: live?.s_per_iter ?? null,
@@ -614,12 +620,13 @@ export function runIndicators(live: LiveMonitor | null | undefined, conv: Conver
 }
 
 /** Residuos escalados por grupo (continuidad, movimiento = norma de las tres, energía) de cada iteración. */
-export function residualSeries(history: LiveMonitor[]): { iteration: number; continuity: number; momentum: number; energy: number }[] {
+export function residualSeries(history: LiveMonitor[]): { iteration: number; continuity: number; momentum: number; energy: number; sa: number }[] {
   return history.map((h) => ({
     iteration: h.iteration,
     continuity: 10 ** -h.drop_orders.continuity,
     momentum: 10 ** -h.drop_orders.momentum,
     energy: 10 ** -h.drop_orders.energy,
+    sa: h.drop_orders.sa === undefined ? NaN : 10 ** -h.drop_orders.sa,
   }));
 }
 
@@ -671,6 +678,7 @@ export function solutionQuality(report: NativeReport): { verdict: SolutionVerdic
   else if (report.mass_imbalance > 1e-3) reasons.push("massImbalanceSmall");
   if (report.mesh.quality_verdict === "fail") reasons.push("meshFail");
   else if (report.mesh.quality_verdict === "warn") reasons.push("meshWarn");
+  if (report.turbulence && report.turbulence.yplus.max > 2) reasons.push("saYplus");
   const poor = reasons.some((r) => r === "notConverged" || r === "massImbalance" || r === "meshFail");
   return { verdict: poor ? "poor" : reasons.length ? "check" : "good", reasons };
 }

@@ -129,7 +129,7 @@ await test("bloqueos y petición cfd-native/1.0", () => {
   assert.deepEqual(keys({ ...form, boundaries: { inlet: { type: "total_pressure_inlet", total_pressure: 9e4, total_temperature: 300 } } }), ["p0"]);
   assert.deepEqual(keys({ ...form, boundaries: { inlet: { type: "total_pressure_inlet" } } }), ["totals"]);
   assert.deepEqual(keys({ ...form, boundaries: { inlet: { type: "supersonic_inlet" } } }), ["supersonic"]);
-  assert.deepEqual(keys({ ...form, physics: "sa" }), ["saSoon"]);
+  assert.deepEqual(keys({ ...form, physics: "sa" }), []);
   assert.deepEqual(keys(form, "fluent"), ["fluentEuler"]);
   assert.deepEqual(keys({ ...form, physics: "laminar" }, "fluent"), []);
   // Petición: sólo las zonas que existen y sólo los valores que admite cada condición.
@@ -151,7 +151,7 @@ await test("bloqueos y petición cfd-native/1.0", () => {
   assert.deepEqual(r.boundaries, { body: { type: "no_slip_wall", temperature: 350 }, outlet: { type: "pressure_outlet", pressure: 9e4 } });
   assert.deepEqual(r.freestream, { velocity: 50, pressure: 101325, temperature: 288.15 });
   assert.equal(lib.buildNativeRequest({ ...form, speedMode: "mach", physics: "sa" }, "m-0123456789ab", ZONES, "+y").freestream.mach, 0.5);
-  assert.equal(lib.buildNativeRequest({ ...form, physics: "sa" }, "m-0123456789ab", ZONES).physics, "euler");
+  assert.equal(lib.buildNativeRequest({ ...form, physics: "sa" }, "m-0123456789ab", ZONES).physics, "sa");
   // Ida y vuelta por formFromRequest.
   const back = lib.formFromRequest(r);
   assert.equal(back.physics, "laminar");
@@ -188,6 +188,9 @@ await test("pantalla 3: zona elegida, condición, Mach en vivo, avisos y «Revis
   // Pared sin deslizamiento con Euler: opción desactivada; con Laminar se puede y la tabla la refleja.
   const select = host.querySelector('[data-testid="cfd-zone-editor"] select') as HTMLSelectElement;
   assert.equal((select.querySelector('option[value="no_slip_wall"]') as HTMLOptionElement).disabled, true);
+  click(byText(host, "RANS SA"));
+  assert.ok(host.querySelector('[data-testid="warn-saYplus"]'));
+  assert.equal((byText(host, "RANS SA") as HTMLButtonElement).disabled, false);
   click(byText(host, "Laminar"));
   assert.equal((select.querySelector('option[value="no_slip_wall"]') as HTMLOptionElement).disabled, false);
   assert.equal(cond("body"), "Pared sin deslizamiento"); // por defecto con modelo viscoso
@@ -209,6 +212,7 @@ await test("pantalla 3: zona elegida, condición, Mach en vivo, avisos y «Revis
 
   // Fluent: la tabla enseña lo que aplicará y el selector queda desactivado con su explicación.
   const fl = mount(h(Screen, { engine: "fluent" }));
+  assert.equal((byText(fl.host, "RANS SA") as HTMLButtonElement).disabled, true);
   assert.equal((fl.host.querySelector('[data-testid="cfd-zone-editor"] select') as HTMLSelectElement).disabled, true);
   assert.ok(fl.host.textContent?.includes("la edición por zona sólo existe con Quasar"));
   assert.equal(fl.host.querySelector('[data-testid="cond-body"]')?.textContent, "Pared sin deslizamiento");
@@ -465,6 +469,21 @@ await test("pasos 4–6: habilitados con malla, estado de la corrida y resultado
   s = byId(buildCaseSteps({ ...base, mesh: { status: "none" }, active: "domain", solve }, t));
   assert.equal(s.physics.enabled, false);
   assert.equal(s.physics.subtitle, "Necesita una malla terminada");
+});
+
+await test("RANS SA: petición, residuo, bloqueo sin pared y calidad de y+", () => {
+  const form = { ...lib.defaultCaseForm(), physics: "sa" as const };
+  assert.equal(lib.buildNativeRequest(form, "m-0123456789ab", ZONES).physics, "sa");
+  assert.equal(lib.engineModelLimit("quasar", "sa"), null);
+  assert.ok(lib.engineModelLimit("fluent", "sa"));
+  assert.ok(lib.formIssues(form, ZONES.filter((z) => z.kind !== "wall"), "quasar").some((i: { key: string }) => i.key.endsWith("saWall")));
+  const live = { ...mon(20, 5), drop_orders: { continuity: 5, momentum: 5, energy: 5, sa: 1 } };
+  assert.equal(lib.runIndicators(live, form.convergence).drop, 1);
+  assert.equal(lib.residualSeries([live])[0].sa, 0.1);
+  const request = lib.buildNativeRequest({ ...form, saFreestreamRatio: 5 }, "m-0123456789ab", ZONES);
+  assert.equal(lib.formFromRequest(request).saFreestreamRatio, 5);
+  const saReport = { ...REPORT, physics: "sa" as const, turbulence: { model: "sa", variant: "standard-ft2", prandtl_t: 0.9, wall_functions: false, yplus: { min: 0.1, max: 5, mean: 2, fraction_above_2: 0.2 }, mu_t_max: 1e-3 } };
+  assert.deepEqual(lib.solutionQuality(saReport), { verdict: "check", reasons: ["saYplus"] });
 });
 
 console.log(`\n${passed} pruebas pasaron`);

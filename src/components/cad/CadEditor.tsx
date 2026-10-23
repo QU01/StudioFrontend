@@ -63,7 +63,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Activity, ArrowLeft, Box, Code2, Columns2, Layers, PenLine, Redo2, Undo2 } from "lucide-react";
+import { Activity, ArrowLeft, Box, Code2, Columns2, Droplets, Layers, PenLine, Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CadDeviation,
@@ -507,6 +507,8 @@ export function CadEditor({
     setStageState(next);
     if (next !== "design") setMeshMounted(true);
   }, []);
+  // «Extraer fluido» (CFD nativo, fase 5): abre Mallado en la pantalla «Extraer volumen de fluido».
+  const [extractSignal, setExtractSignal] = useState(0);
   const [treeOpen, setTreeOpen] = useState<boolean>(() => !narrowInitial());
   const [paramsOpen, setParamsOpen] = useState<boolean>(() => !narrowInitial());
   const [quoOpen, setQuoOpen] = useState(false);
@@ -2008,6 +2010,20 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
           ) : null}
           <button
             type="button"
+            onClick={() => {
+              setStage("mesh");
+              setExtractSignal((n) => n + 1);
+            }}
+            disabled={actionsDisabled}
+            title={disabledTitle ?? t("cad.cfd.extract.intro")}
+            className="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "13px", background: "transparent", color: "var(--ink-muted)", border: "1px solid var(--surface-3)" }}
+          >
+            <Droplets size={14} aria-hidden="true" />
+            {t("cad.cfd.extract.openFromEditor")}
+          </button>
+          <button
+            type="button"
             onClick={() => setExportOpen(true)}
             disabled={actionsDisabled}
             title={disabledTitle ?? undefined}
@@ -2054,6 +2070,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             exportBlockedReason={actionsDisabled ? (disabledTitle ?? t("cad.editor.loading")) : null}
             onFocusSolve={() => setStage("solve")}
             onFocusMesh={() => setStage("mesh")}
+            extractSignal={extractSignal}
           />
         </div>
       ) : null}

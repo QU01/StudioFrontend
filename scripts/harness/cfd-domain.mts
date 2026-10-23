@@ -179,24 +179,23 @@ await test("inspector: aviso de inclinación con Fluent y desaparece al girar el
   act(() => root.unmount());
 });
 
-await test("inspector: «Interno» lleva a la pantalla 2 y «Volver a externo» regresa", () => {
+await test("inspector: «Interno» abre la pantalla 2 y deja el bloque «Volumen de fluido»", () => {
   const log: unknown[] = [];
   let internal = 0;
   const { host, root } = mount(h(Controlled, { engine: "quasar", onInternal: () => (internal += 1), log }));
   click(byText(host, "Interno"));
   assert.equal(internal, 1);
   assert.equal((log.at(-1) as { domain: { mode: string } }).domain.mode, "internal");
-  assert.ok(host.querySelector("[data-testid=cfd-extract-step]"), "falta la tarjeta de extraer fluido");
-  click(byText(host, "Volver a externo"));
-  assert.equal((log.at(-1) as { domain: { mode: string } }).domain.mode, "external");
-  assert.ok(host.querySelector("[data-testid=cfd-domain-inspector]"));
-  // «Mi CAD ya es el fluido»: se queda en interno, sin dirección ni recinto.
-  click(byText(host, "Interno"));
-  click(byText(host, "Mi CAD ya es el fluido"));
-  assert.ok(host.querySelector("[data-testid=cfd-domain-inspector]"));
+  // En interno no hay dirección ni recinto; el CAD se malla tal cual o se vuelve a la extracción.
   assert.equal(host.querySelector("#cfd-alpha"), null);
+  assert.equal(host.querySelector("[data-testid=cfd-fluid-part]")?.textContent, "El CAD se malla tal cual: tiene que ser ya el volumen de fluido.");
+  click(byText(host, "Extraer volumen de fluido"));
+  assert.equal(internal, 2);
   click(byText(host, "Mallar y seguir"));
   assert.equal(log.at(-1), "mesh");
+  click(byText(host, "Restablecer"));
+  assert.equal((log.at(-1) as { domain: { mode: string } }).domain.mode, "external");
+  assert.ok(host.querySelector("#cfd-alpha"));
   act(() => root.unmount());
 });
 

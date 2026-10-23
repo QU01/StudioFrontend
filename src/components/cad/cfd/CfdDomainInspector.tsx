@@ -7,8 +7,8 @@
 // del vector unitario, y recinto alineado o girado con sus márgenes en múltiplos de L. Escribe la
 // petición `cfd-mesh/1.1` con `applyDomain`; la geometría y los avisos salen de `lib/cfdDomain.ts`.
 
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { AlertTriangle, Info, Layers, RotateCcw, XCircle } from "lucide-react";
+import { type CSSProperties, type ReactNode } from "react";
+import { AlertTriangle, Droplets, Info, Layers, RotateCcw, XCircle } from "lucide-react";
 import type { CfdMeshRequest } from "@/lib/meshing";
 import {
   ANGLE_LIMIT_DEG,
@@ -224,14 +224,16 @@ export interface CfdDomainInspectorProps {
   engine: CfdEngine;
   bodyLength: number | null;
   disabled?: boolean;
-  /** «Interno» lleva a la pantalla 2 (extraer el volumen de fluido). */
+  /** «Interno» lleva a la pantalla 2 (extraer el volumen de fluido); también el botón del bloque «Volumen de fluido». */
   onInternal?: () => void;
+  /** Resumen de la pieza de fluido extraída (o null si el CAD se malla tal cual). */
+  fluidPart?: string | null;
   onMesh?: () => void;
   meshDisabled?: boolean;
   meshTitle?: string;
 }
 
-export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled, onInternal, onMesh, meshDisabled, meshTitle }: CfdDomainInspectorProps) {
+export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled, onInternal, fluidPart, onMesh, meshDisabled, meshTitle }: CfdDomainInspectorProps) {
   const t = useT();
   const kind: FlowKind = req.domain.mode;
   const flow = readFlow(req.domain.flow_direction);
@@ -241,7 +243,6 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
     downstream: req.domain.enclosure.downstream,
     lateral: req.domain.enclosure.lateral,
   };
-  const [extract, setExtract] = useState(false);
   const write = (p: Partial<{ kind: FlowKind; flow: FlowState; orientation: EnclosureOrientation; margins: EnclosureMargins }>) =>
     onChange(applyDomain(req, { kind, flow, orientation, margins, ...p }));
 
@@ -251,27 +252,8 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
   for (const f of enclosureBox(UNIT_BODY, 1, flow.axis, v, orientation, margins).faces) counts[f.label] += 1;
 
   const reset = () => {
-    setExtract(false);
     onChange(applyDomain(req, { kind: "external", flow: { axis: "+x", alpha: 0, beta: 0 }, orientation: "axis", margins: DEFAULT_MARGINS }));
   };
-
-  if (extract && kind === "internal") {
-    return (
-      <section style={{ ...box, border: "1px solid rgba(58,160,255,0.30)" }} data-testid="cfd-extract-step">
-        <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t("cad.cfd.extract.title")}</span>
-        <span style={{ ...hint, color: "var(--ink-muted)" }}>{t("cad.cfd.extract.body")}</span>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="inline-flex h-8 items-center gap-2 rounded-md px-3" style={ghost} disabled={disabled}
-            onClick={() => { setExtract(false); write({ kind: "external" }); }}>
-            {t("cad.cfd.extract.back")}
-          </button>
-          <button type="button" className="inline-flex h-8 items-center gap-2 rounded-md px-3" style={ghost} onClick={() => setExtract(false)}>
-            {t("cad.cfd.extract.proceed")}
-          </button>
-        </div>
-      </section>
-    );
-  }
 
   return (
     <div className="flex flex-col gap-3" data-testid="cfd-domain-inspector">
@@ -285,7 +267,6 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
             disabled={disabled}
             onClick={() => {
               write({ kind: "internal" });
-              setExtract(true);
               onInternal?.();
             }}
           >
@@ -314,7 +295,19 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
             <WarningLine key={w.code} w={w} />
           ))}
         </>
-      ) : null}
+      ) : (
+        <Block title={t("cad.cfd.extract.fluidTitle")}>
+          <span data-testid="cfd-fluid-part" style={{ ...hint, color: "var(--ink-muted)" }}>
+            {fluidPart ?? t("cad.cfd.extract.fluidNone")}
+          </span>
+          {onInternal ? (
+            <button type="button" onClick={onInternal} disabled={disabled} className="inline-flex h-8 items-center gap-2 self-start rounded-md px-3" style={ghost}>
+              <Droplets size={13} aria-hidden="true" />
+              {t("cad.cfd.extract.openExtract")}
+            </button>
+          ) : null}
+        </Block>
+      )}
       <div className="flex gap-2">
         <button type="button" onClick={reset} disabled={disabled} className="inline-flex h-9 items-center gap-2 rounded-md px-3" style={ghost}>
           <RotateCcw size={14} aria-hidden="true" />

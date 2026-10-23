@@ -85,6 +85,10 @@ import { CfdWorkspace, CfdWorkspaceHeader, cfdSlot } from "../cfd/CfdWorkspace";
 import { CfdCaseSteps, buildCaseSteps, type CfdStepId } from "../cfd/CfdCaseSteps";
 import { CfdDomainInspector } from "../cfd/CfdDomainInspector";
 import { CfdDomainViewer } from "../cfd/CfdDomainViewer";
+import { CfdExtractInspector } from "../cfd/CfdExtractInspector";
+import { CfdExtractViewer } from "../cfd/CfdExtractViewer";
+import { useFluidExtract } from "../cfd/useFluidExtract";
+import { roleCounts, type FluidExtractResult } from "@/lib/cfdExtract";
 import {
   applyDomain,
   domainSummary,
@@ -125,6 +129,8 @@ export interface MeshStudioProps {
   onFocusSolve?: () => void;
   /** Etapa Simulación → Mallado cuando aún no hay malla FEM. */
   onFocusMesh?: () => void;
+  /** Cada cambio abre la pantalla «Extraer volumen de fluido» (botón «Extraer fluido» del editor CAD). */
+  extractSignal?: number;
 }
 
 type Phase =
@@ -198,6 +204,7 @@ export function MeshStudio({
   exportBlockedReason = null,
   onFocusSolve,
   onFocusMesh,
+  extractSignal = 0,
 }: MeshStudioProps) {
   const t = useT();
   const initialPath = target.kind === "mesh_new" ? target.geometryPath ?? "" : "";
@@ -227,6 +234,19 @@ export function MeshStudio({
   const [engine, setEngine] = useState<CfdEngine>("quasar");
   const [cfdStep, setCfdStep] = useState<CfdStepId | null>(null);
   const [measuredBody, setMeasuredBody] = useState<{ path: string; domain: MeshDomainReport } | null>(null);
+  // Pantalla 2 (fase 5): extracción del volumen de fluido y la pieza que deja (con la geometría de origen).
+  const [extracting, setExtracting] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [fluidPart, setFluidPart] = useState<{ name: string; path: string; source: string; inlet: number; outlet: number; selections: string[] } | null>(null);
+  const [seenExtractSignal, setSeenExtractSignal] = useState(0);
+  if (extractSignal !== seenExtractSignal) {
+    // Ajuste durante el render (no en un efecto): el editor pide abrir la extracción.
+    setSeenExtractSignal(extractSignal);
+    setAnalysis("cfd");
+    setCfdStep("domain");
+    setExtracting(true);
+    setCfdReq((r) => applyDomain(r, { kind: "internal", flow: readFlow(r.domain.flow_direction), orientation: r.domain.enclosure.orientation ?? "axis", margins: { upstream: r.domain.enclosure.upstream, downstream: r.domain.enclosure.downstream, lateral: r.domain.enclosure.lateral } }));
+  }
 
   // Disponibilidad de Gmsh (causa y remedio literales si falta).
   useEffect(() => {
@@ -315,7 +335,9 @@ export function MeshStudio({
 
   const startMesh = useCallback(async () => {
     let geometryPath = req.geometry.path;
-    if (draftId) {
+    // Con un sólido de fluido extraído (fase 5) se malla esa pieza, no el borrador del editor.
+    const fluidActive = !isFem && fluidPart !== null && cfdReq.geometry.path === fluidPart.path;
+    if (draftId && !fluidActive) {
       // Desde el editor: exportar el STEP del borrador y usar ese artefacto.
       setPhase({ kind: "exporting", since: Date.now() });
       const out = await exportCadDraft(draftId, { outputs: ["step", "stl"] });
@@ -360,7 +382,7 @@ export function MeshStudio({
       return;
     }
     setRunId(res.run.run_id);
-  }, [req, cfdReq, femReq, isFem, draftId, t]);
+  }, [req, cfdReq, femReq, isFem, draftId, fluidPart, t]);
 
   // Malla FEM abierta y su simulación (antes de QUO: el contexto y la vigilancia de `fem_solve` la usan).
   const femFaceGroups = useMemo((): FemFaceGroup[] | null => {
@@ -625,7 +647,12 @@ export function MeshStudio({
     return `${(v / 1e6).toPrecision(3)} MPa`;
   };
 
-  const geometryText = draftId ? t("cad.mesh.studio.fromDraft", { name: draftName ?? draftId }) : geometryLabel(req.geometry.path);
+  const fluidActive = !isFem && fluidPart !== null && cfdReq.geometry.path === fluidPart.path;
+  const geometryText = fluidActive
+    ? fluidPart.name
+    : draftId
+      ? t("cad.mesh.studio.fromDraft", { name: draftName ?? draftId })
+      : geometryLabel(req.geometry.path);
   const unavailable = avail !== null && !avail.available;
   const exportBlocked = exportBlockedReason !== null;
 
@@ -681,6 +708,43 @@ export function MeshStudio({
     setCfdReq((r) => applyDomain(r, { kind: tp.kind, flow: readFlow(r.domain.flow_direction), orientation: r.domain.enclosure.orientation ?? "axis", margins: tp.margins }));
     setCfdStep("domain");
   };
+  // ── Pantalla 2: extraer el volumen de fluido ──────────────────────────────
+  const extractOpen = domainStep && extracting;
+  const extractSource = fluidActive ? fluidPart.source : cfdReq.geometry.path;
+  const fluidEx = useFluidExtract({
+    active: active && extractOpen,
+    source: { path: extractSource || null, draftId: extractSource ? undefined : draftId },
+    flowDirection: cfdFlow.axis,
+  });
+  const setExtractAxis = (axis: typeof cfdFlow.axis) =>
+    setCfdReq((r) => applyDomain(r, { kind: "internal", flow: { axis, alpha: 0, beta: 0 }, orientation: cfdOrientation, margins: cfdMargins }));
+  const onFluidCreated = (res: FluidExtractResult) => {
+    if (!res.part) return;
+    const part = res.part;
+    const counts = roleCounts(res.mouths, {});
+    const names = res.named_selections.map((n) => n.name);
+    setFluidPart({ name: part.name, path: part.path, source: extractSource, inlet: counts.inlet, outlet: counts.outlet, selections: names });
+    // La pieza nueva se malla en interno; sus tapas son las selecciones inlet / outlet (las anteriores
+    // con el mismo nombre se sustituyen).
+    setCfdReq((r) => ({
+      ...r,
+      geometry: { ...r.geometry, path: part.path, cad_invocation_id: null },
+      named_selections: [...r.named_selections.filter((n) => !names.includes(n.name)), ...res.named_selections],
+    }));
+    setExtracting(false);
+    setPicking(false);
+  };
+  const leaveExtract = () => {
+    setExtracting(false);
+    setPicking(false);
+    if (fluidActive) {
+      const drop = fluidPart.selections;
+      setCfdReq((r) => ({ ...r, geometry: { ...r.geometry, path: draftId ? "" : fluidPart.source }, named_selections: r.named_selections.filter((n) => !drop.includes(n.name)) }));
+      setFluidPart(null);
+    }
+    setCfdReq((r) => applyDomain(r, { kind: "external", flow: readFlow(r.domain.flow_direction), orientation: cfdOrientation, margins: cfdMargins }));
+  };
+  const fluidSummary = fluidActive ? t("cad.cfd.extract.fluidPart", { name: fluidPart.name, inlet: fluidPart.inlet, outlet: fluidPart.outlet }) : null;
   const since = phase.kind === "exporting" || phase.kind === "running" ? phase.since : null;
   const elapsed = since !== null ? Math.max(0, Math.round((now - since) / 1000)) : 0;
 
@@ -765,12 +829,26 @@ export function MeshStudio({
             <>
               {isFem ? (
                 <FemSetupForm value={femReq} onChange={setFemReq} disabled={busy} />
+              ) : extractOpen ? (
+                <CfdExtractInspector
+                  ex={fluidEx}
+                  flowAxis={cfdFlow.axis}
+                  onFlowAxis={setExtractAxis}
+                  picking={picking}
+                  onPicking={setPicking}
+                  partName={draftId && !extractSource ? (draftName ?? draftId) : geometryLabel(extractSource)}
+                  disabled={busy}
+                  onBack={leaveExtract}
+                  onCreated={onFluidCreated}
+                />
               ) : domainStep ? (
                 <CfdDomainInspector
                   req={cfdReq}
                   onChange={setCfdReq}
                   engine={engine}
                   bodyLength={body?.body_length ?? null}
+                  onInternal={() => setExtracting(true)}
+                  fluidPart={fluidSummary}
                   disabled={busy}
                   meshDisabled={meshDisabled}
                   meshTitle={draftId && exportBlockedReason ? exportBlockedReason : undefined}
@@ -985,7 +1063,15 @@ export function MeshStudio({
         {/* Visor + resultados */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={cfdCase ? cfdSlot("viewer") : undefined}>
           <div className="relative min-h-0" style={{ flex: "3 1 0" }}>
-            {domainStep ? (
+            {extractOpen ? (
+              <CfdExtractViewer
+                active={active}
+                result={fluidEx.result}
+                roles={fluidEx.roles}
+                picking={picking}
+                onPick={(face) => fluidEx.addFaces([face])}
+              />
+            ) : domainStep ? (
               <CfdDomainViewer
                 active={active}
                 kind={cfdReq.domain.mode}

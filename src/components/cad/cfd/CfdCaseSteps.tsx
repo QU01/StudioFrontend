@@ -8,6 +8,7 @@
 import { useState, type CSSProperties } from "react";
 import { Check, Circle, CircleDot, TriangleAlert } from "lucide-react";
 import { CFD_TEMPLATES, type CfdTemplate } from "@/lib/cfdDomain";
+import type { RunPhase } from "@/lib/cfdNative";
 import { labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
 
@@ -27,6 +28,17 @@ export interface CaseStepsInput {
   domainSummary: string;
   domainWarnings: number;
   mesh: { status: "none" | "running" | "ok" | "error"; cells?: number | null; verdict?: string | null };
+  /** Pasos 4–6 (fase 6): resumen del caso, la corrida abierta y sus resultados. */
+  solve?: {
+    summary: string;
+    issues: number;
+    warnings: number;
+    phase: RunPhase | null;
+    iteration?: number | null;
+    maxIterations?: number | null;
+    hasResults: boolean;
+    cd?: number | null;
+  };
 }
 
 const ORDER: CfdStepId[] = ["geometry", "domain", "mesh", "physics", "run", "results"];
@@ -36,10 +48,17 @@ export function buildCaseSteps(input: CaseStepsInput, t: Translate): CfdStep[] {
     geometry: Boolean(input.geometry),
     domain: input.mesh.status === "ok" || input.active === "mesh",
     mesh: input.mesh.status === "ok",
-    physics: false,
-    run: false,
+    physics: Boolean(input.solve?.phase),
+    run: input.solve?.phase === "converged" || input.solve?.phase === "unconverged",
     results: false,
   };
+  const sv = input.solve;
+  const runSub = !sv?.phase
+    ? t("cad.cfd.steps.runNone")
+    : sv.phase === "solving" || sv.phase === "queued"
+      ? t("cad.cfd.steps.runSolving", { it: sv.iteration ?? 0, max: sv.maxIterations ?? "—" })
+      : t(`cad.cfd.run.phase_${sv.phase}`);
+  const resultsSub = sv?.hasResults ? (sv.cd !== null && sv.cd !== undefined ? `Cd ${Number(sv.cd.toPrecision(4))}` : t("cad.cfd.steps.resultsReady")) : t("cad.cfd.steps.resultsNone");
   const meshSub =
     input.mesh.status === "ok"
       ? t("cad.cfd.steps.meshOk", { cells: input.mesh.cells?.toLocaleString() ?? "—", verdict: input.mesh.verdict ?? "—" })
@@ -52,15 +71,24 @@ export function buildCaseSteps(input: CaseStepsInput, t: Translate): CfdStep[] {
     geometry: input.geometry ?? t("cad.cfd.steps.noGeometry"),
     domain: input.domainSummary,
     mesh: meshSub,
-    physics: t("cad.cfd.steps.later"),
-    run: t("cad.cfd.steps.later"),
-    results: t("cad.cfd.steps.later"),
+    physics: input.mesh.status === "ok" && sv ? sv.summary : t("cad.cfd.steps.needMesh"),
+    run: runSub,
+    results: resultsSub,
   };
   return ORDER.map((id) => {
-    const warn = (id === "domain" && input.domainWarnings > 0) || (id === "mesh" && (input.mesh.status === "error" || input.mesh.verdict === "fail"));
+    const warn =
+      (id === "domain" && input.domainWarnings > 0) ||
+      (id === "mesh" && (input.mesh.status === "error" || input.mesh.verdict === "fail")) ||
+      (id === "physics" && !!sv && input.mesh.status === "ok" && (sv.issues > 0 || sv.warnings > 0)) ||
+      (id === "run" && (sv?.phase === "error" || sv?.phase === "unconverged"));
     const status: CfdStepStatus = id === input.active ? (warn ? "warn" : "active") : warn ? "warn" : done[id] ? "done" : "pending";
-    // La geometría se elige fuera del caso y los pasos 4–6 llegan con la fase 6.
-    const enabled = id === "domain" || (id === "mesh" && Boolean(input.geometry));
+    // La geometría se elige fuera del caso; contornos y ejecución piden una malla, y resultados, una corrida terminada en «ok».
+    const meshOk = input.mesh.status === "ok" && Boolean(sv);
+    const enabled =
+      id === "domain" ||
+      (id === "mesh" && Boolean(input.geometry)) ||
+      ((id === "physics" || id === "run") && meshOk) ||
+      (id === "results" && meshOk && Boolean(sv?.hasResults));
     return { id, status, subtitle: subtitle[id], enabled };
   });
 }

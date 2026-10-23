@@ -1,9 +1,11 @@
-// Fragmento del diccionario: espacio de trabajo «Caso CFD» (plan CFD nativo, fases 4 y 5, 2026-10-23).
+// Fragmento del diccionario: espacio de trabajo «Caso CFD» (plan CFD nativo, fases 4–6, 2026-10-23; las
+// pantallas 3–5 viven en `cfdRun.ts` y se mezclan aquí).
 // `cfdEn` es la fuente (inglés, `as const`); `cfdEs` debe tener EXACTAMENTE la misma forma (lo exige
 // `Widen`). Se monta en `en.ts` / `es.ts` dentro de `cad` → claves `cad.cfd.<grupo>.<clave>`. Los
 // textos salen del lienzo de diseño «CFD nativo — interfaz».
 
 import type { Widen } from "./en";
+import { cfdRunEn, cfdRunEs } from "./cfdRun";
 
 export const cfdEn = {
   workspace: {
@@ -33,6 +35,11 @@ export const cfdEn = {
     meshOk: "{cells} cells · {verdict}",
     meshError: "Meshing failed",
     later: "Coming in a later release",
+    needMesh: "Needs a finished mesh",
+    runNone: "Not run yet",
+    runSolving: "Iteration {it} / {max}",
+    resultsNone: "No results yet",
+    resultsReady: "Ready",
   },
   template: {
     title: "Template",
@@ -159,6 +166,7 @@ export const cfdEn = {
     pickHint: "Selecting cap faces: click the solid.",
     noPreview: "No preview yet.",
   },
+  ...cfdRunEn,
 } as const;
 
 export const cfdEs: Widen<typeof cfdEn> = {
@@ -189,6 +197,11 @@ export const cfdEs: Widen<typeof cfdEn> = {
     meshOk: "{cells} celdas · {verdict}",
     meshError: "El mallado falló",
     later: "Llega en una versión posterior",
+    needMesh: "Necesita una malla terminada",
+    runNone: "Aún sin ejecutar",
+    runSolving: "Iteración {it} / {max}",
+    resultsNone: "Aún sin resultados",
+    resultsReady: "Listos",
   },
   template: {
     title: "Plantilla",
@@ -315,4 +328,5 @@ export const cfdEs: Widen<typeof cfdEn> = {
     pickHint: "Eligiendo caras de tapa: haz clic en el sólido.",
     noPreview: "Aún no hay vista previa.",
   },
+  ...cfdRunEs,
 };

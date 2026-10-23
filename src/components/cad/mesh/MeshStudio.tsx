@@ -88,6 +88,7 @@ import { CfdDomainViewer } from "../cfd/CfdDomainViewer";
 import { CfdExtractInspector } from "../cfd/CfdExtractInspector";
 import { CfdExtractViewer } from "../cfd/CfdExtractViewer";
 import { useFluidExtract } from "../cfd/useFluidExtract";
+import { CfdSolveInspector, CfdSolveViewer, isSolveStep, useCfdSolveStage, type SolveStep } from "../cfd/CfdSolveStage";
 import { roleCounts, type FluidExtractResult } from "@/lib/cfdExtract";
 import {
   applyDomain,
@@ -690,6 +691,20 @@ export function MeshStudio({
   }, [active, cfdCase, cfdPath, cfdStlUnits, measuredBody?.path]);
   const body = report?.domain?.body_box ? report.domain : measuredBody?.path === cfdPath ? measuredBody.domain : null;
   const meshDisabled = busy || unavailable || (!draftId && !req.geometry.path) || (draftId !== undefined && exportBlocked);
+  // Pantallas 3–5 (fase 6): contornos y física, ejecución y resultados. Con Fluent, la ejecución y sus
+  // resultados siguen en su panel y en el visor de siempre.
+  const nativeMeshId =
+    !isFem && run?.status === "ok" && run.run_id === runId && report?.kind !== "fem" && report?.files?.some((f) => f.format === "fluent") ? runId : null;
+  const solve = useCfdSolveStage({
+    active: active && cfdCase,
+    meshRunId: nativeMeshId,
+    engine,
+    bodyLength: body?.body_length ?? null,
+    verdict: (report?.quality as MeshQuality | undefined)?.verdict ?? null,
+    elementsByType: report?.elements?.by_type ?? null,
+  });
+  const solveInspector = cfdCase && isSolveStep(step);
+  const solveViewer = solveInspector && (engine === "quasar" || step === "physics");
   const caseSteps = buildCaseSteps(
     {
       active: step,
@@ -701,6 +716,7 @@ export function MeshStudio({
         cells: report?.elements?.total ?? null,
         verdict: (report?.quality as MeshQuality | undefined)?.verdict ?? null,
       },
+      solve: solve.steps,
     },
     t,
   );
@@ -829,6 +845,13 @@ export function MeshStudio({
             <>
               {isFem ? (
                 <FemSetupForm value={femReq} onChange={setFemReq} disabled={busy} />
+              ) : solveInspector ? (
+                <CfdSolveInspector
+                  stage={solve}
+                  step={step as SolveStep}
+                  onStep={setCfdStep}
+                  onCompareFluent={() => setEngine("fluent")}
+                />
               ) : extractOpen ? (
                 <CfdExtractInspector
                   ex={fluidEx}
@@ -866,7 +889,7 @@ export function MeshStudio({
                   domainSlot={cfdCase ? null : undefined}
                 />
               )}
-              {domainStep ? null : (
+              {domainStep || solveInspector ? null : (
               <button
                 type="button"
                 onClick={() => void startMesh()}
@@ -1062,6 +1085,10 @@ export function MeshStudio({
 
         {/* Visor + resultados */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={cfdCase ? cfdSlot("viewer") : undefined}>
+          {solveViewer ? (
+            <CfdSolveViewer stage={solve} step={step as SolveStep} active={active} preview={preview} />
+          ) : (
+          <>
           <div className="relative min-h-0" style={{ flex: "3 1 0" }}>
             {extractOpen ? (
               <CfdExtractViewer
@@ -1294,6 +1321,8 @@ export function MeshStudio({
               />
             </div>
           ) : null}
+          </>
+          )}
         </div>
       </StudioBody>
     </div>

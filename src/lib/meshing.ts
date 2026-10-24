@@ -139,7 +139,8 @@ export interface FemMeshRequest {
   face_groups: FaceGroup[];
   body_groups: BodyGroup[];
   sizing: CfdMeshRequest["sizing"];
-  element: { order: 1 | 2; curved: boolean; optimize_high_order: boolean };
+  /** `refine_curved` ausente (peticiones guardadas antes de existir) ⇒ activo, como en el backend. */
+  element: { order: 1 | 2; curved: boolean; optimize_high_order: boolean; refine_curved?: boolean };
   algorithm_3d: CfdMeshRequest["algorithm_3d"];
   output_units: "m" | "mm";
   outputs: FemOutput[];
@@ -169,7 +170,7 @@ export function defaultFemRequest(path = ""): FemMeshRequest {
       local: [],
       refinement_boxes: [],
     },
-    element: { order: 2, curved: true, optimize_high_order: true },
+    element: { order: 2, curved: true, optimize_high_order: true, refine_curved: true },
     algorithm_3d: "delaunay",
     output_units: "m",
     outputs: ["abaqus", "msh"],
@@ -214,6 +215,36 @@ export interface MeshRunStatus {
   duration_s?: number;
   summary?: MeshRunSummary;
   error?: { code?: string; message?: string } | null;
+  /** Corrida cuyo informe llegó a escribirse pero el backend se reinició antes de anotarlo: se recuperó. */
+  recovered?: boolean;
+  /** Sólo mientras corre (`status: "running"`): etapa del worker (`geometria`, `volumen`, `refinado_1`…). */
+  stage?: string;
+  worker_pid?: number;
+  /** ISO-8601 del último latido del worker. */
+  heartbeat_at?: string;
+}
+
+/** Código de `error.code` de una corrida cuyo backend se reinició a mitad de mallado. */
+export const MESH_INTERRUPTED = "interrupted";
+
+export function isInterruptedRun(run: Pick<MeshRunStatus, "status" | "error"> | null | undefined): boolean {
+  return run?.status === "error" && run.error?.code === MESH_INTERRUPTED;
+}
+
+/**
+ * Clave i18n de una etapa del worker. `refinado_<k>` (pasada k del refinado local) sale con su número;
+ * una etapa desconocida (worker más nuevo que la UI) devuelve `null` y se muestra tal cual.
+ */
+const MESH_STAGES = ["geometria", "selecciones", "superficie", "volumen", "inflacion", "orden_2", "calidad", "exportacion", "fin"];
+
+export function meshStageLabel(
+  stage: string | null | undefined,
+  t: (path: string, vars?: Record<string, string | number>) => string,
+): string | null {
+  if (!stage) return null;
+  const pass = /^refinado_(\d+)$/.exec(stage);
+  if (pass) return t("cad.mesh.stage.refinado", { n: Number(pass[1]) });
+  return MESH_STAGES.includes(stage) ? t(`cad.mesh.stage.${stage}`) : stage;
 }
 
 export interface SpectrumBin {
@@ -289,6 +320,74 @@ export interface MeshFace {
   interface?: boolean;
 }
 
+/** Una pasada del refinado local de zonas curvas (orden 2). `skipped` ⇒ no se ejecutó (tope de elementos). */
+export interface FemRefinementPass {
+  pass: number;
+  factor: number;
+  skipped?: string;
+  relaxed?: boolean;
+  refined_nodes?: number;
+  estimated_elements?: number;
+  elements?: number;
+  invalid_before?: number;
+  invalid_after?: number;
+  seconds?: number;
+}
+
+/** `report.element` de una malla FEM: tipo de elemento y qué hizo el worker con los curvos invertidos. */
+export interface FemElementReport {
+  order: 1 | 2;
+  nodes_per_element: number;
+  abaqus: string;
+  nastran: string;
+  /** Elementos de orden 2 invertidos al curvar, antes de cualquier arreglo. */
+  invalid_before_optimization?: number;
+  invalid_after_refinement?: number;
+  invalid_after_optimization?: number;
+  refinement?: { max_elements?: number; passes: FemRefinementPass[] };
+  /** Elementos que conservan aristas rectas (el resto de la malla sigue curvada). */
+  locally_straightened_elements?: number;
+  /** Último recurso: TODA la malla con aristas rectas. */
+  straightened?: boolean;
+}
+
+/** Línea de aviso sobre los elementos curvos: clave i18n bajo `cad.mesh.fem.` y sus variables. */
+export interface CurvedNote {
+  key: "untangled" | "refined" | "refinedLocal" | "localStraight" | "refineCapped" | "straightened" | "straightenedRefined";
+  vars: Record<string, number>;
+}
+
+/**
+ * Qué decir de los elementos de orden 2 que se invertían al curvar, según lo que hizo el worker:
+ * refinado local (pasadas ejecutadas, invertidos que quedaron), aristas rectas sólo en los que siguen
+ * invertidos (`locally_straightened_elements`; el resto curvado) o, como último recurso, malla entera
+ * recta (`straightened`). Sin invertidos al curvar ⇒ lista vacía.
+ */
+export function curvedNotes(el: FemElementReport | null | undefined): CurvedNote[] {
+  const n = el?.invalid_before_optimization ?? 0;
+  if (!el || !n) return [];
+  const ran = (el.refinement?.passes ?? []).filter((p) => !p.skipped);
+  const capped = (el.refinement?.passes ?? []).some((p) => p.skipped);
+  const k = ran.length;
+  const last = ran.length ? ran[ran.length - 1].invalid_after : undefined;
+  const afterRefine = el.invalid_after_refinement ?? last;
+  const notes: CurvedNote[] = [];
+  if (el.straightened) {
+    notes.push(
+      k
+        ? { key: "straightenedRefined", vars: { n, k, left: afterRefine ?? n } }
+        : { key: "straightened", vars: { n } },
+    );
+    return notes;
+  }
+  if (k) notes.push({ key: afterRefine ? "refinedLocal" : "refined", vars: { n, k, left: afterRefine ?? 0 } });
+  else if (capped) notes.push({ key: "refineCapped", vars: { n } });
+  const local = el.locally_straightened_elements ?? 0;
+  if (local) notes.push({ key: "localStraight", vars: { n, m: local } });
+  if (!notes.length) notes.push({ key: "untangled", vars: { n } });
+  return notes;
+}
+
 export interface MeshReport {
   selectable_faces?: { name: string; type: string; face_id: number; selection: string }[];
   status: "ok" | "error";
@@ -298,7 +397,7 @@ export interface MeshReport {
   faces?: MeshFace[];
   selections?: { name: string; type: PatchType | FaceGroupType | "free" | "interface"; faces: number[]; mesh_faces: number; nodes?: number }[];
   /** FEM */
-  element?: { order: 1 | 2; nodes_per_element: number; abaqus: string; nastran: string; invalid_before_optimization?: number; invalid_after_optimization?: number; straightened?: boolean };
+  element?: FemElementReport;
   bodies?: { id: number; group: string; cad_volume: number | null; bbox: number[]; elements?: number }[];
   body_groups?: { name: string; bodies: number[]; elements: number; mesh_volume: number; cad_volume: number | null; volume_error: number | null }[];
   output_units?: "m" | "mm";
@@ -490,7 +589,7 @@ export async function listMeshRuns(limit = 50): Promise<MeshRunStatus[] | null> 
 }
 
 /** Descarga autenticada de un formato (OpenFOAM llega en zip). false si falla. */
-export async function downloadMesh(runId: string, format: MeshOutput): Promise<boolean> {
+export async function downloadMesh(runId: string, format: MeshOutput | "html" | "csv" | "bundle"): Promise<boolean> {
   if (!getAccessToken()) return false;
   try {
     const res = await fetchWithAuth(`${BASE}/runs/${encodeURIComponent(runId)}/download?format=${format}`);

@@ -590,6 +590,7 @@ export function PhyGenericView({
         siblingRun,
         setSiblingRun,
         modelNames: modelNames ?? {},
+        run,
       }
     : null;
 
@@ -770,6 +771,16 @@ export function PhyGenericView({
           onRetry={retry}
         />
       ) : (
+        <>
+        {/* Slots de stage "explorer" (World4, F10): una vista propia del modelo, a todo el
+            ancho y antes del riel; el resto de etapas sigue igual debajo. */}
+        {slotCtx
+          ? slots.map((s, i) =>
+              s.stage === "explorer" ? (
+                <SlotRenderer key={slotKey(s, i)} slot={s} ctx={slotCtx} index={i} />
+              ) : null,
+            )
+          : null}
         <div className="flex flex-col gap-6 xl:flex-row xl:gap-8">
           <PhyStageRail
             states={stageStates}
@@ -990,6 +1001,7 @@ export function PhyGenericView({
             </div>
           </div>
         </div>
+        </>
       )}
     </div>
   );

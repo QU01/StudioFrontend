@@ -22,7 +22,8 @@ const css = await postcss([tailwind()]).process(
 );
 fs.writeFileSync(path.join(output, "styles.css"), css.css);
 await esbuild.build({
-  entryPoints: ["scripts/harness/prime-radiant.tsx"],
+  // Optional entry: node scripts/run-prime-radiant-harness.mjs scripts/harness/<file>.tsx
+  entryPoints: [process.argv[2] ?? "scripts/harness/prime-radiant.tsx"],
   outfile: path.join(output, "harness.mjs"),
   bundle: true,
   format: "esm",
@@ -33,6 +34,9 @@ await esbuild.build({
     {
       name: "test-seams",
       setup(build) {
+        // Node cannot import stylesheets (e.g. @xyflow/react/dist/style.css); the harness has its own CSS.
+        build.onResolve({ filter: /\.css$/ }, (args) => ({ path: args.path, namespace: "stub-css" }));
+        build.onLoad({ filter: /.*/, namespace: "stub-css" }, () => ({ contents: "", loader: "js" }));
         build.onLoad({ filter: /[/\\]lib[/\\]auth\.ts$/ }, () => ({
           contents:
             "export const fetchWithAuth=(...args)=>fetch(...args); export const getAccessToken=()=>null; export const getCurrentUser=()=>null;",

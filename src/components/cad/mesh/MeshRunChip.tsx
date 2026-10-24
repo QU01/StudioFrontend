@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from "react";
 import { ExternalLink, Layers, Loader2 } from "lucide-react";
-import { getMeshRun, type MeshRunStatus } from "@/lib/meshing";
+import { getMeshRun, isInterruptedRun, meshStageLabel, type MeshRunStatus } from "@/lib/meshing";
 import { openInCad } from "@/stores/cadNavigation";
 import { Badge, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
@@ -59,10 +59,10 @@ export function MeshRunChip({ runId }: { runId: string }) {
       {run === null ? null : run.status === "running" ? (
         <span className="inline-flex items-center gap-1" style={{ ...monoStyle, fontSize: "11px" }}>
           <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-          {t("cad.mesh.runs.running")}
+          {[t("cad.mesh.runs.running"), meshStageLabel(run.stage, t)].filter(Boolean).join(" · ")}
         </span>
       ) : run.status === "error" ? (
-        <Badge tone="err">{t("cad.mesh.runs.error")}</Badge>
+        <Badge tone="err">{t(isInterruptedRun(run) ? "cad.mesh.runs.interrupted" : "cad.mesh.runs.error")}</Badge>
       ) : verdict ? (
         <Badge tone={verdict === "pass" ? "ok" : verdict === "warn" ? "warn" : "err"}>{t(`cad.mesh.verdict.${verdict}`)}</Badge>
       ) : null}

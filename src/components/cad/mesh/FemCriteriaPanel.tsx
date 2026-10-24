@@ -6,6 +6,7 @@
 
 import type { CSSProperties } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import type { FemAnalysisType } from "@/lib/fem";
 import { METRICS, METRIC_ORDER, newCriterion, type CriterionMetric, type FemCriterion } from "@/lib/femCriteria";
 import { monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
@@ -16,6 +17,9 @@ const DEFAULT_LIMIT: Record<CriterionMetric, number> = {
   max_displacement_mm: 1,
   max_von_mises_mpa: 250,
   first_frequency_hz: 100,
+  max_temperature_c: 150,
+  first_load_factor: 1.5,
+  min_operating_separation_pct: 10,
 };
 
 const hintStyle: CSSProperties = { ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 };
@@ -24,7 +28,7 @@ export interface FemCriteriaPanelProps {
   criteria: FemCriterion[];
   onChange: (next: FemCriterion[]) => void;
   /** Restringe las magnitudes ofrecidas al tipo de análisis del caso. */
-  analysis: "static" | "modal";
+  analysis: FemAnalysisType;
   disabled?: boolean;
 }
 

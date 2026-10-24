@@ -218,6 +218,40 @@
 
   /* ── Border radii ── */
   --radius-sm: 4px;  --radius-md: 8px;  --radius-lg: 12px;
+
+  /* ── Barra de título propia (Electron en Windows, Window Controls Overlay) ──
+     Electron rellena env(titlebar-area-*); en el navegador y a pantalla completa no
+     existen y todo vale 0, así que la web se ve igual que siempre. */
+  --titlebar-h: env(titlebar-area-height, 0px);
+  /* Ancho de los botones nativos (minimizar/maximizar/cerrar) pegados a la derecha. */
+  --titlebar-controls-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* Alto del navbar (62px) cuando hay barra propia, 0 si no: lo que el drawer del chat
+     baja para no quedar bajo los botones de ventana. */
+  --titlebar-chrome-h: min(62px, var(--titlebar-h) * 1000);
+}
+
+/* Franja de arrastre de la ventana: la monta layout.tsx y mide 0 fuera de Electron.
+   Lo interactivo de esa franja (navbar, menús) debe excluirse con no-drag, que en
+   Chromium sólo resta si va DESPUÉS en el DOM: por eso la franja es lo primero del body. */
+.app-titlebar-drag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--titlebar-h);
+  pointer-events: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+button,
+a,
+input,
+select,
+textarea,
+[role="button"],
+[role="menuitem"] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
 @layer base {

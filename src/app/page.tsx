@@ -158,7 +158,10 @@ export default function Home() {
         className={`fixed top-0 h-[62px] z-40 transition-all duration-300`}
         style={{
           left: sidebarWidth,
-          right: chatOpen ? drawerWidth : 0,
+          // Con barra de título propia (Electron/Windows) el navbar ES la barra: llega
+          // siempre al borde derecho y el drawer del chat empieza debajo. En navegador
+          // --titlebar-chrome-h vale 0 y el navbar se detiene en el drawer como siempre.
+          right: chatOpen ? `calc(${drawerWidth}px - min(${drawerWidth}px, var(--titlebar-h) * 1000))` : 0,
           display: showNavbar ? undefined : "none",
         }}
       >
@@ -227,8 +230,11 @@ export default function Home() {
       {/* Agent chat drawer — fixed right panel */}
       {chatOpen && (
         <div
-          className="fixed top-0 right-0 h-screen z-50 flex flex-col border-l"
+          className="fixed right-0 z-50 flex flex-col border-l"
           style={{
+            // Bajo la barra de título propia (0 en navegador): ahí están los botones de ventana.
+            top: "var(--titlebar-chrome-h)",
+            height: "calc(100vh - var(--titlebar-chrome-h))",
             width: drawerWidth,
             backgroundColor: "#181d23",
             borderColor: "rgba(0,240,255,0.12)",

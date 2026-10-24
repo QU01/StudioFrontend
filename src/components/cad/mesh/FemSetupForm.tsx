@@ -228,6 +228,20 @@ export function FemSetupForm({ value, onChange, disabled }: FemSetupFormProps) {
             </Toggle>
           </div>
         ) : null}
+        {req.element.order === 2 && req.element.curved ? (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <Toggle
+                on={req.element.refine_curved !== false}
+                disabled={disabled}
+                onClick={() => setElement({ refine_curved: req.element.refine_curved === false })}
+              >
+                {t("cad.mesh.fem.refineCurved")}
+              </Toggle>
+            </div>
+            <span style={hintStyle}>{t("cad.mesh.fem.refineCurvedHint")}</span>
+          </>
+        ) : null}
       </Section>
 
       <Section title={t("cad.mesh.setup.sizing")}>

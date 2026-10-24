@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { compareFemRuns, getFemStudy, listFemStudies, startFemStudy, cancelFemStudy, mm, mpa, type FemComparison, type FemSavedCase, type FemStudy } from "@/lib/fem";
+import { compareFemRuns, getFemStudy, listFemStudies, startFemStudy, cancelFemStudy, fluxFmt, mm, mpa, tempC, type FemComparison, type FemSavedCase, type FemStudy } from "@/lib/fem";
 import type { useFemSolve } from "./useFemSolve";
 import { Notice, monoStyle } from "@/components/phy/ui";
 import { Section, smallInput } from "./MeshSetupForm";
@@ -23,9 +23,12 @@ export function FemWorkspacePanel({ fem, onResults, onDraft, onCaseSaved }: { fe
   const [studyTimeout, setStudyTimeout] = useState(1800);
   const studyBusy = study?.status === "queued" || study?.status === "running";
   const metricLabel = (name: string) => t(({displacement_m:"cad.solve.maxDisp",von_mises_Pa:"cad.solve.maxVm",strain_energy_J:"cad.solve.strainEnergy",
-    first_frequency_hz:"cad.solve.freq",reaction_norm_N:"cad.solve.reactionForce",reaction_moment_norm_Nm:"cad.solve.reactionMoment",stress_Pa:"cad.solve.probeStress"} as Record<string,string>)[name] ?? name);
+    max_temperature:"cad.solve.maxTemp",max_heat_flux_W_m2:"cad.solve.maxFlux",
+    first_frequency_hz:"cad.solve.freq",first_load_factor:"cad.solve.bucklingFirst",reaction_norm_N:"cad.solve.reactionForce",reaction_moment_norm_Nm:"cad.solve.reactionMoment",stress_Pa:"cad.solve.probeStress"} as Record<string,string>)[name] ?? name);
   const metricValue = (name: string, value: number | null) => value == null ? "—" : name === "displacement_m" ? mm(value)
-    : name === "von_mises_Pa" ? mpa(value) : `${value.toPrecision(4)} ${name === "strain_energy_J" ? "J" : "Hz"}`;
+    : name === "von_mises_Pa" ? mpa(value) : name === "max_temperature" ? tempC(value) : name === "max_heat_flux_W_m2" ? fluxFmt(value)
+    : name === "first_load_factor" ? `λ = ${value.toPrecision(4)}`
+    : `${value.toPrecision(4)} ${name === "strain_energy_J" ? "J" : "Hz"}`;
   useEffect(() => {
     let live = true;
     if (fem.runId) void listFemStudies(fem.runId).then((rows) => { if (live) setStudy(rows?.[0] ?? null); });
@@ -79,7 +82,7 @@ export function FemWorkspacePanel({ fem, onResults, onDraft, onCaseSaved }: { fe
       <select aria-label={t("cad.solve.history")} style={input} value={fem.runId ?? ""} disabled={fem.running}
         onChange={(e) => { if (e.target.value) { void fem.selectRun(e.target.value); setComparison(null); onResults(); } }}>
         <option value="">{t("cad.solve.selectRun")}</option>
-        {fem.runs.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} · {r.status}{r.case_revision ? ` · r${r.case_revision}` : ""}</option>)}
+        {fem.runs.map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} · {t(`cad.solve.type_${r.kind}`)} · {r.status}{r.case_revision ? ` · r${r.case_revision}` : ""}</option>)}
       </select>
       {fem.report ? <>
         <select aria-label={t("cad.solve.compareRun")} value={other} onChange={(e) => setOther(e.target.value)} style={input}>
@@ -96,7 +99,7 @@ export function FemWorkspacePanel({ fem, onResults, onDraft, onCaseSaved }: { fe
         <span>{t("cad.solve.compareNote")}</span>
       </> : null}
     </Section>
-    {fem.report ? <Section title={t("cad.solve.convergence")}>
+    {fem.report && (fem.report.kind === "static" || fem.report.kind === "modal") ? <Section title={t("cad.solve.convergence")}>
       <span>{t("cad.solve.convergenceHint")}</span>
       <label>{t("cad.solve.tolerance")}<input type="number" min={.01} max={50} value={tolerance} style={input} onChange={(e) => setTolerance(Number(e.target.value))} /></label>
       <label>{t("cad.solve.dofBudget")}<input type="number" min={12} max={3000000} value={budget} style={input} onChange={(e) => setBudget(Number(e.target.value))} /></label>

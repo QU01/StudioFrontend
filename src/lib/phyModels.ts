@@ -140,7 +140,8 @@ export interface PhySlot {
   kind: "fixed_vars" | "choice_family" | "field_select" | "sibling_run" | "note" | string;
   title: string;
   note?: string;
-  stage: "spec" | "result";
+  /** `explorer` (F10, World4): una vista propia del modelo a todo el ancho, antes del riel. */
+  stage: "spec" | "result" | "explorer";
   [k: string]: unknown;
 }
 

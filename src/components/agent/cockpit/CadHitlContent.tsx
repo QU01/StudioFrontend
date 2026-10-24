@@ -37,9 +37,9 @@ import { openInCad } from "@/stores/cadNavigation";
 import { CommandDiff } from "./CommandDiff";
 
 /** Tools `cad_*` con diálogo propio (09-11 `_SELF_CONFIRMING_TOOLS`; 09-19 añade `cad_optree_edit`). */
-export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit", "mesh_cfd", "mesh_fem", "fem_solve"]);
+export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve"]);
 
-const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run", "mesh_cfd", "mesh_fem", "fem_solve"]);
+const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve"]);
 
 /** Etiqueta del botón de aprobación por tool (UI-SPEC §S6 / Copywriting «CTA — diálogos HITL»). */
 export function cadHitlApproveLabel(tool: string, t: Translate): string {
@@ -47,6 +47,7 @@ export function cadHitlApproveLabel(tool: string, t: Translate): string {
   if (tool === "cad_optree_edit") return t("cad.diff.accept");
   if (tool === "mesh_cfd" || tool === "mesh_fem") return t("cad.mesh.hitl.confirm");
   if (tool === "fem_solve") return t("cad.solve.hitl.confirm");
+  if (tool === "cfd_solve") return t("cad.fluent.hitl.confirm");
   if (COSTLY_TOOLS.has(tool)) return t("cad.hitl.confirmGenerate");
   return t("cad.hitl.approve");
 }
@@ -485,6 +486,49 @@ function FemSolveContent({ p, t }: { p: Record<string, unknown>; t: Translate })
   );
 }
 
+// ── `cfd_solve`: malla, versión de Fluent, modelo, fluido y contornos (antes de arrancar Fluent) ──
+
+function CfdSolveContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const sm = asRecord(p.summary) ?? {};
+  const cells = asNumber(sm.mesh_cells);
+  const mach = asNumber(sm.mach);
+  const dir = Array.isArray(sm.direction) ? sm.direction.map(asNumber).filter((v): v is number => v !== null) : [];
+  const zones = Array.isArray(sm.zones)
+    ? sm.zones.map(asRecord).filter((r): r is Record<string, unknown> => r !== null).map((z) => `${asString(z.name, "—")} (${asString(z.type, "—")})`)
+    : [];
+  const warnings = Array.isArray(sm.warnings) ? sm.warnings.filter((w): w is string => typeof w === "string") : [];
+  const model = asString(sm.model, "—");
+  const rows: [string, string][] = [
+    [t("cad.fluent.hitl.mesh"), `${asString(sm.mesh_run_id, "—")}${cells !== null ? ` · ${t("cad.fluent.hitl.cells", { n: cells })}` : ""} · ${asString(sm.mode, "—")}`],
+    [t("cad.fluent.hitl.version"), `Fluent ${asString(sm.fluent_version, "—")}${sm.student === true ? " Student" : ""}`],
+    [t("cad.fluent.model"), ["k-omega-sst", "k-epsilon-realizable", "laminar"].includes(model) ? t(`cad.fluent.model_${model}`) : model],
+    [t("cad.fluent.hitl.fluid"), asString(sm.fluid, "—")],
+    [t("cad.fluent.velocity"), `${asNumber(sm.velocity) ?? "—"}${mach !== null ? ` · Mach ${mach}` : ""}${dir.length === 3 ? ` · [${dir.join(", ")}]` : ""}`],
+    [t("cad.fluent.farfield"), asString(sm.farfield, "—")],
+    [t("cad.fluent.hitl.run"), t("cad.fluent.hitl.runValue", { it: asNumber(sm.iterations) ?? "—", np: asNumber(sm.processors) ?? "—" })],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <Body>{t("cad.fluent.hitl.body")}</Body>
+      {warnings.map((w) => <WarningNotice key={w} text={w} />)}
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 3 }}>
+        {rows.map(([k, v]) => (
+          <span key={k} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", wordBreak: "break-all" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{k}: </span>
+            {v}
+          </span>
+        ))}
+      </div>
+      {zones.length ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <MonoLabel text={t("cad.fluent.hitl.zones")} />
+          <span style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)" }}>{zones.join(" · ")}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export interface CadHitlContentProps {
   tool: string;
   payload: unknown;
@@ -503,6 +547,7 @@ export function CadHitlContent({ tool, payload }: CadHitlContentProps): ReactNod
   if (kind === "mesh_cfd") return <MeshContent p={p} t={t} />;
   if (kind === "mesh_fem") return <FemMeshContent p={p} t={t} />;
   if (kind === "fem_solve") return <FemSolveContent p={p} t={t} />;
+  if (kind === "cfd_solve") return <CfdSolveContent p={p} t={t} />;
   return <WarningNotice text={t("cad.hitl.unknownPayload", { kind })} />;
 }
 

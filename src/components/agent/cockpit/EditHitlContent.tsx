@@ -170,6 +170,10 @@ export function editHitlBlockedReason(payload: unknown, t: Translate, tool?: str
     if (typeof p.next_ref !== "string" || !p.next_ref) return unreadable;
     const check = asRecord(p.check);
     if (!check || check.passed !== true) return t("agent.edit.checkBlocked");
+    // Un residual presente sin gate superado nunca se aprueba (el backend no debería
+    // mandar esa tarjeta; esto es defensa en profundidad, PHY-11).
+    const residual = asRecord(p.residual_check);
+    if (residual && residual.passed !== true) return t("agent.edit.residualBlocked");
     if (p.blocking === true || hasBlockingFindings(parseFindings(p.findings))) return t("agent.edit.blocked");
     return null;
   }
@@ -336,6 +340,50 @@ function CheckBlock({ check, t, locale }: { check: Record<string, unknown> | nul
   );
 }
 
+/** Residual PINN de la versión: veredicto del gate físico + código ÍNTEGRO de cada término. */
+function ResidualBlock({ check, terms, t, locale }: { check: Record<string, unknown> | null; terms: unknown; t: Translate; locale: string }) {
+  const rows = Array.isArray(terms) ? terms.map(asRecord).filter((r): r is Record<string, unknown> => r !== null) : [];
+  if (!check && rows.length === 0) return null;
+  const passed = check?.passed === true;
+  const verdicts = new Map<string, Record<string, unknown>>();
+  if (check && Array.isArray(check.terms)) {
+    for (const entry of check.terms) {
+      const r = asRecord(entry);
+      if (r) verdicts.set(asString(r.name), r);
+    }
+  }
+  const fmt = (v: unknown) => (asNumber(v) === null ? "—" : (asNumber(v) as number).toExponential(2));
+  return (
+    <Block label={t("agent.edit.residual", { n: rows.length })}>
+      <div>{passed ? <Badge tone="ok">{t("agent.edit.residualPassed")}</Badge> : <Badge tone="err">{t("agent.edit.residualFailed")}</Badge>}</div>
+      {passed ? (
+        <Body>{t("agent.edit.residualSeal", { rows: String(check?.n_rows ?? "—"), fidelity: asString(check?.fidelity, "—") })}</Body>
+      ) : null}
+      {rows.map((r, i) => {
+        const name = asString(r.name, "—");
+        const v = verdicts.get(name);
+        return (
+          <div key={i} data-residual-term="" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ display: "flex", alignItems: "flex-start", gap: 8, fontFamily: MONO, fontSize: "12px", lineHeight: 1.5 }}>
+              <Dot ok={v?.passed === true} />
+              <span style={{ color: "var(--ink-primary)", wordBreak: "break-word" }}>
+                {t("agent.edit.residualTerm", {
+                  name,
+                  weight: valueText(r.weight, locale),
+                  real: fmt(v?.residual_true),
+                  bad: fmt(v?.residual_perturbed),
+                })}
+              </span>
+            </span>
+            {v && v.passed !== true ? <Notice tone="err">{asString(v.reason, "—")}</Notice> : null}
+            <ScriptBlock content={asString(r.source)} />
+          </div>
+        );
+      })}
+    </Block>
+  );
+}
+
 function NumericChanges({ raw, t, locale }: { raw: unknown; t: Translate; locale: string }) {
   // Sin la clave el bloque no se pinta: sin dato no se inventa uno (RQ-G-3).
   if (!Array.isArray(raw)) return null;
@@ -383,6 +431,7 @@ function ModelEditBody({ p, t, locale, onUnreadable }: { p: Record<string, unkno
       </div>
       <Changelog text={asString(p.changelog)} t={t} />
       <CheckBlock check={asRecord(p.check)} t={t} locale={locale} />
+      <ResidualBlock check={asRecord(p.residual_check)} terms={p.residual_terms} t={t} locale={locale} />
       <NumericChanges raw={p.numeric_changes} t={t} locale={locale} />
       {requirements.length > 0 ? (
         <Block label={t("agent.edit.requirements")}>

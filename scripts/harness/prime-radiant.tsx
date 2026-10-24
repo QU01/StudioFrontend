@@ -21,6 +21,8 @@ Object.defineProperty(globalThis, "navigator", {
   value: dom.window.navigator,
   configurable: true,
 });
+// The view is translatable; the harness asserts the Spanish copy.
+dom.window.localStorage.setItem("quasar.locale", "es");
 const React = require("react");
 const { act } = React;
 const { createRoot } = require("react-dom/client");
@@ -68,6 +70,80 @@ const question = {
   resolved_at: null,
 };
 let run: unknown = null;
+// Multiple-choice question with a finished run (distribution per option).
+const choiceQuestion = {
+  id: "c".repeat(32),
+  text: "¿Qué tipo de acuerdo se anunciará?",
+  rules: "El comunicado oficial decide.",
+  closes_at: "2026-12-01T00:00:00+00:00",
+  kind: "choice",
+  options: [
+    { id: "acuerdo_total", label: "Acuerdo total" },
+    { id: "acuerdo_parcial", label: "Acuerdo parcial" },
+    { id: "ninguna", label: "Ninguna de las anteriores" },
+  ],
+  outcome: null,
+  resolved_at: null,
+};
+const simulation = {
+  frequencies: { acuerdo_total: 0.25, acuerdo_parcial: 0.5, ninguna: 0.25 }, entropy: 0.7,
+  dispersion: { acuerdo_total: 0, acuerdo_parcial: 0.25, ninguna: 0.25 },
+  escalation_by_turn: [1, 2], escalation_by_model: { "codex/gpt-fixed": 1.5 },
+  recognized: 0, recognized_rate: 0, recognized_completed: 0, recognized_frequencies: {}, runs: 2, attempted_runs: 2,
+  bifurcations: [{ text: "La concesión abrió una bifurcación de negociación.", citations: ["1:1", "2:2"] }],
+  transcript_hash: "fixture-only".repeat(6), budget_reserved_usd: 0, elapsed_s: 5, warnings: [],
+};
+const turnFixture = (turn: number) => ({
+  turn, messages: [{ from: "ActorA", to: "ActorB", text: "Oferta de negociación" }],
+  actions: { ActorA: { action: "negotiate", target: "ActorB", reasoning: "Evitar escalada" } },
+  adjudication: { escalation: turn, rulings: [{ actor: "ActorA", arguments_for: "Hay incentivos económicos",
+    arguments_against: "Presión doméstica", success_probability: 0.6, success_narrative: "Avance", failure_narrative: "Espera" }] },
+  rolls: { ActorA: 0.25 }, successes: { ActorA: true }, consequences: ["Negociación avanza"],
+  tracks_before: { ActorA: { military: 5, economic: 5, support: 5, credibility: 5 } },
+  tracks: { ActorA: { military: 5, economic: 5, support: 6, credibility: 5 } }, events: ["agreement"],
+});
+const simulationTranscript = {
+  run_id: "d".repeat(32), transcript_hash: simulation.transcript_hash,
+  scenario: {
+    actors: [{ alias: "ActorA", real_name: "México", objectives: ["Comercio"], selectorate: "Exportadores",
+      constraints: ["Presupuesto"], red_lines: ["Intervención"], decision_style: "Consenso",
+      perceptions: "ActorB quiere negociar", private_information: "Préstamo", evidence_ids: ["e1"] }],
+    aliases: [{ alias: "ActorA", real_name: "México", variants: ["Mexico"] }],
+  },
+  runs: [1, 2].map(i => ({ id: String(i), seed: i * 100, variant: "Inicial", recognized: false, status: "completed",
+    outcome: "acuerdo_parcial", models: { ActorA: { provider: "codex", model_id: "gpt-fixed", training_cutoff: null } },
+    turns: [turnFixture(1), turnFixture(2)] })),
+};
+const choiceRun = {
+  run_id: "d".repeat(32),
+  question_id: choiceQuestion.id,
+  status: "completed",
+  phase: "completed",
+  ledger_hash: "fixture-only",
+  result: {
+    simulation, simulation_run_id: "d".repeat(32), simulation_feeds_d1: false,
+    options: choiceQuestion.options,
+    distribution_nosim: { acuerdo_total: 0.2, acuerdo_parcial: 0.55, ninguna: 0.25 },
+    distribution_withsim: { acuerdo_total: 0.15, acuerdo_parcial: 0.65, ninguna: 0.2 },
+    kind: "choice",
+    as_of: "2026-10-03T01:00:00+00:00",
+    distribution: { acuerdo_total: 0.2, acuerdo_parcial: 0.55, ninguna: 0.25 },
+    distribution_d1: { acuerdo_total: 0.2, acuerdo_parcial: 0.55, ninguna: 0.25 },
+    distribution_aggregate: { acuerdo_total: 0.3, acuerdo_parcial: 0.45, ninguna: 0.25 },
+    distribution_base: { acuerdo_total: 0.25, acuerdo_parcial: 0.25, ninguna: 0.5 },
+    calibrator: { method: "identity", n: 0 },
+    analysts: [
+      {
+        lens: "Teoría de juegos",
+        provider: "codex",
+        resolved_model: "gpt-fixed",
+        probabilities: { acuerdo_total: 0.1, acuerdo_parcial: 0.7, ninguna: 0.2 },
+        rationale: "Argumento de opción múltiple.",
+      },
+    ],
+    traces: [],
+  },
+};
 const mutations: { url: string; body: Record<string, unknown> }[] = [];
 globalThis.fetch = async (input, init) => {
   const url = String(input);
@@ -86,10 +162,11 @@ globalThis.fetch = async (input, init) => {
       d1_model: "liquid/d1",
       max_budget_usd: 5,
     };
-  else if (url.endsWith("/prime-radiant/questions")) payload = [question];
+  else if (url.endsWith("/prime-radiant/questions")) payload = [question, choiceQuestion];
   else if (url.endsWith("/prime-radiant/report"))
     payload = { n: 0, groups: {} };
-  else if (url.endsWith("/prime-radiant/forecasts")) payload = run ? [run] : [];
+  else if (url.endsWith("/prime-radiant/simulations/" + "d".repeat(32))) payload = simulationTranscript;
+  else if (url.endsWith("/prime-radiant/forecasts")) payload = run ? [run, choiceRun] : [choiceRun];
   else if (url.endsWith("/forecast")) {
     payload = { run_id: "b".repeat(32), status: "started" };
     run = payload;
@@ -113,7 +190,7 @@ globalThis.fetch = async (input, init) => {
             provider: "codex",
             resolved_model: "gpt-fixed",
             p: 0.65,
-            rationale: "Ejemplo de argumento en el harness.",
+            rationale: "Ejemplo de argumento en el harness [1ea3209a2c94dd3efae0b00d5a96632bd89592f69ec8ab43c0a504f32980c265].",
           },
           {
             lens: "Economía y sanciones",
@@ -137,7 +214,7 @@ const { ProviderIndicator } = await import(
   "../../src/components/agent/ProviderIndicator"
 );
 const { LocaleProvider } = await import("../../src/lib/i18n");
-const { PrimeRadiantView, CalibrationChart } = await import(
+const { PrimeRadiantView, CalibrationChart, FailurePanel } = await import(
   "../../src/components/prime-radiant/PrimeRadiantView"
 );
 const indicator = createRoot(document.getElementById("indicator")!);
@@ -151,7 +228,13 @@ await act(async () => {
       React.createElement(ProviderIndicator),
     ),
   );
-  view.render(React.createElement(PrimeRadiantView));
+  view.render(
+    React.createElement(
+      LocaleProvider,
+      null,
+      React.createElement(PrimeRadiantView),
+    ),
+  );
   await delay(50);
 });
 async function click(element: Element | null) {
@@ -167,6 +250,22 @@ function byText(scope: string, text: string) {
       b.textContent?.includes(text),
     ) ?? null
   );
+}
+function snapshot(name: string) {
+  const output = process.env.PR_ARTIFACT_DIR!;
+  const css = fs.readFileSync(path.join(output, "styles.css"), "utf8");
+  document.documentElement.setAttribute("lang", "es");
+  document.documentElement.style.setProperty("--font-inter", "Arial");
+  document.documentElement.style.setProperty("--font-jetbrains-mono", "monospace");
+  for (const option of document.querySelectorAll("option")) {
+    if (option.selected) option.setAttribute("selected", "");
+    else option.removeAttribute("selected");
+  }
+  for (const checkbox of document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) {
+    if (checkbox.checked) checkbox.setAttribute("checked", "");
+    else checkbox.removeAttribute("checked");
+  }
+  fs.writeFileSync(path.join(output, name + ".html"), dom.serialize().replace("</head>", "<style>" + css + "</style></head>"));
 }
 await click(document.querySelector("#indicator button[aria-haspopup]"));
 assert(document.querySelector("#indicator [aria-label='Claude Code']"));
@@ -187,20 +286,39 @@ assert(
   !("api_base" in switchCall!.body),
   "Different providers cannot inherit the previous base",
 );
+async function typeLens(value: string) {
+  const lensInput = [...document.querySelectorAll("#view label")]
+    .find((l) => l.textContent?.startsWith("Lente del próximo"))
+    ?.querySelector("input");
+  assert(lensInput);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      dom.window.HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(lensInput, value);
+    lensInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    await delay(30);
+  });
+}
+await typeLens("Negociación racionalista");
 await click(byText("#view", "GPT fijado"));
-const lensInput = [...document.querySelectorAll("#view label")]
-  .find((l) => l.textContent?.startsWith("Lente del próximo"))
-  ?.querySelector("input");
-assert(lensInput);
-await act(async () => {
-  Object.getOwnPropertyDescriptor(
-    dom.window.HTMLInputElement.prototype,
-    "value",
-  )!.set!.call(lensInput, "Economía y sanciones");
-  lensInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-  await delay(30);
-});
+await typeLens("Economía y sanciones");
 await click(byText("#view", "DeepSeek fijado"));
+await click(byText("#view", "Configurar simulador"));
+const simulatorSettings = document.querySelector("#view section[aria-label='Simulación de actores']")!;
+assert.equal(simulatorSettings.querySelectorAll("[role=listbox]").length, 0);
+await click(byText("#view", "Cambiar game master"));
+assert.equal(simulatorSettings.querySelectorAll("[role=listbox]").length, 1);
+await click([...simulatorSettings.querySelectorAll("[role=listbox] button")].find(b => b.textContent?.includes("DeepSeek fijado")) ?? null);
+await click(byText("#view", "Añadir modelo actor"));
+await click([...simulatorSettings.querySelectorAll("[role=listbox] button")].find(b => b.textContent?.includes("GPT fijado")) ?? null);
+await click([...simulatorSettings.querySelectorAll("[role=listbox] button")].find(b => b.textContent?.includes("Claude fijado")) ?? null);
+await click(byText("#view", "Cerrar selector de modelos"));
+assert.equal(simulatorSettings.querySelectorAll("[role=listbox]").length, 0);
+assert.equal(simulatorSettings.querySelectorAll("input[type=date]").length, 3);
+assert.equal(simulatorSettings.querySelector("input[step='0.01']")?.getAttribute("max"), "5");
+await click([...simulatorSettings.querySelectorAll("button")].find(b => b.textContent === "Rápido") ?? null);
+snapshot("prime-radiant-simulation-settings");
 await click(byText("#view", "Guardar enjambre"));
 const configCall = mutations.find((m) =>
   m.url.endsWith("/prime-radiant/config"),
@@ -209,8 +327,11 @@ assert.equal((configCall?.body.analysts as unknown[]).length, 2);
 await click(byText("#view", question.text));
 await click(byText("#view", "Pronosticar"));
 const dialog = document.querySelector("#view [role=dialog]");
-assert(dialog?.textContent?.includes("USD 5"));
+await click(dialog?.querySelector("input[type=checkbox]") ?? null);
+assert(dialog?.textContent?.includes("USD 8"));
+assert(dialog?.textContent?.includes("118 llamadas"));
 assert(dialog?.textContent?.includes("cupo de tu suscripción"));
+snapshot("prime-radiant-simulation-review");
 await click(byText("#view", "Confirmar y lanzar"));
 await act(async () => {
   await delay(2200);
@@ -218,14 +339,18 @@ await act(async () => {
 assert(
   mutations.find((m) => m.url.endsWith("/forecast"))?.body.accept_cost === true,
 );
+assert.equal(mutations.find(m => m.url.endsWith("/forecast"))?.body.simulate, true);
 assert(document.getElementById("view")?.textContent?.includes("67.0%"));
+// Las citas con hash completo se muestran como etiqueta corta, sin desbordar el texto.
+const viewText = document.getElementById("view")?.textContent ?? "";
+assert(!viewText.includes("1ea3209a2c94dd3efae0b00d5a96632bd89592f69ec8ab43c0a504f32980c265") && viewText.includes("1ea3209a…"));
 assert(
   document
     .getElementById("view")
     ?.textContent?.includes("Calibrador identidad"),
 );
 const chart = renderToStaticMarkup(
-  React.createElement(CalibrationChart, {
+  React.createElement(LocaleProvider, null, React.createElement(CalibrationChart, {
     report: {
       n: 20,
       models: {
@@ -241,10 +366,58 @@ const chart = renderToStaticMarkup(
         },
       },
     },
-  }),
+  })),
 );
-assert(chart.includes("Fiabilidad"));
+// Static render: LocaleProvider stays on its default (English) without effects.
+assert(chart.includes("Reliability"));
 assert(chart.includes("Brier"));
+// Multiple choice: top option, distribution and one resolve button per option.
+await click(byText("#view", choiceQuestion.text));
+const choiceText = document.getElementById("view")?.textContent ?? "";
+assert(choiceText.includes("mayoría Acuerdo parcial"));
+assert(!choiceText.includes("mayoría acuerdo_parcial"));
+assert(choiceText.includes("Opción más probable") && choiceText.includes("55.0%"));
+assert(choiceText.includes("Probabilidad por opción") && choiceText.includes("Ninguna de las anteriores"));
+assert(byText("#view", "Acuerdo total") && byText("#view", "Acuerdo parcial"));
+await click(byText("#view", "Abrir reproductor de corridas"));
+assert(document.getElementById("view")?.textContent?.includes("Dado 0.2500"));
+assert(document.getElementById("view")?.textContent?.includes("Validación S5 pendiente"));
+await click(byText("#view", "Turno siguiente"));
+const panel = document.querySelector("#view section[aria-label='Simulación de actores']")!;
+assert(panel.textContent?.includes("Turno 2"));
+await act(async () => {
+  const select = panel.querySelector("select")!;
+  select.value = "2";
+  select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  await delay(30);
+});
+assert(panel.textContent?.includes("Semilla 200") && panel.textContent?.includes("Turno 1"));
+const aliasDetails = [...panel.querySelectorAll("details")].find(d => d.textContent?.includes("Mapa nombre real"))!;
+await click(aliasDetails.querySelector("summary"));
+assert(aliasDetails.open && aliasDetails.textContent?.includes("México"));
+const diagnosis = renderToStaticMarkup(
+  React.createElement(LocaleProvider, null, React.createElement(FailurePanel, {
+    failure: {
+      stage: "independent_analysts",
+      code: "invalid_citation",
+      message: "El analista «economics» citó evidencia inexistente.",
+      details: {
+        lens: "economics",
+        provider: "codex",
+        model: "gpt-fixed",
+        invalid_ids: ["e1-truncat"],
+        near_matches: { "e1-truncat": ["e1-truncated-full-id"] },
+        cited: 2,
+        valid_ids: 5,
+        window_ids: 4,
+        attempts: 3,
+      },
+    },
+  })),
+);
+assert(diagnosis.includes("An analyst cited evidence that does not exist"));
+assert(diagnosis.includes("e1-truncat") && diagnosis.includes("shortened ID"));
+assert(diagnosis.includes("Failed stage: Analysts"));
 const output = process.env.PR_ARTIFACT_DIR!;
 fs.mkdirSync(output, { recursive: true });
 const css = fs.readFileSync(path.join(output, "styles.css"), "utf8");
@@ -258,10 +431,11 @@ fs.writeFileSync(
   path.join(output, "prime-radiant-fixture.html"),
   dom.serialize().replace("</head>", "<style>" + css + "</style></head>"),
 );
+snapshot("prime-radiant-fixture");
 await act(async () => {
   indicator.unmount();
   view.unmount();
 });
 console.log(
-  "Prime Radiant jsdom: grouped switching, swarm editor, HITL budget, forecast and calibration chart passed.",
+  "Prime Radiant jsdom: provider switching, swarm/simulation settings, cost review, forecast, calibration and simulation player passed.",
 );

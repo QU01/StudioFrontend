@@ -82,6 +82,7 @@ export interface NumericsSpec {
   order: 1 | 2;
   limiter: "venkatakrishnan" | "none";
   venkat_k: number;
+  limiter_freeze_orders?: number | "auto" | null;
   preconditioning: "auto" | "on" | "off";
   cfl_start: number;
   cfl_max: number;
@@ -489,7 +490,7 @@ export function caseWarnings(form: CfdCaseForm, fs: Freestream, opts: { engine: 
   if (fs.mach > 1) out.push({ code: "supersonic", tone: "warn", vars: M });
   if (form.physics === "laminar" && fs.reynolds !== null && fs.reynolds > LAMINAR_RE_LIMIT) out.push({ code: "laminarHighRe", tone: "warn", vars: { re: fmt3(fs.reynolds) } });
   if (form.physics === "sa") out.push({ code: "saYplus", tone: "warn" });
-  if (opts.engine === "quasar" && opts.tetMesh && form.numerics.order === 2) out.push({ code: "secondOrderTets", tone: "warn" });
+  if (opts.engine === "quasar" && opts.tetMesh && form.numerics.order === 2 && form.numerics.limiter === "none") out.push({ code: "secondOrderTets", tone: "warn" });
   if (opts.engine === "fluent" && fs.mach > LOW_MACH) out.push({ code: "fluentCompressible", tone: "warn", vars: M });
   return out;
 }

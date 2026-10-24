@@ -10,7 +10,9 @@ import { Layers, Upload } from "lucide-react";
 import {
   geometryLabel,
   getMeshAvailability,
+  isInterruptedRun,
   listMeshRuns,
+  meshStageLabel,
   uploadMeshGeometry,
   type MeshAvailability,
   type MeshRunStatus,
@@ -49,9 +51,11 @@ function RunCard({ run, t, onOpen }: { run: MeshRunStatus; t: Translate; onOpen:
         </span>
         <span className="flex-1" />
         {run.status === "running" ? (
-          <Badge tone="dim">{t("cad.mesh.runs.running")}</Badge>
+          <Badge tone="dim">
+            {[t("cad.mesh.runs.running"), meshStageLabel(run.stage, t)].filter(Boolean).join(" · ")}
+          </Badge>
         ) : run.status === "error" ? (
-          <Badge tone="err">{t("cad.mesh.runs.error")}</Badge>
+          <Badge tone="err">{t(isInterruptedRun(run) ? "cad.mesh.runs.interrupted" : "cad.mesh.runs.error")}</Badge>
         ) : verdict ? (
           <Badge tone={verdict === "pass" ? "ok" : verdict === "warn" ? "warn" : "err"}>{t(`cad.mesh.verdict.${verdict}`)}</Badge>
         ) : null}
@@ -68,6 +72,7 @@ function RunCard({ run, t, onOpen }: { run: MeshRunStatus; t: Translate; onOpen:
           {run.run_id} · {when(run.started_at, t)}
         </span>
         <span className="flex-1" />
+        {run.recovered ? <Badge tone="dim">{t("cad.mesh.runs.recovered")}</Badge> : null}
         {run.origin === "quo" ? <Badge tone="dim">QUO</Badge> : null}
       </div>
       {run.status === "error" && run.error?.message ? (

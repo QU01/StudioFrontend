@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Download, Loader2, X } from "lucide-react";
 import { downloadSessionFile, readSessionFileText, type SessionFile } from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
@@ -15,6 +16,10 @@ import { AgentMarkdown } from "../AgentMarkdown";
 // (PDF, imágenes, DOCX) siguen yendo a descarga.
 //
 // Es un overlay modal: Escape o el botón cierran; el contenido tiene su propio scroll.
+// Se monta con un PORTAL en `document.body`: el panel de Workspace que lo abre lleva la
+// animación de entrada (`animate-fade-in-up`, que deja un `transform` aplicado) y un
+// `transform` en un ancestro convierte `position: fixed` en relativo a ese ancestro — el
+// visor quedaba encerrado en el panel estrecho en vez de cubrir la pantalla.
 
 /** Extensiones que se abren en el visor; el resto se descarga. */
 export const VIEWABLE_EXTENSIONS = new Set([
@@ -77,7 +82,7 @@ export function FileViewer({
     setBajando(false);
   };
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -191,6 +196,7 @@ export function FileViewer({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

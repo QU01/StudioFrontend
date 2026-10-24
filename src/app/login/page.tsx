@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Lock, User, ArrowRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
+import { PasswordVisibilityToggle } from "@/components/auth/PasswordVisibilityToggle";
 
 export default function LoginPage() {
   const { loginUser, user } = useAuth();
@@ -14,6 +15,7 @@ export default function LoginPage() {
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -149,14 +151,15 @@ export default function LoginPage() {
                 <Lock className="h-5 w-5 text-white/30 group-focus-within:text-[#00f0ff] transition-colors" />
               </div>
               <input
-                className="w-full bg-[#0d1117]/80 text-white border border-white/10 rounded-xl py-3.5 pl-11 pr-4 outline-none focus:border-[#00f0ff]/50 focus:bg-[#0d1117] focus:shadow-[0_0_15px_rgba(0,240,255,0.1)] transition-all placeholder:text-white/20"
-                type="password"
+                className="w-full bg-[#0d1117]/80 text-white border border-white/10 rounded-xl py-3.5 pl-11 pr-12 outline-none focus:border-[#00f0ff]/50 focus:bg-[#0d1117] focus:shadow-[0_0_15px_rgba(0,240,255,0.1)] transition-all placeholder:text-white/20"
+                type={showPassword ? "text" : "password"}
                 placeholder="Contraseña"
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
+              <PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />
             </div>
 
             <button

@@ -215,7 +215,11 @@ export function DataDrawer({
   return (
     <>
       <div className="fixed inset-0 bg-black/40 z-[200] backdrop-blur-[2px]" onClick={onClose} />
-      <div className="fixed top-0 right-0 h-full w-96 bg-[#161b22] border-l border-white/10 shadow-2xl z-[210] flex flex-col transform transition-transform duration-300">
+      {/* Bajo la barra de título propia (0 en navegador): ahí están los botones de ventana. */}
+      <div
+        className="fixed right-0 w-96 bg-[#161b22] border-l border-white/10 shadow-2xl z-[210] flex flex-col transform transition-transform duration-300"
+        style={{ top: "var(--titlebar-chrome-h)", height: "calc(100% - var(--titlebar-chrome-h))" }}
+      >
 
         <div className="p-4 border-b border-white/10 flex justify-between items-center bg-[#0d1117]">
           <h2 className="text-white font-bold text-lg">My Saved Data</h2>

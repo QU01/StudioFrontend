@@ -13,7 +13,7 @@
 
 import { useState, type CSSProperties } from "react";
 import { Download, Eye, EyeOff } from "lucide-react";
-import { downloadMesh, type FemQuality, type MeshQuality, type MeshReport, type SpectrumBin } from "@/lib/meshing";
+import { curvedNotes, downloadMesh, type FemQuality, type MeshQuality, type MeshReport, type SpectrumBin } from "@/lib/meshing";
 import { Badge, Notice, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
 
@@ -121,11 +121,11 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
             <Stat label={t("cad.mesh.fem.sjMin")} value={fmt(fq.min_scaled_jacobian.min)} warn={(fq.min_scaled_jacobian.min ?? 1) < 0.2} />
           </div>
           <Spectrum title={t("cad.mesh.fem.sicn")} bins={fq.sicn.spectrum} t={t} />
-          {report.element?.invalid_before_optimization ? (
-            <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
-              {t(report.element.straightened ? "cad.mesh.fem.straightened" : "cad.mesh.fem.untangled", { n: report.element.invalid_before_optimization })}
+          {curvedNotes(report.element).map((note) => (
+            <span key={note.key} data-testid={`curved-${note.key}`} style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+              {t(`cad.mesh.fem.${note.key}`, note.vars)}
             </span>
-          ) : null}
+          ))}
         </div>
       ) : null}
 
@@ -225,7 +225,7 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
       <div style={card}>
         <span style={{ ...labelStyle, color: "var(--ink-muted)" }}>{t("cad.mesh.results.downloads")}</span>
         <div className="flex flex-wrap gap-2">
-          {(report.files ?? []).map((f) => (
+          {[...(report.files ?? []), ...(["html", "csv", "bundle"] as const).map((format) => ({ format, bytes: 0 }))].map((f) => (
             <button
               key={f.format}
               type="button"
@@ -250,7 +250,7 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
             >
               <Download size={13} aria-hidden="true" />
               {t(`cad.mesh.format.${f.format}`)}
-              <span style={{ opacity: 0.7 }}>{fmtBytes(f.bytes)}</span>
+              {f.bytes > 0 ? <span style={{ opacity: 0.7 }}>{fmtBytes(f.bytes)}</span> : null}
             </button>
           ))}
         </div>

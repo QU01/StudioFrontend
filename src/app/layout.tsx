@@ -40,6 +40,8 @@ export default function RootLayout({
       className={`${orbitron.variable} ${inter.variable} ${jetbrainsMono.variable} dark antialiased`}
     >
       <body className={`h-screen overflow-hidden ${inter.className} bg-[#181D23] text-[#F5F7FA]`}>
+        {/* Arrastre de la ventana sin barra nativa (Electron/Windows); 0px en navegador. */}
+        <div className="app-titlebar-drag" aria-hidden="true" />
         <AuthProvider>
           <LocaleProvider defaultLocale="es">
             <DemoMode>

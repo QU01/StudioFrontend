@@ -152,14 +152,40 @@ const monoInputStyle: React.CSSProperties = {
 };
 
 function residualToEditable(spec: DomainModelSpec): ResidualSpecEditable {
-  const rs = spec.residual_spec as { terms?: unknown[] } | null | undefined;
+  const rs = spec.residual_spec as { terms?: unknown[]; origin?: unknown; data_loss?: unknown } | null | undefined;
   const terms = Array.isArray(rs?.terms) ? (rs!.terms as ResidualSpecEditable["terms"]) : [];
-  return { terms };
+  return {
+    terms,
+    origin: typeof rs?.origin === "string" ? rs.origin : undefined,
+    data_loss: typeof rs?.data_loss === "string" ? rs.data_loss : undefined,
+  };
 }
 
+/** Lleva los términos del editor a la forma de `ResidualSpec` del backend: cada término con
+ *  `name` y EXACTAMENTE uno de `template` (plantilla real) o `fn_src` (código). Conserva
+ *  `origin` para que un residual de QUO pase el gate físico al publicar; el estado de
+ *  verificación NO se envía (lo decide el servidor). */
 function editableToResidual(ed: ResidualSpecEditable): Record<string, unknown> | null {
-  if (ed.terms.length === 0) return null;
-  return { terms: ed.terms };
+  const terms = ed.terms
+    .map((term, i) => {
+      const tpl = (term.template ?? "").trim();
+      const code = (term.fn_src ?? "").trim();
+      const useTemplate = tpl !== "" && tpl !== "custom";
+      if (!useTemplate && code === "") return null;
+      return {
+        name: (term.name ?? "").trim() || `termino_${i + 1}`,
+        weight: term.weight,
+        kind: term.kind,
+        ...(useTemplate ? { template: tpl } : { fn_src: term.fn_src }),
+      };
+    })
+    .filter((t): t is NonNullable<typeof t> => t !== null);
+  if (terms.length === 0) return null;
+  return {
+    terms,
+    ...(ed.data_loss ? { data_loss: ed.data_loss } : {}),
+    ...(ed.origin ? { origin: ed.origin } : {}),
+  };
 }
 
 export function DomainModelEditor({

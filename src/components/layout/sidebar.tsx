@@ -165,6 +165,13 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
   useEffect(() => {
     void refresh();
   }, [sessionId, refresh]);
+  // Y cada vez que el socket del agente (re)conecta: en un arranque en frío el backend puede
+  // tardar más que la espera de Electron, y la petición del montaje falla y degrada a [] —
+  // la barra se quedaba vacía hasta crear un chat. El socket conectado = backend arriba.
+  const connected = useAgentStream((s) => s.connected);
+  useEffect(() => {
+    if (connected) void refresh();
+  }, [connected, refresh]);
   useEffect(() => {
     const antes = streamingPrevio.current;
     streamingPrevio.current = isStreaming;

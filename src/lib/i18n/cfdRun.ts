@@ -90,7 +90,7 @@ export const cfdRunEn = {
       supersonic: "M = {mach}: supersonic flow. Refine the mesh downstream, where the shocks are.",
       laminarHighRe: "Re = {re} > 5·10⁵ with the laminar model: select RANS SA to represent turbulence.",
       meshFail: "The mesher rated this mesh quality as “fail”.",
-      secondOrderTets: "Second order may stall on tetrahedral meshes from the mesher (open issue in the solver). If the residuals stop dropping, rerun with 1st order.",
+      secondOrderTets: "Unlimited second-order reconstruction may diverge on tetrahedral meshes. Enable the Venkatakrishnan limiter.",
       fluentCompressible: "M = {mach} > 0.3: Fluent runs here with constant density; compressibility effects will be missing.",
     },
     issue: {
@@ -304,7 +304,7 @@ export const cfdRunEs: Widen<typeof cfdRunEn> = {
       supersonic: "M = {mach}: flujo supersónico. Refina la malla aguas abajo, donde están los choques.",
       laminarHighRe: "Re = {re} > 5·10⁵ con el modelo laminar: selecciona RANS SA para representar la turbulencia.",
       meshFail: "El mallador marcó la calidad de esta malla como «fail».",
-      secondOrderTets: "El 2.º orden puede estancarse en mallas de tetraedros del mallador (problema abierto del solver). Si los residuos dejan de bajar, repite con 1.er orden.",
+      secondOrderTets: "La reconstrucción de 2.º orden sin limitador puede divergir en tetraedros. Activa el limitador de Venkatakrishnan.",
       fluentCompressible: "M = {mach} > 0,3: Fluent corre aquí con densidad constante; faltarán los efectos de compresibilidad.",
     },
     issue: {

@@ -112,7 +112,8 @@ await test("avisos de la pantalla 3: Mach bajo, supersónico, Re laminar, tetrae
   assert.deepEqual(codes({ ...form, numerics: { ...form.numerics, preconditioning: "off" } }, {}), ["lowMachNoPrecond"]);
   assert.deepEqual(codes({ ...form, speedMode: "mach", mach: 2 }, {}), ["supersonic"]);
   assert.deepEqual(codes({ ...form, physics: "laminar" }, {}), ["lowMach", "laminarHighRe"]); // Re ≈ 3,4·10⁶
-  assert.deepEqual(codes(form, { tetMesh: true, verdict: "fail" }), ["meshFail", "lowMach", "secondOrderTets"]);
+  assert.deepEqual(codes(form, { tetMesh: true, verdict: "fail" }), ["meshFail", "lowMach"]);
+  assert.deepEqual(codes({ ...form, numerics: { ...form.numerics, limiter: "none" } }, { tetMesh: true }), ["lowMach", "secondOrderTets"]);
   assert.deepEqual(codes({ ...form, numerics: { ...form.numerics, order: 1 } }, { tetMesh: true }), ["lowMach"]);
   const fl = lib.caseWarnings({ ...form, speedMode: "mach", mach: 0.6 }, lib.freestream({ ...form, speedMode: "mach", mach: 0.6 }, 1), { engine: "fluent" });
   assert.deepEqual(fl.map((w: { code: string }) => w.code), ["fluentCompressible"]);

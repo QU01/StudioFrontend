@@ -11,7 +11,8 @@
 import { useSyncExternalStore } from "react";
 import type { FemAnalysisType, FemReport } from "./fem";
 
-export type CriterionMetric = "min_safety_factor" | "max_displacement_mm" | "max_von_mises_mpa" | "first_frequency_hz";
+export type CriterionMetric = "min_safety_factor" | "max_displacement_mm" | "max_von_mises_mpa" | "first_frequency_hz" | "max_temperature_c"
+  | "first_load_factor" | "min_operating_separation_pct";
 export type CriterionOp = ">=" | "<=";
 
 export interface FemCriterion {
@@ -40,9 +41,15 @@ export const METRICS: Record<CriterionMetric, { kind: FemAnalysisType; op: Crite
   max_displacement_mm: { kind: "static", op: "<=", unit: "mm" },
   max_von_mises_mpa: { kind: "static", op: "<=", unit: "MPa" },
   first_frequency_hz: { kind: "modal", op: ">=", unit: "Hz" },
+  max_temperature_c: { kind: "thermal", op: "<=", unit: "°C" },
+  /** Pandeo: primer factor de carga λ₁ sobre la carga de referencia (≥ 1 = no pandea con ella). */
+  first_load_factor: { kind: "buckling", op: ">=", unit: "" },
+  /** Campbell: separación mínima (%) entre la frecuencia de cada modo y su orden más cercano a la rpm de operación. */
+  min_operating_separation_pct: { kind: "campbell", op: ">=", unit: "%" },
 };
 
-export const METRIC_ORDER: CriterionMetric[] = ["min_safety_factor", "max_displacement_mm", "max_von_mises_mpa", "first_frequency_hz"];
+export const METRIC_ORDER: CriterionMetric[] = ["min_safety_factor", "max_displacement_mm", "max_von_mises_mpa", "first_frequency_hz", "max_temperature_c",
+  "first_load_factor", "min_operating_separation_pct"];
 
 export function newCriterion(metric: CriterionMetric, limit: number): FemCriterion {
   return { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, metric, op: METRICS[metric].op, limit };
@@ -63,6 +70,14 @@ export function measure(metric: CriterionMetric, report: FemReport): { value: nu
     case "first_frequency_hz": {
       const f = r.modes?.[0]?.frequency_hz;
       return { value: f ?? null, partial: false };
+    }
+    case "max_temperature_c":
+      return { value: r.max_temperature?.value ?? null, partial: false };
+    case "first_load_factor":
+      return { value: r.buckling?.first_load_factor ?? r.modes?.[0]?.load_factor ?? null, partial: false };
+    case "min_operating_separation_pct": {
+      const seps = (r.campbell?.operating_point ?? []).map((p) => Math.abs(p.separation_pct)).filter(Number.isFinite);
+      return { value: seps.length ? Math.min(...seps) : null, partial: false };
     }
   }
 }

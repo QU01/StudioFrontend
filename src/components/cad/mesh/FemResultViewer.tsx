@@ -6,6 +6,8 @@
 //   · Estático: Von Mises, desplazamiento, principales o factor de seguridad; la deformada se
 //     amplifica (escala automática ⇒ el mayor desplazamiento se ve como el 5 % del tamaño).
 //   · Modal: la forma del modo elegido, animada (oscila con sin ωt) y coloreada por |φ|.
+//   · Térmico: temperatura o módulo del flujo de calor sobre la geometría sin deformar (sin
+//     `vectors`); un estático con carga térmica también ofrece el campo de temperatura.
 //   · Silueta sin deformar en alambre tenue para comparar.
 //
 // La escena se crea UNA vez con la vista activa, el bucle se para al ocultarla y todo se libera
@@ -29,6 +31,8 @@ export interface FemResultViewerProps {
   scale: number;
   animate: boolean;
   showUndeformed: boolean;
+  /** Nodos fijados por la estabilización automática (SI, sin deformar): puntos pequeños sobre el modelo. */
+  pins?: [number, number, number][];
   onProbe?: (point: [number, number, number], reference?: FemReferencePoint) => void;
 }
 
@@ -41,6 +45,7 @@ interface SceneState {
   raf: number;
   surface: THREE.Mesh | null;
   ghost: THREE.LineSegments | null;
+  pinGroup: THREE.Group | null;
   base: Float32Array | null;
   builtFor: FemPreview | null;
   props: FemResultViewerProps | null;
@@ -76,7 +81,7 @@ export const COLORMAP_CSS = `linear-gradient(to top, ${STOPS.map(([t, c]) => `rg
 
 function emptyState(): SceneState {
   return { renderer: null, scene: null, camera: null, controls: null, observer: null, raf: 0,
-    surface: null, ghost: null, base: null, builtFor: null, props: null };
+    surface: null, ghost: null, pinGroup: null, base: null, builtFor: null, props: null };
 }
 
 function disposeObject(obj: THREE.Object3D | null) {
@@ -231,6 +236,7 @@ export function FemResultViewer(props: FemResultViewerProps) {
       st.controls?.dispose();
       disposeObject(st.surface);
       disposeObject(st.ghost);
+      disposeObject(st.pinGroup);
       if (st.renderer) {
         st.renderer.dispose();
         if (el && st.renderer.domElement.parentNode === el) el.removeChild(st.renderer.domElement);
@@ -272,6 +278,30 @@ export function FemResultViewer(props: FemResultViewerProps) {
     geom.computeBoundingBox();
     if (geom.boundingBox) frame(st, geom.boundingBox);
   }, [active, preview]);
+
+  // Pines de la estabilización: esferas pequeñas (siempre visibles, por encima de la superficie).
+  const pins = props.pins;
+  useEffect(() => {
+    const st = stRef.current;
+    if (!st.scene) return;
+    if (st.pinGroup) {
+      st.scene.remove(st.pinGroup);
+      disposeObject(st.pinGroup);
+      st.pinGroup = null;
+    }
+    if (!pins?.length) return;
+    const group = new THREE.Group();
+    const geom = new THREE.SphereGeometry(Math.max(preview.length, 1e-9) * 0.009, 10, 6);
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(readToken("--warning", "#F59E0B")), depthTest: false, transparent: true });
+    for (const p of pins) {
+      const m = new THREE.Mesh(geom, mat);
+      m.position.set(p[0], p[1], p[2]);
+      m.renderOrder = 15;
+      group.add(m);
+    }
+    st.scene.add(group);
+    st.pinGroup = group;
+  }, [active, preview, pins]);
 
   // Campo, escala y silueta: atributos en sitio.
   useEffect(() => {

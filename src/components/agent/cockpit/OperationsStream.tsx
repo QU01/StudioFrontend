@@ -28,6 +28,7 @@ import { DashboardArtifact, parseDashboardArtifact } from "../DashboardArtifact"
 import { parsearResultado } from "./StructuredValue";
 import { AgentTag, Diamond, agentMeta, isUserAgent } from "../agentMeta";
 import { MeshRunChip, meshRunIdFrom } from "@/components/cad/mesh/MeshRunChip";
+import { CfdNativeRunChip, nativeRunIdFrom } from "@/components/cad/cfd/CfdNativeRunChip";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string, t: Translate): string {
@@ -113,6 +114,7 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
   // decide, como con el pipeline).
   const dashboardArtifact = entry.status === "done" ? parseDashboardArtifact(entry.tool, entry.output) : null;
   // Mallado CFD: la corrida que lanzó o consultó QUO, con su estado real y «Abrir en CAD».
+  const nativeRunId = entry.status === "done" ? nativeRunIdFrom(entry.tool, entry.output) : null;
   const meshRunId = entry.status === "done" ? meshRunIdFrom(entry.tool, entry.output) : null;
   // El resto de resultados estructurados (JSON) se indentan en el panel de auditoría en
   // vez de salir en una sola línea.
@@ -284,6 +286,7 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
       {specResult && <SpecArtifact result={specResult} />}
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
       {meshRunId && <MeshRunChip runId={meshRunId} />}
+      {nativeRunId && <CfdNativeRunChip runId={nativeRunId} />}
     </div>
   );
 }

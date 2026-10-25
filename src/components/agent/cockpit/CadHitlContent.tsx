@@ -34,12 +34,13 @@
 import type { ReactNode } from "react";
 import { useT, type Translate } from "@/lib/i18n";
 import { openInCad } from "@/stores/cadNavigation";
+import { CfdNativeHitlContent } from "./CfdNativeHitlContent";
 import { CommandDiff } from "./CommandDiff";
 
 /** Tools `cad_*` con diálogo propio (09-11 `_SELF_CONFIRMING_TOOLS`; 09-19 añade `cad_optree_edit`). */
-export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve"]);
+export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve", "cfd_native_solve"]);
 
-const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve"]);
+const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve", "cfd_native_solve"]);
 
 /** Etiqueta del botón de aprobación por tool (UI-SPEC §S6 / Copywriting «CTA — diálogos HITL»). */
 export function cadHitlApproveLabel(tool: string, t: Translate): string {
@@ -47,6 +48,7 @@ export function cadHitlApproveLabel(tool: string, t: Translate): string {
   if (tool === "cad_optree_edit") return t("cad.diff.accept");
   if (tool === "mesh_cfd" || tool === "mesh_fem") return t("cad.mesh.hitl.confirm");
   if (tool === "fem_solve") return t("cad.solve.hitl.confirm");
+  if (tool === "cfd_native_solve") return t("cad.cfd.hitl.confirm");
   if (tool === "cfd_solve") return t("cad.fluent.hitl.confirm");
   if (COSTLY_TOOLS.has(tool)) return t("cad.hitl.confirmGenerate");
   return t("cad.hitl.approve");
@@ -547,6 +549,7 @@ export function CadHitlContent({ tool, payload }: CadHitlContentProps): ReactNod
   if (kind === "mesh_cfd") return <MeshContent p={p} t={t} />;
   if (kind === "mesh_fem") return <FemMeshContent p={p} t={t} />;
   if (kind === "fem_solve") return <FemSolveContent p={p} t={t} />;
+  if (kind === "cfd_native_solve") return <CfdNativeHitlContent payload={p} />;
   if (kind === "cfd_solve") return <CfdSolveContent p={p} t={t} />;
   return <WarningNotice text={t("cad.hitl.unknownPayload", { kind })} />;
 }

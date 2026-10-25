@@ -1,3 +1,4 @@
+import { cfdHitlEn, cfdHitlEs } from "./cfdHitl";
 // Fragmento del diccionario: espacio de trabajo «Caso CFD» (plan CFD nativo, fases 4–6, 2026-10-23; las
 // pantallas 3–5 viven en `cfdRun.ts` y se mezclan aquí).
 // `cfdEn` es la fuente (inglés, `as const`); `cfdEs` debe tener EXACTAMENTE la misma forma (lo exige
@@ -8,6 +9,7 @@ import type { Widen } from "./en";
 import { cfdRunEn, cfdRunEs } from "./cfdRun";
 
 export const cfdEn = {
+  hitl: cfdHitlEn,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",
@@ -170,6 +172,7 @@ export const cfdEn = {
 } as const;
 
 export const cfdEs: Widen<typeof cfdEn> = {
+  hitl: cfdHitlEs,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",

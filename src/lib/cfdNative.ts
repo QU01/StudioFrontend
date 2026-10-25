@@ -92,10 +92,34 @@ export interface ConvergenceSpec {
   orders: number;
   max_iterations: number;
   force_tolerance: number | null;
+  force_relative_tolerance?: number | null;
+  force_window?: number;
+  force_components?: string[];
+}
+
+export interface ForceDirections { drag: number[]; side: number[]; lift: number[] }
+export interface ReferenceSpec {
+  area: number | null; length: number | null;
+  axes?: "wind" | "body";
+  vertical?: number[];
+  drag_direction?: number[] | null; lift_direction?: number[] | null; side_direction?: number[] | null;
+  moment_center?: number[]; zones?: string[] | null;
+  pitch_length?: number | null; roll_length?: number | null; yaw_length?: number | null;
+}
+
+export function forceDirections(reference: ReferenceSpec | undefined, velocity: number[]): ForceDirections | null {
+  const unit = (v: number[]) => { const n = Math.hypot(...v); return v.length === 3 && n > 1e-12 && v.every(Number.isFinite) ? v.map((x) => x / n) : null; };
+  const d = unit(reference?.drag_direction ?? (reference?.axes === "body" ? [1, 0, 0] : velocity));
+  const up = unit(reference?.lift_direction ?? reference?.vertical ?? [0, 0, 1]);
+  if (!d || !up) return null;
+  const dot = up.reduce((a, x, i) => a + x * d[i], 0);
+  const l = unit(up.map((x, i) => x - dot * d[i]));
+  if (!l) return null;
+  return { drag: d, lift: l, side: [l[1] * d[2] - l[2] * d[1], l[2] * d[0] - l[0] * d[2], l[0] * d[1] - l[1] * d[0]] };
 }
 
 export interface CfdNativeRequest {
-  contract: "cfd-native/1.0";
+  contract: "cfd-native/1.0" | "cfd-native/1.1";
   title?: string | null;
   mesh_run_id: string;
   physics: NativePhysics;
@@ -105,7 +129,7 @@ export interface CfdNativeRequest {
   boundaries: Record<string, BoundarySpec>;
   numerics: NumericsSpec;
   convergence: ConvergenceSpec;
-  reference: { area: number | null; length: number | null };
+  reference: ReferenceSpec;
   snapshot_every: number;
 }
 
@@ -139,6 +163,9 @@ export interface LiveMonitor {
   cfl: number;
   cd: number | null;
   cl: number | null;
+  directions?: ForceDirections;
+  cy?: number | null;
+  c_roll?: number | null; c_pitch?: number | null; c_yaw?: number | null;
   mass_imbalance: number;
   s_per_iter?: number;
   second_order?: boolean;
@@ -158,17 +185,24 @@ export interface NativeRunStatus {
   stage?: string;
   progress?: number;
   live?: LiveMonitor;
+  resolved?: { reference?: NativeReport["reference"] };
   warnings?: { code: string; message: string }[];
   summary?: { converged: boolean; convergence_status: string; iterations: number; cd: number | null; cl: number | null; mass_imbalance: number | null };
   error?: { code: string; message: string; field?: string };
 }
 
 export interface NativeReport {
+  contract?: string;
+  historical?: { cl_projection: number[] | null; note: string };
+  derived?: { source_run_id: string; source_report_sha256: string };
+  assessment?: { termination_reason: string; policy: { version: string; required: string[]; mass_tolerance: number }; accepted: boolean;
+    residual_convergence: { status: string }; force_stationarity: { status: string }; conservation: { status: string }; physical_admissibility: { status: string }; mesh_quality: { status: string } };
   physics: NativePhysics;
   turbulence?: { model: string; variant: string; prandtl_t: number; wall_functions: boolean; yplus: { min: number; max: number; mean: number; fraction_above_2: number }; mu_t_max: number };
   convergence: { status: string; converged: boolean; iterations: number; criterion_orders: number; drop_orders: Record<string, number> | null; wall_time_s: number };
   freestream: { pressure: number; temperature: number; speed: number; density: number; mach: number; dynamic_pressure: number; reynolds?: number; mu?: number };
-  reference: { area: number; length: number; moment_center: number[]; zones: string[] };
+  reference: { area: number; length: number; moment_center: number[]; zones: string[]; directions?: ForceDirections; axes?: string;
+    pitch_length?: number; roll_length?: number; yaw_length?: number; provenance?: Record<string, { source: string; value?: number }> };
   forces: {
     cd?: number;
     cl?: number;
@@ -271,8 +305,8 @@ export function errorText(body: unknown, fallback: string): string {
   return fallback;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetchWithAuth(`${BASE}${path}`, { method: "POST", body: JSON.stringify(body) });
+async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetchWithAuth(`${BASE}${path}`, { method: "POST", body: JSON.stringify(body), signal });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(errorText(data, `HTTP ${res.status}`));
   return data as T;
@@ -286,10 +320,11 @@ export const getNativeReport = (id: string) => getJson<NativeReport>(`${run(id)}
 export const getNativeRequest = (id: string) => getJson<CfdNativeRequest>(`${run(id)}/request`);
 export const getNativeResiduals = (id: string) => getJson<ResidualHistory>(`${run(id)}/residuals`);
 export const listNativeRuns = (meshRunId: string) => getJson<NativeRunStatus[]>(`${BASE}/runs?mesh_run_id=${encodeURIComponent(meshRunId)}`);
-export const postSlice = (id: string, body: { axis?: "x" | "y" | "z"; normal?: number[]; position?: number; origin?: number[]; field: VolumeField }) =>
-  post<SliceResult>(`/runs/${encodeURIComponent(id)}/slice`, body);
-export const postStreamlines = (id: string, body: { count?: number; seeds?: number[][]; field: VolumeField; max_steps?: number }) =>
-  post<StreamlinesResult>(`/runs/${encodeURIComponent(id)}/streamlines`, body);
+export const postSlice = (id: string, body: { axis?: "x" | "y" | "z"; normal?: number[]; position?: number; origin?: number[]; field: VolumeField }, signal?: AbortSignal) =>
+  post<SliceResult>(`/runs/${encodeURIComponent(id)}/slice`, body, signal);
+export const postStreamlines = (id: string, body: { count?: number; seeds?: number[][]; field: VolumeField; max_steps?: number }, signal?: AbortSignal) =>
+  post<StreamlinesResult>(`/runs/${encodeURIComponent(id)}/streamlines`, body, signal);
+export const reprojectReport = (id: string, reference: ReferenceSpec) => post<NativeReport>(`/runs/${encodeURIComponent(id)}/reference`, reference);
 
 export async function startNativeSolve(req: CfdNativeRequest): Promise<{ run: NativeRunStatus } | { error: string }> {
   try {
@@ -379,6 +414,7 @@ export interface CfdCaseForm {
   /** Longitud de referencia (m); null ⇒ la del cuerpo que mide el backend. */
   refLength: number | null;
   refArea: number | null;
+  reference?: ReferenceSpec;
   fluid: FluidSpec;
   /** Sólo las zonas que el usuario cambió: las demás toman la condición por defecto de su tipo. */
   boundaries: Record<string, BoundarySpec>;
@@ -540,7 +576,7 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
     boundaries[name] = spec;
   }
   return {
-    contract: "cfd-native/1.0",
+    contract: "cfd-native/1.1",
     mesh_run_id: meshRunId,
     physics: form.physics,
     ...(form.physics === "sa" ? { sa_freestream_ratio: form.saFreestreamRatio ?? 3 } : {}),
@@ -554,7 +590,7 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
     boundaries,
     numerics: { ...form.numerics },
     convergence: { ...form.convergence },
-    reference: { area: form.refArea, length: form.refLength },
+    reference: { ...form.reference, area: form.refArea, length: form.refLength },
     snapshot_every: 25,
   };
 }
@@ -574,6 +610,7 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
     temperature: fs.temperature,
     refLength: req.reference?.length ?? null,
     refArea: req.reference?.area ?? null,
+    reference: { ...req.reference, ...(req.contract === "cfd-native/1.0" ? { lift_direction: req.reference.lift_direction ?? [0, 1, 0] } : {}) },
     fluid: { ...base.fluid, ...req.fluid },
     boundaries: { ...req.boundaries },
     numerics: { ...base.numerics, ...req.numerics },
@@ -589,7 +626,7 @@ export function runPhase(st: NativeRunStatus | null): RunPhase | null {
   if (!st) return null;
   if (st.status === "queued") return "queued";
   if (st.status === "running") return "solving";
-  if (st.status === "ok") return st.summary?.converged ? "converged" : "unconverged";
+  if (st.status === "ok") return (st.summary?.convergence_status ? st.summary.convergence_status === "converged" : st.summary?.converged) ? "converged" : "unconverged";
   if (st.status === "cancelled") return "cancelled";
   return "error";
 }
@@ -650,11 +687,16 @@ export interface CoefficientRow {
 }
 
 /** Cd, Cl y Cm (componente de cabeceo, la z del eje de momentos) de Quasar frente a Fluent. */
-export function coefficientRows(report: NativeReport, fluent: { cd?: number | null; cl?: number | null; cm?: number | null } | null): CoefficientRow[] {
-  const cm = Array.isArray(report.forces.cm) ? report.forces.cm[2] : null;
+export function coefficientRows(report: NativeReport, fluent: { cd?: number | null; cl?: number | null; cm?: number | null; reference?: NativeReport["reference"] } | null): CoefficientRow[] {
+  const cm = typeof report.forces.c_pitch === "number" ? report.forces.c_pitch : Array.isArray(report.forces.cm) ? report.forces.cm[2] : null;
   const q = { cd: report.forces.cd ?? null, cl: report.forces.cl ?? null, cm };
   return (["cd", "cl", "cm"] as const).map((key) => {
-    const f = fluent?.[key] ?? null;
+    const aligned = (a: number[] | undefined, b: number[] | undefined) => !!a && !!b && a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-10);
+    const matched = fluent?.reference && Math.abs(fluent.reference.area - report.reference.area) < 1e-10
+      && (["drag", "lift", "side"] as const).every((axis) => aligned(fluent.reference?.directions?.[axis], report.reference.directions?.[axis]))
+      && (key !== "cm" || (aligned(fluent.reference.moment_center, report.reference.moment_center)
+        && Math.abs((fluent.reference.pitch_length ?? fluent.reference.length) - (report.reference.pitch_length ?? report.reference.length)) < 1e-10));
+    const f = matched ? fluent?.[key] ?? null : null;
     const v = q[key];
     return { key, quasar: v, fluent: f, delta: v !== null && f !== null && Math.abs(f) > 1e-12 ? (v - f) / Math.abs(f) : null };
   });
@@ -664,9 +706,9 @@ export function coefficientRows(report: NativeReport, fluent: { cd?: number | nu
 export function dragSplit(report: NativeReport): { pressure: number; friction: number } | null {
   const p = report.forces.cd_pressure ?? 0;
   const v = report.forces.cd_viscous ?? 0;
-  const tot = Math.abs(p) + Math.abs(v);
-  if (tot < 1e-12) return null;
-  return { pressure: Math.abs(p) / tot, friction: Math.abs(v) / tot };
+  const tot = p + v;
+  if (Math.abs(tot) < 1e-12) return null;
+  return { pressure: p / tot, friction: v / tot };
 }
 
 export type SolutionVerdict = "good" | "check" | "poor";
@@ -674,13 +716,15 @@ export type SolutionVerdict = "good" | "check" | "poor";
 /** Calidad de la solución: convergencia, balance de masa y veredicto de la malla. */
 export function solutionQuality(report: NativeReport): { verdict: SolutionVerdict; reasons: string[] } {
   const reasons: string[] = [];
-  if (!report.convergence.converged) reasons.push("notConverged");
+  if (report.convergence.status !== "converged") reasons.push("notConverged");
+  if (report.assessment?.physical_admissibility.status === "fail") reasons.push("physicalFail");
   if (report.mass_imbalance > 1e-2) reasons.push("massImbalance");
   else if (report.mass_imbalance > 1e-3) reasons.push("massImbalanceSmall");
   if (report.mesh.quality_verdict === "fail") reasons.push("meshFail");
   else if (report.mesh.quality_verdict === "warn") reasons.push("meshWarn");
   if (report.turbulence && report.turbulence.yplus.max > 2) reasons.push("saYplus");
-  const poor = reasons.some((r) => r === "notConverged" || r === "massImbalance" || r === "meshFail");
+  const poor = reasons.some((r) => r === "notConverged" || r === "massImbalance" || r === "meshFail" || r === "physicalFail");
+  if (!poor && report.assessment && !report.assessment.accepted) reasons.push("incompleteAssessment");
   return { verdict: poor ? "poor" : reasons.length ? "check" : "good", reasons };
 }
 

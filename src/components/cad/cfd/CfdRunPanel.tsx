@@ -20,6 +20,7 @@ import {
   type LiveMonitor,
   type NativeRunStatus,
   type RunPhase,
+  type ForceDirections,
 } from "@/lib/cfdNative";
 import { useT } from "@/lib/i18n";
 import { Block, Note, box, button, fmt, hint, mono, pct } from "./cfdUi";
@@ -191,13 +192,15 @@ function Spark({ values, color, label }: { values: number[]; color: string; labe
 export interface CfdRunSideProps {
   run: NativeRunStatus | null;
   history: LiveMonitor[];
+  directions?: ForceDirections;
 }
 
-export function CfdRunSide({ run, history }: CfdRunSideProps) {
+export function CfdRunSide({ run, history, directions }: CfdRunSideProps) {
   const t = useT();
   const recent = history.slice(-200);
   const spread = forceSpread(history, 50);
   const last = history[history.length - 1];
+  const axes = last?.directions ?? run?.resolved?.reference?.directions ?? directions;
   const hasForces = recent.some((h) => h.cd !== null);
   const log = [
     run?.started_at ? `${run.started_at.slice(11, 19)} ${t("cad.cfd.run.logQueued")}` : null,
@@ -210,6 +213,8 @@ export function CfdRunSide({ run, history }: CfdRunSideProps) {
   return (
     <div className="flex flex-col gap-3" data-testid="cfd-run-side">
       <Block title={t("cad.cfd.run.forces")}>
+        <span style={hint}>D {JSON.stringify(axes?.drag ?? null)} · L {JSON.stringify(axes?.lift ?? null)} · Y {JSON.stringify(axes?.side ?? null)}</span>
+        <span style={mono(11)}>CY {fmt(last?.cy, 4)} · Croll {fmt(last?.c_roll, 4)} · Cpitch {fmt(last?.c_pitch, 4)} · Cyaw {fmt(last?.c_yaw, 4)}</span>
         {hasForces ? (
           <>
             <div className="flex items-baseline gap-3">

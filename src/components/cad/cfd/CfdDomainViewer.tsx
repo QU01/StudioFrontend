@@ -31,6 +31,7 @@ import {
 } from "@/lib/cfdDomain";
 import { monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
+import { forceDirections, type ReferenceSpec } from "@/lib/cfdNative";
 
 export const ZONE_COLORS: Record<FaceLabel | "wall", string> = {
   inlet: "#3AA0FF",
@@ -50,6 +51,7 @@ export interface CfdDomainViewerProps {
   /** Caja del cuerpo medida en el CAD (m) y su longitud L; null ⇒ cubo de lado L. */
   bodyBox: number[] | null;
   bodyLength: number | null;
+  reference?: ReferenceSpec;
 }
 
 interface SceneState {
@@ -114,6 +116,15 @@ function buildContent(p: CfdDomainViewerProps, t: ReturnType<typeof useT>): { gr
   group.add(bodyMesh);
   const v = flowVector(p.flow.axis, p.flow.alpha, p.flow.beta);
   const V = v3(v);
+  const axes = forceDirections(p.reference, v);
+  if (axes) {
+    for (const [axis, color, text] of [["drag", "#3AA0FF", "D"], ["lift", "#5CE89C", "L"], ["side", "#F59E0B", "Y"]] as const) {
+      const direction = new THREE.Vector3(...axes[axis]);
+      group.add(new THREE.ArrowHelper(direction, new THREE.Vector3(), 0.8, color, 0.15, 0.07));
+      const caption = label(text, color, direction.clone().multiplyScalar(0.95), 0.06);
+      if (caption) group.add(caption);
+    }
+  }
   if (p.kind === "internal") return { group, radius: size.length() };
 
   const enc = enclosureBox(body, 1, p.flow.axis, v, p.orientation, p.margins);
@@ -240,7 +251,7 @@ export function SideslipInset({ flow }: { flow: FlowState }) {
 }
 
 export function CfdDomainViewer(props: CfdDomainViewerProps) {
-  const { active, kind, flow, orientation, margins, bodyBox, bodyLength } = props;
+  const { active, kind, flow, orientation, margins, bodyBox, bodyLength, reference } = props;
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const stRef = useRef<SceneState>({ renderer: null, scene: null, camera: null, controls: null, observer: null, content: null, raf: 0, failed: false });
@@ -328,7 +339,7 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
     }
     const box = bodyKey ? bodyKey.split(",").map(Number) : null;
     const { group, radius } = buildContent(
-      { active, kind, flow: { axis, alpha, beta }, orientation, margins: { upstream, downstream, lateral }, bodyBox: box, bodyLength },
+      { active, kind, flow: { axis, alpha, beta }, orientation, margins: { upstream, downstream, lateral }, bodyBox: box, bodyLength, reference },
       t,
     );
     st.content = group;
@@ -338,7 +349,7 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
       cameraKey.current = key;
       placeCamera(st, view, radius, axis);
     }
-  }, [active, kind, axis, alpha, beta, orientation, upstream, downstream, lateral, bodyKey, bodyLength, view, t]);
+  }, [active, kind, axis, alpha, beta, orientation, upstream, downstream, lateral, bodyKey, bodyLength, view, t, reference]);
 
   const legend = useMemo(() => (kind === "internal" ? (["wall"] as const) : (["inlet", "outlet", "farfield", "wall"] as const)), [kind]);
 

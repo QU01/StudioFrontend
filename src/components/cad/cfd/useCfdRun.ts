@@ -100,15 +100,15 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
 
   const open = useCallback(
     async (runId: string, mine: number, withForm: boolean) => {
+      setReport(null);
+      setSurface(null);
+      setPartial(null);
+      setHistory([]);
       if (withForm) {
         const req = await getNativeRequest(runId);
         if (mine !== seq.current) return;
         if (req) setForm(formFromRequest(req));
       }
-      setReport(null);
-      setSurface(null);
-      setPartial(null);
-      setHistory([]);
       await follow(runId, mine);
     },
     [follow],
@@ -129,8 +129,10 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       setPartial(null);
       setHistory([]);
       setError(null);
+      setStarting(false);
       if (list && list.length) await open(list[0].run_id, mine, true);
     })();
+    return () => { seq.current += 1; };
   }, [active, meshRunId, open]);
 
   useEffect(
@@ -181,9 +183,12 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
   const openRun = useCallback(
     (runId: string) => {
       const mine = ++seq.current;
+      setRun({ run_id: runId, mesh_run_id: meshRunId ?? "", status: "running" });
+      setError(null);
+      setStarting(false);
       void open(runId, mine, true);
     },
-    [open],
+    [open, meshRunId],
   );
 
   return {
@@ -191,17 +196,17 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
     meshError: mesh?.id === meshRunId && mesh.info === null,
     form,
     setForm,
-    run,
-    history,
-    report,
-    surface,
-    partial,
+    run: active && run?.mesh_run_id === meshRunId ? run : null,
+    history: active && run?.mesh_run_id === meshRunId ? history : [],
+    report: active && run?.mesh_run_id === meshRunId ? report : null,
+    surface: active && run?.mesh_run_id === meshRunId ? surface : null,
+    partial: active && run?.mesh_run_id === meshRunId ? partial : null,
     starting,
     error,
     start,
     cancel,
     loadPartial,
-    runs,
+    runs: runs.filter((r) => r.mesh_run_id === meshRunId),
     openRun,
   };
 }

@@ -151,7 +151,7 @@ export function CfdSolveInspector({ stage, step, onStep, fluentSlot, fluentCoeff
   if (step === "run") {
     return (
       <>
-        <CfdRunSide run={native.run} history={native.history} />
+        <CfdRunSide run={native.run} history={native.history} directions={native.report?.reference.directions} />
         {native.runs.length > 1 ? (
           <Block title={t("cad.cfd.run.runs")}>
             <ul className="flex flex-col gap-1">

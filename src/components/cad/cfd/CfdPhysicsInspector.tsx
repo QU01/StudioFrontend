@@ -30,6 +30,7 @@ import {
 import type { CfdEngine } from "@/lib/cfdDomain";
 import { useT } from "@/lib/i18n";
 import { Block, Fold, Note, NumberField, Pill, Swatch, button, fmt, hint, mono, small } from "./cfdUi";
+import { CfdReferenceEditor } from "./CfdReferenceEditor";
 
 type SetForm = Dispatch<SetStateAction<CfdCaseForm>>;
 
@@ -288,6 +289,9 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
         <span style={hint}>{t(form.fluid.viscosity_law === "sutherland" ? "cad.cfd.physics.sutherlandNote" : "cad.cfd.physics.constantMuNote")}</span>
       </Block>
 
+      {!fluent ? <Fold title={t("cad.cfd.reference.title")}>
+        <CfdReferenceEditor value={{ ...form.reference, area: form.refArea, length: form.refLength }} zones={zones.map((z) => z.name)} onChange={(reference) => setForm((f) => ({ ...f, reference, refArea: reference.area, refLength: reference.length }))} />
+      </Fold> : null}
       <Block title={t("cad.cfd.physics.model")}>
         <div className="flex flex-wrap gap-1">
           {PHYSICS_MODELS.map((m) => {
@@ -340,6 +344,11 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
             <NumberField id="num-cflmax" label={t("cad.cfd.physics.cflMax")} value={num.cfl_max} onChange={(v) => setNum({ cfl_max: v ?? NaN })} />
             <NumberField id="conv-orders" label={t("cad.cfd.physics.orders")} value={form.convergence.orders} onChange={(v) => setConv({ orders: v ?? NaN })} />
             <NumberField id="conv-maxit" label={t("cad.cfd.physics.maxIterations")} value={form.convergence.max_iterations} step={1} onChange={(v) => setConv({ max_iterations: Math.round(v ?? NaN) })} />
+            <NumberField id="conv-force-relative" label={t("cad.cfd.reference.forceRelative")} value={form.convergence.force_relative_tolerance} nullable onChange={(v) => setConv({ force_relative_tolerance: v })} />
+            <NumberField id="conv-force-window" label={t("cad.cfd.reference.forceWindow")} value={form.convergence.force_window ?? 50} step={1} onChange={(v) => setConv({ force_window: v ?? 50 })} />
+            <label style={hint}>{t("cad.cfd.reference.forceComponents")}<select multiple style={small} value={form.convergence.force_components ?? ["cd", "cl", "cy", "c_roll", "c_pitch", "c_yaw"]} onChange={(e) => setConv({ force_components: [...e.target.selectedOptions].map((o) => o.value) })}>
+              {["cd", "cl", "cy", "c_roll", "c_pitch", "c_yaw"].map((k) => <option key={k} value={k}>{k}</option>)}
+            </select></label>
             <NumberField
               id="conv-forces"
               label={t("cad.cfd.physics.forceTolerance")}

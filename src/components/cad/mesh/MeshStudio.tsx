@@ -1238,6 +1238,7 @@ export function MeshStudio({
                 margins={cfdMargins}
                 bodyBox={body?.body_box ?? null}
                 bodyLength={body?.body_length ?? null}
+                reference={solve.native.form.reference}
               />
             ) : showResults && resultPreview ? (
               <FemResultViewer

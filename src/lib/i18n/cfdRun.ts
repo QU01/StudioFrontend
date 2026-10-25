@@ -6,6 +6,17 @@
 import type { Widen } from "./en";
 
 export const cfdRunEn = {
+  reference: {
+    title: "Force axes and references", axes: "Frame", wind: "Wind (fluid velocity)", body: "Body (declared axes)",
+    area: "Reference area", length: "Base length", pitch_length: "Pitch length", roll_length: "Roll length", yaw_length: "Yaw length",
+    vertical: "Case vertical", drag_direction: "Drag direction (auto = fluid)", lift_direction: "Lift direction (orthogonalized)", side_direction: "Side direction (right handed)", moment_center: "Moment center [m]", zones: "Force zones (empty = walls)",
+    convention: "D follows fluid velocity, opposite vehicle motion. Side = Lift × Drag. α tilts fluid toward the base vertical; β toward vertical × base flow. Moments follow the right hand rule. Automatic area is frontal, not wing area.",
+    forceRelative: "Relative force tolerance", forceWindow: "Force window", forceComponents: "Components (at least two)",
+    historical: "Historical projection: Cl along {axis}. Original report preserved.", derived: "Derived view", reproject: "Reproject forces and moments", original: "Original view", source: "Area source: {source}",
+    loads: "Loads in mesh axes", policy: "Acceptance policy", signed: "Signed contributions (pressure + viscosity = total)", historicalMoment: "Cm (historical mesh +Z)",
+    residual_convergence: "Residual convergence", force_stationarity: "Force stationarity", conservation: "Conservation", physical_admissibility: "Physical admissibility", mesh_quality: "Mesh quality", termination_reason: "Termination reason",
+    httpCancel: "Changing selection cancels the HTTP request. Server computation may continue.", comparison: "Fluent comparison requires matching axes and references.",
+  },
   physics: {
     zones: "Mesh zones",
     zoneName: "Zone",
@@ -201,6 +212,8 @@ export const cfdRunEn = {
     quality: "Solution quality",
     saYplus: "SA: y+ max {max}, mean {mean} (dimensionless). Target ≈ 1; refine inflation layers if max > 2.",
     reason_saYplus: "SA wall spacing exceeds y+ = 2; refine the first layer.",
+    reason_physicalFail: "Non-positive or non-finite cell or wall pressure/temperature.",
+    reason_incompleteAssessment: "Some acceptance dimensions are unknown or outside policy.",
     verdict_good: "Good: converged, mass balanced and mesh OK",
     verdict_check: "Check: see the notes",
     verdict_poor: "Poor: do not use these numbers yet",
@@ -220,6 +233,17 @@ export const cfdRunEn = {
 } as const;
 
 export const cfdRunEs: Widen<typeof cfdRunEn> = {
+  reference: {
+    title: "Ejes de fuerza y referencias", axes: "Base", wind: "Viento (velocidad del fluido)", body: "Cuerpo (ejes declarados)",
+    area: "Área de referencia", length: "Longitud base", pitch_length: "Longitud de cabeceo", roll_length: "Longitud de alabeo", yaw_length: "Longitud de guiñada",
+    vertical: "Vertical del caso", drag_direction: "Dirección de arrastre (auto = fluido)", lift_direction: "Dirección de sustentación (ortogonalizada)", side_direction: "Dirección lateral (dextrógira)", moment_center: "Centro de momentos [m]", zones: "Zonas de fuerzas (vacío = paredes)",
+    convention: "D sigue la velocidad del fluido, opuesta al movimiento del vehículo. Lateral = Sustentación × Arrastre. α inclina el fluido hacia la vertical base; β hacia vertical × flujo base. Momentos según la mano derecha. El área automática es frontal, no alar.",
+    forceRelative: "Tolerancia relativa de fuerzas", forceWindow: "Ventana de fuerzas", forceComponents: "Componentes (al menos dos)",
+    historical: "Proyección histórica: Cl sobre {axis}. Se conserva el informe original.", derived: "Vista derivada", reproject: "Reproyectar fuerzas y momentos", original: "Vista original", source: "Origen del área: {source}",
+    loads: "Cargas en ejes de la malla", policy: "Política de aceptación", signed: "Contribuciones firmadas (presión + viscosidad = total)", historicalMoment: "Cm (histórico en +Z de malla)",
+    residual_convergence: "Convergencia residual", force_stationarity: "Estabilidad de fuerzas", conservation: "Conservación", physical_admissibility: "Admisibilidad física", mesh_quality: "Calidad de malla", termination_reason: "Motivo de parada",
+    httpCancel: "Cambiar la selección cancela la petición HTTP. El cálculo del servidor puede continuar.", comparison: "La comparación con Fluent exige ejes y referencias coincidentes.",
+  },
   physics: {
     zones: "Zonas de la malla",
     zoneName: "Zona",
@@ -415,6 +439,8 @@ export const cfdRunEs: Widen<typeof cfdRunEn> = {
     quality: "Calidad de la solución",
     saYplus: "SA: y+ máximo {max}, medio {mean} (adimensional). Objetivo ≈ 1; refina las capas de inflación si el máximo > 2.",
     reason_saYplus: "La primera capa supera y+ = 2; refina junto a la pared.",
+    reason_physicalFail: "Presión o temperatura de celda o pared no positiva o no finita.",
+    reason_incompleteAssessment: "Hay dimensiones de aceptación desconocidas o fuera de la política.",
     verdict_good: "Buena: convergida, masa equilibrada y malla correcta",
     verdict_check: "Revisar: mira las notas",
     verdict_poor: "Pobre: no uses aún estas cifras",

@@ -147,7 +147,7 @@ await test("bloqueos y petición cfd-native/1.0", () => {
     "m-0123456789ab",
     ZONES,
   );
-  assert.equal(r.contract, "cfd-native/1.0");
+  assert.equal(r.contract, "cfd-native/1.1");
   assert.equal(r.physics, "laminar");
   assert.deepEqual(r.boundaries, { body: { type: "no_slip_wall", temperature: 350 }, outlet: { type: "pressure_outlet", pressure: 9e4 } });
   assert.deepEqual(r.freestream, { velocity: 50, pressure: 101325, temperature: 288.15 });
@@ -322,7 +322,7 @@ const REPORT = {
   physics: "laminar",
   convergence: { status: "converged", converged: true, iterations: 120, criterion_orders: 5, drop_orders: { continuity: 5.2, momentum: 5.4, energy: 5.1 }, wall_time_s: 30 },
   freestream: { pressure: 101325, temperature: 288.15, speed: 50, density: 1.225, mach: 0.147, dynamic_pressure: 1531 },
-  reference: { area: 0.01, length: 0.1, moment_center: [0, 0, 0], zones: ["body"] },
+  reference: { directions: { drag: [1, 0, 0], side: [0, 1, 0], lift: [0, 0, 1] }, area: 0.01, length: 0.1, moment_center: [0, 0, 0], zones: ["body"] },
   forces: { cd: 0.5, cl: 0.1, cd_pressure: 0.4, cd_viscous: 0.1, cm: [0, 0, 0.02] },
   mass_flow: {},
   mass_imbalance: 5e-4,
@@ -341,7 +341,7 @@ await test("resultados: superficie binaria, rangos, coeficientes, reparto y cali
   assert.deepEqual(lib.fieldRange(s, "cp", new Set([0, 1])), [-0.5, 0.25]);
   assert.deepEqual(lib.combinedRange([[-0.5, -0.5]]), [-0.75, -0.25]);
   assert.deepEqual(lib.combinedRange([[0, 1], null, [-2, 0.5]]), [-2, 1]);
-  const rows = lib.coefficientRows(REPORT, { cd: 0.4, cl: null });
+  const rows = lib.coefficientRows(REPORT, { cd: 0.4, cl: null, reference: REPORT.reference });
   assert.deepEqual(rows.map((r: { key: string }) => r.key), ["cd", "cl", "cm"]);
   close(rows[0].delta, 0.25);
   assert.equal(rows[1].delta, null);
@@ -349,7 +349,7 @@ await test("resultados: superficie binaria, rangos, coeficientes, reparto y cali
   assert.deepEqual(lib.dragSplit(REPORT), { pressure: 0.8, friction: 0.2 });
   assert.equal(lib.solutionQuality(REPORT).verdict, "good");
   assert.deepEqual(lib.solutionQuality({ ...REPORT, mass_imbalance: 5e-3 }), { verdict: "check", reasons: ["massImbalanceSmall"] });
-  assert.equal(lib.solutionQuality({ ...REPORT, convergence: { ...REPORT.convergence, converged: false } }).verdict, "poor");
+  assert.equal(lib.solutionQuality({ ...REPORT, convergence: { ...REPORT.convergence, status: "forces_stable", converged: true } }).verdict, "poor");
 });
 
 await test("pantalla 5: campos, capas, columna de Fluent y τ sin campo de volumen", async () => {
@@ -385,7 +385,7 @@ await test("pantalla 5: campos, capas, columna de Fluent y τ sin campo de volum
   assert.equal(view!.layers.slice, false);
   assert.ok(host.textContent?.includes("τ en pared sólo existe en la superficie"));
   assert.equal([...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("Calcular")).every((b) => (b as HTMLButtonElement).disabled), true);
-  act(() => root.render(h(LocaleProvider, { defaultLocale: "es" }, h(Screen, { fluent: { cd: 0.4, cl: 0.1 } }))));
+  act(() => root.render(h(LocaleProvider, { defaultLocale: "es" }, h(Screen, { fluent: { cd: 0.4, cl: 0.1, reference: REPORT.reference } }))));
   const heads = [...host.querySelectorAll('[data-testid="cfd-coefficients"] thead th')].map((th) => th.textContent);
   assert.deepEqual(heads, ["", "Quasar", "Fluent", "Δ"]);
   assert.ok(host.querySelector('[data-testid="cfd-coefficients"] tbody')?.textContent?.includes("+25.0 %"));
@@ -485,6 +485,67 @@ await test("RANS SA: petición, residuo, bloqueo sin pared y calidad de y+", () 
   assert.equal(lib.formFromRequest(request).saFreestreamRatio, 5);
   const saReport = { ...REPORT, physics: "sa" as const, turbulence: { model: "sa", variant: "standard-ft2", prandtl_t: 0.9, wall_functions: false, yplus: { min: 0.1, max: 5, mean: 2, fraction_above_2: 0.2 }, mu_t_max: 1e-3 } };
   assert.deepEqual(lib.solutionQuality(saReport), { verdict: "check", reasons: ["saYplus"] });
+});
+
+await test("CFD-11: signed split, pitch axis and legacy reference round trip", () => {
+  assert.deepEqual(lib.dragSplit({ ...REPORT, forces: { cd_pressure: 0.3, cd_viscous: -0.1 } }), { pressure: 1.5, friction: -0.5000000000000001 });
+  assert.equal(lib.coefficientRows({ ...REPORT, forces: { cm: [1, 2, 3], c_pitch: -0.4 } }, null)[2].quasar, -0.4);
+  assert.equal(lib.coefficientRows(REPORT, { cd: 0.4 })[0].fluent, null);
+  assert.equal(lib.runPhase({ status: "ok", summary: { converged: true, convergence_status: "forces_stable" } }), "unconverged");
+  const old = { ...lib.buildNativeRequest(lib.defaultCaseForm(), "m-0123456789ab", ZONES), contract: "cfd-native/1.0" };
+  assert.deepEqual(lib.buildNativeRequest(lib.formFromRequest(old), old.mesh_run_id, ZONES).reference.lift_direction, [0, 1, 0]);
+  assert.deepEqual(lib.forceDirections({ vertical: [0, 0, 1], lift_direction: [1, 0, 3], area: null, length: null }, [1, 0, 0])?.lift, [0, 0, 1]);
+});
+
+await test("CFD-11: A/B out of order isolates data, busy and errors for each layer", async () => {
+  localStorage.setItem("quasar_access_token", "x");
+  const { index, buf } = surfaceBuffer();
+  const surface = lib.decodeSurface(index, buf);
+  const pending: { resolve: (v: Response) => void; signal?: AbortSignal; url: string }[] = [];
+  g.fetch = (url: string, init: RequestInit) => new Promise((resolve) => pending.push({ resolve, signal: init?.signal ?? undefined, url }));
+  let view: ReturnType<typeof useCfdResultsView>;
+  function Screen({ id, data }: { id: string; data: typeof surface }) { view = useCfdResultsView(id, data); return null; }
+  const { root } = mount(h(Screen, { id: "A", data: surface }));
+  const render = (id: string, data = surface) => act(() => root.render(h(LocaleProvider, { defaultLocale: "es" }, h(Screen, { id, data }))));
+  const reply = (i: number, marker: number, status = 200) => pending[i].resolve(new Response(JSON.stringify(status === 200 ? { min: marker, max: marker, lines: [], seeds: 1, cells_cut: marker } : { detail: `old error ${marker}` }), { status }));
+  act(() => { void view.computeSlice(); }); // A0
+  render("B");
+  assert.equal(pending[0].signal?.aborted, true);
+  assert.equal(view.slice, null); assert.equal(view.busy, null); assert.equal(view.error, null);
+  act(() => { void view.computeSlice(); }); // B1
+  reply(0, 99); await settle();
+  assert.equal(view.slice, null); assert.equal(view.busy, "slice");
+  reply(1, 2); await settle();
+  assert.equal(view.slice?.cells_cut, 2); assert.equal(view.busy, null);
+  act(() => { void view.computeLines(); }); // B2
+  act(() => view.setField("pressure"));
+  assert.equal(pending[2].signal?.aborted, true); assert.equal(view.slice, null);
+  act(() => { void view.computeLines(); }); // B3
+  reply(3, 3); await settle();
+  reply(2, 99, 500); await settle();
+  assert.equal(view.lines?.min, 3); assert.equal(view.error, null); assert.equal(view.busy, null);
+  act(() => { void view.computeSlice(); }); // B4
+  act(() => view.setPosition(0.7));
+  assert.equal(pending[4].signal?.aborted, true);
+  reply(4, 99); await settle(); assert.equal(view.slice, null);
+  act(() => { void view.computeSlice(); }); // B5
+  render("B", lib.decodeSurface(index, buf)); // same run, new dataset revision
+  assert.equal(pending[5].signal?.aborted, true);
+  reply(5, 99); await settle(); assert.equal(view.slice, null); assert.equal(view.busy, null);
+  act(() => { void view.computeSlice(); }); // B6
+  act(() => { void view.computeLines(); }); // B7: independent layer sequence
+  reply(6, 6); await settle(); assert.equal(view.busy, "streamlines");
+  reply(7, 7); await settle(); assert.equal(view.busy, null); assert.equal(view.slice?.cells_cut, 6);
+  act(() => { void view.computeSlice(); }); // B8
+  act(() => view.toggleZone(1));
+  assert.equal(pending[8].signal?.aborted, true);
+  reply(8, 99, 500); await settle(); assert.equal(view.error, null);
+  act(() => { void view.computeSlice(); }); // B9
+  act(() => view.toggleLayer("slice"));
+  const hidden = view.layers.slice;
+  assert.equal(pending[9].signal?.aborted, true);
+  reply(9, 99); await settle(); assert.equal(view.layers.slice, hidden); assert.equal(view.slice, null);
+  act(() => root.unmount());
 });
 
 console.log(`\n${passed} pruebas pasaron`);

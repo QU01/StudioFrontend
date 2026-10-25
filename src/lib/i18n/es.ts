@@ -1,3 +1,4 @@
+import { turboEs } from "./turbo";
 // Spanish dictionary. Typed as `Dictionary` (the widened shape of `en`), so an
 // omitted or misspelled key fails `tsc --noEmit` rather than silently falling
 // back to English at runtime.
@@ -744,6 +745,7 @@ export const es: Dictionary = {
   cad: {
     // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
     cfd: cfdEs,
+    turbo: turboEs,
     nav: {
       label: "CAD",
     },

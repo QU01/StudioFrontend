@@ -1485,3 +1485,6 @@ html.demo-mode ::-webkit-scrollbar { display: none; }
 .quo-chip-btn:hover { background-color: #161D27; color: var(--ink-primary); }
 .quo-sat { transition: opacity 0.15s ease; }
 .quo-sat:hover .quo-sat-value { color: var(--electric-bright); }
+
+/* CFD-8: tamaños de los componentes originales de Turbo Studio. */
+[data-testid="turbo-workspace"] { --text-xs: 12px; --text-sm: 14px; --text-lg: 18px; --text-xl: 24px; }

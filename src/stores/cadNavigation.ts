@@ -41,7 +41,8 @@ export type CadOpenTarget =
       params?: Record<string, number>;
     }
   /** Abrir una corrida de mallado CFD (la lance la UI o QUO con `mesh_cfd`). */
-  | { kind: "mesh"; runId: string }
+  | { kind: "cfd_turbo"; caseId?: string; runId?: string }
+  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent" }
   /**
    * Mallado nuevo: desde un borrador abierto (se exporta su STEP antes de mallar) o desde una
    * geometría ya presente en el workspace (subida o artefacto de una corrida CAD).

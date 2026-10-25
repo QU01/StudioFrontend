@@ -18,7 +18,7 @@ export const CFD_ENGINES: CfdEngine[] = ["quasar", "fluent"];
 
 export interface CfdWorkspaceHeaderProps {
   part: string | null;
-  engine: CfdEngine;
+  engine: CfdEngine | "multall";
   onEngine: (e: CfdEngine) => void;
   disabled?: boolean;
 }
@@ -41,13 +41,15 @@ export function CfdWorkspaceHeader({ part, engine, onEngine, disabled }: CfdWork
       </nav>
       <div className="flex items-center gap-1" role="radiogroup" aria-label={t("cad.cfd.workspace.engine")} title={t("cad.cfd.workspace.engineHint")}>
         <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", marginRight: 4 }}>{t("cad.cfd.workspace.engine")}</span>
+        {engine === "multall" && <span data-testid="turbo-engine">MULTALL</span>}
         {CFD_ENGINES.map((e) => (
           <button
             key={e}
             type="button"
             role="radio"
             aria-checked={engine === e}
-            disabled={disabled}
+            disabled={disabled || engine === "multall"}
+            title={engine === "multall" ? t("cad.turbo.engineHint") : undefined}
             onClick={() => onEngine(e)}
             className="rounded-md px-2.5 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:opacity-50"
             style={{
@@ -61,6 +63,7 @@ export function CfdWorkspaceHeader({ part, engine, onEngine, disabled }: CfdWork
             {t(e === "quasar" ? "cad.cfd.workspace.engineQuasar" : "cad.cfd.workspace.engineFluent")}
           </button>
         ))}
+        {engine === "multall" && <span className="text-xs">{t("cad.turbo.engineHint")}</span>}
       </div>
     </div>
   );

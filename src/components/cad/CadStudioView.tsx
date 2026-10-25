@@ -40,13 +40,14 @@ import { useT } from "@/lib/i18n";
 import { useCadBackend } from "./BackendStatusBadge";
 import { CadEditor, type CadEditorOpenedFrom, type CadEditorStage } from "./CadEditor";
 import { CadHome, type CadHomeTab } from "./CadHome";
+import { TurboWorkspace } from "./cfd/TurboWorkspace";
 import { MeshStudio, type MeshStudioTarget } from "./mesh/MeshStudio";
 
 export interface CadStudioViewProps {
   active: boolean;
 }
 
-type View = "home" | "editor" | "mesh";
+type View = "home" | "editor" | "mesh" | "turbo";
 
 interface MeshState {
   target: MeshStudioTarget;
@@ -91,6 +92,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   const [homeTab, setHomeTab] = useState<CadHomeTab | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [turbo, setTurbo] = useState<{caseId?: string; runId?: string}>({});
   const [mesh, setMesh] = useState<MeshState | null>(null);
   /** Apertura en curso (`pendingOpen` o «Nuevo diseño») y su error, si lo hubo. */
   const [opening, setOpening] = useState<{ busy: boolean; error: string | null }>({
@@ -111,6 +113,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     async (target: CadOpenTarget) => {
       const seq = ++openSeq.current;
       const stale = () => seq !== openSeq.current;
+      if (target.kind === "cfd_turbo") { setTurbo(target); setView("turbo"); setOpening({busy: false, error: null}); return; }
       if (target.kind === "home") {
         setView("home");
         setOpening({ busy: false, error: null });
@@ -224,6 +227,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     setEditor(null);
     setRefreshKey((k) => k + 1);
   }, []);
+
+  if (view === "turbo") return <TurboWorkspace key={`${turbo.caseId}:${turbo.runId}`} part={null} onBack={backHome} initialCase={turbo.caseId} initialRun={turbo.runId} />;
 
   if (view === "mesh" && mesh) {
     return (

@@ -226,6 +226,7 @@ export interface CfdDomainInspectorProps {
   disabled?: boolean;
   /** «Interno» lleva a la pantalla 2 (extraer el volumen de fluido); también el botón del bloque «Volumen de fluido». */
   onInternal?: () => void;
+  onTurbo?: () => void;
   /** Resumen de la pieza de fluido extraída (o null si el CAD se malla tal cual). */
   fluidPart?: string | null;
   onMesh?: () => void;
@@ -233,7 +234,7 @@ export interface CfdDomainInspectorProps {
   meshTitle?: string;
 }
 
-export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled, onInternal, fluidPart, onMesh, meshDisabled, meshTitle }: CfdDomainInspectorProps) {
+export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled, onInternal, onTurbo, fluidPart, onMesh, meshDisabled, meshTitle }: CfdDomainInspectorProps) {
   const t = useT();
   const kind: FlowKind = req.domain.mode;
   const flow = readFlow(req.domain.flow_direction);
@@ -272,6 +273,7 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
           >
             {t("cad.cfd.domain.internal")}
           </Pill>
+          {onTurbo && <Pill on={false} disabled={disabled} onClick={onTurbo}>{t("cad.turbo.title")}</Pill>}
         </div>
       </Block>
       {kind === "external" ? (

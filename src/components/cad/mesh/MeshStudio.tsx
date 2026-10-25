@@ -85,6 +85,8 @@ import { MeshResults } from "./MeshResults";
 import { MeshSetupForm } from "./MeshSetupForm";
 import { blockingIssue, useFemSolve, type FemFaceGroup } from "./useFemSolve";
 import { FluentSolvePanel } from "./FluentSolvePanel";
+import { TurboWorkspace } from "../cfd/TurboWorkspace";
+import { CfdRunRegistry } from "../cfd/CfdRunRegistry";
 import { CfdWorkspace, CfdWorkspaceHeader, cfdSlot } from "../cfd/CfdWorkspace";
 import { CfdCaseSteps, buildCaseSteps, type CfdStepId } from "../cfd/CfdCaseSteps";
 import { CfdDomainInspector } from "../cfd/CfdDomainInspector";
@@ -118,7 +120,7 @@ function StudioBody({ cfd, steps, children }: { cfd: boolean; steps: ReactNode; 
 }
 
 export type MeshStudioTarget =
-  | { kind: "mesh"; runId: string }
+  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent" }
   | { kind: "mesh_new"; draftId?: string; draftName?: string; geometryPath?: string; analysis?: MeshAnalysis };
 
 /** Qué parte del estudio se enseña: todo (vista suelta) o una etapa del editor CAD. */
@@ -228,6 +230,7 @@ export function MeshStudio({
   // La etapa Simulación sólo tiene sentido sobre una malla FEM: fuerza el formulario FEM sin
   // perder la configuración CFD (cada análisis guarda su propia petición).
   const analysis: MeshAnalysis = focus === "solve" ? "fem" : chosenAnalysis;
+  const [turbo, setTurbo] = useState(false);
   const [cfdReq, setCfdReq] = useState<CfdMeshRequest>(() => defaultMeshRequest(initialPath));
   const [femReq, setFemReq] = useState<FemMeshRequest>(() => defaultFemRequest(initialPath));
   const req = analysis === "fem" ? femReq : cfdReq;
@@ -797,6 +800,14 @@ export function MeshStudio({
     verdict: (report?.quality as MeshQuality | undefined)?.verdict ?? null,
     elementsByType: report?.elements?.by_type ?? null,
   });
+  const openedRegistry = useRef("");
+  useEffect(() => {
+    if (target.kind !== "mesh" || !target.solveRunId || !nativeMeshId || openedRegistry.current === target.solveRunId) return;
+    openedRegistry.current = target.solveRunId;
+    setEngine(target.solveEngine ?? "quasar"); setCfdStep("results");
+    if (target.solveEngine === "fluent") void fluent.selectRun(target.solveRunId);
+    else solve.native.openRun(target.solveRunId);
+  }, [target, nativeMeshId, fluent.selectRun, solve.native.openRun]);
   const solveInspector = cfdCase && isSolveStep(step);
   const solveViewer = solveInspector && (engine === "quasar" || step === "physics");
   const caseSteps = buildCaseSteps(
@@ -860,6 +871,8 @@ export function MeshStudio({
   // Etapa del worker (sólo la trae la corrida viva; la de una corrida anterior ya no es «running»).
   const stageLabel = run?.status === "running" && run.run_id === runId ? meshStageLabel(run.stage, t) : null;
 
+  if (turbo && !isFem) return <TurboWorkspace part={geometryText} onBack={() => setTurbo(false)} />;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 flex-wrap items-center gap-3 px-4 py-2.5" style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
@@ -916,14 +929,14 @@ export function MeshStudio({
       <StudioBody
         cfd={cfdCase}
         steps={
-          <CfdCaseSteps
+          <div className="flex flex-col gap-4"><CfdCaseSteps
             steps={caseSteps}
             active={step}
             onSelect={setCfdStep}
             template={matchTemplate(cfdReq.domain.mode, cfdMargins)}
             onTemplate={applyTemplate}
             disabled={busy}
-          />
+          /><CfdRunRegistry /></div>
         }
       >
         {/* Configuración + QUO (en el caso CFD, el inspector de la derecha) */}
@@ -978,6 +991,7 @@ export function MeshStudio({
                   engine={engine}
                   bodyLength={body?.body_length ?? null}
                   onInternal={() => setExtracting(true)}
+                  onTurbo={() => setTurbo(true)}
                   fluidPart={fluidSummary}
                   disabled={busy}
                   meshDisabled={meshDisabled}

@@ -49,6 +49,7 @@ import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/p
 import { GenerateGeometryDialog } from "@/components/geometry/GenerateGeometryDialog";
 import { useT, type Translate } from "@/lib/i18n";
 import { BackendStatusBadge, type CadBackendState } from "./BackendStatusBadge";
+import { CfdRunRegistry } from "./cfd/CfdRunRegistry";
 import { MeshRunsTab } from "./mesh/MeshRunsTab";
 import { CadDownloadButton } from "./CadArtifactDownload";
 
@@ -387,7 +388,7 @@ export function CadHome({
       </div>
 
       {effectiveTab === "meshes" && onOpenMeshRun && onNewMesh ? (
-        <MeshRunsTab active={active} onOpenRun={onOpenMeshRun} onNewMesh={onNewMesh} />
+        <div className="flex flex-col gap-4"><MeshRunsTab active={active} onOpenRun={onOpenMeshRun} onNewMesh={onNewMesh} /><CfdRunRegistry /></div>
       ) : effectiveTab === "drafts" ? (
         draftsLoading ? (
           <SkeletonGrid />

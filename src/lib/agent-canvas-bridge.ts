@@ -5,6 +5,7 @@ import {
   agentNNTrainComplete,
   agentModelEvaluation,
 } from "@/lib/agent-events";
+import { openInCad } from "@/stores/cadNavigation";
 
 // Los nodos de pipeline NO se crean aquí (D-219): las tools de QUO aplican sus cambios sobre el
 // documento compartido en el backend y el lienzo los recibe por el canal de documentos. Este
@@ -28,7 +29,12 @@ export function dispatchCanvasEvent(
   output: string,
 ): void {
   try {
-    if (tool === "load_dataset") {
+    if (tool === "turbo_open_in_ui") {
+      const result = JSON.parse(output);
+      if (result.panel === "cfd_turbo") {
+        openInCad({kind: "cfd_turbo", caseId: result.case_id || undefined, runId: result.run_id || undefined});
+      }
+    } else if (tool === "load_dataset") {
       // Parse "Rows: N, Columns: M" from output
       const rowsMatch = output.match(/Rows:\s*(\d+)/);
       const colsMatch = output.match(/Columns:\s*(\d+)/);

@@ -1,3 +1,4 @@
+import { turboEn } from "./turbo";
 // English dictionary — the default locale (D-i18n, quick task 260807-gvq).
 //
 // Client-only i18n: a plain TypeScript object consumed through `useT()`. No
@@ -749,6 +750,7 @@ export const en = {
   cad: {
     // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
     cfd: cfdEn,
+    turbo: turboEn,
     nav: {
       label: "CAD",
     },

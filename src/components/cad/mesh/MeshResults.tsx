@@ -172,6 +172,12 @@ export function MeshResults({ runId, report, colors, hidden, onToggle }: MeshRes
           </div>
           <Spectrum title={t("cad.mesh.results.skewness")} bins={q.skewness.spectrum} t={t} />
           <Spectrum title={t("cad.mesh.results.orthogonal")} bins={q.orthogonal_quality.spectrum} t={t} />
+          {q.aspects ? <details><summary>{t("cad.cfd.diagnostics.aspects")} · {q.policy?.version}</summary>
+            <dl style={{ ...monoStyle, fontSize: 11 }}>{Object.entries(q.aspects).map(([name, aspect]) => <div key={name}>
+              <dt>{t(`cad.cfd.diagnostics.${name}`)}</dt><dd>{aspect.status} · {fmt(aspect.min)} / {fmt(aspect.max)}</dd>
+            </div>)}</dl>
+            <pre className="overflow-auto text-xs">{JSON.stringify(q.policy, null, 2)}</pre>
+          </details> : null}
         </div>
       ) : null}
 

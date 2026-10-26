@@ -63,6 +63,7 @@ import {
 } from "@/lib/cfdSlices";
 import { DEFAULT_LAYERS, VIEW_SCHEMA, type CameraState, type FieldChoice, type LayerId, type LayerState, type Layers, type LegendState, type ViewBody, type ViewDoc } from "@/lib/cfdView";
 import { useCfdPostItems, type PostEntry } from "./useCfdPostItems";
+import { useCfdDiagnostics, type CfdDiagnosticsState } from "./useCfdDiagnostics";
 
 export type SliceAxis = "x" | "y" | "z";
 export type ColorLayer = "surface" | "slice" | "streamlines";
@@ -112,6 +113,7 @@ export interface SliceLayerView {
 }
 
 export interface CfdResultsView {
+  diagnostics: CfdDiagnosticsState;
   catalog: FieldCatalog | null;
   surfaceChoice: FieldChoice;
   setSurfaceChoice: (c: FieldChoice) => void;
@@ -203,6 +205,7 @@ const componentOf = (d: FieldDescriptor | null, c: FieldChoice) => (d && d.compo
 const display = (vals: (number | null)[], conv: { scale: number; offset: number }) => vals.map((v) => (v === null ? null : v * conv.scale + conv.offset));
 
 export function useCfdResultsView(runId: string | null, surface: SurfaceData | null, catalogIn?: FieldCatalog | null, refLength?: number | null): CfdResultsView {
+  const diagnostics = useCfdDiagnostics(runId, surface?.index.sha256, !!surface && !surface.index.partial);
   const catalog = useMemo(() => catalogIn ?? (surface && runId ? fallbackCatalog(surface, runId) : null), [catalogIn, surface, runId]);
   const [choice, setChoice] = useState<{ surface: FieldChoice; volume: FieldChoice }>({ surface: DEFAULT_SURFACE, volume: DEFAULT_VOLUME });
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
@@ -551,6 +554,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   }, [catalog, items, drop, surface]);
 
   return {
+    diagnostics,
     catalog,
     surfaceChoice: choice.surface,
     setSurfaceChoice: (c) => setChoice((x) => ({ ...x, surface: c })),

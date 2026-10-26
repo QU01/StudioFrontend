@@ -13,12 +13,15 @@
 // libera al desmontar (geometrías, materiales, contexto WebGL). Nada de estado React escrito en el
 // cuerpo de un efecto: el visor vive en refs.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { MeshPreview as MeshPreviewData, MeshSection, WorstCell } from "@/lib/meshing";
 import type { FemSolveRequest } from "@/lib/fem";
 import { buildConditionGlyphs, type ConditionSet } from "./femConditionGlyphs";
+import { meshDiagnosticEntity, type DiagnosticEntity } from "@/lib/cfdDiagnostics";
+import { diagnosticGeometry } from "@/lib/cfdDiagnosticGeometry";
+import { useT } from "@/lib/i18n";
 
 export interface MeshPreviewProps {
   active: boolean;
@@ -29,6 +32,8 @@ export interface MeshPreviewProps {
   colors: Record<string, string>;
   worst: WorstCell[];
   showWorst: boolean;
+  meshRunId?: string | null;
+  meshGeneration?: string;
   selectedGroup?: string | null;
   /** Varias caras resaltadas a la vez (selección múltiple); se suma a `selectedGroup`. */
   selectedGroups?: string[];
@@ -128,9 +133,14 @@ function frame(st: SceneState, box: THREE.Box3) {
 }
 
 export function MeshPreview({ active, preview, section, showSection, hidden, colors, worst, showWorst,
-  selectedGroup, selectedGroups, onPick, rotation, diagnosticBounds, conditions, showConditions }: MeshPreviewProps) {
+  selectedGroup, selectedGroups, onPick, rotation, diagnosticBounds, conditions, showConditions, meshRunId, meshGeneration }: MeshPreviewProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const t = useT();
   const stRef = useRef<SceneState>(emptyState());
+  const [selectedCell, setSelectedCell] = useState<{ key: string; entity?: DiagnosticEntity; error?: string } | null>(null);
+  const pickCellController = useRef<AbortController | null>(null);
+  const meshKey = `${meshRunId}:${meshGeneration}:${preview?.points.length}`;
+  useEffect(() => () => { pickCellController.current?.abort(); }, [meshKey]);
 
   // Escena UNA vez y bucle sólo con la vista activa.
   useEffect(() => {
@@ -286,9 +296,17 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
 
   // Click only: orbiting and panning must not change a condition's target.
   useEffect(() => {
+    const scene = stRef.current.scene;
+    if (!active || !scene || selectedCell?.key !== meshKey || !selectedCell.entity) return;
+    const obj = diagnosticGeometry(selectedCell.entity);
+    scene.add(obj);
+    return () => { scene.remove(obj); disposeObject(obj); };
+  }, [active, selectedCell, meshKey]);
+
+  useEffect(() => {
     const st = stRef.current;
     const canvas = st.renderer?.domElement;
-    if (!active || !canvas || !onPick) return;
+    if (!active || !canvas || (!onPick && !meshRunId)) return;
     const ray = new THREE.Raycaster();
     let start: { x: number; y: number } | null = null;
     const down = (e: PointerEvent) => { start = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
@@ -299,8 +317,18 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
       const rect = canvas.getBoundingClientRect();
       ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) / rect.width * 2 - 1,
         -(e.clientY - rect.top) / rect.height * 2 + 1), st.camera);
+      const marker = st.worst && meshRunId ? ray.intersectObject(st.worst, true)[0] : null;
+      if (marker && meshRunId) {
+        pickCellController.current?.abort();
+        const ctrl = new AbortController();
+        pickCellController.current = ctrl;
+        void meshDiagnosticEntity(meshRunId, marker.object.userData.cell, ctrl.signal, meshGeneration).then((entity) => {
+          if (!ctrl.signal.aborted) setSelectedCell({ key: meshKey, entity });
+        }).catch((e) => { if (!ctrl.signal.aborted) setSelectedCell({ key: meshKey, error: String(e) }); });
+        return;
+      }
       const hit = ray.intersectObjects([...st.groups.values()].map((g) => g.mesh).filter((m) => m.visible), false)[0];
-      if (hit) onPick(hit.object.userData.group, hit.point.toArray() as [number, number, number]);
+      if (hit) onPick?.(hit.object.userData.group, hit.point.toArray() as [number, number, number]);
     };
     canvas.style.cursor = "crosshair";
     canvas.addEventListener("pointerdown", down);
@@ -310,7 +338,7 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("pointerup", up);
     };
-  }, [active, onPick]);
+  }, [active, onPick, meshRunId, meshGeneration, meshKey]);
 
   useEffect(() => {
     const st = stRef.current;
@@ -450,6 +478,7 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
     const mat = new THREE.MeshBasicMaterial({ color: 0xef4444, depthTest: false, transparent: true });
     worst.forEach((c) => {
       const s = new THREE.Mesh(geom, mat);
+      s.userData.cell = c.cell;
       s.position.set(...c.centroid);
       s.renderOrder = 10;
       group.add(s);
@@ -458,7 +487,11 @@ export function MeshPreview({ active, preview, section, showSection, hidden, col
     st.worst = group;
   }, [active, worst, showWorst, preview]);
 
-  return <div ref={ref} className="h-full w-full" style={{ minHeight: 320 }} />;
+  return <div className="relative h-full w-full"><div ref={ref} className="h-full w-full" style={{ minHeight: 320 }} />
+    {selectedCell?.key === meshKey && (selectedCell.entity || selectedCell.error) ? <output className="absolute bottom-2 left-2 rounded p-2 text-xs" style={{ background: "#0A0E14", color: "#B0BEC5" }}>
+      {selectedCell.error ?? `${t("cad.cfd.diagnostics.cell")} ${selectedCell.entity!.cell_id} · ${t("cad.cfd.diagnostics.adjacent")}: ${selectedCell.entity!.neighbours.length} · CAD: ${selectedCell.entity!.cad.domain_faces.join(", ") || "—"}`}
+      <button type="button" aria-label={t("cad.cfd.diagnostics.clear")} onClick={() => setSelectedCell(null)}> ×</button>
+    </output> : null}</div>;
 }
 
 export default MeshPreview;

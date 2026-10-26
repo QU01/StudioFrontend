@@ -1,0 +1,31 @@
+import type { Widen } from "./en";
+export const cfdDiagnosticsEn = {
+  ledger: "Admissibility ledger", loading: "Loading diagnostics…", fields: "Field ranges and rules", all: "All",
+  field: "Field", association: "Association", zone: "Zone", rule: "Rule", threshold: "Threshold", below: "Below threshold (filter only)",
+  finite: "Nonfinite", positive: "Strictly positive", nonnegative: "Nonnegative", wall: "Nonpositive wall traction", yplus: "SA y+ > 2",
+  total: "{n} anomalies", previous: "Previous", next: "Next", empty: "No anomalies for these filters",
+  cell: "Cell", face: "Face", adjacent: "Adjacent cells", clear: "Clear selection", cad: "CAD region (meshed domain)",
+  unavailable: "No proven CAD correspondence in this generation", historical: "Historical results are read as saved, including numerical wall traction.",
+  policies: "Rules and thresholds (versioned)", aspects: "Mesh aspects", orientation: "Orientation", closure: "Closure", volumes: "Volumes", transitions: "Transitions", layers: "Layers / SA",
+  thickness: "Requested / achieved minimum thickness (m)", refine: "Propose local refinement", factor: "Size factor", proposal: "Refinement proposal",
+  mesh: "Generate a new mesh", solve: "Solve the refined mesh", beforeAfter: "Before / after evidence", original: "The source mesh and results are preserved.",
+  waiting: "Awaiting mesh / solver evidence", measured: "Quality distribution and solver response", openMesh: "Open refined mesh", source: "Open CAD source",
+  minMax: "Minimum / maximum", undefined: "Undefined", nonfinite: "Nonfinite", violations: "Violations", value: "Value", generation: "Mesh generation",
+  selected: "Selected cell and one-ring neighbours", boundaryFaces: "Boundary faces", quality: "Quality", failed: "Failed / warnings",
+  solverChanged: "The solver version changed; the difference cannot be attributed solely to the mesh.", before: "Before", after: "After",
+} as const;
+export const cfdDiagnosticsEs: Widen<typeof cfdDiagnosticsEn> = {
+  ledger: "Registro de admisibilidad", loading: "Cargando diagnóstico…", fields: "Rangos y reglas por campo", all: "Todos",
+  field: "Campo", association: "Asociación", zone: "Zona", rule: "Regla", threshold: "Umbral", below: "Bajo el umbral (sólo filtro)",
+  finite: "No finito", positive: "Estrictamente positivo", nonnegative: "No negativo", wall: "Tracción de pared no positiva", yplus: "SA y+ > 2",
+  total: "{n} anomalías", previous: "Anterior", next: "Siguiente", empty: "Sin anomalías para estos filtros",
+  cell: "Celda", face: "Cara", adjacent: "Celdas vecinas", clear: "Quitar selección", cad: "Región CAD (dominio mallado)",
+  unavailable: "Sin correspondencia CAD demostrada en esta generación", historical: "Los resultados históricos se leen como se guardaron, incluida la tracción numérica de pared.",
+  policies: "Reglas y umbrales (versionados)", aspects: "Aspectos de la malla", orientation: "Orientación", closure: "Cierres", volumes: "Volúmenes", transitions: "Transiciones", layers: "Capas / SA",
+  thickness: "Espesor solicitado / mínimo alcanzado (m)", refine: "Proponer refinamiento local", factor: "Factor de tamaño", proposal: "Propuesta de refinamiento",
+  mesh: "Generar otra malla", solve: "Resolver la malla refinada", beforeAfter: "Evidencia antes / después", original: "Se conservan la malla y los resultados de origen.",
+  waiting: "Esperando evidencia de malla / solver", measured: "Distribución de calidad y respuesta del solver", openMesh: "Abrir malla refinada", source: "Abrir origen CAD",
+  minMax: "Mínimo / máximo", undefined: "No definido", nonfinite: "No finitos", violations: "Incumplimientos", value: "Valor", generation: "Generación de malla",
+  selected: "Celda seleccionada y vecindad de un anillo", boundaryFaces: "Caras de contorno", quality: "Calidad", failed: "Fallos / avisos",
+  solverChanged: "Cambió la versión del solver; la diferencia no se puede atribuir sólo a la malla.", before: "Antes", after: "Después",
+};

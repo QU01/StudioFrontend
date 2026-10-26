@@ -34,6 +34,7 @@ import { Block, Note, Pill, button, fmt, hint, mono, pct, small } from "./cfdUi"
 import { CfdReferenceEditor } from "./CfdReferenceEditor";
 import { CfdScaleEditor } from "./CfdScaleEditor";
 import { CfdVolumeAnalysis } from "./CfdVolumeAnalysis";
+import { CfdDiagnosticsPanel } from "./CfdDiagnosticsPanel";
 import type { ViewerApi } from "./CfdResultsViewer";
 import type { CameraPreset, CfdResultsView } from "./useCfdResultsView";
 
@@ -463,6 +464,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
           {downloadError ? <Note tone="error">{t("cad.cfd.results.downloadFailed")}</Note> : null}
         </>
       ) : (
+        <><CfdDiagnosticsPanel runId={runId ?? ""} state={view.diagnostics} />
         <Block title={t("cad.cfd.results.quality")}>
           <dl style={mono(11)} data-testid="cfd-assessment">
             <dt>{t("cad.cfd.reference.termination_reason")}</dt><dd>{report.convergence.status}</dd>
@@ -493,7 +495,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
               {t("cad.cfd.results.saYplus", { max: fmt(report.turbulence.yplus.max, 3), mean: fmt(report.turbulence.yplus.mean, 3) })}
             </Note>
           ) : null}
-        </Block>
+        </Block></>
       )}
     </div>
   );

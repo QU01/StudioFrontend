@@ -9,10 +9,12 @@ import type { Widen } from "./en";
 import { cfdRunEn, cfdRunEs } from "./cfdRun";
 import { cfdPostEn, cfdPostEs } from "./cfdPost";
 import { cfdViewEn, cfdViewEs } from "./cfdView";
+import { cfdDiagnosticsEn, cfdDiagnosticsEs } from "./cfdDiagnostics";
 
 export const cfdEn = {
   hitl: cfdHitlEn,
   post: cfdPostEn,
+  diagnostics: cfdDiagnosticsEn,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",
@@ -178,6 +180,7 @@ export const cfdEn = {
 export const cfdEs: Widen<typeof cfdEn> = {
   hitl: cfdHitlEs,
   post: cfdPostEs,
+  diagnostics: cfdDiagnosticsEs,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",

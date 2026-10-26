@@ -309,6 +309,8 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
         zoneShown={zoneShown}
         selectedZone={partial ? null : view.selectedZone}
         onSelectZone={partial ? undefined : view.selectZone}
+        onPickFace={partial ? undefined : (face) => void view.diagnostics.select(face, true)}
+        diagnosticEntity={partial ? null : view.diagnostics.entity}
         slices={partial ? [] : view.sliceLayers}
         sliceScale={view.layerScale.slice?.resolved ?? null}
         planePreview={partial ? null : view.planePreview}

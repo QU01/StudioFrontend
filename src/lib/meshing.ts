@@ -272,6 +272,8 @@ export interface WorstCell {
 }
 
 export interface MeshQuality {
+  policy?: { version: string; [key: string]: unknown };
+  aspects?: Record<string, { status: string; min?: number | null; max?: number | null; failed?: number; warnings?: number; achieved_thickness_min?: number | null }>;
   cells: number;
   faces: number;
   points: number;
@@ -389,6 +391,7 @@ export function curvedNotes(el: FemElementReport | null | undefined): CurvedNote
 }
 
 export interface MeshReport {
+  entity_map?: { format: "quasar-cfd-entity-map/1"; generation: string; cad_faces_mapped: number } | null;
   selectable_faces?: { name: string; type: string; face_id: number; selection: string }[];
   status: "ok" | "error";
   kind?: MeshAnalysis;

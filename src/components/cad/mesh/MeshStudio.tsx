@@ -1273,6 +1273,8 @@ export function MeshStudio({
                 hidden={hidden}
                 colors={colors}
                 worst={worst}
+                meshRunId={report?.kind !== "fem" ? runId : null}
+                meshGeneration={report?.entity_map?.generation}
                 showWorst={showWorst}
                 selectedGroups={litGroups}
                 onPick={solveMeshId && (focus !== "mesh" || currentNaming) && !fem.running ? pickFace : undefined}

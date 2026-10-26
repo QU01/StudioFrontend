@@ -34,6 +34,8 @@ import { useT } from "@/lib/i18n";
 import { fmt, mono } from "./cfdUi";
 import { CfdLegend, drawLegends, type LegendItem, type LegendTexts } from "./CfdLegend";
 import type { CameraCommand, CameraPreset, SliceLayerView } from "./useCfdResultsView";
+import { diagnosticGeometry } from "@/lib/cfdDiagnosticGeometry";
+import type { DiagnosticEntity } from "@/lib/cfdDiagnostics";
 
 /** Lo que el visor ofrece a quien lo monta: exportación y comprobaciones de píxel. */
 export interface ViewerApi {
@@ -54,6 +56,8 @@ export interface CfdResultsViewerProps {
   zoneShown: (z: number) => boolean;
   selectedZone: number | null;
   onSelectZone?: (z: number | null) => void;
+  onPickFace?: (face: number) => void;
+  diagnosticEntity?: DiagnosticEntity | null;
   /** Cortes visibles; `values` null: gris (calculado con otro campo). */
   slices: SliceLayerView[];
   sliceScale: ResolvedScale | null;
@@ -414,6 +418,16 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
   }, []);
 
   // ── cámara ──
+  useEffect(() => {
+    const scene = st.current.scene;
+    if (!scene || !props.diagnosticEntity) return;
+    const group = diagnosticGeometry(props.diagnosticEntity);
+    scene.add(group);
+    invalidate();
+    return () => { dispose(group); invalidate(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only selection changes its geometry
+  }, [active, props.diagnosticEntity]);
+
   const fitTo = (box: THREE.Box3, dir?: THREE.Vector3) => {
     const s = st.current;
     if (!s.camera || !s.controls || box.isEmpty()) return;
@@ -813,6 +827,7 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     const s = st.current;
     if (r?.hit && r.hit.object === s.surface && s.surfaceFaces && surface && r.hit.faceIndex !== undefined && r.hit.faceIndex !== null) {
       onSelectZone(surface.faceZone[s.surfaceFaces[r.hit.faceIndex]]);
+      props.onPickFace?.(s.surfaceFaces[r.hit.faceIndex]);
     } else onSelectZone(null);
   };
 

@@ -201,7 +201,7 @@ export interface NativeReport {
   turbulence?: { model: string; variant: string; prandtl_t: number; wall_functions: boolean; yplus: { min: number; max: number; mean: number; fraction_above_2: number }; mu_t_max: number };
   convergence: { status: string; converged: boolean; iterations: number; criterion_orders: number; drop_orders: Record<string, number> | null; wall_time_s: number };
   freestream: { pressure: number; temperature: number; speed: number; density: number; mach: number; dynamic_pressure: number; reynolds?: number; mu?: number };
-  reference: { area: number; length: number; moment_center: number[]; zones: string[]; directions?: ForceDirections; axes?: string;
+  reference: { area: number; length: number; moment_center: number[]; zones: string[]; directions?: ForceDirections; axes?: string; vertical?: number[];
     pitch_length?: number; roll_length?: number; yaw_length?: number; provenance?: Record<string, { source: string; value?: number }> };
   forces: {
     cd?: number;
@@ -234,12 +234,21 @@ interface Block {
   shape: number[];
   min?: number | null;
   max?: number | null;
+  components?: number;
+  nonfinite?: number;
 }
 
+export const SURFACE_FORMATS = ["quasar-cfd-surface/1", "quasar-cfd-surface/2"] as const;
+
 export interface SurfaceIndex {
-  format: "quasar-cfd-surface/1";
+  format: (typeof SURFACE_FORMATS)[number];
+  byte_order?: "little";
   faces: number;
   bytes: number;
+  /** Desde `/2`: hash del binario, dataset y generación (las parciales son inmutables por generación). */
+  sha256?: string;
+  dataset?: "final" | "partial";
+  generation?: number | null;
   blocks: Record<string, Block>;
   zones: { index: number; name: string; kind: ZoneKind; faces: number }[];
   iteration: number;
@@ -253,31 +262,47 @@ export interface SurfaceData {
   triangles: Uint32Array;
   triFace: Uint32Array;
   faceZone: Uint16Array;
-  /** Campos por cara de contorno (los vectoriales, aplanados en xyz). */
+  /** Campos por cara de contorno; los vectoriales van en xyz con `index.blocks[name].shape = [Nf, 3]`. */
   fields: Record<string, Float32Array>;
 }
 
-export type VolumeField = "cp" | "pressure" | "mach" | "temperature" | "speed" | "density";
+/** Campos de volumen del posproceso (`postprocess.FIELDS`); el catálogo dice cuáles tiene cada corrida. */
+export type VolumeField =
+  | "cp"
+  | "pressure"
+  | "pressure_gauge"
+  | "mach"
+  | "temperature"
+  | "speed"
+  | "density"
+  | "velocity"
+  | "nu_tilde"
+  | "turbulent_viscosity"
+  | "wall_distance";
 
 export interface SliceResult {
   field: VolumeField;
+  component?: "x" | "y" | "z" | "magnitude" | null;
   unit: string;
   origin: number[];
   normal: number[];
   points: number[];
   triangles: number[];
-  values: number[];
+  /** null = valor no definido (p. ej. Cp con q∞ ≈ 0). */
+  values: (number | null)[];
   min: number | null;
   max: number | null;
+  nonfinite?: number;
   cells_cut: number;
   bounds: [number[], number[]];
 }
 
 export interface StreamlinesResult {
   field: VolumeField;
+  component?: "x" | "y" | "z" | "magnitude" | null;
   unit: string;
   seeds: number;
-  lines: { points: number[]; values: number[]; end: "contorno" | "estancamiento" | "max_steps" }[];
+  lines: { points: number[]; values: (number | null)[]; end: "contorno" | "estancamiento" | "max_steps" }[];
   min: number | null;
   max: number | null;
 }
@@ -320,9 +345,10 @@ export const getNativeReport = (id: string) => getJson<NativeReport>(`${run(id)}
 export const getNativeRequest = (id: string) => getJson<CfdNativeRequest>(`${run(id)}/request`);
 export const getNativeResiduals = (id: string) => getJson<ResidualHistory>(`${run(id)}/residuals`);
 export const listNativeRuns = (meshRunId: string) => getJson<NativeRunStatus[]>(`${BASE}/runs?mesh_run_id=${encodeURIComponent(meshRunId)}`);
-export const postSlice = (id: string, body: { axis?: "x" | "y" | "z"; normal?: number[]; position?: number; origin?: number[]; field: VolumeField }, signal?: AbortSignal) =>
+type Component = "x" | "y" | "z" | "magnitude";
+export const postSlice = (id: string, body: { axis?: "x" | "y" | "z"; normal?: number[]; position?: number; origin?: number[]; field: VolumeField; component?: Component | null }, signal?: AbortSignal) =>
   post<SliceResult>(`/runs/${encodeURIComponent(id)}/slice`, body, signal);
-export const postStreamlines = (id: string, body: { count?: number; seeds?: number[][]; field: VolumeField; max_steps?: number }, signal?: AbortSignal) =>
+export const postStreamlines = (id: string, body: { count?: number; seeds?: number[][]; field: VolumeField; component?: Component | null; max_steps?: number }, signal?: AbortSignal) =>
   post<StreamlinesResult>(`/runs/${encodeURIComponent(id)}/streamlines`, body, signal);
 export const reprojectReport = (id: string, reference: ReferenceSpec) => post<NativeReport>(`/runs/${encodeURIComponent(id)}/reference`, reference);
 
@@ -339,44 +365,147 @@ export async function cancelNativeRun(id: string): Promise<void> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
-/** Superficie (`surface.json` + `surface.bin`) ya decodificada; `partial` = última instantánea en marcha. */
-export async function getNativeSurface(id: string, partial = false): Promise<SurfaceData | null> {
+/** Superficie ilegible o incoherente: se muestra el error, nunca arrays truncados (12.7). */
+export class SurfaceDecodeError extends Error {
+  constructor(public regla: string, message: string) {
+    super(message);
+    this.name = "SurfaceDecodeError";
+  }
+}
+
+const RETRIES = 3;
+
+async function sha256Hex(buf: ArrayBuffer): Promise<string | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null; // sin contexto seguro no hay SubtleCrypto: queda la comprobación de longitud
+  const d = new Uint8Array(await subtle.digest("SHA-256", buf));
+  return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Superficie decodificada y comprobada, o null si la corrida no la tiene (404). La parcial se pide por
+ * generación: si se retira entre el índice y el binario (410) o no cuadran tamaño o hash, se vuelve a
+ * pedir el índice. Lanza `SurfaceDecodeError` si sigue incoherente o el archivo está corrupto.
+ */
+export async function loadNativeSurface(id: string, partial = false, signal?: AbortSignal): Promise<SurfaceData | null> {
+  if (!getAccessToken()) return null;
   const q = partial ? "?partial=true" : "";
-  const index = await getJson<SurfaceIndex>(`${run(id)}/surface${q}`);
-  if (!index) return null;
+  let last: SurfaceDecodeError | null = null;
+  for (let attempt = 0; attempt < RETRIES; attempt++) {
+    const ires = await fetchWithAuth(`${run(id)}/surface${q}`, { signal });
+    if (ires.status === 404) return null;
+    const body = await ires.json().catch(() => null);
+    if (!ires.ok) {
+      last = new SurfaceDecodeError("indice", errorText(body, `HTTP ${ires.status}`));
+      if (ires.status === 409) continue;
+      throw last;
+    }
+    const index = body as SurfaceIndex;
+    const gen = partial && typeof index.generation === "number" ? `&generation=${index.generation}` : "";
+    const bres = await fetchWithAuth(`${run(id)}/surface.bin${q}${gen}`, { signal });
+    if (bres.status === 410 || bres.status === 404) {
+      last = new SurfaceDecodeError("generacion_retirada", `HTTP ${bres.status}`);
+      continue;
+    }
+    if (!bres.ok) throw new SurfaceDecodeError("binario", `HTTP ${bres.status}`);
+    const buf = await bres.arrayBuffer();
+    if (buf.byteLength !== index.bytes) {
+      last = new SurfaceDecodeError("longitud", `el binario tiene ${buf.byteLength} bytes y el índice dice ${index.bytes}`);
+      if (partial) continue;
+      throw last;
+    }
+    if (index.sha256) {
+      const digest = await sha256Hex(buf);
+      if (digest !== null && digest !== index.sha256) {
+        last = new SurfaceDecodeError("hash", "el hash del binario no coincide con el índice");
+        if (partial) continue;
+        throw last;
+      }
+    }
+    return decodeSurface(index, buf);
+  }
+  throw last ?? new SurfaceDecodeError("lectura_incoherente", "la superficie cambió mientras se leía");
+}
+
+/** Como `loadNativeSurface`, pero null también si falla (para los consumidores tolerantes). */
+export async function getNativeSurface(id: string, partial = false): Promise<SurfaceData | null> {
   try {
-    const res = await fetchWithAuth(`${run(id)}/surface.bin${q}`);
-    if (!res.ok) return null;
-    return decodeSurface(index, await res.arrayBuffer());
+    return await loadNativeSurface(id, partial);
   } catch {
     return null;
   }
 }
 
 const TYPED = { "<f4": Float32Array, "<u4": Uint32Array, "<u2": Uint16Array } as const;
+const REQUIRED = ["points", "triangles", "tri_face", "face_zone"];
 
-/** Bloques de `surface.bin` según su índice (little-endian; los tipos que no usa el visor se ignoran). */
+const isInt = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0;
+
+/** Comprueba el índice (formato, tamaños, offsets, formas y asociación); `buf` añade longitud. */
+export function validateSurfaceIndex(index: SurfaceIndex, buf?: ArrayBuffer): void {
+  const fail = (regla: string, msg: string): never => {
+    throw new SurfaceDecodeError(regla, msg);
+  };
+  if (!index || typeof index !== "object") fail("indice_invalido", "el índice no es un objeto");
+  if (!(SURFACE_FORMATS as readonly string[]).includes(index.format)) fail("formato_desconocido", `formato ${String(index.format)}`);
+  if ((index.byte_order ?? "little") !== "little") fail("orden_bytes", "sólo little-endian");
+  if (!isInt(index.bytes) || !isInt(index.faces) || !index.blocks || typeof index.blocks !== "object") fail("indice_invalido", "bytes, faces o blocks inválidos");
+  if (buf && buf.byteLength !== index.bytes) fail("longitud", `el binario tiene ${buf.byteLength} bytes y el índice dice ${index.bytes}`);
+  for (const r of REQUIRED) if (!index.blocks[r]) fail("bloque_ausente", `falta el bloque ${r}`);
+  const spans: [number, number, string][] = [];
+  for (const [name, b] of Object.entries(index.blocks)) {
+    const Ctor = TYPED[b.dtype as keyof typeof TYPED];
+    if (!Ctor) fail("tipo_invalido", `${name}: tipo ${b.dtype}`);
+    if (!Array.isArray(b.shape) || b.shape.length < 1 || b.shape.length > 2 || !b.shape.every(isInt)) fail("forma_invalida", `${name}: forma`);
+    if (!isInt(b.offset)) fail("offset_invalido", `${name}: offset`);
+    const end = b.offset + b.shape.reduce((a, c) => a * c, 1) * Ctor.BYTES_PER_ELEMENT;
+    if (end > index.bytes) fail("fuera_de_rango", `${name}: el bloque pasa del final del binario`);
+    spans.push([b.offset, end, name]);
+    if (!REQUIRED.includes(name)) {
+      if (b.shape[0] !== index.faces) fail("asociacion_invalida", `${name}: ${b.shape[0]} valores para ${index.faces} caras`);
+      if (b.shape.length === 2 && b.shape[1] !== 3) fail("forma_invalida", `${name}: sólo escalares o vectores de 3`);
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < spans.length; i++) if (spans[i][0] < spans[i - 1][1]) fail("solapamiento", `${spans[i - 1][2]} y ${spans[i][2]} se solapan`);
+  const sh = (n: string) => index.blocks[n].shape;
+  if (sh("points").length !== 2 || sh("points")[1] !== 3) fail("forma_invalida", "points tiene que ser (N, 3)");
+  if (sh("triangles").length !== 2 || sh("triangles")[1] !== 3) fail("forma_invalida", "triangles tiene que ser (N, 3)");
+  if (sh("tri_face").length !== 1 || sh("tri_face")[0] !== sh("triangles")[0]) fail("forma_invalida", "tri_face no tiene un valor por triángulo");
+  if (sh("face_zone").length !== 1 || sh("face_zone")[0] !== index.faces) fail("forma_invalida", "face_zone no tiene un valor por cara");
+}
+
+/**
+ * Bloques de `surface.bin` según su índice (little-endian), validados: formato, longitud, offsets,
+ * formas, asociación, índices dentro de rango y puntos finitos. Los campos pueden tener NaN.
+ */
 export function decodeSurface(index: SurfaceIndex, buf: ArrayBuffer): SurfaceData {
+  validateSurfaceIndex(index, buf);
   const view = (name: string) => {
     const b = index.blocks[name];
     const Ctor = TYPED[b.dtype as keyof typeof TYPED];
-    if (!Ctor) throw new Error(`tipo ${b.dtype} no soportado en ${name}`);
     const n = b.shape.reduce((a, c) => a * c, 1);
     // copia alineada: el desplazamiento de un bloque no tiene por qué ser múltiplo de 4
     return new Ctor(buf.slice(b.offset, b.offset + n * Ctor.BYTES_PER_ELEMENT));
   };
   const fields: Record<string, Float32Array> = {};
   for (const name of Object.keys(index.blocks)) {
-    if (!["points", "triangles", "tri_face", "face_zone"].includes(name) && index.blocks[name].dtype === "<f4") fields[name] = view(name) as Float32Array;
+    if (!REQUIRED.includes(name) && index.blocks[name].dtype === "<f4") fields[name] = view(name) as Float32Array;
   }
-  return {
-    index,
-    points: view("points") as Float32Array,
-    triangles: view("triangles") as Uint32Array,
-    triFace: view("tri_face") as Uint32Array,
-    faceZone: view("face_zone") as Uint16Array,
-    fields,
+  const points = view("points") as Float32Array;
+  const triangles = view("triangles") as Uint32Array;
+  const triFace = view("tri_face") as Uint32Array;
+  const faceZone = view("face_zone") as Uint16Array;
+  const fail = (regla: string, msg: string): never => {
+    throw new SurfaceDecodeError(regla, msg);
   };
+  for (let i = 0; i < points.length; i++) if (!Number.isFinite(points[i])) fail("no_finito", "hay coordenadas no finitas");
+  const np = points.length / 3;
+  for (let i = 0; i < triangles.length; i++) if (triangles[i] >= np) fail("indice_fuera", "un triángulo apunta a un nodo inexistente");
+  for (let i = 0; i < triFace.length; i++) if (triFace[i] >= index.faces) fail("indice_fuera", "un triángulo apunta a una cara inexistente");
+  const nz = Math.max(index.zones?.length ?? 0, 1);
+  for (let i = 0; i < faceZone.length; i++) if (faceZone[i] >= nz) fail("indice_fuera", "una cara apunta a una zona inexistente");
+  return { index, points, triangles, triFace, faceZone, fields };
 }
 
 /** Descarga autenticada (`vtu` o `csv`, o el informe). false si falla. */

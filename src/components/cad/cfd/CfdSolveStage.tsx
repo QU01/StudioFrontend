@@ -11,16 +11,18 @@
 // El selector de motor decide el contrato (6.4): con Quasar se envía `cfd-native/1.0` desde aquí; con
 // Fluent la pantalla 3 enseña lo que aplicará y la ejecución va por su propio panel (`fluentSlot`).
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { MeshPreview } from "../mesh/MeshPreview";
 import type { MeshPreview as MeshPreviewData } from "@/lib/meshing";
 import type { CfdEngine } from "@/lib/cfdDomain";
-import { caseWarnings, combinedRange, defaultVisibleZones, fieldRange, formIssues, freestream, isLive, runPhase } from "@/lib/cfdNative";
+import { caseWarnings, defaultVisibleZones, formIssues, freestream, isLive, runPhase } from "@/lib/cfdNative";
+import { displayConversion, fallbackCatalog, fieldById, prettyUnit, surfaceValues } from "@/lib/cfdFields";
+import { defaultScale, resolveScale, scaleKey } from "@/lib/cfdScale";
 import { useT } from "@/lib/i18n";
 import type { CaseStepsInput, CfdStepId } from "./CfdCaseSteps";
 import { CfdPhysicsInspector, CfdZoneTable, effectiveCondition } from "./CfdPhysicsInspector";
-import { CfdResultsInspector, useCfdResultsView, type CfdResultsView } from "./CfdResultsInspector";
-import { CfdResultsViewer } from "./CfdResultsViewer";
+import { CfdResultsInspector, fieldLabel, useCfdResultsView, type CfdResultsView } from "./CfdResultsInspector";
+import { CfdResultsViewer, type ViewerApi } from "./CfdResultsViewer";
 import { CfdRunMonitor, CfdRunSide } from "./CfdRunPanel";
 import { useCfdRun, type UseCfdRun } from "./useCfdRun";
 import { Block, Note, conditionColor, fmt, hint, mono } from "./cfdUi";
@@ -45,6 +47,8 @@ export interface CfdSolveStage {
   input: CfdSolveStageInput;
   native: UseCfdRun;
   view: CfdResultsView;
+  /** Visor de resultados montado (exportación PNG desde el inspector). */
+  viewerApi: { current: ViewerApi | null };
   selectedZone: string | null;
   setSelectedZone: (z: string | null) => void;
   showPartial: boolean;
@@ -68,7 +72,8 @@ export function mostlyTets(byType: Record<string, number> | null | undefined): b
 export function useCfdSolveStage(input: CfdSolveStageInput): CfdSolveStage {
   const t = useT();
   const native = useCfdRun(input.active, input.meshRunId);
-  const view = useCfdResultsView(native.run?.run_id ?? null, native.surface);
+  const view = useCfdResultsView(native.run?.run_id ?? null, native.surface, native.catalog);
+  const viewerApi = useRef<ViewerApi | null>(null);
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [showPartial, setShowPartial] = useState(false);
   const tetMesh = mostlyTets(input.elementsByType);
@@ -91,7 +96,7 @@ export function useCfdSolveStage(input: CfdSolveStageInput): CfdSolveStage {
     hasResults: input.engine === "quasar" && native.report !== null,
     cd: native.report?.forces.cd ?? null,
   };
-  return { input, native, view, selectedZone, setSelectedZone, showPartial, setShowPartial, tetMesh, steps };
+  return { input, native, view, viewerApi, selectedZone, setSelectedZone, showPartial, setShowPartial, tetMesh, steps };
 }
 
 export interface CfdSolveInspectorProps {
@@ -177,6 +182,8 @@ export function CfdSolveInspector({ stage, step, onStep, fluentSlot, fluentCoeff
       view={stage.view}
       fluent={fluentCoefficients ?? null}
       onCompareFluent={onCompareFluent}
+      viewerApi={stage.viewerApi}
+      surfaceError={stage.native.surfaceError}
     />
   );
 }
@@ -191,7 +198,7 @@ export interface CfdSolveViewerProps {
 
 export function CfdSolveViewer({ stage, step, active, preview }: CfdSolveViewerProps) {
   const t = useT();
-  const { native, input, view } = stage;
+  const { native, input } = stage;
   const zones = useMemo(() => native.mesh?.zones ?? [], [native.mesh]);
   const colors = useMemo(() => {
     const out: Record<string, string> = {};
@@ -251,11 +258,36 @@ export function CfdSolveViewer({ stage, step, active, preview }: CfdSolveViewerP
     );
   }
   const partial = step === "run";
+  return <ResultsViewer stage={stage} partial={partial} active={active} />;
+}
+
+/** Visor de resultados: el dataset final con la vista completa, o la instantánea parcial con su propia escala. */
+function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; partial: boolean; active: boolean }) {
+  const t = useT();
+  const { native, view } = stage;
   const surface = partial ? native.partial : native.surface;
-  // La instantánea parcial tiene su propio rango y sus zonas por defecto (la superficie final aún no existe).
-  const partialZones = partial && surface ? defaultVisibleZones(surface.index) : null;
-  const range = partialZones && surface ? combinedRange([fieldRange(surface, view.surfaceField, partialZones)]) : view.range;
-  const label = t(`cad.cfd.results.field_${view.field}`);
+  const runId = native.run?.run_id ?? null;
+  // La instantánea parcial tiene sus zonas por defecto y su propia escala automática (la superficie final aún no existe).
+  const partialView = useMemo(() => {
+    if (!partial || !surface || !runId) return null;
+    const cat = fallbackCatalog(surface, runId);
+    const field = fieldById(cat, view.surfaceChoice.id) ?? fieldById(cat, "surface.cp");
+    if (!field) return null;
+    const zones = defaultVisibleZones(surface.index);
+    const conv = displayConversion(field, null);
+    const values = surfaceValues(surface, field, null, null, conv);
+    if (!values) return null;
+    const spec = defaultScale(field.definition);
+    const resolved = resolveScale(spec, [{ values, visible: (f) => zones.has(surface.faceZone[f]) }]);
+    return { field, zones, values, resolved, unit: conv.unit, key: scaleKey(field.definition, null, conv.unit) };
+  }, [partial, surface, runId, view.surfaceChoice.id]);
+  const unitOf = (u: string | undefined) => prettyUnit(u ?? "");
+  const items = partialView
+    ? [{ key: partialView.key, title: fieldLabel(t, partialView.field), unit: unitOf(partialView.unit), resolved: partialView.resolved }]
+    : view.bars.map((b) => ({ key: b.key, title: view.legend.title && view.bars.length === 1 ? view.legend.title : `${fieldLabel(t, b.field)}${b.component && b.component !== "magnitude" ? ` ${b.component}` : ""}`, unit: unitOf(b.unit), resolved: b.resolved }));
+  const sBar = view.layerScale.surface;
+  const vBar = view.layerScale.slice ?? view.layerScale.streamlines;
+  const zoneShown = partialView ? (z: number) => partialView.zones.has(z) : view.zoneShown;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {partial ? (
@@ -266,20 +298,38 @@ export function CfdSolveViewer({ stage, step, active, preview }: CfdSolveViewerP
           <button type="button" onClick={() => void native.loadPartial()} style={mono(12, "var(--ink-muted)")}>
             {t("cad.cfd.solve.refreshPartial")}
           </button>
+          {native.surfaceError ? <span style={mono(11, "#EF4444")}>{native.surfaceError}</span> : null}
         </div>
       ) : null}
       <CfdResultsViewer
         active={active}
         surface={surface}
-        surfaceField={view.surfaceField}
-        visibleZones={partialZones ?? view.visibleZones}
+        surfaceValues={partialView ? partialView.values : view.surfaceValues}
+        surfaceScale={partialView ? partialView.resolved : sBar?.resolved ?? null}
+        zoneShown={zoneShown}
+        selectedZone={partial ? null : view.selectedZone}
+        onSelectZone={partial ? undefined : view.selectZone}
         slice={partial ? null : view.slice}
-        streamlines={partial ? null : view.lines}
-        layers={partial ? { surface: true, slice: false, streamlines: false } : view.layers}
-        range={range}
-        label={label}
-        unit={view.field === "pressure" || view.field === "shear" ? "Pa" : ""}
+        sliceValues={partial ? null : view.sliceValues}
+        sliceScale={view.layerScale.slice?.resolved ?? null}
+        lines={partial ? null : view.lines}
+        lineValues={partial ? null : view.lineValues}
+        linesScale={view.layerScale.streamlines?.resolved ?? null}
+        layers={partial ? { ...view.layers, slice: { ...view.layers.slice, visible: false }, streamlines: { ...view.layers.streamlines, visible: false } } : view.layers}
+        legendItems={items}
+        legend={view.legend}
+        readout={{
+          surface: partialView ? fieldLabel(t, partialView.field) : fieldLabel(t, view.surfaceField),
+          surfaceUnit: unitOf(partialView ? partialView.unit : sBar?.unit),
+          volume: fieldLabel(t, view.volumeField),
+          volumeUnit: unitOf(vBar?.unit),
+        }}
+        vertical={native.report?.reference.vertical ?? null}
+        cameraCommand={view.cameraCommand}
+        onCamera={view.onCamera}
         banner={partial && surface ? t("cad.cfd.results.partialBanner", { it: surface.index.iteration }) : null}
+        annotation={runId ? `${runId} · ${surface?.index.sha256?.slice(0, 12) ?? surface?.index.format ?? ""} · ${fieldLabel(t, partialView?.field ?? view.surfaceField)}` : undefined}
+        apiRef={stage.viewerApi}
       />
     </div>
   );

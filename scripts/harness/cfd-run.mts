@@ -30,6 +30,7 @@ const { act } = React;
 const h = React.createElement;
 
 const lib = await import(FRONT + "src/lib/cfdNative.ts");
+const lib12 = await import(FRONT + "src/lib/cfdFields.ts");
 const { CfdPhysicsInspector, CfdZoneTable } = await import(FRONT + "src/components/cad/cfd/CfdPhysicsInspector.tsx");
 const { CfdRunMonitor, CfdRunSide } = await import(FRONT + "src/components/cad/cfd/CfdRunPanel.tsx");
 const { CfdResultsInspector, useCfdResultsView } = await import(FRONT + "src/components/cad/cfd/CfdResultsInspector.tsx");
@@ -352,7 +353,7 @@ await test("resultados: superficie binaria, rangos, coeficientes, reparto y cali
   assert.equal(lib.solutionQuality({ ...REPORT, convergence: { ...REPORT.convergence, status: "forces_stable", converged: true } }).verdict, "poor");
 });
 
-await test("pantalla 5: campos, capas, columna de Fluent y τ sin campo de volumen", async () => {
+await test("pantalla 5: campos, capas, columna de Fluent y campo de volumen no disponible", async () => {
   const { index, buf } = surfaceBuffer();
   const surface = lib.decodeSurface(index, buf);
   const posted: string[] = [];
@@ -361,29 +362,46 @@ await test("pantalla 5: campos, capas, columna de Fluent y τ sin campo de volum
     posted.push(`${url.split("/api/cfd")[1]} ${init?.body ?? ""}`);
     return new Response(JSON.stringify({ field: "cp", unit: "1", points: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2], values: [0, 1, 2], min: 0, max: 2, cells_cut: 7, origin: [0, 0, 0], normal: [0, 0, 1], bounds: [[0, 0, 0], [1, 1, 1]] }), { status: 200 });
   };
-  let view: { range: [number, number] | null; layers: { slice: boolean } } | null = null;
+  // Catálogo del backend: la distancia a pared no se guardó (corrida antigua) y y+ no es de esta física.
+  const catalog = lib12.fallbackCatalog(surface, "cn-0123456789ab");
+  catalog.physics = "laminar";
+  catalog.fields.push(
+    { ...catalog.fields.find((f: { id: string }) => f.id === "cell.cp"), id: "cell.wall_distance", label_key: "cad.cfd.fields.cell_wall_distance", unit: "m", definition: "wall_distance", source: { kind: "cell", name: "wall_distance" }, available: false, reason: "not_saved" },
+    { ...catalog.fields.find((f: { id: string }) => f.id === "surface.cp"), id: "surface.yplus", label_key: "cad.cfd.fields.surface_yplus", definition: "yplus", source: { kind: "surface_block", block: "yplus" }, available: false, reason: "physics" },
+  );
+  let view: ReturnType<typeof useCfdResultsView> | null = null;
   function Screen({ fluent }: { fluent: unknown }) {
-    const v = useCfdResultsView("cn-0123456789ab", surface);
+    const v = useCfdResultsView("cn-0123456789ab", surface, catalog);
     view = v;
     return h(CfdResultsInspector, { runId: "cn-0123456789ab", report: REPORT, surface, view: v, fluent, onCompareFluent: () => {} });
   }
   const { host, root } = mount(h(Screen, { fluent: null }));
+  assert.equal(host.querySelector('[data-testid="cfd-quality"]')?.getAttribute("data-verdict"), "good"); // cabecera fija
+  assert.ok(host.querySelector('[data-testid="cfd-dataset"]')?.textContent?.includes("cn-0123456789ab"));
+  // Pestaña «Campo y escala»: los campos salen del catálogo; los no disponibles, deshabilitados con su motivo.
+  const options = [...host.querySelectorAll("option")];
+  const wd = options.find((o) => o.value === "cell.wall_distance") as HTMLOptionElement;
+  assert.ok(wd.disabled && wd.textContent?.includes("esta corrida no lo guardó"));
+  const yp = options.find((o) => o.value === "surface.yplus") as HTMLOptionElement;
+  assert.ok(yp.disabled && yp.textContent?.includes("no se calcula con esta física"));
+  assert.deepEqual(view!.bars[0].resolved.range, [-0.75, -0.25]); // sólo la pared, ampliado al ser un solo valor
+  click(host.querySelector('[data-testid="cfd-tab-analysis"]'));
   assert.equal(host.querySelectorAll('[data-testid="cfd-coefficients"] thead th').length, 2); // sin columna de Fluent
   assert.ok(host.textContent?.includes("No hay corrida de Fluent"));
   assert.ok(host.querySelector('[data-testid="cfd-drag-split"]')?.textContent?.includes("80.0 %"));
-  assert.equal(host.querySelector('[data-testid="cfd-quality"]')?.getAttribute("data-verdict"), "good");
-  assert.deepEqual(view!.range, [-0.75, -0.25]); // sólo la pared, ampliado al ser un solo valor
   click(byText(host, "Calcular"));
   await settle();
   assert.ok(posted[0].startsWith("/runs/cn-0123456789ab/slice"));
   assert.deepEqual(JSON.parse(posted[0].split(" ").slice(1).join(" ")), { axis: "z", position: 0.5, field: "cp" });
-  assert.equal(view!.layers.slice, true);
-  assert.deepEqual(view!.range, [-0.5, 2]); // superficie y corte en una sola barra
+  assert.equal(view!.layers.slice.visible, true);
+  assert.equal(view!.bars.length, 1); // Cp de cara y Cp de celda: misma definición y unidad → una barra
+  assert.deepEqual(view!.bars[0].resolved.range, [-0.5, 2]);
+  assert.deepEqual(view!.bars[0].layers, ["surface", "slice"]);
   assert.ok(host.textContent?.includes("7 celdas cortadas"));
-  // τ en pared: sin campo de volumen, el corte se apaga y no se puede calcular.
-  click(byText(host, "τ en pared"));
-  assert.equal(view!.layers.slice, false);
-  assert.ok(host.textContent?.includes("τ en pared sólo existe en la superficie"));
+  // Un campo de volumen que la corrida no guardó: el corte se apaga y no se puede calcular.
+  act(() => view!.setVolumeChoice({ id: "cell.wall_distance" }));
+  assert.equal(view!.layers.slice.visible, false);
+  assert.ok(host.textContent?.includes("no se puede cortar en esta corrida"));
   assert.equal([...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("Calcular")).every((b) => (b as HTMLButtonElement).disabled), true);
   act(() => root.render(h(LocaleProvider, { defaultLocale: "es" }, h(Screen, { fluent: { cd: 0.4, cl: 0.1, reference: REPORT.reference } }))));
   const heads = [...host.querySelectorAll('[data-testid="cfd-coefficients"] thead th')].map((th) => th.textContent);
@@ -518,7 +536,7 @@ await test("CFD-11: A/B out of order isolates data, busy and errors for each lay
   reply(1, 2); await settle();
   assert.equal(view.slice?.cells_cut, 2); assert.equal(view.busy, null);
   act(() => { void view.computeLines(); }); // B2
-  act(() => view.setField("pressure"));
+  act(() => view.setVolumeChoice({ id: "cell.pressure" }));
   assert.equal(pending[2].signal?.aborted, true); assert.equal(view.slice, null);
   act(() => { void view.computeLines(); }); // B3
   reply(3, 3); await settle();

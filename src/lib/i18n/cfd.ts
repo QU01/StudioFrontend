@@ -7,6 +7,7 @@ import { cfdHitlEn, cfdHitlEs } from "./cfdHitl";
 
 import type { Widen } from "./en";
 import { cfdRunEn, cfdRunEs } from "./cfdRun";
+import { cfdViewEn, cfdViewEs } from "./cfdView";
 
 export const cfdEn = {
   hitl: cfdHitlEn,
@@ -169,6 +170,7 @@ export const cfdEn = {
     noPreview: "No preview yet.",
   },
   ...cfdRunEn,
+  ...cfdViewEn,
 } as const;
 
 export const cfdEs: Widen<typeof cfdEn> = {
@@ -332,4 +334,5 @@ export const cfdEs: Widen<typeof cfdEn> = {
     noPreview: "Aún no hay vista previa.",
   },
   ...cfdRunEs,
+  ...cfdViewEs,
 };

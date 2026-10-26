@@ -5,7 +5,8 @@
 // Sobre UNA malla CFD (`meshRunId`): lee sus zonas (`GET /api/cfd/mesh/{id}`) y, si la malla ya tiene
 // corridas del solver nativo, abre la más reciente con su petición como formulario. «Ejecutar» lanza
 // `POST /api/cfd/solve` y sondea `status.json` (con los monitores en vivo) cada segundo y el historial
-// de residuos cada pocos segundos; al terminar en `ok` carga el informe y la superficie. El estado
+// de residuos cada pocos segundos; al terminar en `ok` carga el informe, la superficie y el catálogo de
+// campos (fase 12). Una superficie corrupta o incoherente deja `surfaceError`, no arrays truncados. El estado
 // React se escribe sólo después de cada await y con una secuencia contra respuestas viejas (la regla
 // de lint no permite `setState` síncrono en los efectos).
 
@@ -20,9 +21,9 @@ import {
   getNativeRequest,
   getNativeResiduals,
   getNativeRun,
-  getNativeSurface,
   isLive,
   listNativeRuns,
+  loadNativeSurface,
   startNativeSolve,
   type CfdCaseForm,
   type LiveMonitor,
@@ -31,6 +32,7 @@ import {
   type NativeRunStatus,
   type SurfaceData,
 } from "@/lib/cfdNative";
+import { getFieldCatalog, type FieldCatalog } from "@/lib/cfdFields";
 
 const POLL_MS = 1000;
 const RESIDUALS_EVERY = 3;
@@ -47,6 +49,10 @@ export interface UseCfdRun {
   report: NativeReport | null;
   surface: SurfaceData | null;
   partial: SurfaceData | null;
+  /** Catálogo de campos de la corrida (`GET .../fields`), o null si no responde. */
+  catalog: FieldCatalog | null;
+  /** Error al leer la superficie final o parcial (archivo corrupto o incoherente). */
+  surfaceError: string | null;
   starting: boolean;
   error: string | null;
   start: (direction?: string | number[] | null) => Promise<boolean>;
@@ -65,6 +71,8 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
   const [report, setReport] = useState<NativeReport | null>(null);
   const [surface, setSurface] = useState<SurfaceData | null>(null);
   const [partial, setPartial] = useState<SurfaceData | null>(null);
+  const [catalog, setCatalog] = useState<FieldCatalog | null>(null);
+  const [surfaceError, setSurfaceError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
@@ -83,10 +91,16 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       }
       if (!st || !isLive(st)) {
         if (st?.status === "ok") {
-          const [rep, surf] = await Promise.all([getNativeReport(runId), getNativeSurface(runId)]);
+          const surf = loadNativeSurface(runId).then(
+            (data) => ({ data, error: null }),
+            (e: unknown) => ({ data: null, error: e instanceof Error ? e.message : String(e) }),
+          );
+          const [rep, s, cat] = await Promise.all([getNativeReport(runId), surf, getFieldCatalog(runId)]);
           if (mine !== seq.current) return;
           setReport(rep);
-          setSurface(surf);
+          setSurface(s.data);
+          setSurfaceError(s.error);
+          setCatalog(cat);
         }
         const list = await listNativeRuns(st?.mesh_run_id ?? "");
         if (mine === seq.current && list) setRuns(list);
@@ -103,6 +117,8 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       setReport(null);
       setSurface(null);
       setPartial(null);
+      setCatalog(null);
+      setSurfaceError(null);
       setHistory([]);
       if (withForm) {
         const req = await getNativeRequest(runId);
@@ -127,6 +143,8 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       setReport(null);
       setSurface(null);
       setPartial(null);
+      setCatalog(null);
+      setSurfaceError(null);
       setHistory([]);
       setError(null);
       setStarting(false);
@@ -176,8 +194,12 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
   const loadPartial = useCallback(async () => {
     if (!run) return;
     const mine = seq.current;
-    const s = await getNativeSurface(run.run_id, isLive(run));
-    if (mine === seq.current) setPartial(s);
+    try {
+      const s = await loadNativeSurface(run.run_id, isLive(run));
+      if (mine === seq.current) setPartial(s);
+    } catch (e) {
+      if (mine === seq.current) setSurfaceError(e instanceof Error ? e.message : String(e));
+    }
   }, [run]);
 
   const openRun = useCallback(
@@ -201,6 +223,8 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
     report: active && run?.mesh_run_id === meshRunId ? report : null,
     surface: active && run?.mesh_run_id === meshRunId ? surface : null,
     partial: active && run?.mesh_run_id === meshRunId ? partial : null,
+    catalog: active && run?.mesh_run_id === meshRunId ? catalog : null,
+    surfaceError: active && run?.mesh_run_id === meshRunId ? surfaceError : null,
     starting,
     error,
     start,

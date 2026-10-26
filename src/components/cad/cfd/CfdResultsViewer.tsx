@@ -17,17 +17,23 @@
 //
 // Cámara (12.4): perspectiva u ortográfica, seis vistas e isométrica respecto a la vertical del caso,
 // encuadre al cuerpo, a la selección o al dominio. Cambiar de campo no la mueve.
+//
+// Cortes y líneas (13.2, 13.5): varios cortes con nombre a la vez (por celda, cada triángulo con su
+// color plano), el plano del corte activo como un cuadrado translúcido con un manipulador que lo
+// desplaza a lo largo de su normal (al soltar, el corte pasa a esa posición en metros) y las semillas
+// de las líneas (azul en el fluido, rojo rechazadas).
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import type { SliceResult, StreamlinesResult, SurfaceData } from "@/lib/cfdNative";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
+import type { StreamlinesResult, SurfaceData } from "@/lib/cfdNative";
 import { writeLinear, type ResolvedScale } from "@/lib/cfdScale";
 import type { CameraState, Layers, LegendState } from "@/lib/cfdView";
 import { useT } from "@/lib/i18n";
 import { fmt, mono } from "./cfdUi";
 import { CfdLegend, drawLegends, type LegendItem, type LegendTexts } from "./CfdLegend";
-import type { CameraCommand, CameraPreset } from "./useCfdResultsView";
+import type { CameraCommand, CameraPreset, SliceLayerView } from "./useCfdResultsView";
 
 /** Lo que el visor ofrece a quien lo monta: exportación y comprobaciones de píxel. */
 export interface ViewerApi {
@@ -48,9 +54,15 @@ export interface CfdResultsViewerProps {
   zoneShown: (z: number) => boolean;
   selectedZone: number | null;
   onSelectZone?: (z: number | null) => void;
-  slice: SliceResult | null;
-  sliceValues: (number | null)[] | null;
+  /** Cortes visibles; `values` null: gris (calculado con otro campo). */
+  slices: SliceLayerView[];
   sliceScale: ResolvedScale | null;
+  /** Plano del corte activo (cuadrado translúcido y manipulador). */
+  planePreview?: { origin: number[]; normal: number[]; size: number; pending: boolean } | null;
+  /** Al soltar el manipulador: distancia d del plano n·x = d. */
+  onPlaneDrag?: (d: number) => void;
+  /** Semillas de las líneas: posiciones y si caen en el fluido. */
+  seedPoints?: { points: number[]; ok: boolean[] } | null;
   lines: StreamlinesResult | null;
   lineValues: (number | null)[][] | null;
   linesScale: ResolvedScale | null;
@@ -72,6 +84,7 @@ const GREY = new THREE.Color("#B0BEC5");
 const NEUTRAL = [0.26, 0.29, 0.32]; // lineal: un gris para una escala que no se puede aplicar
 const EDGE = "#0A0E14";
 const SELECT = "#3AA0FF";
+const REJECTED = "#EF4444";
 
 interface SceneState {
   renderer: THREE.WebGLRenderer | null;
@@ -88,7 +101,10 @@ interface SceneState {
   edges: THREE.LineSegments | null;
   wire: THREE.LineSegments | null;
   outline: THREE.LineSegments | null;
-  slice: THREE.Mesh | null;
+  slices: THREE.Group | null;
+  plane: THREE.Object3D | null;
+  gizmo: TransformControls | null;
+  seeds: THREE.Points | null;
   lines: THREE.LineSegments | null;
   framedFor: SurfaceData | null;
   orthoHalf: number;
@@ -105,6 +121,15 @@ function dispose(obj: THREE.Object3D | null) {
     for (const k of ["basic", "lit"]) (o.userData[k] as THREE.Material | undefined)?.dispose();
   });
   obj?.removeFromParent();
+}
+
+const ids = new WeakMap<object, number>();
+let nextId = 0;
+/** Identidad estable de un array (para saber si la geometría de un corte cambió sin compararla). */
+function identity(o: object): number {
+  let v = ids.get(o);
+  if (v === undefined) ids.set(o, (v = ++nextId));
+  return v;
 }
 
 function setOpacity(mat: THREE.Material, opacity: number) {
@@ -164,16 +189,16 @@ function caseBasis(vertical: number[] | null | undefined) {
 }
 
 export function CfdResultsViewer(props: CfdResultsViewerProps) {
-  const { active, surface, surfaceValues, surfaceScale, zoneShown, selectedZone, onSelectZone, slice, sliceValues, sliceScale, lines, lineValues, linesScale, layers, legendItems, legend, readout, vertical, cameraCommand, onCamera, banner, annotation, apiRef } = props;
+  const { active, surface, surfaceValues, surfaceScale, zoneShown, selectedZone, onSelectZone, slices, sliceScale, planePreview, onPlaneDrag, seedPoints, lines, lineValues, linesScale, layers, legendItems, legend, readout, vertical, cameraCommand, onCamera, banner, annotation, apiRef } = props;
   const t = useT();
   const host = useRef<HTMLDivElement | null>(null);
-  const st = useRef<SceneState>({ renderer: null, scene: null, persp: null, ortho: null, camera: null, controls: null, observer: null, pending: 0, surface: null, surfaceFaces: null, context: null, edges: null, wire: null, outline: null, slice: null, lines: null, framedFor: null, orthoHalf: 1 });
+  const st = useRef<SceneState>({ renderer: null, scene: null, persp: null, ortho: null, camera: null, controls: null, observer: null, pending: 0, surface: null, surfaceFaces: null, context: null, edges: null, wire: null, outline: null, slices: null, plane: null, gizmo: null, seeds: null, lines: null, framedFor: null, orthoHalf: 1 });
   const [readoutState, setReadout] = useState<{ x: number; y: number; text: string } | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   // Últimas props, para las funciones que se llaman desde varios efectos y desde la API.
-  const latest = useRef({ onCamera, legendItems, legend, banner, annotation, vertical, surfaceValues, surfaceScale, sliceValues, sliceScale, lineValues, linesScale, layers });
+  const latest = useRef({ onCamera, legendItems, legend, banner, annotation, vertical, surfaceValues, surfaceScale, slices, sliceScale, lineValues, linesScale, layers, onPlaneDrag });
   useEffect(() => {
-    latest.current = { onCamera, legendItems, legend, banner, annotation, vertical, surfaceValues, surfaceScale, sliceValues, sliceScale, lineValues, linesScale, layers };
+    latest.current = { onCamera, legendItems, legend, banner, annotation, vertical, surfaceValues, surfaceScale, slices, sliceScale, lineValues, linesScale, layers, onPlaneDrag };
   });
 
   const texts: LegendTexts = {
@@ -236,15 +261,21 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
 
   const applySliceColors = () => {
     const s = st.current;
-    const { sliceValues: values, sliceScale: scale } = latest.current;
-    if (!s.slice || !values) return;
-    const attr = s.slice.geometry.getAttribute("color") as THREE.BufferAttribute;
-    const arr = attr.array as Float32Array;
-    values.forEach((v, i) => {
-      if (scale?.range) writeLinear(v, scale, arr, 3 * i);
-      else arr.set(NEUTRAL, 3 * i);
-    });
-    attr.needsUpdate = true;
+    const { slices: layersIn, sliceScale: scale } = latest.current;
+    if (!s.slices) return;
+    const byId = new Map(layersIn.map((l) => [l.id, l]));
+    for (const child of s.slices.children) {
+      const mesh = child as THREE.Mesh;
+      const values = byId.get(mesh.userData.id as string)?.values ?? null;
+      mesh.userData.values = values;
+      const attr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < arr.length / 3; i++) {
+        if (values && scale?.range) writeLinear(values[i], scale, arr, 3 * i);
+        else arr.set(NEUTRAL, 3 * i);
+      }
+      attr.needsUpdate = true;
+    }
   };
 
   const applyLineColors = () => {
@@ -279,13 +310,16 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
       [s.context, L.context],
       [s.edges, L.edges],
       [s.wire, L.wireframe],
-      [s.slice, L.slice],
       [s.lines, L.streamlines],
     ];
     for (const [obj, layer] of pairs) {
       if (!obj) continue;
       obj.visible = layer.visible;
       setOpacity((obj as THREE.Mesh).material as THREE.Material, layer.opacity);
+    }
+    if (s.slices) {
+      s.slices.visible = L.slice.visible;
+      for (const child of s.slices.children) setOpacity((child as THREE.Mesh).material as THREE.Material, L.slice.opacity);
     }
   };
 
@@ -340,7 +374,25 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     // Escena nueva (también al volver a montar en StrictMode): las capas y el encuadre se rehacen en ella.
-    Object.assign(s, { renderer, scene, persp, ortho, camera: persp, controls, observer, surface: null, surfaceFaces: null, context: null, edges: null, wire: null, outline: null, slice: null, lines: null, framedFor: null });
+    // Manipulador del plano del corte: sólo traslada a lo largo de la normal (eje X local del soporte).
+    const gizmo = new TransformControls(persp, renderer.domElement);
+    gizmo.setMode("translate");
+    gizmo.setSpace("local");
+    gizmo.showY = false;
+    gizmo.showZ = false;
+    gizmo.addEventListener("dragging-changed", (ev) => {
+      controls.enabled = !(ev as unknown as { value: boolean }).value;
+    });
+    gizmo.addEventListener("change", invalidate);
+    gizmo.addEventListener("mouseUp", () => {
+      const obj = gizmo.object;
+      const n = obj?.userData.normal as THREE.Vector3 | undefined;
+      if (obj && n) latest.current.onPlaneDrag?.(obj.position.dot(n));
+    });
+    const helper = gizmo.getHelper();
+    helper.visible = false;
+    scene.add(helper);
+    Object.assign(s, { renderer, scene, persp, ortho, camera: persp, controls, observer, surface: null, surfaceFaces: null, context: null, edges: null, wire: null, outline: null, slices: null, plane: null, gizmo, seeds: null, lines: null, framedFor: null });
     resize();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- la escena se crea una vez; las funciones leen refs
   }, [active]);
@@ -350,7 +402,9 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     return () => {
       cancelAnimationFrame(s.pending);
       s.observer?.disconnect();
-      for (const o of [s.surface, s.context, s.edges, s.wire, s.outline, s.slice, s.lines]) dispose(o);
+      for (const o of [s.surface, s.context, s.edges, s.wire, s.outline, s.slices, s.plane, s.seeds, s.lines]) dispose(o);
+      s.gizmo?.detach();
+      s.gizmo?.dispose();
       s.controls?.dispose();
       s.renderer?.dispose();
       s.renderer?.domElement.remove();
@@ -390,6 +444,7 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     cam.up.copy(s.camera.up);
     s.camera = cam;
     s.controls.object = cam;
+    if (s.gizmo) s.gizmo.camera = cam;
     s.controls.update();
   };
 
@@ -534,31 +589,95 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface, selectedZone, active]);
 
-  // ── corte: geometría al llegar, color con la escala ──
+  // ── cortes: geometría al llegar (una malla por corte), color con la escala ──
+  const sliceTopology = slices.map((l) => `${l.id}:${identity(l.points)}`).join("|");
   useEffect(() => {
     const s = st.current;
     if (!s.scene) return;
-    dispose(s.slice);
-    s.slice = null;
-    if (slice?.triangles?.length && slice.points?.length) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(slice.points), 3));
-      geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(slice.points.length), 3));
-      geo.setIndex(slice.triangles);
-      s.slice = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-      s.scene.add(s.slice);
+    dispose(s.slices);
+    s.slices = null;
+    if (slices.length) {
+      const group = new THREE.Group();
+      for (const l of slices) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(l.points, 3));
+        geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(l.points.length), 3));
+        if (l.triangles) geo.setIndex(new THREE.BufferAttribute(l.triangles, 1));
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+        mesh.userData.id = l.id;
+        group.add(mesh);
+      }
+      s.slices = group;
+      s.scene.add(group);
     }
     applySliceColors();
     applyLayers();
     invalidate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slice, active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- la geometría sólo cambia con los puntos de cada corte
+  }, [sliceTopology, active]);
 
   useEffect(() => {
     applySliceColors();
     invalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sliceValues, sliceScale]);
+  }, [slices, sliceScale]);
+
+  // ── plano del corte activo: cuadrado translúcido y manipulador ──
+  useEffect(() => {
+    const s = st.current;
+    if (!s.scene) return;
+    s.gizmo?.detach();
+    if (s.gizmo) s.gizmo.getHelper().visible = false;
+    dispose(s.plane);
+    s.plane = null;
+    if (planePreview) {
+      const n = new THREE.Vector3(...(planePreview.normal as [number, number, number])).normalize();
+      const holder = new THREE.Object3D();
+      holder.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), n);
+      holder.position.set(...(planePreview.origin as [number, number, number]));
+      holder.userData.normal = n;
+      const size = planePreview.size || 1;
+      const square = new THREE.PlaneGeometry(size, size);
+      // El relleno sólo marca un plano pendiente: sobre un corte calculado teñiría su color científico.
+      if (planePreview.pending) {
+        const quad = new THREE.Mesh(square, new THREE.MeshBasicMaterial({ color: SELECT, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+        quad.rotation.y = Math.PI / 2; // la normal del cuadrado (+Z) pasa a ser el eje X del soporte
+        holder.add(quad);
+      }
+      const frame = new THREE.LineSegments(new THREE.EdgesGeometry(square), new THREE.LineBasicMaterial({ color: SELECT, transparent: true, opacity: planePreview.pending ? 0.9 : 0.4 }));
+      frame.rotation.y = Math.PI / 2;
+      holder.add(frame);
+      s.scene.add(holder);
+      s.plane = holder;
+      if (s.gizmo && latest.current.onPlaneDrag) {
+        s.gizmo.attach(holder);
+        s.gizmo.size = 0.8;
+        s.gizmo.getHelper().visible = true;
+      }
+    }
+    invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planePreview?.origin.join(","), planePreview?.normal.join(","), planePreview?.size, planePreview?.pending, active, !!onPlaneDrag]);
+
+  // ── semillas de las líneas ──
+  useEffect(() => {
+    const s = st.current;
+    if (!s.scene) return;
+    dispose(s.seeds);
+    s.seeds = null;
+    if (seedPoints?.points.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(seedPoints.points, 3));
+      const ok = new THREE.Color(SELECT), bad = new THREE.Color(REJECTED);
+      const col = new Float32Array(seedPoints.points.length);
+      seedPoints.ok.forEach((v, i) => (v ? ok : bad).toArray(col, 3 * i));
+      geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      s.seeds = new THREE.Points(geo, new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, vertexColors: true }));
+      s.scene.add(s.seeds);
+    }
+    invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seedPoints, active]);
 
   // ── líneas de corriente ──
   useEffect(() => {
@@ -654,7 +773,8 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, s.camera);
-    const targets = [s.slice, s.surface].filter((m): m is THREE.Mesh => !!m && m.visible);
+    const cuts = s.slices?.visible ? (s.slices.children as THREE.Mesh[]) : [];
+    const targets = [...cuts, s.surface].filter((m): m is THREE.Mesh => !!m && m.visible);
     return { hit: ray.intersectObjects(targets, false)[0], rect };
   };
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -672,9 +792,10 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
       const f = s.surfaceFaces[hit.faceIndex as number];
       const zone = surface.index.zones[surface.faceZone[f]]?.name ?? "?";
       text = surfaceValues ? `${readout.surface} = ${val(surfaceValues[f])}${readout.surfaceUnit ? ` ${readout.surfaceUnit}` : ""} · ${zone}` : zone;
-    } else if (hit.object === s.slice && hit.face && hit.barycoord && sliceValues) {
+    } else if (hit.object.parent === s.slices && hit.face && hit.barycoord && hit.object.userData.values) {
+      const values = hit.object.userData.values as (number | null)[];
       const { a, b, c } = hit.face;
-      const va = sliceValues[a], vb = sliceValues[b], vc = sliceValues[c];
+      const va = values[a], vb = values[b], vc = values[c];
       const v = va === null || vb === null || vc === null ? null : va * hit.barycoord.x + vb * hit.barycoord.y + vc * hit.barycoord.z;
       text = `${readout.volume} = ${val(v)}${readout.volumeUnit ? ` ${readout.volumeUnit}` : ""}`;
     } else {

@@ -32,6 +32,7 @@ const native = await import(FRONT + "src/lib/cfdNative.ts");
 const fields = await import(FRONT + "src/lib/cfdFields.ts");
 const sc = await import(FRONT + "src/lib/cfdScale.ts");
 const views = await import(FRONT + "src/lib/cfdView.ts");
+const slices = await import(FRONT + "src/lib/cfdSlices.ts");
 const { useCfdResultsView } = await import(FRONT + "src/components/cad/cfd/useCfdResultsView.ts");
 const { LocaleProvider } = await import(FRONT + "src/lib/i18n/index.tsx");
 
@@ -244,6 +245,69 @@ await test("reabrir una vista reproduce cámara, capas, zonas y escalas", () => 
   assert.equal(b.get().surfaceValues, null);
   act(() => b.root.unmount());
   assert.equal(views.viewIdOf("Cp en el ala, α=4°"), "cp-en-el-ala-4");
+});
+
+// Cubo [0,2]×[0,1]×[0,1] de contorno con un «cuerpo» (zona pared) en x ∈ [0,5; 1,0].
+function cubeSurface() {
+  const P = [0, 0, 0, 2, 0, 0, 2, 1, 0, 0, 1, 0, 0, 0, 1, 2, 0, 1, 2, 1, 1, 0, 1, 1, 0.5, 0.4, 0.4, 1.0, 0.4, 0.4, 0.5, 0.6, 0.6];
+  return {
+    points: Float32Array.from(P), triangles: Uint32Array.from([0, 1, 2, 4, 5, 6, 8, 9, 10]), triFace: Uint32Array.from([0, 1, 2]), faceZone: Uint32Array.from([0, 0, 1]),
+    index: { zones: [{ index: 0, name: "box", kind: "farfield" }, { index: 1, name: "body", kind: "wall" }] }, fields: {},
+  };
+}
+
+await test("CFD-13: plano resuelto en el cliente (fracción, metros, x/L, tres puntos, ámbito)", () => {
+  const surf = cubeSurface();
+  const dom = slices.resolvePlane({ axis: "x", position: 0.25, scope: "domain" }, surf, null);
+  close(dom.d, 0.5); assert.deepEqual(dom.scope_range, [0, 2]); assert.equal(dom.equation, "1·x + 0·y + 0·z = 0.5 m");
+  const body = slices.resolvePlane({ axis: "x", position: 0.5, scope: "body" }, surf, null);
+  close(body.d, 0.75); assert.equal(body.scope, "body"); assert.deepEqual(body.scope_range, [0.5, 1]);
+  const xl = slices.resolvePlane({ axis: "x", x_over_l: 0.4, scope: "body" }, surf, 0.5);
+  close(xl.d, 0.7);
+  assert.equal(slices.resolvePlane({ axis: "x", x_over_l: 0.4 }, surf, null), null); // sin longitud de referencia
+  const m = slices.resolvePlane({ normal: [0, 2, 0], coordinate: 0.3 }, surf, null);
+  assert.deepEqual(m.normal, [0, 1, 0]); close(m.d, 0.3); close(m.origin[1], 0.3);
+  const pts = slices.resolvePlane({ points: [[0, 0, 0.2], [1, 0, 0.2], [0, 1, 0.2]] }, surf, null);
+  assert.deepEqual(pts.normal, [0, 0, 1]); close(pts.d, 0.2);
+  assert.equal(slices.resolvePlane({ points: [[0, 0, 0], [1, 1, 1], [2, 2, 2]] }, surf, null), null); // alineados
+  // sin paredes, el ámbito del cuerpo cae al dominio
+  const noWalls = { ...surf, index: { zones: [{ index: 0, name: "box", kind: "farfield" }, { index: 1, name: "b", kind: "farfield" }] } };
+  assert.equal(slices.resolvePlane({ axis: "x", position: 0, scope: "body" }, noWalls, null).scope, "domain");
+});
+
+await test("CFD-13: corte por celda con color plano, pesos por área, familia y vistas con varios cortes", () => {
+  const r = { points: [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0], triangles: [0, 1, 2, 1, 3, 2], values: [5, 7], sampling: { mode: "cell", association: "triangle" } };
+  const g2 = slices.sliceGeometry(r, [5, 7]);
+  assert.equal(g2.triangles, null); assert.equal(g2.points.length, 18); assert.deepEqual(g2.values, [5, 5, 5, 7, 7, 7]);
+  assert.deepEqual([...slices.sliceWeights(r)], [0.5, 0.5]);
+  const interp = slices.sliceGeometry({ ...r, sampling: undefined, values: [1, 2, 3, 4] }, [1, 2, 3, 4]);
+  assert.deepEqual([...interp.triangles], [0, 1, 2, 1, 3, 2]);
+  close(slices.sliceWeights({ ...r, sampling: undefined }).reduce((a: number, b: number) => a + b, 0), 1);
+  const base = { ...slices.defaultSlice(), name: "ala" };
+  const fam = slices.sliceFamily(base, { origin: [0, 0, 0.5], normal: [0, 0, 1], d: 0.5 }, 3, 0.2, [base]);
+  assert.deepEqual(fam.map((f: { id: string }) => f.id), ["s2", "s3", "s4"]);
+  assert.deepEqual(fam.map((f: { plane: { coordinate: number } }) => Number(f.plane.coordinate.toFixed(6))), [0.7, 0.9, 1.1]);
+  assert.equal(fam[0].name, "ala +1");
+  assert.deepEqual(slices.sweepPositions(5), [0, 0.25, 0.5, 0.75, 1]);
+  // vista: los cortes con nombre y las líneas se guardan y se restauran; una vista de la fase 12, también
+  const { index, buf } = surfaceBuffer();
+  const s = native.decodeSurface(index, buf);
+  const a = mountHook(s);
+  act(() => a.get().onCamera({ projection: "perspective", position: [1, 1, 1], target: [0, 0, 0], up: [0, 0, 1], fov: 40, zoom: 1 }));
+  act(() => a.get().addSlice());
+  act(() => a.get().updateSlice("s2", { name: "raíz", plane: { normal: [0, 1, 0], coordinate: 0.25, scope: "body" }, sampling: "cell" }));
+  act(() => a.get().setLineSettings({ direction: "both", integrator: "rk4", max_length: 2, seeding: { kind: "line", start: [0, 0, 0], end: [0, 1, 0], count: 7 } }));
+  const body = a.get().toViewBody("cortes");
+  assert.equal(body.slices.length, 2); assert.equal(body.active_slice, "s2"); assert.equal(body.line_params.integrator, "rk4");
+  const doc = { ...JSON.parse(JSON.stringify(body)), view_id: "cortes", revision: 1, created_at: "", updated_at: "" };
+  act(() => a.root.unmount());
+  const b = mountHook(s);
+  act(() => { b.get().applyView(doc); });
+  assert.deepEqual(b.get().slices, body.slices); assert.equal(b.get().activeSlice, "s2"); assert.deepEqual(b.get().lineSettings, body.line_params);
+  act(() => { b.get().applyView({ ...doc, slices: undefined, active_slice: undefined, line_params: undefined, slice: { axis: "x", position: 0.3 }, streamlines: { count: 9 } }); });
+  assert.deepEqual(b.get().slices.map((x: { plane: unknown }) => x.plane), [{ axis: "x", position: 0.3, scope: "domain" }]);
+  assert.deepEqual(b.get().lineSettings.seeding, { kind: "auto", count: 9 });
+  act(() => b.root.unmount());
 });
 
 await test("vistas: PUT con revisión y conflicto 409", async () => {

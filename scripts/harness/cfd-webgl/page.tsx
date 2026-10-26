@@ -51,8 +51,7 @@ function Harness({ values, scale, apiRef }: { values: Float32Array; scale: Resol
         surfaceScale={scale}
         zoneShown={() => true}
         selectedZone={null}
-        slice={null}
-        sliceValues={null}
+        slices={[]}
         sliceScale={null}
         lines={null}
         lineValues={null}

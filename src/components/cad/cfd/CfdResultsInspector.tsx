@@ -7,8 +7,8 @@
 //   y exportación PNG.
 // - Campo y escala: campos de superficie y de volumen del catálogo de la corrida, con su ficha (unidad,
 //   asociación, método, referencias), y una escala por campo y unidad.
-// - Análisis: corte y líneas de corriente, coeficientes Quasar frente a Fluent, cargas, reproyección
-//   y descargas.
+// - Análisis: cortes con nombre y líneas de corriente (`CfdVolumeAnalysis`, fase 13), coeficientes
+//   Quasar frente a Fluent, cargas, reproyección y descargas.
 // - Diagnóstico: la evaluación por dimensión de la fase 11.
 // La cabecera, fija, muestra siempre el dataset activo y su diagnóstico; en ancho estrecho las
 // pestañas se compactan y el cuerpo se pliega.
@@ -16,7 +16,7 @@
 // El estado lo lleva `useCfdResultsView` (se reexporta aquí: el arnés lo importa de este módulo).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Download, GitCompare, Image as ImageIcon, Loader2, Save } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, GitCompare, Image as ImageIcon, Save } from "lucide-react";
 import {
   coefficientRows,
   downloadNative,
@@ -33,6 +33,7 @@ import { useT, type Translate } from "@/lib/i18n";
 import { Block, Note, Pill, button, fmt, hint, mono, pct, small } from "./cfdUi";
 import { CfdReferenceEditor } from "./CfdReferenceEditor";
 import { CfdScaleEditor } from "./CfdScaleEditor";
+import { CfdVolumeAnalysis } from "./CfdVolumeAnalysis";
 import type { ViewerApi } from "./CfdResultsViewer";
 import type { CameraPreset, CfdResultsView } from "./useCfdResultsView";
 
@@ -372,37 +373,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
         <>
           <Block title={t("cad.cfd.view.volumeAnalysis")}>
             <span style={hint}>{t("cad.cfd.view.volumeOf", { field: fieldLabel(t, view.volumeField) })}</span>
-            <div className="flex flex-col gap-2" style={{ opacity: view.volumeReady ? 1 : 0.55 }}>
-              <span style={mono(12)}>{t("cad.cfd.results.layer_slice")}</span>
-              <div className="flex flex-wrap items-center gap-2 pl-5">
-                {(["x", "y", "z"] as const).map((a) => (
-                  <Pill key={a} on={view.axis === a} disabled={!view.volumeReady} onClick={() => view.setAxis(a)}>
-                    {t("cad.cfd.results.normal", { axis: a })}
-                  </Pill>
-                ))}
-                <input type="range" min={0} max={1} step={0.01} value={view.position} disabled={!view.volumeReady} aria-label={t("cad.cfd.results.position")} onChange={(e) => view.setPosition(Number(e.target.value))} style={{ accentColor: "var(--electric)", flex: 1, minWidth: 100 }} />
-                <span style={mono(11, "var(--ink-muted)")}>{pct(view.position, 0)}</span>
-                <button type="button" disabled={!view.volumeReady || view.busy !== null} onClick={view.computeSlice} className="flex items-center gap-1 disabled:opacity-50" style={{ ...button(false), padding: "4px 10px" }}>
-                  {view.busy === "slice" ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : null}
-                  {t("cad.cfd.results.compute")}
-                </button>
-              </div>
-              {view.slice ? <span style={{ ...hint, paddingLeft: 20 }}>{t("cad.cfd.results.sliceInfo", { cells: view.slice.cells_cut.toLocaleString() })}{view.slice.nonfinite ? ` · ${t("cad.cfd.view.undefinedCount", { n: view.slice.nonfinite })}` : ""}</span> : null}
-              <span style={mono(12)}>{t("cad.cfd.results.layer_streamlines")}</span>
-              <div className="flex flex-wrap items-center gap-2 pl-5">
-                <label className="flex items-center gap-1" style={mono(11, "var(--ink-muted)")}>
-                  {t("cad.cfd.results.seeds")}
-                  <input type="number" min={1} max={400} value={view.seeds} disabled={!view.volumeReady} onChange={(e) => view.setSeeds(Math.max(1, Math.min(400, Math.round(Number(e.target.value) || 1))))} style={{ ...small, width: 70 }} />
-                </label>
-                <button type="button" disabled={!view.volumeReady || view.busy !== null} onClick={view.computeLines} className="flex items-center gap-1 disabled:opacity-50" style={{ ...button(false), padding: "4px 10px" }}>
-                  {view.busy === "streamlines" ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : null}
-                  {t("cad.cfd.results.compute")}
-                </button>
-              </div>
-              {view.lines ? <span style={{ ...hint, paddingLeft: 20 }}>{t("cad.cfd.results.linesInfo", { lines: view.lines.lines.length, seeds: view.lines.seeds })}</span> : null}
-              {!view.volumeReady ? <span style={{ ...hint, paddingLeft: 20 }}>{t("cad.cfd.view.noVolumeOps")}</span> : null}
-            </div>
-            {view.error ? <Note tone="error">{view.error}</Note> : null}
+            <CfdVolumeAnalysis view={view} fieldName={fieldLabel(t, view.volumeField)} refLength={report.reference?.length ?? null} />
           </Block>
 
           <Block title={t("cad.cfd.results.coefficients")}>

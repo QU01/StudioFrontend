@@ -360,7 +360,8 @@ await test("pantalla 5: campos, capas, columna de Fluent y campo de volumen no d
   localStorage.setItem("quasar_access_token", "x");
   g.fetch = async (url: string, init: { body: string }) => {
     posted.push(`${url.split("/api/cfd")[1]} ${init?.body ?? ""}`);
-    return new Response(JSON.stringify({ field: "cp", unit: "1", points: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2], values: [0, 1, 2], min: 0, max: 2, cells_cut: 7, origin: [0, 0, 0], normal: [0, 0, 1], bounds: [[0, 0, 0], [1, 1, 1]] }), { status: 200 });
+    const result = { field: "cp", unit: "1", points: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2], values: [0, 1, 2], min: 0, max: 2, cells_cut: 7, origin: [0, 0, 0], normal: [0, 0, 1], bounds: [[0, 0, 0], [1, 1, 1]], dataset: { solution_sha256: "ab".repeat(32) } };
+    return new Response(JSON.stringify({ job_id: "pj-1", run_id: "cn-0123456789ab", kind: "slice", status: "done", spec: {}, seconds: 0.01, error: null, result }), { status: 202 });
   };
   // Catálogo del backend: la distancia a pared no se guardó (corrida antigua) y y+ no es de esta física.
   const catalog = lib12.fallbackCatalog(surface, "cn-0123456789ab");
@@ -389,20 +390,25 @@ await test("pantalla 5: campos, capas, columna de Fluent y campo de volumen no d
   assert.equal(host.querySelectorAll('[data-testid="cfd-coefficients"] thead th').length, 2); // sin columna de Fluent
   assert.ok(host.textContent?.includes("No hay corrida de Fluent"));
   assert.ok(host.querySelector('[data-testid="cfd-drag-split"]')?.textContent?.includes("80.0 %"));
-  click(byText(host, "Calcular"));
+  // La ecuación del plano se ve antes de calcular (resuelta en el cliente con la superficie).
+  assert.ok(host.querySelector('[data-testid="cfd-plane-equation"]')?.textContent?.includes("0·x + 0·y + 1·z = 0 m"));
+  click(byText(host, "Aplicar"));
   await settle();
-  assert.ok(posted[0].startsWith("/runs/cn-0123456789ab/slice"));
-  assert.deepEqual(JSON.parse(posted[0].split(" ").slice(1).join(" ")), { axis: "z", position: 0.5, field: "cp" });
+  assert.ok(posted[0].startsWith("/runs/cn-0123456789ab/post-jobs"));
+  assert.deepEqual(JSON.parse(posted[0].split(" ").slice(1).join(" ")), { kind: "slice", spec: { field: "cp", plane: { axis: "z", position: 0.5, scope: "domain" }, sampling: "interpolated" } });
   assert.equal(view!.layers.slice.visible, true);
   assert.equal(view!.bars.length, 1); // Cp de cara y Cp de celda: misma definición y unidad → una barra
   assert.deepEqual(view!.bars[0].resolved.range, [-0.5, 2]);
   assert.deepEqual(view!.bars[0].layers, ["surface", "slice"]);
   assert.ok(host.textContent?.includes("7 celdas cortadas"));
-  // Un campo de volumen que la corrida no guardó: el corte se apaga y no se puede calcular.
+  assert.ok(host.querySelector('[data-testid="cfd-slice-provenance"]')?.textContent?.includes("solución abababab"));
+  assert.equal(host.querySelector('[data-testid="cfd-slice-s1"]')?.getAttribute("data-status"), "done");
+  // Un campo de volumen que la corrida no guardó: el corte queda en gris y no se puede calcular.
   act(() => view!.setVolumeChoice({ id: "cell.wall_distance" }));
-  assert.equal(view!.layers.slice.visible, false);
+  assert.equal(view!.sliceLayers[0].values, null);
+  assert.equal(view!.sliceStates.s1.pending, true);
   assert.ok(host.textContent?.includes("no se puede cortar en esta corrida"));
-  assert.equal([...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("Calcular")).every((b) => (b as HTMLButtonElement).disabled), true);
+  assert.equal([...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("Aplicar")).every((b) => (b as HTMLButtonElement).disabled), true);
   act(() => root.render(h(LocaleProvider, { defaultLocale: "es" }, h(Screen, { fluent: { cd: 0.4, cl: 0.1, reference: REPORT.reference } }))));
   const heads = [...host.querySelectorAll('[data-testid="cfd-coefficients"] thead th')].map((th) => th.textContent);
   assert.deepEqual(heads, ["", "Quasar", "Fluent", "Δ"]);
@@ -515,17 +521,26 @@ await test("CFD-11: signed split, pitch axis and legacy reference round trip", (
   assert.deepEqual(lib.forceDirections({ vertical: [0, 0, 1], lift_direction: [1, 0, 3], area: null, length: null }, [1, 0, 0])?.lift, [0, 0, 1]);
 });
 
-await test("CFD-11: A/B out of order isolates data, busy and errors for each layer", async () => {
+await test("CFD-11/13: A/B out of order isolates data per dataset and per item; pending keeps provenance", async () => {
   localStorage.setItem("quasar_access_token", "x");
   const { index, buf } = surfaceBuffer();
   const surface = lib.decodeSurface(index, buf);
-  const pending: { resolve: (v: Response) => void; signal?: AbortSignal; url: string }[] = [];
-  g.fetch = (url: string, init: RequestInit) => new Promise((resolve) => pending.push({ resolve, signal: init?.signal ?? undefined, url }));
+  const pending: { resolve: (v: Response) => void; signal?: AbortSignal; url: string; body: string }[] = [];
+  const deleted: string[] = [];
+  g.fetch = (url: string, init: RequestInit) => {
+    if (init?.method === "DELETE") { deleted.push(url); return Promise.resolve(new Response("{}", { status: 200 })); }
+    return new Promise((resolve) => pending.push({ resolve, signal: init?.signal ?? undefined, url, body: String(init?.body ?? "") }));
+  };
   let view: ReturnType<typeof useCfdResultsView>;
   function Screen({ id, data }: { id: string; data: typeof surface }) { view = useCfdResultsView(id, data); return null; }
   const { root } = mount(h(Screen, { id: "A", data: surface }));
   const render = (id: string, data = surface) => act(() => root.render(h(LocaleProvider, { defaultLocale: "es" }, h(Screen, { id, data }))));
-  const reply = (i: number, marker: number, status = 200) => pending[i].resolve(new Response(JSON.stringify(status === 200 ? { min: marker, max: marker, lines: [], seeds: 1, cells_cut: marker } : { detail: `old error ${marker}` }), { status }));
+  const reply = (i: number, marker: number, status = 200) => {
+    const kind = pending[i].url.includes("post-jobs") && JSON.parse(pending[i].body).kind === "streamlines" ? "streamlines" : "slice";
+    const spec = JSON.parse(pending[i].body).spec ?? {};
+    const result = { field: spec.field ?? "cp", min: marker, max: marker, lines: [], seeds: 1, cells_cut: marker, points: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2], values: [marker, marker, marker] };
+    pending[i].resolve(new Response(JSON.stringify(status === 200 ? { job_id: `pj-${i}`, run_id: "x", kind, status: "done", spec, seconds: 0, error: null, result } : { detail: `old error ${marker}` }), { status: status === 200 ? 202 : status }));
+  };
   act(() => { void view.computeSlice(); }); // A0
   render("B");
   assert.equal(pending[0].signal?.aborted, true);
@@ -536,33 +551,67 @@ await test("CFD-11: A/B out of order isolates data, busy and errors for each lay
   reply(1, 2); await settle();
   assert.equal(view.slice?.cells_cut, 2); assert.equal(view.busy, null);
   act(() => { void view.computeLines(); }); // B2
-  act(() => view.setVolumeChoice({ id: "cell.pressure" }));
-  assert.equal(pending[2].signal?.aborted, true); assert.equal(view.slice, null);
-  act(() => { void view.computeLines(); }); // B3
+  act(() => { void view.computeLines(); }); // B3: la misma capa vuelve a pedir → la anterior se aborta
+  assert.equal(pending[2].signal?.aborted, true);
   reply(3, 3); await settle();
   reply(2, 99, 500); await settle();
   assert.equal(view.lines?.min, 3); assert.equal(view.error, null); assert.equal(view.busy, null);
+  // 13.3: cambiar el plano no tira lo calculado; llega marcado «pendiente» con su procedencia.
   act(() => { void view.computeSlice(); }); // B4
-  act(() => view.setPosition(0.7));
-  assert.equal(pending[4].signal?.aborted, true);
-  reply(4, 99); await settle(); assert.equal(view.slice, null);
+  act(() => view.updateSlice("s1", { plane: { axis: "z", position: 0.7, scope: "domain" } }));
+  assert.equal(pending[4].signal?.aborted, false);
+  reply(4, 4); await settle();
+  assert.equal(view.slice?.cells_cut, 4); assert.equal(view.sliceStates.s1.pending, true); assert.equal(view.sliceStates.s1.pendingGeometry, true);
   act(() => { void view.computeSlice(); }); // B5
-  render("B", lib.decodeSurface(index, buf)); // same run, new dataset revision
+  render("B", lib.decodeSurface(index, buf)); // la misma corrida, otra revisión del dataset
   assert.equal(pending[5].signal?.aborted, true);
   reply(5, 99); await settle(); assert.equal(view.slice, null); assert.equal(view.busy, null);
   act(() => { void view.computeSlice(); }); // B6
-  act(() => { void view.computeLines(); }); // B7: independent layer sequence
+  act(() => { void view.computeLines(); }); // B7: secuencias independientes por elemento
   reply(6, 6); await settle(); assert.equal(view.busy, "streamlines");
   reply(7, 7); await settle(); assert.equal(view.busy, null); assert.equal(view.slice?.cells_cut, 6);
-  act(() => { void view.computeSlice(); }); // B8
-  act(() => view.toggleZone(1));
-  assert.equal(pending[8].signal?.aborted, true);
-  reply(8, 99, 500); await settle(); assert.equal(view.error, null);
-  act(() => { void view.computeSlice(); }); // B9
-  act(() => view.toggleLayer("slice"));
-  const hidden = view.layers.slice;
-  assert.equal(pending[9].signal?.aborted, true);
-  reply(9, 99); await settle(); assert.equal(view.layers.slice, hidden); assert.equal(view.slice, null);
+  assert.equal(view.sliceStates.s1.pending, false);
+  // Cambiar sólo el campo vuelve a muestrear lo calculado (el corte y las líneas), sin pulsar nada.
+  act(() => view.setVolumeChoice({ id: "cell.pressure" }));
+  assert.equal(view.sliceLayers[0].values, null); // gris hasta que llegue el campo nuevo
+  await settle();
+  assert.equal(pending.length, 10);
+  assert.deepEqual(pending.slice(8).map((p) => [JSON.parse(p.body).kind, JSON.parse(p.body).spec.field]).sort(), [["slice", "pressure"], ["streamlines", "pressure"]]);
+  reply(8, 8); reply(9, 9); await settle();
+  assert.equal(view.sliceStates.s1.pending, false); assert.equal(view.sliceStates.s1.fieldMatches, true); assert.equal(view.linesPending, false);
+  // Un corte borrado aborta su petición y desaparece.
+  act(() => view.addSlice());
+  const s2 = view.activeSlice;
+  act(() => { void view.computeSlice(); }); // B10
+  act(() => view.removeSlice(s2));
+  assert.equal(pending[10].signal?.aborted, true);
+  reply(10, 10); await settle();
+  assert.deepEqual(view.slices.map((s: { id: string }) => s.id), ["s1"]);
+  act(() => root.unmount());
+});
+
+await test("CFD-13: con «aplicar al cambiar», mover un control deprisa lanza un solo trabajo", async () => {
+  localStorage.setItem("quasar_access_token", "x");
+  const { index, buf } = surfaceBuffer();
+  const surface = lib.decodeSurface(index, buf);
+  const bodies: string[] = [];
+  g.fetch = (url: string, init: RequestInit) => {
+    bodies.push(String(init?.body ?? ""));
+    const spec = JSON.parse(String(init?.body ?? "{}")).spec ?? {};
+    return Promise.resolve(new Response(JSON.stringify({ job_id: "pj-x", run_id: "x", kind: "slice", status: "done", spec, seconds: 0, error: null, result: { field: "cp", cells_cut: 1, points: [0, 0, 0, 1, 0, 0, 0, 1, 0], triangles: [0, 1, 2], values: [1, 1, 1], min: 1, max: 1 } }), { status: 202 }));
+  };
+  let view: ReturnType<typeof useCfdResultsView>;
+  function Screen() { view = useCfdResultsView("cn-0123456789ab", surface); return null; }
+  const { root } = mount(h(Screen, {}));
+  act(() => view.setAutoApply(true));
+  for (let k = 1; k <= 12; k++) act(() => view.updateSlice("s1", { plane: { axis: "z", position: k / 20, scope: "domain" } }));
+  await settle();
+  assert.equal(bodies.length, 0); // aún dentro de la pausa
+  await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+  await settle();
+  assert.equal(bodies.length, 1);
+  assert.equal(JSON.parse(bodies[0]).spec.plane.position, 0.6);
+  assert.equal(view.sliceStates.s1.pending, false);
   act(() => root.unmount());
 });
 

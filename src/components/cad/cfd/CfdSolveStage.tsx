@@ -72,7 +72,7 @@ export function mostlyTets(byType: Record<string, number> | null | undefined): b
 export function useCfdSolveStage(input: CfdSolveStageInput): CfdSolveStage {
   const t = useT();
   const native = useCfdRun(input.active, input.meshRunId);
-  const view = useCfdResultsView(native.run?.run_id ?? null, native.surface, native.catalog);
+  const view = useCfdResultsView(native.run?.run_id ?? null, native.surface, native.catalog, native.report?.reference.length ?? null);
   const viewerApi = useRef<ViewerApi | null>(null);
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [showPartial, setShowPartial] = useState(false);
@@ -309,9 +309,11 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
         zoneShown={zoneShown}
         selectedZone={partial ? null : view.selectedZone}
         onSelectZone={partial ? undefined : view.selectZone}
-        slice={partial ? null : view.slice}
-        sliceValues={partial ? null : view.sliceValues}
+        slices={partial ? [] : view.sliceLayers}
         sliceScale={view.layerScale.slice?.resolved ?? null}
+        planePreview={partial ? null : view.planePreview}
+        onPlaneDrag={partial ? undefined : view.dragPlane}
+        seedPoints={partial ? null : view.seedPoints}
         lines={partial ? null : view.lines}
         lineValues={partial ? null : view.lineValues}
         linesScale={view.layerScale.streamlines?.resolved ?? null}

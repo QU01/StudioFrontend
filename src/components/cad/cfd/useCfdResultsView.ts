@@ -1,35 +1,68 @@
 "use client";
 
-// useCfdResultsView — estado de la pantalla 5 «Resultados» (plan CFD nativo, 6.3 → 11.9 → 12).
+// useCfdResultsView — estado de la pantalla 5 «Resultados» (plan CFD nativo, 6.3 → 11.9 → 12 → 13).
 //
 // Lo comparten el visor (`CfdResultsViewer`) y el inspector (`CfdResultsInspector`):
-// - Campos: uno de superficie y otro de volumen (corte y líneas), elegidos del catálogo de la corrida
+// - Campos: uno de superficie y otro de volumen (cortes y líneas), elegidos del catálogo de la corrida
 //   (`GET .../fields`), con componente para los vectoriales y unidad de presentación (K/°C).
-// - Capas: superficie, contexto iluminado, aristas, alambre, corte y líneas, cada una con opacidad 0–1
+// - Capas: superficie, contexto iluminado, aristas, alambre, cortes y líneas, cada una con opacidad 0–1
 //   explícita. Zonas visibles, zona aislada y zona seleccionada (selección sólo visual: no cambia las
 //   zonas que integran fuerzas).
 // - Escalas: una por definición y unidad (`scaleKey`); las capas que comparten clave comparten barra
 //   salvo que se desvinculen. Se resuelven con los datos visibles (`resolveScale`).
-// - Corte y líneas: pedidos al backend con el aislamiento de la fase 11 (`useCfdDataset`).
+// - Cortes con nombre (13.2): plano tipado (eje, normal o tres puntos; posición en fracción del ámbito,
+//   en metros o en x/L; ámbito cuerpo o dominio), muestreo por celda o interpolado, duplicar, familia
+//   con espaciado y barrido. Líneas (13.5): semillas automáticas, en un segmento o puntos, dirección,
+//   límites de pasos y longitud, paso relativo e integrador; previsualización de semillas.
+// - Pendiente frente a calculado (13.3): cada resultado guarda la clave con que se pidió; si los
+//   parámetros cambian, sigue a la vista marcado «pendiente de actualizar» con su procedencia. Cambiar
+//   sólo el campo vuelve a muestrear solo (el backend reutiliza la geometría); los cambios de plano o
+//   de parámetros se aplican con «Aplicar» o, si se activa, solos tras una pausa (debounce).
+// - Trabajos (13.7): `runPostJob`, cancelables; los resultados se aíslan por dataset
+//   (`useCfdPostItems`).
 // - Cámara: órdenes al visor (vistas, encuadre, proyección) y el último estado que informa.
-// - Vistas: `toViewBody` / `applyView` (`quasar-cfd-view/1`).
+// - Vistas: `toViewBody` / `applyView` (`quasar-cfd-view/1`, con los cortes y las líneas de la 13).
 
-import { useCallback, useMemo, useState } from "react";
-import { postSlice, postStreamlines, type SliceResult, type StreamlinesResult, type SurfaceData, type VolumeField } from "@/lib/cfdNative";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  runPostJob,
+  type PlaneInfo,
+  type SliceResult,
+  type SliceSpec,
+  type StreamlineSpec,
+  type StreamlinesResult,
+  type SurfaceData,
+  type VolumeField,
+} from "@/lib/cfdNative";
 import {
   displayConversion,
   faceAreas,
   fallbackCatalog,
   fieldById,
   surfaceValues,
-  vertexAreas,
   type FieldCatalog,
   type FieldComponent,
   type FieldDescriptor,
 } from "@/lib/cfdFields";
 import { defaultScale, resolveScale, scaleKey, type ResolvedScale, type Sample, type ScaleSpec } from "@/lib/cfdScale";
+import {
+  DEFAULT_LINES,
+  MAX_SLICES,
+  defaultSlice,
+  draggedPlane,
+  nextSliceId,
+  requestKey,
+  resolvePlane,
+  scopeSize,
+  sliceFamily,
+  sliceGeometry,
+  sliceWeights,
+  sweepPositions,
+  type LineSettings,
+  type SliceDef,
+} from "@/lib/cfdSlices";
 import { DEFAULT_LAYERS, VIEW_SCHEMA, type CameraState, type FieldChoice, type LayerId, type LayerState, type Layers, type LegendState, type ViewBody, type ViewDoc } from "@/lib/cfdView";
-import { useCfdDataset } from "./useCfdDataset";
+import { useCfdPostItems, type PostEntry } from "./useCfdPostItems";
 
 export type SliceAxis = "x" | "y" | "z";
 export type ColorLayer = "surface" | "slice" | "streamlines";
@@ -50,6 +83,34 @@ export interface ScaleBar {
   layers: ColorLayer[];
 }
 
+/** Estado de un corte con nombre: lo calculado, su procedencia y si está pendiente. */
+export interface SliceState {
+  result: SliceResult | null;
+  busy: boolean;
+  error: string | null;
+  /** Hora (ms) a la que llegó lo que se ve. */
+  at: number | null;
+  /** Lo que se ve se calculó con otros parámetros o con otro campo. */
+  pending: boolean;
+  /** …en concreto, con otro plano o muestreo (cambiar sólo el campo se recalcula solo). */
+  pendingGeometry: boolean;
+  /** Lo que se ve es del campo de volumen elegido (si no, se dibuja en gris hasta recalcular). */
+  fieldMatches: boolean;
+  /** Plano resuelto en el cliente con los parámetros vigentes (ecuación y previsualización). */
+  plane: PlaneInfo | null;
+}
+
+/** Un corte tal como lo dibuja el visor. */
+export interface SliceLayerView {
+  id: string;
+  points: Float32Array;
+  triangles: Uint32Array | null;
+  /** Valores por vértice en la unidad de presentación; null: gris (otro campo o pendiente de recolorear). */
+  values: (number | null)[] | null;
+  active: boolean;
+  pending: boolean;
+}
+
 export interface CfdResultsView {
   catalog: FieldCatalog | null;
   surfaceChoice: FieldChoice;
@@ -61,8 +122,8 @@ export interface CfdResultsView {
   /** El campo de volumen admite corte y líneas en esta corrida. */
   volumeReady: boolean;
   surfaceValues: Float32Array | null;
-  /** Valores del corte y de las líneas en la unidad de presentación (null = no definido). */
-  sliceValues: (number | null)[] | null;
+  /** Valores de los cortes y de las líneas en la unidad de presentación (null = no definido). */
+  sliceLayers: SliceLayerView[];
   lineValues: (number | null)[][] | null;
   layers: Layers;
   setLayer: (k: LayerId, patch: Partial<LayerState>) => void;
@@ -75,18 +136,42 @@ export interface CfdResultsView {
   selectZone: (i: number | null) => void;
   /** La cara de zona `z` se dibuja con el campo (visible y, si hay una aislada, es ésa). */
   zoneShown: (z: number) => boolean;
-  axis: SliceAxis;
-  setAxis: (a: SliceAxis) => void;
-  position: number;
-  setPosition: (p: number) => void;
-  seeds: number;
-  setSeeds: (n: number) => void;
+  // cortes
+  slices: SliceDef[];
+  activeSlice: string;
+  setActiveSlice: (id: string) => void;
+  sliceStates: Record<string, SliceState>;
+  addSlice: () => void;
+  duplicateSlice: (id: string) => void;
+  removeSlice: (id: string) => void;
+  updateSlice: (id: string, patch: Partial<SliceDef>) => void;
+  addFamily: (id: string, count: number, spacing: number) => boolean;
+  startSweep: (steps: number) => Promise<void>;
+  stopSweep: () => void;
+  sweep: { total: number; step: number } | null;
+  /** Plano del corte activo para el visor (previsualización y manipulador). */
+  planePreview: { origin: number[]; normal: number[]; size: number; pending: boolean } | null;
+  dragPlane: (d: number) => void;
+  /** Resultado del corte activo (compatibilidad con la fase 12). */
   slice: SliceResult | null;
-  lines: StreamlinesResult | null;
-  busy: "slice" | "streamlines" | null;
-  error: string | null;
   computeSlice: () => Promise<void>;
+  computeAllSlices: () => Promise<void>;
+  // líneas
+  lineSettings: LineSettings;
+  setLineSettings: (patch: Partial<LineSettings>) => void;
+  lines: StreamlinesResult | null;
+  linesPending: boolean;
+  linesAt: number | null;
   computeLines: () => Promise<void>;
+  seedPreview: StreamlinesResult | null;
+  previewSeeds: () => Promise<void>;
+  /** Semillas para el visor: las de la previsualización vigente o las de las líneas a la vista. */
+  seedPoints: { points: number[]; ok: boolean[] } | null;
+  autoApply: boolean;
+  setAutoApply: (on: boolean) => void;
+  busy: "slice" | "streamlines" | "seeds" | null;
+  error: string | null;
+  cancelAll: () => void;
   scales: Record<string, ScaleSpec>;
   setScale: (key: string, patch: Partial<ScaleSpec>) => void;
   lockScale: (key: string) => void;
@@ -100,7 +185,7 @@ export interface CfdResultsView {
   onCamera: (c: CameraState) => void;
   cameraCommand: CameraCommand | null;
   commandCamera: (c: CameraOrder) => void;
-  /** Un análisis de la vista abierta que hay que volver a calcular (el corte y las líneas no se guardan). */
+  /** Un análisis de la vista abierta que hay que volver a calcular (los cortes y las líneas no se guardan). */
   pendingAnalysis: ("slice" | "streamlines")[];
   toViewBody: (title: string) => ViewBody | null;
   applyView: (doc: ViewDoc) => string[];
@@ -115,15 +200,13 @@ function defaultZones(surface: SurfaceData): Set<number> {
 }
 
 const componentOf = (d: FieldDescriptor | null, c: FieldChoice) => (d && d.components.length ? c.component ?? "magnitude" : null);
+const display = (vals: (number | null)[], conv: { scale: number; offset: number }) => vals.map((v) => (v === null ? null : v * conv.scale + conv.offset));
 
-export function useCfdResultsView(runId: string | null, surface: SurfaceData | null, catalogIn?: FieldCatalog | null): CfdResultsView {
+export function useCfdResultsView(runId: string | null, surface: SurfaceData | null, catalogIn?: FieldCatalog | null, refLength?: number | null): CfdResultsView {
   const catalog = useMemo(() => catalogIn ?? (surface && runId ? fallbackCatalog(surface, runId) : null), [catalogIn, surface, runId]);
   const [choice, setChoice] = useState<{ surface: FieldChoice; volume: FieldChoice }>({ surface: DEFAULT_SURFACE, volume: DEFAULT_VOLUME });
   const [layers, setLayers] = useState<Layers>(DEFAULT_LAYERS);
   const [zonesFor, setZonesFor] = useState<{ surface: SurfaceData | null; visible: Set<number>; isolated: number | null; selected: number | null; names: string[] | null }>({ surface: null, visible: new Set(), isolated: null, selected: null, names: null });
-  const [axis, setAxis] = useState<SliceAxis>("z");
-  const [position, setPosition] = useState(0.5);
-  const [seeds, setSeeds] = useState(25);
   const [scales, setScales] = useState<Record<string, ScaleSpec>>({});
   const [unlinked, setUnlinkedState] = useState<Record<ColorLayer, boolean>>({ surface: false, slice: false, streamlines: false });
   const [legend, setLegendState] = useState<LegendState>({ show: true, title: null, ticks: 5 });
@@ -149,30 +232,201 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const volumeName = volumeField?.source.kind === "cell" ? (volumeField.source.name as VolumeField) : null;
   const volumeReady = !!volumeField && volumeField.available && !!volumeName && volumeField.operations.includes("slice");
 
-  const key = JSON.stringify([runId, "surface", revision.value, choice.volume.id, vComp, axis, position, seeds, [...visibleZones].sort(), isolatedZone]);
-  const { state: dataset, request, invalidate } = useCfdDataset(key);
-  const slice = dataset.slice.data as SliceResult | null;
-  const lines = dataset.streamlines.data as StreamlinesResult | null;
-  const busy = dataset.slice.busy ? "slice" : dataset.streamlines.busy ? "streamlines" : null;
-  const error = dataset.slice.error ?? dataset.streamlines.error;
+  // ── cortes con nombre y líneas (fase 13) ──
+  const [slices, setSlices] = useState<SliceDef[]>([defaultSlice()]);
+  const [activeSlice, setActiveSlice] = useState("s1");
+  const [lineSettings, setLineSettingsState] = useState<LineSettings>(DEFAULT_LINES);
+  const [autoApply, setAutoApply] = useState(false);
+  const [sweep, setSweep] = useState<{ total: number; step: number } | null>(null);
+  const sweepStop = useRef(false);
 
-  const computeSlice = useCallback(async () => {
-    if (!runId || !volumeReady || !volumeName) return;
-    const ok = await request("slice", (signal) => postSlice(runId, { axis, position, field: volumeName, ...(vComp ? { component: vComp } : {}) }, signal));
+  // Aislamiento (H05): otra corrida u otra revisión de la superficie descarta todo lo calculado.
+  const datasetKey = JSON.stringify([runId, "surface", revision.value]);
+  const { items, request, cancel, drop } = useCfdPostItems<SliceResult | StreamlinesResult>(datasetKey);
+  const fieldKey = requestKey([volumeName, vComp]);
+  const geomOf = useCallback((d: SliceDef) => requestKey([d.plane, d.sampling]), []);
+  const lineGeom = requestKey([lineSettings]);
+
+  const sliceSpec = useCallback((d: SliceDef): SliceSpec | null => (volumeName ? { field: volumeName, ...(vComp ? { component: vComp } : {}), plane: d.plane, sampling: d.sampling } : null), [volumeName, vComp]);
+
+  const computeSliceDef = useCallback(async (d: SliceDef) => {
+    const spec = sliceSpec(d);
+    if (!runId || !volumeReady || !spec) return false;
+    const ok = await request(`slice:${d.id}`, `${geomOf(d)}§${fieldKey}`, (signal) => runPostJob<SliceResult>(runId, "slice", spec, signal));
     if (ok) {
-      setLayers((l) => ({ ...l, slice: { ...l.slice, visible: true } }));
+      setLayers((l) => (l.slice.visible ? l : { ...l, slice: { ...l.slice, visible: true } }));
       setPendingAnalysis((p) => p.filter((x) => x !== "slice"));
     }
-  }, [runId, volumeReady, volumeName, vComp, axis, position, request]);
+    return ok;
+  }, [runId, volumeReady, sliceSpec, request, geomOf, fieldKey]);
+
+  const lineSpec = useCallback((preview: boolean): StreamlineSpec | null => {
+    if (!volumeName) return null;
+    const { max_length, ...rest } = lineSettings;
+    return { field: volumeName, ...(vComp ? { component: vComp } : {}), ...rest, ...(max_length ? { max_length } : {}), ...(preview ? { preview: true } : {}) };
+  }, [volumeName, vComp, lineSettings]);
 
   const computeLines = useCallback(async () => {
-    if (!runId || !volumeReady || !volumeName) return;
-    const ok = await request("streamlines", (signal) => postStreamlines(runId, { count: seeds, field: volumeName, ...(vComp ? { component: vComp } : {}) }, signal));
+    const spec = lineSpec(false);
+    if (!runId || !volumeReady || !spec) return;
+    const ok = await request("lines", `${lineGeom}§${fieldKey}`, (signal) => runPostJob<StreamlinesResult>(runId, "streamlines", spec, signal));
     if (ok) {
-      setLayers((l) => ({ ...l, streamlines: { ...l.streamlines, visible: true } }));
+      setLayers((l) => (l.streamlines.visible ? l : { ...l, streamlines: { ...l.streamlines, visible: true } }));
       setPendingAnalysis((p) => p.filter((x) => x !== "streamlines"));
     }
-  }, [runId, volumeReady, volumeName, vComp, seeds, request]);
+  }, [runId, volumeReady, lineSpec, request, lineGeom, fieldKey]);
+
+  const previewSeeds = useCallback(async () => {
+    const spec = lineSpec(true);
+    if (!runId || !volumeReady || !spec) return;
+    await request("seeds", lineGeom, (signal) => runPostJob<StreamlinesResult>(runId, "streamlines", spec, signal));
+  }, [runId, volumeReady, lineSpec, request, lineGeom]);
+
+  const active = slices.find((s) => s.id === activeSlice) ?? slices[0];
+  const computeSlice = useCallback(async () => { if (active) await computeSliceDef(active); }, [active, computeSliceDef]);
+  const computeAllSlices = useCallback(async () => { await Promise.all(slices.filter((s) => s.visible).map((s) => computeSliceDef(s))); }, [slices, computeSliceDef]);
+
+  // Recalcular solo: al cambiar el campo de volumen, lo ya calculado (el backend reutiliza la geometría
+  // del corte y de las líneas y sólo vuelve a muestrear); con «aplicar al cambiar», también lo que
+  // cambió de plano o de parámetros, tras una pausa (debounce): mover un control deprisa lanza un solo
+  // trabajo, y cada petición nueva de un elemento cancela la anterior en el servidor.
+  const latestCompute = useRef({ computeSliceDef, computeLines });
+  useEffect(() => { latestCompute.current = { computeSliceDef, computeLines }; });
+  const toRun: { id: string; debounce: boolean }[] = [];
+  for (const d of slices) {
+    const e = items[`slice:${d.id}`];
+    const cur = `${geomOf(d)}§${fieldKey}`;
+    if (!e || e.tried === cur) {
+      if (!e && autoApply && d.visible && !sweep) toRun.push({ id: d.id, debounce: true });
+      continue;
+    }
+    const sameGeom = (e.applied ?? "").split("§")[0] === geomOf(d);
+    if (sameGeom && e.applied) toRun.push({ id: d.id, debounce: false });
+    else if (autoApply && d.visible && !sweep) toRun.push({ id: d.id, debounce: true });
+  }
+  const le = items.lines;
+  if (le && le.tried !== `${lineGeom}§${fieldKey}`) {
+    const sameGeom = (le.applied ?? "").split("§")[0] === lineGeom;
+    if (sameGeom && le.applied) toRun.push({ id: "lines", debounce: false });
+    else if (autoApply) toRun.push({ id: "lines", debounce: true });
+  }
+  const runKey = JSON.stringify([toRun, fieldKey, autoApply ? [slices.map(geomOf), lineGeom] : null]);
+  useEffect(() => {
+    if (!toRun.length || !volumeReady) return;
+    const timer = setTimeout(() => {
+      for (const { id } of toRun) {
+        if (id === "lines") void latestCompute.current.computeLines();
+        else {
+          const d = slices.find((s) => s.id === id);
+          if (d) void latestCompute.current.computeSliceDef(d);
+        }
+      }
+    }, toRun.some((x) => x.debounce) ? 400 : 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `runKey` resume qué hay que recalcular y con qué parámetros
+  }, [runKey, volumeReady]);
+
+  const updateSlice = useCallback((id: string, patch: Partial<SliceDef>) => setSlices((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s))), []);
+  const addSlice = useCallback(() => {
+    if (slices.length >= MAX_SLICES) return;
+    const id = nextSliceId(slices);
+    setSlices([...slices, { ...defaultSlice(), id }]);
+    setActiveSlice(id);
+  }, [slices]);
+  const duplicateSlice = useCallback((id: string) => {
+    const src = slices.find((s) => s.id === id);
+    if (!src || slices.length >= MAX_SLICES) return;
+    const copy = { ...src, id: nextSliceId(slices), name: src.name ? `${src.name} (2)` : "" };
+    setSlices([...slices, copy]);
+    setActiveSlice(copy.id);
+  }, [slices]);
+  const removeSlice = useCallback((id: string) => {
+    drop(`slice:${id}`);
+    const rest = slices.filter((s) => s.id !== id);
+    const next = rest.length ? rest : [{ ...defaultSlice(), id: nextSliceId(slices) }];
+    setSlices(next);
+    if (activeSlice === id || !rest.length) setActiveSlice(next[0].id);
+  }, [slices, activeSlice, drop]);
+
+  const planeOf = useCallback((d: SliceDef) => resolvePlane(d.plane, surface, refLength ?? null), [surface, refLength]);
+  const addFamily = useCallback((id: string, count: number, spacing: number) => {
+    const base = slices.find((s) => s.id === id);
+    const info = base ? planeOf(base) : null;
+    const room = MAX_SLICES - slices.length;
+    if (!base || !info || !(count >= 1) || !Number.isFinite(spacing) || spacing === 0 || room <= 0) return false;
+    setSlices([...slices, ...sliceFamily(base, info, Math.min(Math.round(count), room), spacing, slices)]);
+    return true;
+  }, [slices, planeOf]);
+
+  const startSweep = useCallback(async (steps: number) => {
+    if (!active || sweep) return;
+    const positions = sweepPositions(steps);
+    sweepStop.current = false;
+    const { axis, normal, scope } = active.plane;
+    const base = normal ? { normal, scope } : { axis: axis ?? "z", scope };
+    for (let k = 0; k < positions.length && !sweepStop.current; k++) {
+      setSweep({ total: positions.length, step: k + 1 });
+      const def: SliceDef = { ...active, plane: { ...base, position: positions[k] } };
+      updateSlice(active.id, { plane: def.plane });
+      if (!(await computeSliceDef(def))) break;
+    }
+    setSweep(null);
+  }, [active, sweep, updateSlice, computeSliceDef]);
+  const stopSweep = useCallback(() => { sweepStop.current = true; }, []);
+
+  const setLineSettings = useCallback((patch: Partial<LineSettings>) => setLineSettingsState((s) => ({ ...s, ...patch })), []);
+
+  // ── estado de cada corte: resultado, procedencia y si está pendiente ──
+  const sliceStates = useMemo(() => {
+    const out: Record<string, SliceState> = {};
+    for (const d of slices) {
+      const e = items[`slice:${d.id}`] as PostEntry<SliceResult> | undefined;
+      const result = (e?.data as SliceResult | null) ?? null;
+      const applied = e?.applied ?? "";
+      out[d.id] = {
+        result,
+        busy: !!e?.busy,
+        error: e?.error ?? null,
+        at: e?.at ?? null,
+        pending: !!result && applied !== `${geomOf(d)}§${fieldKey}`,
+        pendingGeometry: !!result && applied.split("§")[0] !== geomOf(d),
+        fieldMatches: !!result && result.field === volumeName && (result.component ?? null) === (vComp ?? null),
+        plane: planeOf(d),
+      };
+    }
+    return out;
+  }, [slices, items, geomOf, fieldKey, volumeName, vComp, planeOf]);
+  const linesEntry = items.lines as PostEntry<StreamlinesResult> | undefined;
+  const linesData = (linesEntry?.data as StreamlinesResult | null) ?? null;
+  const linesPending = !!linesData && linesEntry?.applied !== `${lineGeom}§${fieldKey}`;
+  const linesFieldMatches = !!linesData && linesData.field === volumeName && (linesData.component ?? null) === (vComp ?? null);
+  const seedEntry = items.seeds as PostEntry<StreamlinesResult> | undefined;
+  const seedPreview = seedEntry?.data && seedEntry.applied === lineGeom ? (seedEntry.data as StreamlinesResult) : null;
+  const slice = sliceStates[active?.id ?? ""]?.result ?? null;
+  const busy = Object.entries(items).some(([k, e]) => e.busy && k.startsWith("slice:")) ? "slice" : items.lines?.busy ? "streamlines" : items.seeds?.busy ? "seeds" : null;
+  const error = items[`slice:${active?.id}`]?.error ?? items.lines?.error ?? items.seeds?.error ?? null;
+  const cancelAll = useCallback(() => {
+    sweepStop.current = true;
+    for (const [k, e] of Object.entries(items)) if (e.busy) cancel(k);
+  }, [items, cancel]);
+
+  const seedPoints = useMemo(() => {
+    const src = seedPreview ?? (linesData && !linesPending ? linesData : null);
+    if (!src?.seed_points || !src.seed_status) return null;
+    return { points: src.seed_points, ok: src.seed_status.map((s) => s.status !== "rejected") };
+  }, [seedPreview, linesData, linesPending]);
+
+  const activeState = active ? sliceStates[active.id] : null;
+  const planePreview = useMemo(() => {
+    const info = activeState?.plane;
+    if (!info || !active) return null;
+    return { origin: info.origin, normal: info.normal, size: scopeSize(surface, info.scope ?? active.plane.scope ?? "domain"), pending: !activeState?.result || activeState.pendingGeometry };
+  }, [activeState, active, surface]);
+  const dragPlane = useCallback((d: number) => {
+    const info = activeState?.plane;
+    if (!active || !info) return;
+    updateSlice(active.id, { plane: draggedPlane(active.plane, info, d) });
+  }, [active, activeState, updateSlice]);
 
   // ── valores y escalas ──
   const sDisplay = useMemo(() => (surfaceField ? displayConversion(surfaceField, choice.surface.display_unit) : null), [surfaceField, choice.surface.display_unit]);
@@ -182,9 +436,19 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     [surface, surfaceField, sComp, catalog, sDisplay],
   );
   const areas = useMemo(() => (surface ? faceAreas(surface) : null), [surface]);
-  const sliceAreas = useMemo(() => (slice ? vertexAreas(slice.points ?? [], slice.triangles ?? []) : null), [slice]);
-  const sliceValues = useMemo(() => (slice && vDisplay ? (slice.values ?? []).map((v) => (v === null ? null : v * vDisplay.scale + vDisplay.offset)) : null), [slice, vDisplay]);
-  const lineValues = useMemo(() => (lines && vDisplay ? (lines.lines ?? []).map((l) => (l.values ?? []).map((v) => (v === null ? null : v * vDisplay.scale + vDisplay.offset))) : null), [lines, vDisplay]);
+
+  const sliceLayers = useMemo(() => {
+    const out: (SliceLayerView & { raw: (number | null)[] | null; weights: Float64Array })[] = [];
+    for (const d of slices) {
+      const st = sliceStates[d.id];
+      if (!d.visible || !st?.result?.triangles?.length) continue;
+      const raw = st.fieldMatches && vDisplay ? display(st.result.values ?? [], vDisplay) : null;
+      const geo = sliceGeometry(st.result, raw ?? []);
+      out.push({ id: d.id, points: geo.points, triangles: geo.triangles, values: raw ? geo.values : null, active: d.id === active?.id, pending: st.pending, raw, weights: sliceWeights(st.result) });
+    }
+    return out;
+  }, [slices, sliceStates, vDisplay, active]);
+  const lineValues = useMemo(() => (linesData && linesFieldMatches && vDisplay ? (linesData.lines ?? []).map((l) => display(l.values ?? [], vDisplay)) : null), [linesData, linesFieldMatches, vDisplay]);
 
   const { bars, layerScale } = useMemo(() => {
     const entries: { layer: ColorLayer; field: FieldDescriptor; comp: FieldComponent | null; unit: string; sample: Sample }[] = [];
@@ -192,8 +456,13 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       const fz = surface.faceZone;
       entries.push({ layer: "surface", field: surfaceField, comp: sComp, unit: sDisplay.unit, sample: { values: sValues, visible: (f) => zoneShown(fz[f]), weights: areas ?? undefined } });
     }
-    if (layers.slice.visible && sliceValues && volumeField && vDisplay) {
-      entries.push({ layer: "slice", field: volumeField, comp: vComp, unit: vDisplay.unit, sample: { values: sliceValues, weights: sliceAreas ?? undefined } });
+    const colored = sliceLayers.filter((s) => s.raw);
+    if (layers.slice.visible && colored.length && volumeField && vDisplay) {
+      const values = colored.flatMap((s) => s.raw!);
+      const weights = new Float64Array(values.length);
+      let o = 0;
+      for (const s of colored) { weights.set(s.weights, o); o += s.weights.length; }
+      entries.push({ layer: "slice", field: volumeField, comp: vComp, unit: vDisplay.unit, sample: { values, weights } });
     }
     if (layers.streamlines.visible && lineValues && volumeField && vDisplay) {
       entries.push({ layer: "streamlines", field: volumeField, comp: vComp, unit: vDisplay.unit, sample: { values: lineValues.flat() } });
@@ -212,7 +481,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       for (const e of es) byLayer[e.layer] = bar;
     }
     return { bars: out, layerScale: byLayer };
-  }, [layers.surface.visible, layers.slice.visible, layers.streamlines.visible, surface, surfaceField, sValues, sComp, sDisplay, zoneShown, areas, sliceValues, sliceAreas, lineValues, volumeField, vComp, vDisplay, unlinked, scales]);
+  }, [layers.surface.visible, layers.slice.visible, layers.streamlines.visible, surface, surfaceField, sValues, sComp, sDisplay, zoneShown, areas, sliceLayers, lineValues, volumeField, vComp, vDisplay, unlinked, scales]);
 
   const setScale = useCallback((k: string, patch: Partial<ScaleSpec>) => {
     setScales((s) => {
@@ -232,6 +501,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const toViewBody = useCallback((title: string): ViewBody | null => {
     if (!runId || !surface || !camera) return null;
     const name = (i: number | null) => (i === null ? null : surface.index.zones.find((z) => z.index === i)?.name ?? null);
+    const legacy = active?.plane.axis && active.plane.position !== undefined ? { axis: active.plane.axis, position: active.plane.position } : { axis: "z" as const, position: 0.5 };
     return {
       schema: VIEW_SCHEMA,
       title,
@@ -242,23 +512,27 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       surface_field: { id: choice.surface.id, component: sComp, display_unit: choice.surface.display_unit ?? null },
       volume_field: { id: choice.volume.id, component: vComp, display_unit: choice.volume.display_unit ?? null },
       scales: Object.fromEntries(bars.map((b) => [b.key, b.resolved.spec])),
-      slice: { axis, position },
-      streamlines: { count: seeds },
+      slice: legacy,
+      streamlines: { count: lineSettings.seeding.kind === "auto" ? lineSettings.seeding.count : 25 },
+      slices,
+      active_slice: active?.id ?? null,
+      line_params: lineSettings,
       legend,
     };
-  }, [runId, surface, camera, layers, visibleZones, isolatedZone, selectedZone, choice, sComp, vComp, bars, axis, position, seeds, legend]);
+  }, [runId, surface, camera, layers, visibleZones, isolatedZone, selectedZone, choice, sComp, vComp, bars, active, slices, lineSettings, legend]);
 
   const applyView = useCallback((doc: ViewDoc): string[] => {
     const notes: string[] = [];
-    invalidate("slice");
-    invalidate("streamlines");
+    for (const k of Object.keys(items)) drop(k);
     setChoice({ surface: doc.surface_field ?? DEFAULT_SURFACE, volume: doc.volume_field ?? DEFAULT_VOLUME });
     setLayers({ ...DEFAULT_LAYERS, ...doc.layers });
     setScales((s) => ({ ...s, ...doc.scales }));
     setLegendState(doc.legend);
-    setAxis(doc.slice.axis);
-    setPosition(doc.slice.position);
-    setSeeds(doc.streamlines.count);
+    // Vistas de la fase 12: un solo corte por eje y posición, y sólo la cantidad de semillas.
+    const restored = doc.slices?.length ? doc.slices : [{ ...defaultSlice(), plane: { axis: doc.slice.axis, position: doc.slice.position, scope: "domain" as const } }];
+    setSlices(restored);
+    setActiveSlice(doc.active_slice && restored.some((s) => s.id === doc.active_slice) ? doc.active_slice : restored[0].id);
+    setLineSettingsState(doc.line_params ?? { ...DEFAULT_LINES, seeding: { kind: "auto", count: doc.streamlines.count } });
     if (surface) {
       const idx = (n: string | null) => (n === null ? null : surface.index.zones.find((z) => z.name === n)?.index ?? null);
       const visible = surface.index.zones.filter((z) => doc.zones.visible.includes(z.name)).map((z) => z.index);
@@ -274,7 +548,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     setPendingAnalysis((["slice", "streamlines"] as const).filter((k) => doc.layers[k]?.visible));
     setCameraCommand((c) => ({ nonce: (c?.nonce ?? 0) + 1, kind: "set", state: doc.camera }));
     return notes;
-  }, [catalog, invalidate, surface]);
+  }, [catalog, items, drop, surface]);
 
   return {
     catalog,
@@ -282,22 +556,17 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     setSurfaceChoice: (c) => setChoice((x) => ({ ...x, surface: c })),
     surfaceField,
     volumeChoice: choice.volume,
-    setVolumeChoice: (c) => {
-      setChoice((x) => ({ ...x, volume: c }));
-      // El corte y las líneas eran de otro campo: se apagan hasta volver a calcularlos.
-      setLayers((l) => ({ ...l, slice: { ...l.slice, visible: false }, streamlines: { ...l.streamlines, visible: false } }));
-    },
+    // Lo calculado con otro campo se dibuja en gris y, si el campo nuevo se puede cortar, se vuelve
+    // a muestrear solo (misma geometría en el backend).
+    setVolumeChoice: (c) => setChoice((x) => ({ ...x, volume: c })),
     volumeField,
     volumeReady,
     surfaceValues: sValues,
-    sliceValues,
+    sliceLayers,
     lineValues,
     layers,
     setLayer: (k, patch) => setLayers((l) => ({ ...l, [k]: { ...l[k], ...patch } })),
-    toggleLayer: (k) => {
-      if (k === "slice" || k === "streamlines") invalidate(k);
-      setLayers((l) => ({ ...l, [k]: { ...l[k], visible: !l[k].visible } }));
-    },
+    toggleLayer: (k) => setLayers((l) => ({ ...l, [k]: { ...l[k], visible: !l[k].visible } })),
     visibleZones,
     toggleZone: (i) =>
       setZonesFor((z) => {
@@ -311,18 +580,37 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     selectedZone,
     selectZone: (i) => setZonesFor((z) => ({ ...z, selected: i })),
     zoneShown,
-    axis,
-    setAxis,
-    position,
-    setPosition,
-    seeds,
-    setSeeds,
+    slices,
+    activeSlice: active?.id ?? activeSlice,
+    setActiveSlice,
+    sliceStates,
+    addSlice,
+    duplicateSlice,
+    removeSlice,
+    updateSlice,
+    addFamily,
+    startSweep,
+    stopSweep,
+    sweep,
+    planePreview,
+    dragPlane,
     slice,
-    lines,
+    computeSlice,
+    computeAllSlices,
+    lineSettings,
+    setLineSettings,
+    lines: linesData,
+    linesPending,
+    linesAt: linesEntry?.at ?? null,
+    computeLines,
+    seedPreview,
+    previewSeeds,
+    seedPoints,
+    autoApply,
+    setAutoApply,
     busy,
     error,
-    computeSlice,
-    computeLines,
+    cancelAll,
     scales,
     setScale,
     lockScale,

@@ -280,15 +280,74 @@ export type VolumeField =
   | "turbulent_viscosity"
   | "wall_distance";
 
+// ── Posproceso tipado (fase 13, `services/cfd/post_contract.py`) ─────────────
+
+export type SliceScope = "body" | "domain";
+export type SliceSampling = "cell" | "interpolated";
+/** Plano: una orientación (axis, normal o points) y, salvo con points, una posición. */
+export interface PlaneSpec {
+  axis?: "x" | "y" | "z";
+  normal?: number[];
+  points?: number[][];
+  origin?: number[];
+  /** m a lo largo de la normal: el plano n·x = coordinate. */
+  coordinate?: number;
+  /** 0–1 de la extensión del ámbito. */
+  position?: number;
+  /** Desde el comienzo del ámbito, en múltiplos de la longitud de referencia. */
+  x_over_l?: number;
+  scope?: SliceScope;
+}
+export interface DatasetRef { run_id?: string; solution_sha256?: string }
+export interface SliceSpec { field: VolumeField; component?: Component | null; plane: PlaneSpec; sampling: SliceSampling; dataset?: DatasetRef }
+export type SeedingSpec =
+  | { kind: "auto"; count: number }
+  | { kind: "points"; points: number[][] }
+  | { kind: "line"; start: number[]; end: number[]; count: number };
+export type LineDirection = "forward" | "backward" | "both";
+export type Integrator = "rk2" | "rk4";
+export interface StreamlineSpec {
+  field: VolumeField;
+  component?: Component | null;
+  seeding: SeedingSpec;
+  direction: LineDirection;
+  max_steps: number;
+  max_length?: number | null;
+  step_fraction: number;
+  integrator: Integrator;
+  preview?: boolean;
+  dataset?: DatasetRef;
+}
+
+export interface PlaneInfo {
+  origin: number[];
+  normal: number[];
+  d: number;
+  equation?: string;
+  scope?: SliceScope;
+  scope_requested?: SliceScope;
+  scope_range?: [number, number];
+  placement?: Record<string, unknown>;
+}
+
 export interface SliceResult {
+  schema?: string;
   field: VolumeField;
   component?: "x" | "y" | "z" | "magnitude" | null;
   unit: string;
+  dataset?: { solution_sha256: string };
+  plane?: PlaneInfo;
   origin: number[];
   normal: number[];
+  /** Muestreo: por punto (interpolado) o por triángulo (valor de la celda). */
+  sampling?: { mode: SliceSampling; association: "point" | "triangle"; method: string; smooths_discontinuities: boolean; beyond_cell_range: number; beyond_cell_range_max?: number };
+  precision?: string;
   points: number[];
   triangles: number[];
-  /** null = valor no definido (p. ej. Cp con q∞ ≈ 0). */
+  /** Celda original de cada triángulo y arista original (par de nodos) de cada punto. */
+  triangle_cells?: number[];
+  point_edges?: number[];
+  /** null = valor no definido (p. ej. Cp con q∞ ≈ 0). Por punto o por triángulo según `sampling`. */
   values: (number | null)[];
   min: number | null;
   max: number | null;
@@ -297,14 +356,38 @@ export interface SliceResult {
   bounds: [number[], number[]];
 }
 
+export type LineEnd = "contorno" | "estancamiento" | "max_steps" | "max_length" | "fallo_localizacion";
+export type SeedReason = "fuera_del_fluido" | "fallo_localizacion" | "contorno" | "estancamiento";
+export interface SeedStatus { seed: number; status: "line" | "rejected" | "inside"; reason: SeedReason | null; line?: number | null }
+
 export interface StreamlinesResult {
+  schema?: string;
   field: VolumeField;
   component?: "x" | "y" | "z" | "magnitude" | null;
   unit: string;
+  dataset?: { solution_sha256: string };
+  params?: Partial<StreamlineSpec>;
+  preview?: boolean;
   seeds: number;
-  lines: { points: number[]; values: (number | null)[]; end: "contorno" | "estancamiento" | "max_steps" }[];
+  seed_points?: number[];
+  seed_status?: SeedStatus[];
+  rejected?: Partial<Record<SeedReason, number>>;
+  lines: { seed?: number; points: number[]; values: (number | null)[]; cells?: number[]; end: LineEnd; end_forward?: LineEnd | null; end_backward?: LineEnd | null; length?: number }[];
   min: number | null;
   max: number | null;
+}
+
+export type PostJobKind = "slice" | "streamlines";
+export interface PostJob<T = SliceResult | StreamlinesResult> {
+  job_id: string;
+  run_id: string;
+  kind: PostJobKind;
+  status: "queued" | "running" | "done" | "error" | "cancelled";
+  spec: Record<string, unknown>;
+  seconds: number | null;
+  error: { campo: string; regla: string; mensaje: string } | null;
+  result?: T;
+  reused?: boolean;
 }
 
 // ── Llamadas ─────────────────────────────────────────────────────────────────
@@ -350,6 +433,28 @@ export const postSlice = (id: string, body: { axis?: "x" | "y" | "z"; normal?: n
   post<SliceResult>(`/runs/${encodeURIComponent(id)}/slice`, body, signal);
 export const postStreamlines = (id: string, body: { count?: number; seeds?: number[][]; field: VolumeField; component?: Component | null; max_steps?: number }, signal?: AbortSignal) =>
   post<StreamlinesResult>(`/runs/${encodeURIComponent(id)}/streamlines`, body, signal);
+
+/** Trabajo de posproceso (13.7): encola, espera con `?wait=` y, si se aborta, lo cancela en el servidor. */
+export async function runPostJob<T extends SliceResult | StreamlinesResult>(id: string, kind: PostJobKind, spec: SliceSpec | StreamlineSpec, signal?: AbortSignal): Promise<T> {
+  const base = `${run(id)}/post-jobs`;
+  let job = await post<PostJob<T>>(`/runs/${encodeURIComponent(id)}/post-jobs`, { kind, spec }, signal);
+  const cancel = () => { void fetchWithAuth(`${base}/${encodeURIComponent(job.job_id)}`, { method: "DELETE" }).catch(() => undefined); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    while (job.status === "queued" || job.status === "running") {
+      const res = await fetchWithAuth(`${base}/${encodeURIComponent(job.job_id)}?wait=10`, { signal });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(errorText(data, `HTTP ${res.status}`));
+      job = data as PostJob<T>;
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+  if (job.status === "done" && job.result) return job.result;
+  if (job.status === "cancelled") throw new DOMException("cancelled", "AbortError");
+  throw new Error(job.error ? (job.error.campo && job.error.campo !== "body" ? `${job.error.campo}: ${job.error.mensaje}` : job.error.mensaje) : job.status);
+}
+
 export const reprojectReport = (id: string, reference: ReferenceSpec) => post<NativeReport>(`/runs/${encodeURIComponent(id)}/reference`, reference);
 
 export async function startNativeSolve(req: CfdNativeRequest): Promise<{ run: NativeRunStatus } | { error: string }> {

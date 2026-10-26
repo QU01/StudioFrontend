@@ -9,6 +9,7 @@ import { API_BASE } from "@/lib/api";
 import { errorText } from "@/lib/cfdNative";
 import type { FieldComponent } from "@/lib/cfdFields";
 import type { ScaleSpec } from "@/lib/cfdScale";
+import type { LineSettings, SliceDef } from "@/lib/cfdSlices";
 
 export const VIEW_SCHEMA = "quasar-cfd-view/1";
 
@@ -63,6 +64,10 @@ export interface ViewBody {
   scales: Record<string, ScaleSpec>;
   slice: { axis: "x" | "y" | "z"; position: number };
   streamlines: { count: number };
+  /** Fase 13: cortes con nombre y parámetros de las líneas (los resultados no se guardan). */
+  slices?: SliceDef[] | null;
+  active_slice?: string | null;
+  line_params?: LineSettings | null;
   legend: LegendState;
 }
 

@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { computeStlNormals } from "@/lib/stlNormals";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 interface StlViewerProps {
@@ -93,9 +94,9 @@ export function StlViewer({ url, filename, height: viewerHeight = "360px" }: Stl
           return;
         }
         // Centrado + encuadre por la diagonal del bbox (Pitfall 9, unidades mm).
+        computeStlNormals(geometry);
         geometry.center();
         geometry.computeBoundingBox();
-        geometry.computeVertexNormals();
         const diag = geometry.boundingBox
           ? geometry.boundingBox.getSize(new THREE.Vector3()).length()
           : 1;

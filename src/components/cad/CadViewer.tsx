@@ -48,6 +48,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { computeStlNormals } from "@/lib/stlNormals";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Maximize2 } from "lucide-react";
 import { ViewCube, type CubeView, type Quat } from "./ViewCube";
@@ -520,7 +521,7 @@ function loadMeshFromBlob(
         onDone(true, url);
         return;
       }
-      geom.computeVertexNormals();
+      computeStlNormals(geom);
       geom.computeBoundingBox();
       // Atributo `color` por vértice (base = --ink-muted); el resaltado lo repinta.
       const base = new THREE.Color(readToken("--ink-muted", "gray"));

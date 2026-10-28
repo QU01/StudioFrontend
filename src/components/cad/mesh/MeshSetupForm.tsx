@@ -18,6 +18,7 @@ import {
   PATCH_TYPES,
   PLANES,
   estimateYPlus,
+  setPerSolid,
   type CfdMeshRequest,
   type FlowDirection,
   type CfdOutput,
@@ -28,6 +29,8 @@ import {
 } from "@/lib/meshing";
 import { Badge, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
+import { defaultCaseForm } from "@/lib/cfdNative";
+import { CfdPeriodicPanel } from "@/components/cad/cfd/CfdPeriodicPanel";
 
 export interface MeshSetupFormProps {
   value: CfdMeshRequest;
@@ -284,7 +287,8 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlo
   const t = useT();
   const req = value;
   const set = (patch: Partial<CfdMeshRequest>) => onChange({ ...req, ...patch });
-  const setDomain = (patch: Partial<CfdMeshRequest["domain"]>) => set({ domain: { ...req.domain, ...patch } });
+  const setDomain = (patch: Partial<CfdMeshRequest["domain"]>) => set({ domain: { ...req.domain, ...patch },
+    ...(patch.mode === "external" ? { periodic: [], volume_regions: "merge" } : {}) });
   const setSizing = (patch: Partial<CfdMeshRequest["sizing"]>) => set({ sizing: { ...req.sizing, ...patch } });
   const setInfl = (patch: Partial<CfdMeshRequest["inflation"]>) => set({ inflation: { ...req.inflation, ...patch } });
   const infl = req.inflation;
@@ -339,6 +343,16 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlo
           <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
             {req.domain.mode === "external" ? t("cad.mesh.setup.externalHint") : t("cad.mesh.setup.internalHint")}
           </span>
+          {req.domain.mode === "internal" ? (
+            <>
+              <Toggle on={req.volume_regions === "per_solid"} disabled={disabled} onClick={() => onChange(setPerSolid(req, req.volume_regions !== "per_solid"))}>
+                {t("cad.mesh.setup.perSolid")}
+              </Toggle>
+              {req.volume_regions === "per_solid" ? (
+                <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>{t("cad.mesh.setup.perSolidHint")}</span>
+              ) : null}
+            </>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
             <Field label={t("cad.mesh.setup.flowDir")}>
               <select
@@ -444,6 +458,16 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlo
         ))}
       </Section>
 
+      {req.domain.mode === "internal" && !req.geometry.path.toLowerCase().endsWith(".stl") ? <fieldset disabled={disabled} className="min-w-0">
+        <CfdPeriodicPanel form={{ ...defaultCaseForm(), periodic: req.periodic ?? [] }} zones={req.named_selections.map(s => ({ name: s.name, kind: s.type }))}
+          setForm={update => {
+            const base = { ...defaultCaseForm(), periodic: req.periodic ?? [] };
+            const next = typeof update === "function" ? update(base) : update;
+            set({ periodic: next.periodic, inflation: { ...infl, enabled: next.periodic?.length ? false : infl.enabled } });
+          }} />
+        <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t("cad.cfd.periodic.meshing")}</span>
+      </fieldset> : null}
+
       <Section title={t("cad.mesh.setup.sizing")}>
         <div className="grid grid-cols-3 gap-2">
           <Field label={t("cad.mesh.setup.bodySize")} hint={t("cad.mesh.setup.autoHint")}>
@@ -488,11 +512,15 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlo
       <Section
         title={t("cad.mesh.setup.inflation")}
         aside={
-          <Toggle on={infl.enabled} disabled={disabled} onClick={() => setInfl({ enabled: !infl.enabled })}>
+          <Toggle on={infl.enabled} disabled={disabled || req.volume_regions === "per_solid" || Boolean(req.periodic?.length)} onClick={() => setInfl({ enabled: !infl.enabled })}>
             {infl.enabled ? t("cad.mesh.setup.on") : t("cad.mesh.setup.off")}
           </Toggle>
         }
       >
+        {req.periodic?.length ? <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t("cad.cfd.periodic.noInflation")}</span> : null}
+        {req.volume_regions === "per_solid" ? (
+          <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 }}>{t("cad.mesh.setup.perSolidNoInflation")}</span>
+        ) : null}
         {infl.enabled ? (
           <>
             <div className="flex flex-wrap gap-2">

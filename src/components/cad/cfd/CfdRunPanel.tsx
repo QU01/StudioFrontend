@@ -7,9 +7,11 @@
 //   gráfica de residuos escalados en escala logarítmica con la línea del criterio.
 // - `CfdRunSide` (inspector): Cd/Cl con su variación en las últimas 50 iteraciones, balance de masa y
 //   el registro (cola de los eventos de la corrida).
+// - Fase 15: salud del solver (etapa, GMRES, celdas recortadas, pasos rechazados), linaje y, en una
+//   corrida terminada con checkpoint, «Reanudar» y «Arranque en caliente».
 // Las gráficas son SVG propio: pocas series y sin dependencias.
 
-import { Ban, Eye } from "lucide-react";
+import { Ban, Eye, Flame, Play } from "lucide-react";
 import {
   forceSpread,
   isLive,
@@ -21,8 +23,10 @@ import {
   type NativeRunStatus,
   type RunPhase,
   type ForceDirections,
+  type ResumeMode,
 } from "@/lib/cfdNative";
 import { useT } from "@/lib/i18n";
+import { CfdRotorMonitor } from "./CfdRotorResults";
 import { Block, Note, box, button, fmt, hint, mono, pct } from "./cfdUi";
 
 const PHASE_COLOR: Record<RunPhase, string> = {
@@ -130,9 +134,78 @@ export interface CfdRunMonitorProps {
   onPartial: () => void;
   onCancel: () => void;
   partialAvailable: boolean;
+  /** Corrida hija desde el último checkpoint; sin él no se ofrece continuar. */
+  onResume?: (mode: ResumeMode) => void;
+  resuming?: boolean;
+  /** Error de la última acción (p. ej. un 409 al reanudar). */
+  error?: string | null;
 }
 
-export function CfdRunMonitor({ run, history, convergence, onPartial, onCancel, partialAvailable }: CfdRunMonitorProps) {
+/** Etapa, calidad de GMRES, celdas recortadas y pasos rechazados del último paso (15.1, 15.4). */
+export function SolverHealth({ live, history }: { live: LiveMonitor | null; history: LiveMonitor[] }) {
+  const t = useT();
+  if (!live || live.linear_residual === undefined) return null;
+  const rejected = history.reduce((n, h) => n + (h.rejections ?? 0), 0);
+  return (
+    <section style={box} data-testid="cfd-solver-health">
+      <span style={mono(11, "var(--ink-muted)")}>{t("cad.cfd.run.numerics")}</span>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Indicator testId="ind-stage" label={t("cad.cfd.run.stage")} value={live.stage ? t(`cad.cfd.run.stage_${live.stage}`) : "—"} sub={live.flux} />
+        <Indicator
+          testId="ind-gmres"
+          label={t("cad.cfd.run.gmres")}
+          value={t("cad.cfd.run.gmresValue", { res: fmt(live.linear_residual, 2), n: String(live.krylov_iterations ?? "—") })}
+          sub={live.krylov_info ? t("cad.cfd.run.gmresShort") : undefined}
+        />
+        <Indicator testId="ind-limited" label={t("cad.cfd.run.limited")} value={pct(live.limited_fraction, 2)} />
+        <Indicator testId="ind-rejected" label={t("cad.cfd.run.rejections")} value={String(rejected)} sub={rejected ? t("cad.cfd.run.rejectionsHint") : undefined} />
+      </div>
+    </section>
+  );
+}
+
+/** Linaje, checkpoint y, si la corrida terminó con uno, las dos formas de continuarla (15.6, 15.8). */
+export function RunRecovery({ run, onResume, resuming }: { run: NativeRunStatus | null; onResume?: (mode: ResumeMode) => void; resuming?: boolean }) {
+  const t = useT();
+  if (!run) return null;
+  const rec = run.recovery;
+  const canContinue = !isLive(run) && !!rec?.available && !!onResume;
+  return (
+    <>
+      {run.orphaned ? <Note tone="warn">{t("cad.cfd.run.orphaned")}</Note> : null}
+      {run.lineage ? (
+        <span style={hint} data-testid="cfd-run-lineage">
+          {t(`cad.cfd.run.lineage_${run.lineage.mode}`, { parent: run.lineage.parent_run_id, iteration: String(run.lineage.iteration) })}
+        </span>
+      ) : null}
+      {run.checkpoint && isLive(run) ? (
+        <span style={hint} data-testid="cfd-run-checkpoint">
+          {t("cad.cfd.run.checkpoint", { iteration: String(run.checkpoint.iteration), reason: run.checkpoint.reason })}
+        </span>
+      ) : null}
+      {canContinue ? (
+        <section style={box} data-testid="cfd-run-recovery">
+          <span style={mono(11, "var(--ink-muted)")}>{t("cad.cfd.run.recoveryTitle")}</span>
+          <span style={hint}>{t("cad.cfd.run.recoveryHint", { iteration: String(rec?.iteration ?? "—") })}</span>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={resuming} onClick={() => onResume?.("resume")} className="flex items-center gap-1 disabled:opacity-50" style={button(true)}>
+              <Play size={13} aria-hidden="true" />
+              {t("cad.cfd.run.resume")}
+            </button>
+            <button type="button" disabled={resuming} onClick={() => onResume?.("warm_start")} className="flex items-center gap-1 disabled:opacity-50" style={button(false)}>
+              <Flame size={13} aria-hidden="true" />
+              {t("cad.cfd.run.warmStart")}
+            </button>
+          </div>
+        </section>
+      ) : !isLive(run) && rec && !rec.available && run.status === "interrupted" ? (
+        <Note tone="info">{t("cad.cfd.run.relaunchHint")}</Note>
+      ) : null}
+    </>
+  );
+}
+
+export function CfdRunMonitor({ run, history, convergence, onPartial, onCancel, partialAvailable, onResume, resuming, error }: CfdRunMonitorProps) {
   const t = useT();
   const live = run?.live ?? history[history.length - 1] ?? null;
   const ind = runIndicators(live, convergence);
@@ -154,6 +227,8 @@ export function CfdRunMonitor({ run, history, convergence, onPartial, onCancel, 
       </div>
       {!run ? <Note tone="info">{t("cad.cfd.run.none")}</Note> : null}
       {run?.error ? <Note tone="error">{t("cad.cfd.run.failed", { message: run.error.message })}</Note> : null}
+      <RunRecovery run={run} onResume={onResume} resuming={resuming} />
+      {error ? <Note tone="error">{error}</Note> : null}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Indicator testId="ind-iteration" label={t("cad.cfd.run.iteration")} value={`${ind.iteration} / ${ind.maxIterations}`} />
         <Indicator
@@ -169,6 +244,7 @@ export function CfdRunMonitor({ run, history, convergence, onPartial, onCancel, 
         <span style={mono(11, "var(--ink-muted)")}>{t("cad.cfd.run.residuals")}</span>
         <ResidualChart history={history} criterion={convergence.orders} maxIterations={convergence.max_iterations} />
       </section>
+      <SolverHealth live={live} history={history} />
     </div>
   );
 }
@@ -212,6 +288,7 @@ export function CfdRunSide({ run, history, directions }: CfdRunSideProps) {
   ].filter(Boolean) as string[];
   return (
     <div className="flex flex-col gap-3" data-testid="cfd-run-side">
+      <CfdRotorMonitor live={run?.live} history={history} />
       <Block title={t("cad.cfd.run.forces")}>
         <span style={hint}>D {JSON.stringify(axes?.drag ?? null)} · L {JSON.stringify(axes?.lift ?? null)} · Y {JSON.stringify(axes?.side ?? null)}</span>
         <span style={mono(11)}>CY {fmt(last?.cy, 4)} · Croll {fmt(last?.c_roll, 4)} · Cpitch {fmt(last?.c_pitch, 4)} · Cyaw {fmt(last?.c_yaw, 4)}</span>

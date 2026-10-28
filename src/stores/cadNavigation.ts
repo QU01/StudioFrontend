@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { CadBinding } from "@/lib/cadGenerators";
+import type { ViewDoc } from "@/lib/cfdView";
 
 // cadNavigation (09-12, 09-UI-SPEC §Design System / D-161) — puente de navegación
 // entre las superficies que piden "Abrir en CAD" (detalle de una corrida, nodo del
@@ -42,7 +43,7 @@ export type CadOpenTarget =
     }
   /** Abrir una corrida de mallado CFD (la lance la UI o QUO con `mesh_cfd`). */
   | { kind: "cfd_turbo"; caseId?: string; runId?: string }
-  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent" }
+  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent"; solveViewId?: string; solveViewSnapshot?: ViewDoc; solveAnalysisId?: string }
   /**
    * Mallado nuevo: desde un borrador abierto (se exporta su STEP antes de mallar) o desde una
    * geometría ya presente en el workspace (subida o artefacto de una corrida CAD).

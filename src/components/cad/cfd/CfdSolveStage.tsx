@@ -22,7 +22,12 @@ import { useT } from "@/lib/i18n";
 import type { CaseStepsInput, CfdStepId } from "./CfdCaseSteps";
 import { CfdPhysicsInspector, CfdZoneTable, effectiveCondition } from "./CfdPhysicsInspector";
 import { CfdResultsInspector, fieldLabel, useCfdResultsView, type CfdResultsView } from "./CfdResultsInspector";
-import { CfdResultsViewer, type ViewerApi } from "./CfdResultsViewer";
+import { CfdSnapshotStrip, useCfdSnapshots } from "./CfdSnapshots";
+import { CfdResultsViewer, type ViewerApi, type CfdResultsViewerProps } from "./CfdResultsViewer";
+import { CfdQuantitativePanel, EMPTY_QUANTITATIVE, type QuantitativeState } from "./CfdQuantitativePanel";
+import { CfdCompareViewer } from "./CfdCompareViewer";
+import { CfdReviewPanel } from "./CfdReviewPanel";
+import type { GlyphData } from "@/lib/cfdAnalysis";
 import { CfdRunMonitor, CfdRunSide } from "./CfdRunPanel";
 import { useCfdRun, type UseCfdRun } from "./useCfdRun";
 import { Block, Note, conditionColor, fmt, hint, mono } from "./cfdUi";
@@ -55,6 +60,10 @@ export interface CfdSolveStage {
   setShowPartial: (v: boolean) => void;
   tetMesh: boolean;
   steps: NonNullable<CaseStepsInput["solve"]>;
+  quantitative: QuantitativeState;
+  setQuantitative: (patch: Partial<QuantitativeState>) => void;
+  reviewing: boolean;
+  setReviewing: (value: boolean) => void;
 }
 
 /** La malla es sobre todo de tetraedros (claves «tet…» del recuento por tipo). */
@@ -74,13 +83,19 @@ export function useCfdSolveStage(input: CfdSolveStageInput): CfdSolveStage {
   const native = useCfdRun(input.active, input.meshRunId);
   const view = useCfdResultsView(native.run?.run_id ?? null, native.surface, native.catalog, native.report?.reference.length ?? null);
   const viewerApi = useRef<ViewerApi | null>(null);
+  const quantitativeKey = `${native.run?.run_id ?? ""}:${native.surface?.index.sha256 ?? ""}`;
+  const [quantitativeFor, setQuantitativeFor] = useState({ key: quantitativeKey, value: EMPTY_QUANTITATIVE });
+  const quantitative = quantitativeFor.key === quantitativeKey ? quantitativeFor.value : EMPTY_QUANTITATIVE;
+  const setQuantitative = (patch: Partial<QuantitativeState>) => setQuantitativeFor(prev => ({ key: quantitativeKey,
+    value: { ...(prev.key === quantitativeKey ? prev.value : EMPTY_QUANTITATIVE), ...patch } }));
+  const [reviewing, setReviewing] = useState(false);
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [showPartial, setShowPartial] = useState(false);
   const tetMesh = mostlyTets(input.elementsByType);
   const zones = useMemo(() => native.mesh?.zones ?? [], [native.mesh]);
   const fs = freestream(native.form, input.bodyLength);
   const warnings = caseWarnings(native.form, fs, { engine: input.engine, verdict: input.verdict, tetMesh });
-  const issues = formIssues(native.form, zones, input.engine);
+  const issues = formIssues(native.form, zones, input.engine, native.mesh?.cell_zones ?? []);
   const live = native.run?.live ?? native.history[native.history.length - 1];
   const steps = {
     summary: t("cad.cfd.physics.summary", {
@@ -96,7 +111,7 @@ export function useCfdSolveStage(input: CfdSolveStageInput): CfdSolveStage {
     hasResults: input.engine === "quasar" && native.report !== null,
     cd: native.report?.forces.cd ?? null,
   };
-  return { input, native, view, viewerApi, selectedZone, setSelectedZone, showPartial, setShowPartial, tetMesh, steps };
+  return { input, native, view, viewerApi, selectedZone, setSelectedZone, showPartial, setShowPartial, tetMesh, steps, quantitative, setQuantitative, reviewing, setReviewing };
 }
 
 export interface CfdSolveInspectorProps {
@@ -117,11 +132,14 @@ export function CfdSolveInspector({ stage, step, onStep, fluentSlot, fluentCoeff
   if (!native.mesh) return <span style={hint}>{t("cad.cfd.solve.loading")}</span>;
   const fluent = input.engine === "fluent";
   if (step === "physics") {
+    if (stage.reviewing && !fluent) return <CfdReviewPanel stage={stage} onLaunched={() => { stage.setReviewing(false); onStep("run"); }} />;
     return (
       <>
         <CfdPhysicsInspector
           engine={input.engine}
           zones={native.mesh.zones}
+          meshDirection={native.mesh.flow_direction}
+          cellZones={native.mesh.cell_zones ?? []}
           form={native.form}
           setForm={native.setForm}
           selectedZone={stage.selectedZone}
@@ -135,9 +153,7 @@ export function CfdSolveInspector({ stage, step, onStep, fluentSlot, fluentCoeff
               onStep("run");
               return;
             }
-            void native.start(input.direction).then((ok) => {
-              if (ok) onStep("run");
-            });
+            stage.setReviewing(true);
           }}
         />
         {fluent ? <Note tone="info">{t("cad.cfd.physics.fluentNote")}</Note> : null}
@@ -175,6 +191,8 @@ export function CfdSolveInspector({ stage, step, onStep, fluentSlot, fluentCoeff
     );
   }
   return (
+    <>
+    {stage.quantitative.viewError && <Note tone="warn">{stage.quantitative.viewError}</Note>}
     <CfdResultsInspector
       runId={native.run?.run_id ?? null}
       report={native.report}
@@ -184,7 +202,9 @@ export function CfdSolveInspector({ stage, step, onStep, fluentSlot, fluentCoeff
       onCompareFluent={onCompareFluent}
       viewerApi={stage.viewerApi}
       surfaceError={stage.native.surfaceError}
+      quantitative={native.run?.run_id ? <CfdQuantitativePanel key={`${native.run.run_id}:${native.surface?.index.sha256}`} runId={native.run.run_id} state={stage.quantitative} setState={stage.setQuantitative} view={stage.view} /> : null}
     />
+    </>
   );
 }
 
@@ -254,6 +274,9 @@ export function CfdSolveViewer({ stage, step, active, preview }: CfdSolveViewerP
           void native.loadPartial();
         }}
         onCancel={() => void native.cancel()}
+        onResume={(mode) => void native.resume(mode, stage.input.direction)}
+        resuming={native.starting}
+        error={native.error}
       />
     );
   }
@@ -265,8 +288,10 @@ export function CfdSolveViewer({ stage, step, active, preview }: CfdSolveViewerP
 function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; partial: boolean; active: boolean }) {
   const t = useT();
   const { native, view } = stage;
-  const surface = partial ? native.partial : native.surface;
   const runId = native.run?.run_id ?? null;
+  // 17.3: en la vista parcial se puede recorrer cualquier instantánea conservada (y la final).
+  const snaps = useCfdSnapshots(runId, partial);
+  const surface = partial ? snaps.surface ?? native.partial : native.surface;
   // La instantánea parcial tiene sus zonas por defecto y su propia escala automática (la superficie final aún no existe).
   const partialView = useMemo(() => {
     if (!partial || !surface || !runId) return null;
@@ -291,7 +316,7 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {partial ? (
-        <div className="flex shrink-0 items-center gap-2 p-2" style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 p-2" style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
           <button type="button" onClick={() => stage.setShowPartial(false)} style={mono(12, "var(--electric)")}>
             ← {t("cad.cfd.solve.backToMonitor")}
           </button>
@@ -299,9 +324,10 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
             {t("cad.cfd.solve.refreshPartial")}
           </button>
           {native.surfaceError ? <span style={mono(11, "#EF4444")}>{native.surfaceError}</span> : null}
+          <CfdSnapshotStrip state={snaps} />
         </div>
       ) : null}
-      <CfdResultsViewer
+      <QuantitativeViewer stage={stage} partial={partial}
         active={active}
         surface={surface}
         surfaceValues={partialView ? partialView.values : view.surfaceValues}
@@ -331,10 +357,23 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
         vertical={native.report?.reference.vertical ?? null}
         cameraCommand={view.cameraCommand}
         onCamera={view.onCamera}
-        banner={partial && surface ? t("cad.cfd.results.partialBanner", { it: surface.index.iteration }) : null}
+        banner={partial && surface ? t(snaps.surface ? "cad.cfd.results.snapshotBanner" : "cad.cfd.results.partialBanner", { it: surface.index.iteration }) : null}
         annotation={runId ? `${runId} · ${surface?.index.sha256?.slice(0, 12) ?? surface?.index.format ?? ""} · ${fieldLabel(t, partialView?.field ?? view.surfaceField)}` : undefined}
         apiRef={stage.viewerApi}
       />
     </div>
   );
+}
+
+function QuantitativeViewer({ stage, partial, ...props }: CfdResultsViewerProps & { stage: CfdSolveStage; partial: boolean }) {
+  const q = stage.quantitative;
+  if (!partial && q.compareId && stage.native.run) return <CfdCompareViewer key={`${stage.native.run.run_id}:${q.compareId}`} a={stage.native.run.run_id} b={q.compareId} props={props} view={stage.view} />;
+  const doc = partial ? null : q.selected;
+  const glyphs = doc?.kind === "glyphs" ? doc.result as GlyphData : null;
+  const row = doc?.kind === "probe" ? doc.result.rows?.[0] : null;
+  return <CfdResultsViewer {...props} glyphs={glyphs} probePoint={row?.inside ? row.point : null}
+    onPickFace={partial ? undefined : face => {
+      if (q.picking) stage.setQuantitative({ pickedFace: face, picking: false });
+      else props.onPickFace?.(face);
+    }} />;
 }

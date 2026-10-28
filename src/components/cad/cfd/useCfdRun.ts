@@ -8,9 +8,12 @@
 // de residuos cada pocos segundos; al terminar en `ok` carga el informe, la superficie y el catálogo de
 // campos (fase 12). Una superficie corrupta o incoherente deja `surfaceError`, no arrays truncados. El estado
 // React se escribe sólo después de cada await y con una secuencia contra respuestas viejas (la regla
-// de lint no permite `setState` síncrono en los efectos).
+// de lint no permite `setState` síncrono en los efectos). `resume` (fase 15) crea una corrida hija desde
+// el último checkpoint: reanudar manda sólo los criterios de parada del formulario; el arranque en
+// caliente, la petición entera del formulario.
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { updatePeriodic } from "@/lib/cfdPeriodic";
 import {
   buildNativeRequest,
   cancelNativeRun,
@@ -24,7 +27,9 @@ import {
   isLive,
   listNativeRuns,
   loadNativeSurface,
+  resumeNativeRun,
   startNativeSolve,
+  type ResumeMode,
   type CfdCaseForm,
   type LiveMonitor,
   type NativeMeshInfo,
@@ -57,6 +62,7 @@ export interface UseCfdRun {
   error: string | null;
   start: (direction?: string | number[] | null) => Promise<boolean>;
   cancel: () => Promise<void>;
+  resume: (mode: ResumeMode, direction?: string | number[] | null) => Promise<boolean>;
   loadPartial: () => Promise<void>;
   runs: NativeRunStatus[];
   openRun: (runId: string) => void;
@@ -138,6 +144,7 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       const [info, list] = await Promise.all([getNativeMesh(meshRunId), listNativeRuns(meshRunId)]);
       if (mine !== seq.current) return;
       setMesh({ id: meshRunId, info });
+      setForm(f => updatePeriodic(f, info?.periodic ?? []));
       setRuns(list ?? []);
       setRun(null);
       setReport(null);
@@ -167,7 +174,7 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       const mine = ++seq.current;
       setStarting(true);
       setError(null);
-      const out = await startNativeSolve(buildNativeRequest(form, meshRunId, info.zones, direction));
+      const out = await startNativeSolve(buildNativeRequest(form, meshRunId, info.zones, direction, info.cell_zones ?? []));
       if (mine !== seq.current) return false;
       setStarting(false);
       if ("error" in out) {
@@ -180,6 +187,29 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       return true;
     },
     [form, mesh, meshRunId, open],
+  );
+
+  const resume = useCallback(
+    async (mode: ResumeMode, direction?: string | number[] | null) => {
+      const info = mesh?.id === meshRunId ? mesh?.info : null;
+      if (!run || !meshRunId || !info) return false;
+      const mine = ++seq.current;
+      setStarting(true);
+      setError(null);
+      const req = buildNativeRequest(form, meshRunId, info.zones, direction, info.cell_zones ?? []);
+      const out = await resumeNativeRun(run.run_id, mode, mode === "resume" ? { convergence: req.convergence } : req);
+      if (mine !== seq.current) return false;
+      setStarting(false);
+      if ("error" in out) {
+        setError(out.error);
+        return false;
+      }
+      setRun(out.run);
+      setRuns((rs) => [out.run, ...rs.filter((r) => r.run_id !== out.run.run_id)]);
+      void open(out.run.run_id, mine, false);
+      return true;
+    },
+    [form, mesh, meshRunId, open, run],
   );
 
   const cancel = useCallback(async () => {
@@ -229,6 +259,7 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
     error,
     start,
     cancel,
+    resume,
     loadPartial,
     runs: runs.filter((r) => r.mesh_run_id === meshRunId),
     openRun,

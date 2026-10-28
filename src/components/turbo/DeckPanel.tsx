@@ -14,7 +14,16 @@ import { formEnabled, useDeckStore } from "@/lib/turbo/deckStore";
 import { FieldLabel } from "./Quantity";
 import { IssueList, ParseBanner } from "./DeckIssues";
 
-export function DeckPanel({ flavor }: { flavor: "MIX" | "AXI" }) {
+export function DeckPanel({
+  flavor,
+  focusedKey,
+  onFocusSlot,
+}: {
+  flavor: "MIX" | "AXI";
+  /** QSTUDIO: the field whose explanation the host is showing next to the deck. */
+  focusedKey?: string | null;
+  onFocusSlot?: (slot: DeckSlot) => void;
+}) {
   const { text, model, parseError, issues, mode, busy, setText, setMode, setField } =
     useDeckStore();
   const [slots, setSlots] = useState<DeckSlot[]>([]);
@@ -160,7 +169,8 @@ export function DeckPanel({ flavor }: { flavor: "MIX" | "AXI" }) {
                 style={{ gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))" }}
               >
                 {gslots.map((s) => (
-                  <Field key={s.key} slot={s} model={model!} onChange={setField} />
+                  <Field key={s.key} slot={s} model={model!} onChange={setField}
+                    focused={focusedKey === s.key} onFocus={onFocusSlot} />
                 ))}
               </div>
             </section>
@@ -177,10 +187,14 @@ function Field({
   slot,
   model,
   onChange,
+  focused,
+  onFocus,
 }: {
   slot: DeckSlot;
   model: Record<string, unknown>;
   onChange: (name: string, value: unknown) => void;
+  focused?: boolean;
+  onFocus?: (slot: DeckSlot) => void;
 }) {
   // A deck line can carry several values (rgas AND gamma; poin AND toin). It used to
   // render as one label over two boxes with one shared unit — "POIN [bar / K]" over a 1
@@ -193,7 +207,15 @@ function Field({
   const multi = boxes.length > 1;
 
   return (
-    <div className="flex flex-col gap-2">
+    // Focusing any box tells the host which line of the deck it is editing.
+    <div
+      className="flex flex-col gap-2 rounded-md p-2"
+      data-deck-slot={slot.key}
+      onFocusCapture={() => onFocus?.(slot)}
+      onClick={() => onFocus?.(slot)}
+      style={{ border: `1px solid ${focused ? "var(--electric)" : "transparent"}`,
+               background: focused ? "rgba(58,160,255,0.08)" : undefined }}
+    >
       <div className="flex flex-col gap-1">
         <label style={{ fontSize: "var(--text-sm)", color: "var(--ink-primary)" }}>
           {slot.title ?? slot.label}

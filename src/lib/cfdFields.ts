@@ -13,9 +13,9 @@ import { fetchWithAuth, getAccessToken } from "@/lib/auth";
 import { API_BASE } from "@/lib/api";
 import type { SurfaceData } from "@/lib/cfdNative";
 
-export type FieldAssociation = "cell" | "boundary_face";
+export type FieldAssociation = "cell" | "boundary_face" | "interface_face" | "solid_node" | "solid_element" | "thermal_interface_face";
 export type FieldComponent = "magnitude" | "x" | "y" | "z";
-export type FieldOperation = "color" | "probe" | "slice" | "streamlines_color" | "export";
+export type FieldOperation = "color" | "probe" | "slice" | "streamlines_color" | "isosurface" | "threshold" | "export";
 
 export interface DisplayUnit {
   unit: string;
@@ -31,12 +31,17 @@ export interface FieldDescriptor {
   association: FieldAssociation;
   definition: string;
   components: string[];
-  source: { kind: "surface_block"; block: string; offset?: "-p_inf" } | { kind: "cell"; name: string };
+  source: { kind: "surface_block"; block: string; offset?: "-p_inf" } | { kind: "cell"; name: string }
+    | { kind: "interface"; name: string } | { kind: "pending"; phase: number };
   method: string;
   references: string[];
   physics: string[];
   available: boolean;
-  reason: "physics" | "not_in_run" | "not_saved" | null;
+  reason: "physics" | "not_in_run" | "not_saved" | "region" | "frame" | "material" | null;
+  /** Fase 18: regiones donde existe, marco del que depende (null si no depende) y material. */
+  regions?: string[];
+  frame?: string | null;
+  material?: { id: string; version: string } | null;
   operations: FieldOperation[];
   sign: "any" | "nonnegative" | "positive";
   display_units: DisplayUnit[];
@@ -49,6 +54,8 @@ export interface FieldCatalog {
   physics: string;
   dataset: { kind: "final" | "partial"; generation: number | null; iteration: number | null; surface_format: string | null; surface_sha256: string | null };
   references: { p_inf?: number | null; q_inf?: number | null; T_inf?: number | null; [k: string]: number | null | undefined };
+  regions?: { id: string; index?: number; kind: "fluid" | "solid"; material: string; frame: string; cells?: number }[];
+  frames?: { id: string; kind: string; origin?: number[] }[];
   fields: FieldDescriptor[];
 }
 

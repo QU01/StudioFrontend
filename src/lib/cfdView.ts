@@ -10,6 +10,7 @@ import { errorText } from "@/lib/cfdNative";
 import type { FieldComponent } from "@/lib/cfdFields";
 import type { ScaleSpec } from "@/lib/cfdScale";
 import type { LineSettings, SliceDef } from "@/lib/cfdSlices";
+import type { ExtractDef } from "@/lib/cfdExtracts";
 
 export const VIEW_SCHEMA = "quasar-cfd-view/1";
 
@@ -59,6 +60,8 @@ export interface ViewBody {
   camera: CameraState;
   layers: Layers;
   zones: { visible: string[]; isolated: string | null; selected: string | null };
+  /** Fase 18 (opcional): filtro por región de volumen; sin él se ven todas. */
+  regions?: { visible: string[]; isolated: string | null } | null;
   surface_field: FieldChoice | null;
   volume_field: FieldChoice | null;
   scales: Record<string, ScaleSpec>;
@@ -68,6 +71,8 @@ export interface ViewBody {
   slices?: SliceDef[] | null;
   active_slice?: string | null;
   line_params?: LineSettings | null;
+  /** Fase 17: isosuperficies y umbrales con nombre (los resultados no se guardan). */
+  extracts?: ExtractDef[] | null;
   legend: LegendState;
 }
 

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 const FRONT = new URL("../../", import.meta.url).href;
 const dom = new JSDOM("<!doctype html><html><body><div id=root></div></body></html>", { pretendToBeVisual: true, url: "http://localhost/" });
 const g = globalThis as Record<string, unknown>;
-for (const k of ["window", "document", "navigator", "localStorage", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "Node", "Event", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+for (const k of ["window", "document", "location", "navigator", "localStorage", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "Node", "Event", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
   try {
     g[k] = (dom.window as unknown as Record<string, unknown>)[k];
   } catch {
@@ -36,7 +36,7 @@ const { TrustBadge, StatusDot } = await import(FRONT + "src/components/turbo/Sta
 const { api, fetchBinary } = await import(FRONT + "src/lib/turbo/api.ts");
 const { dispatchCanvasEvent } = await import(FRONT + "src/lib/agent-canvas-bridge.ts");
 
-let calls: {url: string; auth: string | null}[] = [];
+const calls: {url: string; auth: string | null}[] = [];
 const rows = [
   {engine: "quasar", run_id: "cn-123456789abc", mesh_run_id: "m-123456789abc", status: "completed"},
   {engine: "fluent", run_id: "cfd-123456789abc", mesh_run_id: "m-123456789abc", status: "running"},
@@ -48,6 +48,17 @@ g.fetch = async (url: string, init: RequestInit = {}) => {
   if (String(url).endsWith("/api/cfd/registry")) return Response.json(rows);
   if (String(url).endsWith("/api/turbo/cases")) return Response.json([]);
   if (String(url).includes("/deck/schema") || String(url).endsWith("/sweeps")) return Response.json([]);
+  // Corrida terminada del ejemplo radial (cifras reales de vendor/turbostudio/examples/radial-sample).
+  if (String(url).endsWith("/api/turbo/runs/r9000")) return Response.json({run_id:"r9000", case_id:null, status:"succeeded", step:"multall",
+    phase_step:9000, of:9000, elapsed_s:1, eta_seconds:null, n_history:1, warnings:[], error:null,
+    quality:{trust:"suspect", flags:["NOT_CONVERGED"], flag_help:{NOT_CONVERGED:"final EAVG above the limit set by the deck"}, converged:false,
+      convergence_limit:0.001, final_eavg:0.0015, final_rat_flow:1.001, flow_imbalance:0.001, steps_run:9000, steps_max:9000,
+      mesh_valid:true, stopped_by_user:false, status:"succeeded"},
+    y:{eta_tt:0.8699, PR_tt:2.145, mdot_in:3.2558}, units:{eta_tt:"-", PR_tt:"-", mdot_in:"kg/s"}, grid:{IM:37, JM_total:222, KM:37}, mesh:null});
+  if (String(url).includes("/runs/r9000/history")) return Response.json({columns:["step","eavg","econt","rat_flow"], rows:[[9000,0.0015,0.0102,1.001]]});
+  if (String(url).includes("/runs/r9000/log")) return new Response(" 9000 -0.2416  22 222  37  0.0015");
+  if (String(url).includes("/runs/r9000/field/meta")) return Response.json({rows:[{nblades:29},{nblades:8}], warning:"",
+    variables:[{key:"MACH_REL", label:"RELATIVE Mach", unit:"-", min:0.001, max:1.94, p01:0.062, p99:1.511}]});
   return new Response(new Uint8Array([84,83,77,49]));
 };
 
@@ -109,21 +120,54 @@ await test("los cinco pasos y las advertencias están en ambos idiomas", async (
   for (const locale of ["en","es"] as const) for (const key of ["meanline","blades","run","results","data","axial","meshOnly"])
     assert.notEqual(translate(locale,`cad.turbo.${key}`),`cad.turbo.${key}`);
 });
-await test("armazón completo: etapas, cortes y marca axial", async () => {
+await test("recorrido guiado: mapa con la cadena y pasos con su programa", async () => {
   const { TurboWorkspace } = await import(FRONT + "src/components/cad/cfd/TurboWorkspace.tsx");
   const v = mount(h(TurboWorkspace, {part:"Rotor",onBack:()=>{}}));
   await settle();
-  assert.equal(v.host.querySelectorAll("[data-step]").length,5);
+  assert.deepEqual([...v.host.querySelectorAll("[data-step]")].map(e => e.getAttribute("data-step")),
+    ["map","meanline","blades","run","results","data"]);
+  assert.match(v.host.textContent!, /MEANGEN · Pendiente/);
+  const cards = v.host.querySelectorAll('[data-testid="turbo-pipeline"] button');
+  assert.equal(cards.length,5);
+  click(cards[2]);
+  assert.match(v.host.textContent!, /MULTALL avanza las ecuaciones del flujo viscoso/);
+  assert.match(v.host.textContent!, /Qué puede salir mal/);
   click(v.host.querySelector('[data-step="blades"]')); await settle();
-  assert.match(v.host.textContent!, /Geometría facetada de STAGEN/);
-  click(v.host.querySelector('[data-step="results"]')); await settle();
-  assert.match(v.host.textContent!, /No se superpone a sólidos CAD/);
-  const layer = v.host.querySelector('select[aria-label="Layer"]') as HTMLSelectElement;
-  act(() => { layer.value="b2b"; layer.dispatchEvent(new dom.window.Event("change", {bubbles:true})); });
-  assert.equal(layer.value,"b2b");
+  assert.match(v.host.textContent!, /Álabes y malla: comprobar la máquina/);
+  click([...v.host.querySelectorAll('button[role="tab"]')].find(b => b.textContent === "Un álabe (CAD)")); await settle();
+  assert.match(v.host.textContent!, /Prepara los álabes desde el paso de línea media/);
+  click(v.host.querySelector('[data-step="meanline"]')); await settle();
   const branch = v.host.querySelector('select[aria-label="MEANGEN branch"]') as HTMLSelectElement;
   act(() => { branch.value="AXI"; branch.dispatchEvent(new dom.window.Event("change", {bubbles:true})); });
   assert.match(v.host.textContent!, /rama AXIAL no está verificada/);
   act(() => v.root.unmount());
+});
+await test("resultados: veredicto primero, máquina completa por filas y cortes", async () => {
+  const { TurboWorkspace } = await import(FRONT + "src/components/cad/cfd/TurboWorkspace.tsx");
+  const v = mount(h(TurboWorkspace, {part:"Rotor",onBack:()=>{},initialRun:"r9000"}));
+  await settle(); await settle();
+  const text = () => v.host.textContent!;
+  assert.match(text(), /CONFIANZA · DUDOSA/);
+  assert.match(text(), /No converge/); assert.match(text(), /El gasto cierra/);
+  assert.match(text(), /No se superpone a sólidos CAD/);
+  assert.ok(text().indexOf("CONFIANZA") < text().indexOf("Rendimiento total a total"), "el veredicto va antes que las cifras");
+  // Cada fila con SU número de álabes; las dos visibles por defecto y la carcasa apagada.
+  const boxes = [...v.host.querySelectorAll('input[type="checkbox"]')] as HTMLInputElement[];
+  assert.match(text(), /Fila 1 · 29 álabes/); assert.match(text(), /Fila 2 · 8 álabes/);
+  assert.deepEqual(boxes.map(b => b.checked), [true,true,false]);
+  assert.equal(v.host.querySelector('[data-step="results"] span span:last-child')?.textContent, "Calidad y campos · Revisar");
+  click([...v.host.querySelectorAll('button[role="tab"]')].find(b => b.textContent === "Cortes")); await settle();
+  const layer = v.host.querySelector('select[aria-label="Layer"]') as HTMLSelectElement;
+  act(() => { layer.value="b2b"; layer.dispatchEvent(new dom.window.Event("change", {bubbles:true})); });
+  assert.ok(v.host.querySelector('input[type="range"]'), "el B2B elige la altura del corte");
+  click(v.host.querySelector('[data-step="blades"]')); await settle();
+  assert.match(text(), /37 \/ 48/); assert.match(text(), /222 \/ 700/);
+  act(() => v.root.unmount());
+});
+await test("la ayuda del campo encuentra su línea en el deck", async () => {
+  const { deckLineOf } = await import(FRONT + "src/components/cad/cfd/TurboGuide.tsx");
+  const deck = ["T   TURBO_TYP", "   10000.000             ROTATION SPEED, RPM", ""].join("\n");
+  assert.equal(deckLineOf(deck, {label:"ROTATION SPEED, RPM"}), 2);
+  assert.equal(deckLineOf(deck, {label:"MASS FLOW RATE, FLOWIN."}), null);
 });
 console.log(`CFD-8: ${passed} checks passed`);

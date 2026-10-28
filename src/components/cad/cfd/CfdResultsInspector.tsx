@@ -7,7 +7,8 @@
 //   y exportación PNG.
 // - Campo y escala: campos de superficie y de volumen del catálogo de la corrida, con su ficha (unidad,
 //   asociación, método, referencias), y una escala por campo y unidad.
-// - Análisis: cortes con nombre y líneas de corriente (`CfdVolumeAnalysis`, fase 13), coeficientes
+// - Análisis: cortes con nombre y líneas de corriente (`CfdVolumeAnalysis`, fase 13), isosuperficies y
+//   umbrales (`CfdExtractsPanel`, fase 17), coeficientes
 //   Quasar frente a Fluent, cargas, reproyección y descargas.
 // - Diagnóstico: la evaluación por dimensión de la fase 11.
 // La cabecera, fija, muestra siempre el dataset activo y su diagnóstico; en ancho estrecho las
@@ -34,7 +35,12 @@ import { Block, Note, Pill, button, fmt, hint, mono, pct, small } from "./cfdUi"
 import { CfdReferenceEditor } from "./CfdReferenceEditor";
 import { CfdScaleEditor } from "./CfdScaleEditor";
 import { CfdVolumeAnalysis } from "./CfdVolumeAnalysis";
+import { CfdExtractsPanel } from "./CfdExtractsPanel";
 import { CfdDiagnosticsPanel } from "./CfdDiagnosticsPanel";
+import { CfdRotorResults } from "./CfdRotorResults";
+import { CfdThermalResults } from "./CfdThermalResults";
+import { CfdPeriodicResults } from "./CfdPeriodicPanel";
+import type { ReactNode } from "react";
 import type { ViewerApi } from "./CfdResultsViewer";
 import type { CameraPreset, CfdResultsView } from "./useCfdResultsView";
 
@@ -63,6 +69,7 @@ export interface CfdResultsInspectorProps {
   viewerApi?: { current: ViewerApi | null };
   /** Error al leer la superficie (archivo corrupto o incoherente). */
   surfaceError?: string | null;
+  quantitative?: ReactNode;
 }
 
 function FieldPicker({ title, fields, choice, onChange, t }: { title: string; fields: FieldDescriptor[]; choice: FieldChoice; onChange: (c: FieldChoice) => void; t: Translate }) {
@@ -208,7 +215,7 @@ function ViewsBlock({ runId, view, viewerApi, t }: { runId: string | null; view:
   );
 }
 
-export function CfdResultsInspector({ runId, report: originalReport, surface, view, fluent, onCompareFluent, viewerApi, surfaceError }: CfdResultsInspectorProps) {
+export function CfdResultsInspector({ runId, report: originalReport, surface, view, fluent, onCompareFluent, viewerApi, surfaceError, quantitative }: CfdResultsInspectorProps) {
   const t = useT();
   const [tab, setTab] = useState<InspectorTab>("field");
   const [collapsed, setCollapsed] = useState(false);
@@ -372,9 +379,16 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
         </>
       ) : tab === "analysis" ? (
         <>
+          <CfdRotorResults report={report} />
+          <CfdThermalResults report={report} />
+          <CfdPeriodicResults report={report} />
+          {quantitative}
           <Block title={t("cad.cfd.view.volumeAnalysis")}>
             <span style={hint}>{t("cad.cfd.view.volumeOf", { field: fieldLabel(t, view.volumeField) })}</span>
             <CfdVolumeAnalysis view={view} fieldName={fieldLabel(t, view.volumeField)} refLength={report.reference?.length ?? null} />
+          </Block>
+          <Block title={t("cad.cfd.view.extracts")}>
+            <CfdExtractsPanel view={view} />
           </Block>
 
           <Block title={t("cad.cfd.results.coefficients")}>

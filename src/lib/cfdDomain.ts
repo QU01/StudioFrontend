@@ -261,7 +261,10 @@ export function applyDomain(
 ): CfdMeshRequest {
   const flow_direction = flowSpec(p.flow);
   const enclosure = { ...p.margins, orientation: p.orientation };
-  return { ...req, contract: "cfd-mesh/1.1", domain: { ...req.domain, mode: p.kind, flow_direction, enclosure } };
+  // Una región por sólido sólo existe en el dominio interno (el contrato la rechaza en externo).
+  const volume_regions = p.kind === "internal" ? req.volume_regions : undefined;
+  return { ...req, contract: "cfd-mesh/1.1", domain: { ...req.domain, mode: p.kind, flow_direction, enclosure }, volume_regions,
+    periodic: p.kind === "internal" ? req.periodic : undefined };
 }
 
 export const DEFAULT_MARGINS: EnclosureMargins = { upstream: 5, downstream: 10, lateral: 5 };

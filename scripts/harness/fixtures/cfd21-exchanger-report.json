@@ -1,0 +1,1153 @@
+{
+ "physics": "laminar",
+ "convergence": {
+  "status": "converged",
+  "converged": true,
+  "legacy_converged": true,
+  "iterations": 1212,
+  "criterion_orders": 5.0,
+  "drop_orders": {
+   "continuity": 5.091405821438658,
+   "momentum": 5.2805893236252155,
+   "energy": 5.123230164245412
+  },
+  "final_residuals": {
+   "continuity": 8.102036186497254e-06,
+   "x-momentum": 4.766537589058141e-06,
+   "y-momentum": 2.1789354720653985e-06,
+   "z-momentum": 7.372381750467373e-14,
+   "energy": 7.5295641158524805e-06
+  },
+  "wall_time_s": 0.02167020000069897
+ },
+ "freestream": {
+  "pressure": 101325.0,
+  "temperature": 325.0,
+  "velocity": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "speed": 1.0,
+  "density": 1.0860844525121431,
+  "mach": 0.002767002008108565,
+  "dynamic_pressure": 0.5430422262560716,
+  "reynolds": 110.71832637005956,
+  "mu": 1.961887409464748e-05
+ },
+ "reference": {
+  "area": 1e-05,
+  "length": 0.002,
+  "moment_center": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "zones": [
+   "bottom",
+   "top",
+   "wall_hot",
+   "wall_cold"
+  ],
+  "axes": "wind",
+  "vertical": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "directions": {
+   "drag": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "side": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lift": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "orientation": "right-handed: drag, side, lift; side = lift cross drag",
+  "pitch_length": 0.002,
+  "roll_length": 0.002,
+  "yaw_length": 0.002,
+  "provenance": {
+   "area": {
+    "value": 1e-05,
+    "source": "user"
+   },
+   "length": {
+    "value": 0.002,
+    "source": "user"
+   },
+   "vertical": {
+    "source": "user"
+   },
+   "directions": {
+    "source": "declared-frame"
+   },
+   "moment_center": {
+    "source": "default-origin"
+   },
+   "zones": {
+    "source": "auto-walls"
+   },
+   "pitch_length": {
+    "source": "reference-length"
+   },
+   "roll_length": {
+    "source": "reference-length"
+   },
+   "yaw_length": {
+    "source": "reference-length"
+   }
+  }
+ },
+ "forces": {
+  "force": [
+   -8.086738461181987e-08,
+   4.004640339525391e-10,
+   1.5362538707043677e-21
+  ],
+  "force_pressure": [
+   1.8043900852162114e-09,
+   -1.7848326860964343e-09,
+   -2.5476435348108402e-23
+  ],
+  "force_viscous": [
+   -8.267177469703608e-08,
+   2.1852967200489734e-09,
+   1.561730306052476e-21
+  ],
+  "zones": [
+   "bottom",
+   "top",
+   "wall_hot",
+   "wall_cold"
+  ],
+  "moment": [
+   -1.0011600848187819e-13,
+   -2.021684615300005e-11,
+   3.6288332681143037e-09
+  ],
+  "moment_pressure": [
+   4.4620817152615337e-13,
+   4.510975213045548e-13,
+   -3.5541348850271557e-11
+  ],
+  "moment_viscous": [
+   -5.463241800080316e-13,
+   -2.0667943674304607e-11,
+   3.6643746169645753e-09
+  ],
+  "cd": -0.014891546311112619,
+  "cy": 7.374454776997401e-05,
+  "cl": 2.828976820634841e-16,
+  "c_roll": -9.218068470670684e-06,
+  "c_pitch": -0.0018614432888932283,
+  "c_yaw": 0.3341207269582685,
+  "cd_pressure": 0.0003322743606250154,
+  "cy_pressure": -0.0003286729097296379,
+  "cl_pressure": -4.691428054085611e-18,
+  "c_roll_pressure": 4.108411371639301e-05,
+  "c_pitch_pressure": 4.153429507817314e-05,
+  "c_yaw_pressure": -0.003272429576545676,
+  "cd_viscous": -0.015223820671737632,
+  "cy_viscous": 0.0004024174574996119,
+  "cl_viscous": 2.8758911011756973e-16,
+  "c_roll_viscous": -5.0302182187063694e-05,
+  "c_pitch_viscous": -0.0019029775839714015,
+  "c_yaw_viscous": 0.3373931565348142,
+  "directions": {
+   "drag": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "side": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "lift": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "cm": [
+   -9.218068470670684e-06,
+   -0.0018614432888932283,
+   0.3341207269582685
+  ],
+  "cm_pressure": [
+   4.108411371639301e-05,
+   4.153429507817314e-05,
+   -0.003272429576545676
+  ],
+  "cm_viscous": [
+   -5.0302182187063694e-05,
+   -0.0019029775839714015,
+   0.3373931565348142
+  ]
+ },
+ "mass_flow": {
+  "bottom": 0.0,
+  "top": 0.0,
+  "sides": 0.0,
+  "hot_in": -5.038660307290683e-07,
+  "cold_out": 5.886435977421865e-07,
+  "hot_out": 5.038552289555705e-07,
+  "cold_in": -5.88676720255459e-07,
+  "wall_hot": 0.0,
+  "wall_cold": 0.0
+ },
+ "mass_imbalance": 4.0203723589501876e-05,
+ "field_ranges": {
+  "p": {
+   "min": 101324.96818124632,
+   "max": 101331.12931886721
+  },
+  "T": {
+   "min": 299.9998124366389,
+   "max": 349.9985272531319
+  },
+  "rho": {
+   "min": 1.0085627459138906,
+   "max": 1.1766604863133672
+  },
+  "mach": {
+   "min": 0.001719920071475387,
+   "max": 0.003948700832330318
+  },
+  "speed": {
+   "min": 0.628723456048819,
+   "max": 1.40584333551619
+  }
+ },
+ "mesh": {
+  "cells": 320,
+  "faces": 1368,
+  "zones": {
+   "bottom": "wall",
+   "top": "wall",
+   "sides": "symmetry",
+   "hot_in": "inlet",
+   "cold_out": "outlet",
+   "hot_out": "outlet",
+   "cold_in": "inlet",
+   "wall_hot": "wall",
+   "wall_cold": "wall"
+  },
+  "quality_verdict": "pass"
+ },
+ "thermal": {
+  "energy_balance": {
+   "sign": "positive = leaves the fluid",
+   "T_ref": 325.0,
+   "zones": [
+    {
+     "zone": "bottom",
+     "type": "no_slip_wall",
+     "mass_flow": 0.0,
+     "energy_out_W": 0.0,
+     "energy_out_rel_W": 0.0,
+     "heat_in_W": 0.0,
+     "viscous_work_in_W": 0.0
+    },
+    {
+     "zone": "top",
+     "type": "no_slip_wall",
+     "mass_flow": 0.0,
+     "energy_out_W": 0.0,
+     "energy_out_rel_W": 0.0,
+     "heat_in_W": 0.0,
+     "viscous_work_in_W": 0.0
+    },
+    {
+     "zone": "sides",
+     "type": "symmetry",
+     "mass_flow": 0.0,
+     "energy_out_W": 1.2736302246964409e-17,
+     "energy_out_rel_W": 1.2736302246964409e-17
+    },
+    {
+     "zone": "hot_in",
+     "type": "velocity_inlet",
+     "mass_flow": -5.038660307290683e-07,
+     "energy_out_W": -0.17721694744214492,
+     "energy_out_rel_W": -0.012690340823879038
+    },
+    {
+     "zone": "cold_out",
+     "type": "pressure_outlet",
+     "mass_flow": 5.886435977421865e-07,
+     "energy_out_W": 0.1882760711630131,
+     "energy_out_rel_W": -0.003932825126256563
+    },
+    {
+     "zone": "hot_out",
+     "type": "pressure_outlet",
+     "mass_flow": 5.038552289555705e-07,
+     "energy_out_W": 0.16633982941836792,
+     "energy_out_rel_W": 0.0018167498867295686
+    },
+    {
+     "zone": "cold_in",
+     "type": "velocity_inlet",
+     "mass_flow": -5.88676720255459e-07,
+     "energy_out_W": -0.17740952573817886,
+     "energy_out_rel_W": 0.01481018599483782
+    },
+    {
+     "zone": "wall_hot",
+     "type": "no_slip_wall",
+     "mass_flow": 0.0,
+     "energy_out_W": 0.010874757802286424,
+     "energy_out_rel_W": 0.010874757802286424,
+     "heat_in_W": -0.010874757802286424,
+     "viscous_work_in_W": 0.0
+    },
+    {
+     "zone": "wall_cold",
+     "type": "no_slip_wall",
+     "mass_flow": 0.0,
+     "energy_out_W": -0.01087609678361674,
+     "energy_out_rel_W": -0.01087609678361674,
+     "heat_in_W": 0.01087609678361674,
+     "viscous_work_in_W": 0.0
+    }
+   ],
+   "net_W": 2.4309501014813106e-06,
+   "scale_W": 0.05500095641760616,
+   "relative_imbalance": 4.419832417138019e-05,
+   "energy_residual_sum_W": -1.1911580273069358e-05,
+   "heat_in_walls_W": 1.3389813303156528e-06,
+   "enthalpy_rise_W": 3.769931431800159e-06
+  },
+  "walls": [
+   {
+    "zone": "bottom",
+    "thermal": "adiabatic",
+    "area": 1.0000000000000003e-05,
+    "heat_in_W": 0.0,
+    "viscous_work_in_W": 0.0,
+    "heat_flux_mean": 0.0,
+    "heat_flux_min": 0.0,
+    "heat_flux_max": 0.0,
+    "T_mean": 341.76426412066354,
+    "T_min": 332.5103026748448,
+    "T_max": 349.9985272531319
+   },
+   {
+    "zone": "top",
+    "thermal": "adiabatic",
+    "area": 1.0000000000000003e-05,
+    "heat_in_W": 0.0,
+    "viscous_work_in_W": 0.0,
+    "heat_flux_mean": 0.0,
+    "heat_flux_min": 0.0,
+    "heat_flux_max": 0.0,
+    "T_mean": 306.03884281106764,
+    "T_min": 299.9998124366389,
+    "T_max": 313.9088068330814
+   },
+   {
+    "zone": "wall_hot",
+    "thermal": "temperature",
+    "area": 1.0000000000000003e-05,
+    "heat_in_W": -0.010874757802286424,
+    "viscous_work_in_W": 0.0,
+    "heat_flux_mean": -1087.4757802286422,
+    "heat_flux_min": -3589.9425509815155,
+    "heat_flux_max": -681.4014273687073,
+    "T_mean": 324.2011414721432,
+    "T_min": 318.9413096200607,
+    "T_max": 329.5466697345692
+   },
+   {
+    "zone": "wall_cold",
+    "thermal": "temperature",
+    "area": 1.0000000000000003e-05,
+    "heat_in_W": 0.01087609678361674,
+    "viscous_work_in_W": 0.0,
+    "heat_flux_mean": 1087.6096783616736,
+    "heat_flux_min": 769.7962254272978,
+    "heat_flux_max": 3314.100162803825,
+    "T_mean": 324.16468533486307,
+    "T_min": 318.87759283750756,
+    "T_max": 329.47782697689684
+   }
+  ],
+  "mixed_temperature": {
+   "hot_in": {
+    "mass_flow": -5.038660307290683e-07,
+    "mass_flow_out": 0.0,
+    "mass_flow_in": 5.038660307290683e-07,
+    "backflow_mass_fraction": 0.0,
+    "backflow_faces": 0,
+    "T_mixed": 349.4172739509529,
+    "T0_mixed": 349.4177698604014,
+    "T_mixed_out": null,
+    "T_mixed_in": 349.4172739509529,
+    "defined": true,
+    "recirculation": false
+   },
+   "cold_out": {
+    "mass_flow": 5.886435977421865e-07,
+    "mass_flow_out": 5.886435977421865e-07,
+    "mass_flow_in": -0.0,
+    "backflow_mass_fraction": 0.0,
+    "backflow_faces": 0,
+    "T_mixed": 318.25177837661533,
+    "T0_mixed": 318.2525123382333,
+    "T_mixed_out": 318.25177837661533,
+    "T_mixed_in": null,
+    "defined": true,
+    "recirculation": false
+   },
+   "hot_out": {
+    "mass_flow": 5.038552289555705e-07,
+    "mass_flow_out": 5.038552289555705e-07,
+    "mass_flow_in": -0.0,
+    "backflow_mass_fraction": 0.0,
+    "backflow_faces": 0,
+    "T_mixed": 328.6889149290872,
+    "T0_mixed": 328.6894888630354,
+    "T_mixed_out": 328.6889149290872,
+    "T_mixed_in": null,
+    "defined": true,
+    "recirculation": false
+   },
+   "cold_in": {
+    "mass_flow": -5.88676720255459e-07,
+    "mass_flow_out": 0.0,
+    "mass_flow_in": 5.88676720255459e-07,
+    "backflow_mass_fraction": 0.0,
+    "backflow_faces": 0,
+    "T_mixed": 300.4660680811014,
+    "T0_mixed": 300.4665672612518,
+    "T_mixed_out": null,
+    "T_mixed_in": 300.4660680811014,
+    "defined": true,
+    "recirculation": false
+   }
+  },
+  "circuits": [
+   {
+    "id": "hot",
+    "regions": [
+     "hot"
+    ],
+    "cells": 160,
+    "inlets": [
+     "hot_in"
+    ],
+    "outlets": [
+     "hot_out"
+    ],
+    "walls": [
+     "bottom",
+     "wall_hot"
+    ],
+    "mass_flow": 5.038660307290683e-07,
+    "mass_imbalance": -1.0801773497787224e-11,
+    "T_in": 349.4172739509529,
+    "T_out": 328.6889149290872,
+    "cp": 1004.7030000000002,
+    "capacity_rate": 0.0005062357126715873,
+    "p_in": 101329.36011456182,
+    "p_out": 101324.98993351695,
+    "dp_static": 4.370181044869241,
+    "dp_total": 4.351973520766478,
+    "power_gained_W": -0.010873590937149475,
+    "wall_heat_in_W": -0.010874757802286424,
+    "wall_viscous_work_W": 0.0,
+    "energy_closure_rel": 0.00010730033331898378,
+    "flow_direction": [
+     1.0,
+     -5.421010862427522e-18,
+     0.0
+    ],
+    "volume": 1e-08,
+    "wetted_area": 2e-05,
+    "hydraulic_diameter": 0.002,
+    "hydraulic_diameter_definition": "4 V / A_wetted of the circuit"
+   },
+   {
+    "id": "cold",
+    "regions": [
+     "cold"
+    ],
+    "cells": 160,
+    "inlets": [
+     "cold_in"
+    ],
+    "outlets": [
+     "cold_out"
+    ],
+    "walls": [
+     "top",
+     "wall_cold"
+    ],
+    "mass_flow": 5.88676720255459e-07,
+    "mass_imbalance": -3.312251327250869e-11,
+    "T_in": 300.4660680811014,
+    "T_out": 318.25177837661533,
+    "cp": 1004.7030000000002,
+    "capacity_rate": 0.0005914452668708206,
+    "p_in": 101330.12381658885,
+    "p_out": 101325.06104763245,
+    "dp_static": 5.062768956398941,
+    "dp_total": 4.962609258334851,
+    "power_gained_W": 0.010877360868581229,
+    "wall_heat_in_W": 0.01087609678361674,
+    "wall_viscous_work_W": 0.0,
+    "energy_closure_rel": 0.0001162124691606622,
+    "flow_direction": [
+     -1.0,
+     0.0,
+     0.0
+    ],
+    "volume": 1e-08,
+    "wetted_area": 2e-05,
+    "hydraulic_diameter": 0.002,
+    "hydraulic_diameter_definition": "4 V / A_wetted of the circuit"
+   }
+  ]
+ },
+ "cht": {
+  "scheme": "robin",
+  "status": "converged",
+  "converged": true,
+  "outer_iterations": 12,
+  "history": [
+   {
+    "outer": 1,
+    "fluid_iterations": 800,
+    "fluid_status": "max_iterations",
+    "power_fluid_W": 0.000686898448424407,
+    "power_solid_W": 2.211952438878965e-14,
+    "power_mismatch_rel": 0.03369156966025274,
+    "max_wall_temperature_change": null,
+    "T_wall_max": 325.0000000000183,
+    "T_solid_max": 325.0000000000184,
+    "relaxation": 1.0
+   },
+   {
+    "outer": 2,
+    "fluid_iterations": 957,
+    "fluid_status": "converged",
+    "power_fluid_W": 0.0005417617268482222,
+    "power_solid_W": 2.2017110357097636e-14,
+    "power_mismatch_rel": 0.025633202191084715,
+    "max_wall_temperature_change": 3.270682759187025,
+    "T_wall_max": 327.92614635816534,
+    "T_solid_max": 327.9545819110965,
+    "relaxation": 1.8317769221348812
+   },
+   {
+    "outer": 3,
+    "fluid_iterations": 1101,
+    "fluid_status": "converged",
+    "power_fluid_W": 0.0003521913774786802,
+    "power_solid_W": 2.2292931389777948e-14,
+    "power_mismatch_rel": 0.01619615759898498,
+    "max_wall_temperature_change": 2.4064673956909814,
+    "T_wall_max": 329.8968958749216,
+    "T_solid_max": 329.03125986848113,
+    "relaxation": 1.9174296961036899
+   },
+   {
+    "outer": 4,
+    "fluid_iterations": 1153,
+    "fluid_status": "converged",
+    "power_fluid_W": 0.00022780766477571712,
+    "power_solid_W": 2.2190582704695316e-14,
+    "power_mismatch_rel": 0.010469932545442626,
+    "max_wall_temperature_change": 0.27564713583819866,
+    "T_wall_max": 329.78068630644395,
+    "T_solid_max": 329.8657868501704,
+    "relaxation": 2.425846709008992
+   },
+   {
+    "outer": 5,
+    "fluid_iterations": 1185,
+    "fluid_status": "converged",
+    "power_fluid_W": 0.00012586946828727769,
+    "power_solid_W": 2.191129222506305e-14,
+    "power_mismatch_rel": 0.005784187545282157,
+    "max_wall_temperature_change": 0.18385009815284548,
+    "T_wall_max": 329.7244955058968,
+    "T_solid_max": 329.7870983101546,
+    "relaxation": 2.526065486358782
+   },
+   {
+    "outer": 6,
+    "fluid_iterations": 1193,
+    "fluid_status": "converged",
+    "power_fluid_W": 6.731000637939799e-05,
+    "power_solid_W": 2.1805474093028465e-14,
+    "power_mismatch_rel": 0.0030948534378447685,
+    "max_wall_temperature_change": 0.14387290582357082,
+    "T_wall_max": 329.58109463195217,
+    "T_solid_max": 329.69750740880187,
+    "relaxation": 1.565721737307558
+   },
+   {
+    "outer": 7,
+    "fluid_iterations": 1198,
+    "fluid_status": "converged",
+    "power_fluid_W": 4.7851736166804396e-05,
+    "power_solid_W": 2.177598379393686e-14,
+    "power_mismatch_rel": 0.002199546201702966,
+    "max_wall_temperature_change": 0.08386079143048164,
+    "T_wall_max": 329.6184944242011,
+    "T_solid_max": 329.63474881191195,
+    "relaxation": 1.2175756161141027
+   },
+   {
+    "outer": 8,
+    "fluid_iterations": 1202,
+    "fluid_status": "converged",
+    "power_fluid_W": 3.697101341334531e-05,
+    "power_solid_W": 2.19824158875781e-14,
+    "power_mismatch_rel": 0.001699624873145949,
+    "max_wall_temperature_change": 0.031646717440196426,
+    "T_wall_max": 329.58686619849976,
+    "T_solid_max": 329.62238104156313,
+    "relaxation": 1.4124864180228307
+   },
+   {
+    "outer": 9,
+    "fluid_iterations": 1205,
+    "fluid_status": "converged",
+    "power_fluid_W": 2.659807320802912e-05,
+    "power_solid_W": 2.2299870283681855e-14,
+    "power_mismatch_rel": 0.0012227831275696147,
+    "max_wall_temperature_change": 0.013360381899701679,
+    "T_wall_max": 329.57804299437083,
+    "T_solid_max": 329.61047449722014,
+    "relaxation": 4.510786701930575
+   },
+   {
+    "outer": 10,
+    "fluid_iterations": 1208,
+    "fluid_status": "converged",
+    "power_fluid_W": 3.4658219137378293e-06,
+    "power_solid_W": 2.196506865281833e-14,
+    "power_mismatch_rel": 0.00015934065149390066,
+    "max_wall_temperature_change": 0.028876871114391633,
+    "T_wall_max": 329.5504457498821,
+    "T_solid_max": 329.60179513813324,
+    "relaxation": 5.080943755161739
+   },
+   {
+    "outer": 11,
+    "fluid_iterations": 1210,
+    "fluid_status": "converged",
+    "power_fluid_W": 3.1819888714028355e-07,
+    "power_solid_W": 2.13839362883661e-14,
+    "power_mismatch_rel": 1.4628904738981207e-05,
+    "max_wall_temperature_change": 0.011040038537316832,
+    "T_wall_max": 329.5543168117954,
+    "T_solid_max": 329.5811048317937,
+    "relaxation": 1.3121690950376954
+   },
+   {
+    "outer": 12,
+    "fluid_iterations": 1212,
+    "fluid_status": "converged",
+    "power_fluid_W": 1.3389813303156528e-06,
+    "power_solid_W": 2.181414771040835e-14,
+    "power_mismatch_rel": 6.155994024112072e-05,
+    "max_wall_temperature_change": 0.007647077226181409,
+    "T_wall_max": 329.5466697345692,
+    "T_solid_max": 329.5783988081523
+   }
+  ],
+  "criteria": {
+   "interface_temperature_abs": 0.01,
+   "heat_balance_rel": 0.001,
+   "relaxation": 1.0,
+   "relaxation_mode": "aitken",
+   "inner_iterations": 200
+  },
+  "power_mismatch_rel": 6.155994024112072e-05,
+  "max_wall_temperature_change": 0.007647077226181409,
+  "sign": "interface: positive = solid to fluid; solid boundaries: positive = into the solid",
+  "interfaces": [
+   {
+    "id": "wall_hot",
+    "solid_region": "plate",
+    "fluid_region": "hot",
+    "faces": 40,
+    "area": 1.0000000000000003e-05,
+    "resistance": 0.0,
+    "power_fluid_W": -0.010874757802286424,
+    "power_solid_W": -0.010875830088123995,
+    "T_wall": {
+     "mean": 324.2011414721432,
+     "min": 318.9413096200607,
+     "max": 329.5466697345692
+    },
+    "T_solid": {
+     "mean": 324.2011841177552,
+     "min": 318.93966097925295,
+     "max": 329.54848899794496
+    },
+    "temperature_jump_max": 0.0018192633757507792,
+    "robin_h_mean": 219.01268510571796
+   },
+   {
+    "id": "wall_cold",
+    "solid_region": "plate",
+    "fluid_region": "cold",
+    "faces": 40,
+    "area": 1.0000000000000003e-05,
+    "resistance": 0.0,
+    "power_fluid_W": 0.01087609678361674,
+    "power_solid_W": 0.01087583008814581,
+    "T_wall": {
+     "mean": 324.16468533486307,
+     "min": 318.87759283750756,
+     "max": 329.47782697689684
+    },
+    "T_solid": {
+     "mean": 324.164688043634,
+     "min": 318.8759625105536,
+     "max": 329.4795888053671
+    },
+    "temperature_jump_max": 0.001761828470250748,
+    "robin_h_mean": 219.01268510571805
+   }
+  ],
+  "solid": {
+   "nodes": 326,
+   "elements": 960,
+   "element": "C3D4",
+   "regions": [
+    {
+     "id": "plate",
+     "material": "stainless_304",
+     "elements": 960,
+     "volume": 5e-09,
+     "heat_source": 0.0
+    }
+   ],
+   "boundaries": [
+    {
+     "zone": "sides",
+     "kind": "adiabatic",
+     "faces": 160
+    },
+    {
+     "zone": "plate_w",
+     "kind": "adiabatic",
+     "faces": 2
+    },
+    {
+     "zone": "plate_e",
+     "kind": "adiabatic",
+     "faces": 2
+    }
+   ],
+   "contacts": [],
+   "regions_result": [
+    {
+     "id": "plate",
+     "T_min": 318.8446106024002,
+     "T_max": 329.5783988081523,
+     "T_mean": 324.18294035225205,
+     "heat_source_W": 0.0
+    }
+   ],
+   "boundaries_result": [
+    {
+     "zone": "sides",
+     "kind": "adiabatic",
+     "heat_in_W": 0.0,
+     "area": 1.9999999999999998e-05
+    },
+    {
+     "zone": "plate_w",
+     "kind": "adiabatic",
+     "heat_in_W": 0.0,
+     "area": 2.5000000000000004e-07
+    },
+    {
+     "zone": "plate_e",
+     "kind": "adiabatic",
+     "heat_in_W": 0.0,
+     "area": 2.5000000000000004e-07
+    }
+   ],
+   "heat_balance": {
+    "net_W": -2.181414771040835e-14,
+    "scale_W": 2.181414771040835e-14,
+    "relative_error": 1.0
+   }
+  },
+  "interface_coefficients": [
+   {
+    "id": "wall_hot",
+    "circuit": "hot",
+    "T_ref": 339.05309444002006,
+    "T_ref_definition": "mean of the circuit inlet and outlet mixed temperatures",
+    "q_mean": -1087.4757802286422,
+    "T_wall_mean": 324.2011414721432,
+    "length": 0.002,
+    "length_definition": "4 V / A_wetted of the circuit",
+    "h": 73.22106275051725,
+    "nusselt": 5.34917419711453
+   },
+   {
+    "id": "wall_cold",
+    "circuit": "cold",
+    "T_ref": 309.3589232288584,
+    "T_ref_definition": "mean of the circuit inlet and outlet mixed temperatures",
+    "q_mean": 1087.6096783616736,
+    "T_wall_mean": 324.16468533486307,
+    "length": 0.002,
+    "length_definition": "4 V / A_wetted of the circuit",
+    "h": 73.45854070697095,
+    "nusselt": 5.366523179897994
+   }
+  ],
+  "global_balance": {
+   "solid_heat_in_W": 0.0,
+   "fluid_walls_heat_in_W": 0.0,
+   "fluid_enthalpy_rise_W": 3.769931431800159e-06,
+   "net_W": -3.769931431800159e-06,
+   "relative_imbalance": 1.0,
+   "sign": "positive = enters the system"
+  }
+ },
+ "exchanger": {
+  "defined": true,
+  "hot": "hot",
+  "cold": "cold",
+  "power_hot_W": 0.010873590937149475,
+  "power_cold_W": 0.010877360868581229,
+  "power_W": 0.010875475902865351,
+  "power_imbalance_rel": 0.00034658512090399374,
+  "C_hot": 0.0005062357126715873,
+  "C_cold": 0.0005914452668708206,
+  "C_min": 0.0005062357126715873,
+  "C_ratio": 0.8559299414972845,
+  "effectiveness": 0.4388661616456576,
+  "arrangement": "counterflow",
+  "arrangement_source": "inferred from the mean inlet-to-outlet direction of each circuit",
+  "lmtd": 29.66985426709342,
+  "UA": 0.0003665496906375859,
+  "NTU": 0.7240692062264272
+ },
+ "system": {
+  "contract": "cfd-system/1.0",
+  "implicit": false,
+  "regions": [
+   {
+    "id": "hot",
+    "index": 0,
+    "kind": "fluid",
+    "material": "air",
+    "material_version": "1",
+    "frame": "absolute",
+    "physics": null,
+    "cell_zones": [
+     "hot"
+    ],
+    "cells": 160,
+    "volume": 1e-08,
+    "heat_source": null
+   },
+   {
+    "id": "plate",
+    "index": 1,
+    "kind": "solid",
+    "material": "stainless_304",
+    "material_version": "1",
+    "frame": "absolute",
+    "physics": null,
+    "cell_zones": [
+     "plate"
+    ],
+    "cells": 80,
+    "volume": 5.000000000000001e-09,
+    "heat_source": null
+   },
+   {
+    "id": "cold",
+    "index": 2,
+    "kind": "fluid",
+    "material": "air",
+    "material_version": "1",
+    "frame": "absolute",
+    "physics": null,
+    "cell_zones": [
+     "cold"
+    ],
+    "cells": 160,
+    "volume": 1e-08,
+    "heat_source": null
+   }
+  ],
+  "interfaces": [
+   {
+    "id": "wall_hot",
+    "type": "solid_fluid",
+    "method": "shared",
+    "sides": [
+     {
+      "region": "plate",
+      "zone": null
+     },
+     {
+      "region": "hot",
+      "zone": null
+     }
+    ],
+    "orientation": "side 0 -> side 1",
+    "operation": {
+     "sides": [
+      "solid",
+      "fluid"
+     ],
+     "transmits": [
+      "heat"
+     ],
+     "blocks": [
+      "mass",
+      "momentum"
+     ],
+     "temperature_jump": false,
+     "phase": 20
+    },
+    "faces": 40,
+    "area": 1.0000000000000003e-05
+   },
+   {
+    "id": "wall_cold",
+    "type": "solid_fluid",
+    "method": "shared",
+    "sides": [
+     {
+      "region": "plate",
+      "zone": null
+     },
+     {
+      "region": "cold",
+      "zone": null
+     }
+    ],
+    "orientation": "side 0 -> side 1",
+    "operation": {
+     "sides": [
+      "solid",
+      "fluid"
+     ],
+     "transmits": [
+      "heat"
+     ],
+     "blocks": [
+      "mass",
+      "momentum"
+     ],
+     "temperature_jump": false,
+     "phase": 20
+    },
+    "faces": 40,
+    "area": 1.0000000000000003e-05
+   }
+  ],
+  "materials": [
+   {
+    "id": "air",
+    "version": "1",
+    "phase": "gas",
+    "name": "Air (Sutherland mu, Pr 0.72)",
+    "source": "White, Viscous Fluid Flow, 3rd ed., tables 1-2 (mu) and 1-3 (k)",
+    "model": {
+     "kind": "ideal_gas",
+     "R": 287.058,
+     "gamma": 1.4,
+     "cp": 1004.7030000000002,
+     "mu": {
+      "law": "sutherland",
+      "mu_ref": 1.716e-05,
+      "T_ref": 273.15,
+      "S": 110.4
+     },
+     "k": {
+      "law": "prandtl",
+      "prandtl": 0.72
+     }
+    },
+    "valid_range": {
+     "T": [
+      170.0,
+      1900.0
+     ],
+     "units": {
+      "T": "K"
+     }
+    },
+    "units": {
+     "mu": "Pa s",
+     "k": "W/(m K)",
+     "cp": "J/(kg K)",
+     "density": "kg/m3",
+     "R": "J/(kg K)",
+     "T": "K",
+     "p": "Pa"
+    }
+   },
+   {
+    "id": "stainless_304",
+    "version": "1",
+    "phase": "solid",
+    "name": "Stainless steel AISI 304",
+    "source": "Incropera et al., Fundamentals of Heat and Mass Transfer, table A.1 (300 K)",
+    "model": {
+     "kind": "solid_constant",
+     "density": 7900.0,
+     "k": 14.9,
+     "cp": 477.0
+    },
+    "valid_range": {
+     "T": [
+      250.0,
+      400.0
+     ],
+     "units": {
+      "T": "K"
+     }
+    },
+    "units": {
+     "mu": "Pa s",
+     "k": "W/(m K)",
+     "cp": "J/(kg K)",
+     "density": "kg/m3",
+     "R": "J/(kg K)",
+     "T": "K",
+     "p": "Pa"
+    }
+   }
+  ],
+  "frames": [
+   {
+    "id": "absolute",
+    "kind": "absolute",
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  ],
+  "rotors": [],
+  "periodic": [],
+  "motion": null,
+  "coupling": {
+   "max_outer_iterations": 15,
+   "relaxation": 1.0,
+   "relaxation_mode": "aitken",
+   "heat_balance_rel": 0.001,
+   "interface_temperature_abs": 0.01,
+   "scheme": "robin",
+   "inner_iterations": 200,
+   "robin_h": null,
+   "balances": [
+    "mass",
+    "energy"
+   ]
+  },
+  "time": {
+   "mode": "steady",
+   "physical": null,
+   "pseudo": "local",
+   "solution_axis": "pseudo_time_iteration"
+  },
+  "warnings": [],
+  "material_range": {
+   "material": "air",
+   "values": 320,
+   "T_below": 0,
+   "T_above": 0,
+   "out_of_range": 0
+  },
+  "balances": {
+   "interfaces": {},
+   "regions": {
+    "hot": {
+     "cells": 160,
+     "mass_outflow_by_zone": {
+      "bottom": 0.0,
+      "sides": 0.0,
+      "hot_in": -5.038660307290683e-07,
+      "hot_out": 5.038552289555705e-07,
+      "wall_hot": 0.0
+     },
+     "mass_outflow_by_interface": {},
+     "mass_net_outflow": -1.0801773497787224e-11,
+     "mass_residual_sum": -1.0801773497840164e-11,
+     "mass_imbalance_rel": 1.0719009243853389e-05,
+     "energy_net_outflow": -2.360221490570339e-06,
+     "energy_imbalance_rel": 6.659174649388401e-06,
+     "identity_error": 5.2533931079275766e-17,
+     "units": {
+      "mass": "kg/s",
+      "energy": "W"
+     }
+    },
+    "plate": {
+     "cells": 0,
+     "mass_outflow_by_zone": {},
+     "mass_outflow_by_interface": {},
+     "mass_net_outflow": 0,
+     "mass_residual_sum": 0.0,
+     "mass_imbalance_rel": 0.0,
+     "energy_net_outflow": 0.0,
+     "energy_imbalance_rel": 0.0,
+     "identity_error": 0.0,
+     "units": {
+      "mass": "kg/s",
+      "energy": "W"
+     }
+    },
+    "cold": {
+     "cells": 160,
+     "mass_outflow_by_zone": {
+      "top": 0.0,
+      "sides": 0.0,
+      "cold_out": 5.886435977421865e-07,
+      "cold_in": -5.88676720255459e-07,
+      "wall_cold": 0.0
+     },
+     "mass_outflow_by_interface": {},
+     "mass_net_outflow": -3.312251327250869e-11,
+     "mass_residual_sum": -3.312251327234987e-11,
+     "mass_imbalance_rel": 2.81338160619215e-05,
+     "energy_net_outflow": -9.551358782503316e-06,
+     "energy_imbalance_rel": 2.536465854781829e-05,
+     "identity_error": 1.3489844283015162e-16,
+     "units": {
+      "mass": "kg/s",
+      "energy": "W"
+     }
+    }
+   }
+  }
+ },
+ "warnings": [
+  {
+   "code": "mach_bajo",
+   "message": "M = 0.00277 < 0,3: se activa el precondicionamiento de Mach bajo"
+  }
+ ]
+}

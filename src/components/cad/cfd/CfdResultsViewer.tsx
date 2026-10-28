@@ -6,14 +6,14 @@
 // bajo demanda (al mover la cámara o cambiar algo), no en un bucle continuo.
 //
 // Actualizaciones separadas (H12): la topología (qué triángulos se ven) sólo se rehace al cambiar la
-// superficie o las zonas; los valores y la escala sólo reescriben el atributo de color (los buffers se
+// superficie o las zonas; los valores y la escala sólo actualizan atributos y uniformes (los buffers se
 // conservan); la opacidad sólo toca el material.
 //
 // Color científico (H08): sin iluminación (`MeshBasicMaterial`) para no alterar la escala; la
 // orientación la dan una geometría iluminada aparte (capa de contexto: las zonas que no llevan campo, o
 // toda la superficie si no hay campo), las aristas y el alambre. La LUT está en sRGB; three.js trata los
-// colores de vértice como lineales y codifica la salida en sRGB, así que se convierten explícitamente
-// (`writeLinear`) y la salida sale con el color exacto de la leyenda (prueba WebGL de la 12.9).
+// colores como lineales y codifica la salida en sRGB. En superficie se reconstruye el escalar en los
+// nodos por área y zona; la GPU lo interpola antes de aplicar la LUT, también con niveles discretos.
 //
 // Cámara (12.4): perspectiva u ortográfica, seis vistas e isométrica respecto a la vertical del caso,
 // encuadre al cuerpo, a la selección o al dominio. Cambiar de campo no la mueve.
@@ -22,6 +22,13 @@
 // color plano), el plano del corte activo como un cuadrado translúcido con un manipulador que lo
 // desplaza a lo largo de su normal (al soltar, el corte pasa a esa posición en metros) y las semillas
 // de las líneas (azul en el fluido, rojo rechazadas).
+//
+// Rendimiento (17.4): el picking de la superficie recorre un árbol de cajas (`cfdPick`), construido la
+// primera vez que se pasa el ratón tras cambiar la topología, en vez de probar cada triángulo. Al
+// orbitar una superficie grande (más de `LOD_TRIANGLES`), el alambre y las aristas se ocultan hasta
+// soltar: es un nivel de detalle de interacción. La geometría a la vista no se simplifica nunca,
+// y nada de lo que se integra pasa por el visor. Las isosuperficies y los umbrales (17.1) se dibujan
+// como cortes.
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
@@ -36,6 +43,14 @@ import { CfdLegend, drawLegends, type LegendItem, type LegendTexts } from "./Cfd
 import type { CameraCommand, CameraPreset, SliceLayerView } from "./useCfdResultsView";
 import { diagnosticGeometry } from "@/lib/cfdDiagnosticGeometry";
 import type { DiagnosticEntity } from "@/lib/cfdDiagnostics";
+import { glyphGeometry } from "@/lib/cfdGlyphs";
+import type { GlyphData } from "@/lib/cfdAnalysis";
+import { buildBvh, raycastBvh, type TriBvh } from "@/lib/cfdPick";
+import { surfaceInterpolation, type SurfaceInterpolation } from "@/lib/cfdSurfaceInterpolation";
+import { surfaceFieldMaterial } from "@/lib/cfdSurfaceMaterial";
+
+/** Triángulos de superficie a partir de los cuales se ocultan alambre y aristas mientras se orbita. */
+export const LOD_TRIANGLES = 150_000;
 
 /** Lo que el visor ofrece a quien lo monta: exportación y comprobaciones de píxel. */
 export interface ViewerApi {
@@ -58,6 +73,8 @@ export interface CfdResultsViewerProps {
   onSelectZone?: (z: number | null) => void;
   onPickFace?: (face: number) => void;
   diagnosticEntity?: DiagnosticEntity | null;
+  glyphs?: GlyphData | null;
+  probePoint?: number[] | null;
   /** Cortes visibles; `values` null: gris (calculado con otro campo). */
   slices: SliceLayerView[];
   sliceScale: ResolvedScale | null;
@@ -101,6 +118,10 @@ interface SceneState {
   pending: number;
   surface: THREE.Mesh | null;
   surfaceFaces: Uint32Array | null;
+  surfaceField?: { nodes: Uint32Array; interpolation: SurfaceInterpolation; update: ReturnType<typeof surfaceFieldMaterial>["update"] } | null;
+  surfaceBvh: TriBvh | null;
+  /** Orbitando una superficie grande: alambre y aristas ocultos hasta soltar. */
+  lod: boolean;
   context: THREE.Mesh | null;
   edges: THREE.LineSegments | null;
   wire: THREE.LineSegments | null;
@@ -196,7 +217,7 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
   const { active, surface, surfaceValues, surfaceScale, zoneShown, selectedZone, onSelectZone, slices, sliceScale, planePreview, onPlaneDrag, seedPoints, lines, lineValues, linesScale, layers, legendItems, legend, readout, vertical, cameraCommand, onCamera, banner, annotation, apiRef } = props;
   const t = useT();
   const host = useRef<HTMLDivElement | null>(null);
-  const st = useRef<SceneState>({ renderer: null, scene: null, persp: null, ortho: null, camera: null, controls: null, observer: null, pending: 0, surface: null, surfaceFaces: null, context: null, edges: null, wire: null, outline: null, slices: null, plane: null, gizmo: null, seeds: null, lines: null, framedFor: null, orthoHalf: 1 });
+  const st = useRef<SceneState>({ renderer: null, scene: null, persp: null, ortho: null, camera: null, controls: null, observer: null, pending: 0, surface: null, surfaceFaces: null, surfaceBvh: null, lod: false, context: null, edges: null, wire: null, outline: null, slices: null, plane: null, gizmo: null, seeds: null, lines: null, framedFor: null, orthoHalf: 1 });
   const [readoutState, setReadout] = useState<{ x: number; y: number; text: string } | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   // Últimas props, para las funciones que se llaman desde varios efectos y desde la API.
@@ -246,19 +267,28 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     const s = st.current;
     const mesh = s.surface;
     const { surfaceValues: values, surfaceScale: scale } = latest.current;
-    if (!mesh || !s.surfaceFaces) return;
+    if (!mesh || !s.surfaceFaces || !s.surfaceField) return;
     const colored = !!values && !!scale;
     if (colored) {
-      const attr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+      const attr = mesh.geometry.getAttribute("cfdValue") as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
+      const valid = mesh.geometry.getAttribute("cfdValid") as THREE.BufferAttribute;
+      const field = s.surfaceField;
+      const nodal = field.interpolation.values(values);
       const faces = s.surfaceFaces;
-      const tmp = new Float32Array(3);
       for (let i = 0; i < faces.length; i++) {
-        if (scale.range) writeLinear(values[faces[i]], scale, tmp, 0);
-        else tmp.set(NEUTRAL);
-        for (let j = 0; j < 3; j++) arr.set(tmp, 9 * i + 3 * j);
+        // Una cara sin dato sigue sin dato: no se rellena con los vecinos.
+        const finite = Number.isFinite(values[faces[i]]);
+        for (let j = 0; j < 3; j++) {
+          const k = 3 * i + j;
+          const v = nodal[field.nodes[k]];
+          arr[k] = finite && Number.isFinite(v) ? v : 0;
+          valid.setX(k, finite && Number.isFinite(v) ? 1 : 0);
+        }
       }
       attr.needsUpdate = true;
+      valid.needsUpdate = true;
+      field.update(scale);
     }
     mesh.material = colored ? mesh.userData.basic : mesh.userData.lit;
   };
@@ -318,7 +348,7 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     ];
     for (const [obj, layer] of pairs) {
       if (!obj) continue;
-      obj.visible = layer.visible;
+      obj.visible = layer.visible && !(s.lod && (obj === s.edges || obj === s.wire));
       setOpacity((obj as THREE.Mesh).material as THREE.Material, layer.opacity);
     }
     if (s.slices) {
@@ -362,6 +392,18 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     controls.enableDamping = false;
     controls.addEventListener("change", invalidate);
     controls.addEventListener("end", emitCamera);
+    controls.addEventListener("start", () => {
+      const tris = (s.surface?.geometry.getAttribute("position")?.count ?? 0) / 3;
+      if (tris <= LOD_TRIANGLES) return;
+      s.lod = true;
+      applyLayers();
+    });
+    controls.addEventListener("end", () => {
+      if (!s.lod) return;
+      s.lod = false;
+      applyLayers();
+      invalidate();
+    });
     const resize = () => {
       const w = el.clientWidth || 1;
       const h = el.clientHeight || 1;
@@ -427,6 +469,26 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     return () => { dispose(group); invalidate(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only selection changes its geometry
   }, [active, props.diagnosticEntity]);
+
+  useEffect(() => {
+    const scene = st.current.scene;
+    if (!scene || !props.glyphs) return;
+    const group = glyphGeometry(props.glyphs);
+    scene.add(group); invalidate();
+    return () => { dispose(group); invalidate(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dataset-bound geometry
+  }, [active, props.glyphs]);
+
+  useEffect(() => {
+    const scene = st.current.scene;
+    if (!scene || !props.probePoint) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(props.probePoint, 3));
+    const point = new THREE.Points(geo, new THREE.PointsMaterial({ color: "#5CC8E8", size: 12, sizeAttenuation: false, depthTest: false }));
+    scene.add(point); invalidate();
+    return () => { dispose(point); invalidate(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selected pinned probe
+  }, [active, props.probePoint]);
 
   const fitTo = (box: THREE.Box3, dir?: THREE.Vector3) => {
     const s = st.current;
@@ -521,6 +583,8 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     for (const o of [s.surface, s.context, s.edges, s.wire]) dispose(o);
     s.surface = s.context = s.edges = s.wire = null;
     s.surfaceFaces = null;
+    s.surfaceField = null;
+    s.surfaceBvh = null;
     if (!surface) {
       invalidate();
       return;
@@ -543,8 +607,14 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
       return geo;
     };
     const geo = build(shown);
-    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(shown.length * 9), 3));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    geo.setAttribute("cfdValue", new THREE.BufferAttribute(new Float32Array(shown.length * 3), 1));
+    geo.setAttribute("cfdValid", new THREE.BufferAttribute(new Float32Array(shown.length * 3), 1));
+    const field = surfaceFieldMaterial();
+    const interpolation = surfaceInterpolation(surface);
+    const nodes = new Uint32Array(shown.length * 3);
+    shown.forEach((k, i) => nodes.set(interpolation.cornerNodes.subarray(3 * k, 3 * k + 3), 3 * i));
+    s.surfaceField = { nodes, interpolation, update: field.update };
+    const mesh = new THREE.Mesh(geo, field.material);
     mesh.userData.basic = mesh.material;
     mesh.userData.lit = new THREE.MeshLambertMaterial({ color: GREY, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     s.scene.add(mesh);
@@ -572,7 +642,7 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- la topología sólo depende de la superficie y las zonas
   }, [surface, zoneShown, active]);
 
-  // ── superficie: valores y escala (sólo el atributo de color) ──
+  // ── superficie: escalar nodal y escala (sin reconstruir geometría) ──
   useEffect(() => {
     applySurfaceColors();
     invalidate();
@@ -787,9 +857,19 @@ export function CfdResultsViewer(props: CfdResultsViewerProps) {
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, s.camera);
-    const cuts = s.slices?.visible ? (s.slices.children as THREE.Mesh[]) : [];
-    const targets = [...cuts, s.surface].filter((m): m is THREE.Mesh => !!m && m.visible);
-    return { hit: ray.intersectObjects(targets, false)[0], rect };
+    const cuts = s.slices?.visible ? (s.slices.children as THREE.Mesh[]).filter((m) => m.visible) : [];
+    let hit: THREE.Intersection | undefined = ray.intersectObjects(cuts, false)[0];
+    // superficie: árbol de cajas (la malla está en coordenadas del mundo, sin transformación)
+    const mesh = s.surface;
+    if (mesh?.visible) {
+      const pos = mesh.geometry.getAttribute("position").array as Float32Array;
+      s.surfaceBvh ??= buildBvh(pos);
+      const h = raycastBvh(s.surfaceBvh, pos, null, ray.ray.origin.toArray(), ray.ray.direction.toArray());
+      if (h && h.t >= ray.near && h.t <= ray.far && (!hit || h.t < hit.distance)) {
+        hit = { object: mesh, faceIndex: h.triangle, point: new THREE.Vector3(...h.point), distance: h.t } as THREE.Intersection;
+      }
+    }
+    return { hit, rect };
   };
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = st.current;

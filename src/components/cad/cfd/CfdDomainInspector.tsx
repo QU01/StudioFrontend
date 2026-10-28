@@ -33,6 +33,7 @@ import {
   type FlowKind,
   type FlowState,
 } from "@/lib/cfdDomain";
+import { setPerSolid } from "@/lib/meshing";
 import { inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 
@@ -298,6 +299,18 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
           ))}
         </>
       ) : (
+        <>
+        <Block title={t("cad.mesh.setup.perSolid")}>
+          <div className="flex gap-2" role="group" aria-label={t("cad.mesh.setup.perSolid")}>
+            <Pill on={req.volume_regions !== "per_solid"} disabled={disabled} onClick={() => onChange(setPerSolid(req, false))}>
+              {t("cad.mesh.setup.off")}
+            </Pill>
+            <Pill on={req.volume_regions === "per_solid"} disabled={disabled} onClick={() => onChange(setPerSolid(req, true))}>
+              {t("cad.mesh.setup.on")}
+            </Pill>
+          </div>
+          <span style={hint} data-testid="cfd-per-solid-hint">{t("cad.mesh.setup.perSolidHint")}</span>
+        </Block>
         <Block title={t("cad.cfd.extract.fluidTitle")}>
           <span data-testid="cfd-fluid-part" style={{ ...hint, color: "var(--ink-muted)" }}>
             {fluidPart ?? t("cad.cfd.extract.fluidNone")}
@@ -309,6 +322,7 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
             </button>
           ) : null}
         </Block>
+        </>
       )}
       <div className="flex gap-2">
         <button type="button" onClick={reset} disabled={disabled} className="inline-flex h-9 items-center gap-2 rounded-md px-3" style={ghost}>

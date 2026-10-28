@@ -1,4 +1,5 @@
 import { turboEn } from "./turbo";
+import { turboGuideEn } from "./turboGuide";
 // English dictionary — the default locale (D-i18n, quick task 260807-gvq).
 //
 // Client-only i18n: a plain TypeScript object consumed through `useT()`. No
@@ -751,6 +752,7 @@ export const en = {
     // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
     cfd: cfdEn,
     turbo: turboEn,
+    turboGuide: turboGuideEn,
     nav: {
       label: "CAD",
     },
@@ -1487,6 +1489,9 @@ export const en = {
         solid: "Solid (FEM)",
         externalHint: "An enclosure is built around the body; inlet, outlet and far field are labelled automatically.",
         internalHint: "The solid is the fluid volume (duct, nozzle…). Define inlet and outlet under Selections.",
+        perSolid: "One volume region per solid",
+        perSolidHint: "Keeps each solid of the STEP as its own volume region (region-1, region-2… in file order) with shared conformal faces. For a rotor (MRF) the STEP has to contain the rotor cylinder (with the blades subtracted) and the outer fluid as solids that touch.",
+        perSolidNoInflation: "Not combined with inflation layers yet: turn off “One volume region per solid” to add layers.",
         flowDir: "flow direction",
         stlUnits: "STL units",
         upstream: "upstream (×L)",

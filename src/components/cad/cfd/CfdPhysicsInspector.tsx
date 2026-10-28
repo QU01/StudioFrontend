@@ -10,6 +10,7 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { Play } from "lucide-react";
+import { CfdConditionsPanel } from "./CfdConditionsPanel";
 import {
   BOUNDARY_TYPES,
   BOUNDARY_VALUES,
@@ -31,6 +32,10 @@ import type { CfdEngine } from "@/lib/cfdDomain";
 import { useT } from "@/lib/i18n";
 import { Block, Fold, Note, NumberField, Pill, Swatch, button, fmt, hint, mono, small } from "./cfdUi";
 import { CfdReferenceEditor } from "./CfdReferenceEditor";
+import { CfdRotationPanel } from "./CfdRotationPanel";
+import { CfdPeriodicPanel } from "./CfdPeriodicPanel";
+import { periodicZone } from "@/lib/cfdPeriodic";
+import { wallMotion, type CellZoneInfo } from "@/lib/cfdRotation";
 
 type SetForm = Dispatch<SetStateAction<CfdCaseForm>>;
 
@@ -96,10 +101,15 @@ export function CfdZoneTable({ zones, form, engine, selected, onSelect }: CfdZon
                   {z.kind}
                 </td>
                 <td className="px-2 py-1.5" style={mono(11.5)} data-testid={`cond-${z.name}`}>
-                  {t(`cad.cfd.physics.bc.${b.type}`)}
+                  {engine === "quasar" && periodicZone(form, z.name) ? t("cad.cfd.periodic.tag") : t(`cad.cfd.physics.bc.${b.type}`)}
+                  {engine === "quasar" && !periodicZone(form, z.name) && form.rotation && (b.type === "no_slip_wall" || b.type === "slip_wall") ? (
+                    <span className="ml-2" style={mono(10.5, "var(--ink-muted)")} data-testid={`rotation-${z.name}`}>
+                      {t(`cad.cfd.rotation.${wallMotion(form.rotation, z.name) === "rotor" ? "tagRotor" : wallMotion(form.rotation, z.name) === "absolute" ? "tagFixed" : "motion_region"}`)}
+                    </span>
+                  ) : null}
                 </td>
                 <td className="px-2 py-1.5" style={mono(11, "var(--ink-dim)")}>
-                  {valuesText(b, t)}
+                  {engine === "quasar" && periodicZone(form, z.name) ? `${periodicZone(form, z.name)!.id} · ${periodicZone(form, z.name)!.angle_deg}°` : valuesText(b, t)}
                 </td>
               </tr>
             );
@@ -192,10 +202,11 @@ function ZoneEditor({ zone, form, setForm, engine }: { zone: MeshZone; form: Cfd
                 key={k}
                 id={`bc-${zone.name}-${k}`}
                 label={t(`cad.cfd.physics.value.${k}`)}
-                unit={k.includes("temperature") ? "K" : k === "mach" ? undefined : "Pa"}
+                unit={k.includes("temperature") ? "K" : k === "mach" ? undefined : k === "heat_flux" ? "W/m²" : k === "heat_transfer_coefficient" ? "W/(m²·K)" : "Pa"}
                 value={b[k] as number | null | undefined}
                 nullable
-                placeholder={k === "total_pressure" || k === "total_temperature" ? t("cad.cfd.physics.required") : t("cad.cfd.physics.freestreamShort")}
+                placeholder={k === "total_pressure" || k === "total_temperature" ? t("cad.cfd.physics.required")
+                  : b.type === "no_slip_wall" || b.type === "solid_wall" ? "—" : t("cad.cfd.physics.freestreamShort")}
                 onChange={(v) => setValue(k, v)}
               />
             ),
@@ -224,13 +235,16 @@ export interface CfdPhysicsInspectorProps {
   busy?: boolean;
   error?: string | null;
   onReview: () => void;
+  meshDirection?: string | number[] | null;
+  /** Zonas de celda de la malla (fase 19: región giratoria del MRF). */
+  cellZones?: CellZoneInfo[];
 }
 
-export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone, bodyLength, verdict, tetMesh, busy, error, onReview }: CfdPhysicsInspectorProps) {
+export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone, bodyLength, verdict, tetMesh, busy, error, onReview, meshDirection, cellZones = [] }: CfdPhysicsInspectorProps) {
   const t = useT();
   const fs = freestream(form, bodyLength);
   const warnings = caseWarnings(form, fs, { engine, verdict, tetMesh });
-  const issues = formIssues(form, zones, engine);
+  const issues = formIssues(form, zones, engine, cellZones);
   const zone = zones.find((z) => z.name === selectedZone) ?? null;
   const fluent = engine === "fluent";
   const num = form.numerics;
@@ -238,8 +252,9 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
   const setConv = (patch: Partial<CfdCaseForm["convergence"]>) => setForm((f) => ({ ...f, convergence: { ...f.convergence, ...patch } }));
   return (
     <div className="flex flex-col gap-3" data-testid="cfd-physics-inspector">
+      {!fluent && <CfdConditionsPanel form={form} setForm={setForm} meshDirection={meshDirection} />}
       <Block title={t("cad.cfd.physics.zone")}>
-        {zone ? <ZoneEditor zone={zone} form={form} setForm={setForm} engine={engine} /> : <span style={hint}>{t("cad.cfd.physics.pickZone")}</span>}
+        {zone && !fluent && periodicZone(form, zone.name) ? <Note tone="info">{t("cad.cfd.periodic.help")}</Note> : zone ? <ZoneEditor zone={zone} form={form} setForm={setForm} engine={engine} /> : <span style={hint}>{t("cad.cfd.physics.pickZone")}</span>}
       </Block>
 
       <Block title={t("cad.cfd.physics.freestream")}>
@@ -290,7 +305,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
       </Block>
 
       {!fluent ? <Fold title={t("cad.cfd.reference.title")}>
-        <CfdReferenceEditor value={{ ...form.reference, area: form.refArea, length: form.refLength }} zones={zones.map((z) => z.name)} onChange={(reference) => setForm((f) => ({ ...f, reference, refArea: reference.area, refLength: reference.length }))} />
+        <CfdReferenceEditor value={{ ...form.reference, area: form.refArea, length: form.refLength }} zones={zones.filter(z => !periodicZone(form, z.name)).map((z) => z.name)} onChange={(reference) => setForm((f) => ({ ...f, reference, refArea: reference.area, refLength: reference.length }))} />
       </Fold> : null}
       <Block title={t("cad.cfd.physics.model")}>
         <div className="flex flex-wrap gap-1">
@@ -305,6 +320,9 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
         </div>
         <span style={hint}>{t(`cad.cfd.physics.model_${form.physics}_help`)}</span>
       </Block>
+
+      {!fluent ? <CfdRotationPanel form={form} setForm={setForm} zones={zones} cellZones={cellZones} bodyLength={bodyLength} /> : null}
+      {!fluent ? <CfdPeriodicPanel form={form} setForm={setForm} zones={zones} /> : null}
 
       {!fluent ? (
         <Fold title={t("cad.cfd.physics.numerics")}>
@@ -344,6 +362,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
             <NumberField id="num-cflmax" label={t("cad.cfd.physics.cflMax")} value={num.cfl_max} onChange={(v) => setNum({ cfl_max: v ?? NaN })} />
             <NumberField id="conv-orders" label={t("cad.cfd.physics.orders")} value={form.convergence.orders} onChange={(v) => setConv({ orders: v ?? NaN })} />
             <NumberField id="conv-maxit" label={t("cad.cfd.physics.maxIterations")} value={form.convergence.max_iterations} step={1} onChange={(v) => setConv({ max_iterations: Math.round(v ?? NaN) })} />
+            <NumberField id="snap-keep" label={t("cad.cfd.physics.snapshotKeep")} value={form.snapshotKeep ?? 3} step={1} onChange={(v) => setForm((f) => ({ ...f, snapshotKeep: Math.max(1, Math.min(50, Math.round(v ?? 3))) }))} />
             <NumberField id="conv-force-relative" label={t("cad.cfd.reference.forceRelative")} value={form.convergence.force_relative_tolerance} nullable onChange={(v) => setConv({ force_relative_tolerance: v })} />
             <NumberField id="conv-force-window" label={t("cad.cfd.reference.forceWindow")} value={form.convergence.force_window ?? 50} step={1} onChange={(v) => setConv({ force_window: v ?? 50 })} />
             <label style={hint}>{t("cad.cfd.reference.forceComponents")}<select multiple style={small} value={form.convergence.force_components ?? ["cd", "cl", "cy", "c_roll", "c_pitch", "c_yaw"]} onChange={(e) => setConv({ force_components: [...e.target.selectedOptions].map((o) => o.value) })}>

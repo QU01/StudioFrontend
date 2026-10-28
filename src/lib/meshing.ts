@@ -6,6 +6,7 @@
 
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
+import type { RotationalPeriodicSpec } from "./cfdPeriodic";
 
 const BASE = `${API_BASE}/api/meshing`;
 
@@ -55,6 +56,7 @@ export interface YPlusSpec {
 }
 
 export interface CfdMeshRequest {
+  periodic?: RotationalPeriodicSpec[];
   contract?: "cfd-mesh/1.0" | "cfd-mesh/1.1";
   /** `path` del workspace o `cad_invocation_id` (el STEP de una corrida CAD; exactamente uno). */
   geometry: { path: string; stl_units: "mm" | "m" | "in"; cad_invocation_id?: string | null };
@@ -84,6 +86,15 @@ export interface CfdMeshRequest {
   };
   algorithm_3d: "delaunay" | "hxt" | "frontal";
   outputs: CfdOutput[];
+  /** Interno (fase 19): "per_solid" conserva cada sólido del STEP como región de volumen (MRF). */
+  volume_regions?: "merge" | "per_solid";
+}
+
+/** Activa o desactiva una región de volumen por sólido; al activarla se apagan las capas de inflación. */
+export function setPerSolid(req: CfdMeshRequest, on: boolean): CfdMeshRequest {
+  return on
+    ? { ...req, volume_regions: "per_solid", inflation: { ...req.inflation, enabled: false } }
+    : { ...req, volume_regions: "merge" };
 }
 
 /** Petición por defecto (los mismos defaults que el contrato del backend). */
@@ -391,6 +402,7 @@ export function curvedNotes(el: FemElementReport | null | undefined): CurvedNote
 }
 
 export interface MeshReport {
+  periodic?: (RotationalPeriodicSpec & { cad_pairs: { master: number; slave: number }[]; method: string })[];
   entity_map?: { format: "quasar-cfd-entity-map/1"; generation: string; cad_faces_mapped: number } | null;
   selectable_faces?: { name: string; type: string; face_id: number; selection: string }[];
   status: "ok" | "error";

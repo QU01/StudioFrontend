@@ -87,6 +87,8 @@ import { blockingIssue, useFemSolve, type FemFaceGroup } from "./useFemSolve";
 import { FluentSolvePanel } from "./FluentSolvePanel";
 import { TurboWorkspace } from "../cfd/TurboWorkspace";
 import { CfdRunRegistry } from "../cfd/CfdRunRegistry";
+import { getView, type ViewDoc } from "@/lib/cfdView";
+import { analysisApi, type AnalysisDoc } from "@/lib/cfdAnalysis";
 import { CfdWorkspace, CfdWorkspaceHeader, cfdSlot } from "../cfd/CfdWorkspace";
 import { CfdCaseSteps, buildCaseSteps, type CfdStepId } from "../cfd/CfdCaseSteps";
 import { CfdDomainInspector } from "../cfd/CfdDomainInspector";
@@ -120,7 +122,7 @@ function StudioBody({ cfd, steps, children }: { cfd: boolean; steps: ReactNode; 
 }
 
 export type MeshStudioTarget =
-  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent" }
+  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent"; solveViewId?: string; solveViewSnapshot?: ViewDoc; solveAnalysisId?: string }
   | { kind: "mesh_new"; draftId?: string; draftName?: string; geometryPath?: string; analysis?: MeshAnalysis };
 
 /** Qué parte del estudio se enseña: todo (vista suelta) o una etapa del editor CAD. */
@@ -808,6 +810,30 @@ export function MeshStudio({
     if (target.solveEngine === "fluent") void fluent.selectRun(target.solveRunId);
     else solve.native.openRun(target.solveRunId);
   }, [target, nativeMeshId, fluent.selectRun, solve.native.openRun]);
+  const restoredStudyView = useRef("");
+  useEffect(() => {
+    if (target.kind !== "mesh" || !target.solveViewId || !target.solveRunId ||
+        solve.native.run?.run_id !== target.solveRunId || !solve.native.surface) return;
+    const key = `${target.solveRunId}:${target.solveViewId}:${target.solveViewSnapshot?.revision ?? "current"}:${target.solveAnalysisId ?? ""}`;
+    if (restoredStudyView.current === key) return;
+    let cancelled = false;
+    void Promise.all([
+      target.solveViewSnapshot ? Promise.resolve(target.solveViewSnapshot) : getView(target.solveRunId, target.solveViewId),
+      target.solveAnalysisId ? analysisApi<AnalysisDoc>(`/runs/${target.solveRunId}/analyses/${target.solveAnalysisId}`) : Promise.resolve(null),
+    ]).then(([doc, analysisDoc]) => {
+      if (!cancelled) {
+        if (doc.dataset.run_id !== target.solveRunId || (doc.dataset.surface_sha256 && doc.dataset.surface_sha256 !== solve.native.surface?.index.sha256)) {
+          throw new Error("La vista del estudio pertenece a otro dataset / study view belongs to a different dataset");
+        }
+        const warnings = solve.view.applyView(doc);
+        solve.setQuantitative({ selected: analysisDoc, viewError: warnings.length ? warnings.join(" · ") : null });
+        restoredStudyView.current = key;
+      }
+    }).catch(e => {
+      if (!cancelled) { restoredStudyView.current = key; solve.setQuantitative({ viewError: String(e) }); }
+    });
+    return () => { cancelled = true; };
+  }, [target, solve]);
   const solveInspector = cfdCase && isSolveStep(step);
   const solveViewer = solveInspector && (engine === "quasar" || step === "physics");
   const caseSteps = buildCaseSteps(

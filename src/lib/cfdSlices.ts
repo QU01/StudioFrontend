@@ -150,8 +150,11 @@ export function requestKey(parts: unknown[]): string {
   return JSON.stringify(parts);
 }
 
+/** Lo que necesita la geometría: también lo tienen las isosuperficies y los umbrales (fase 17). */
+export type SliceGeometrySource = Pick<SliceResult, "points" | "triangles" | "sampling">;
+
 /** Geometría para el visor: por celda, tres vértices propios por triángulo con el valor de su celda. */
-export function sliceGeometry(r: SliceResult, values: (number | null)[]): { points: Float32Array; triangles: Uint32Array | null; values: (number | null)[] } {
+export function sliceGeometry(r: SliceGeometrySource, values: (number | null)[]): { points: Float32Array; triangles: Uint32Array | null; values: (number | null)[] } {
   if (r.sampling?.association !== "triangle") return { points: Float32Array.from(r.points), triangles: Uint32Array.from(r.triangles), values };
   const nt = r.triangles.length / 3;
   const pts = new Float32Array(9 * nt);
@@ -169,7 +172,7 @@ export function sliceGeometry(r: SliceResult, values: (number | null)[]): { poin
 }
 
 /** Peso de cada valor del corte para los percentiles por área: por punto o por triángulo. */
-export function sliceWeights(r: SliceResult): Float64Array {
+export function sliceWeights(r: SliceGeometrySource): Float64Array {
   const P = r.points, T = r.triangles;
   const triArea = (k: number) => {
     const [a, b, c] = [T[3 * k], T[3 * k + 1], T[3 * k + 2]];

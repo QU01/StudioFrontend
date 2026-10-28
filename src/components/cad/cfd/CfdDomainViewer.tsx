@@ -257,6 +257,9 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
   const stRef = useRef<SceneState>({ renderer: null, scene: null, camera: null, controls: null, observer: null, content: null, raf: 0, failed: false });
   const [view, setView] = useState<View>("iso");
   const [failed, setFailed] = useState(false);
+  // Última vista encuadrada. Se vacía al crear una escena: StrictMode (y cualquier remontaje) destruye
+  // la anterior y la cámara nueva nace en el origen, dentro del cuerpo; sin esto no se recolocaba.
+  const cameraKey = useRef("");
 
   useEffect(() => {
     if (!active) return;
@@ -329,7 +332,6 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
   const { axis, alpha, beta } = flow;
   const { upstream, downstream, lateral } = margins;
   const bodyKey = bodyBox ? bodyBox.join(",") : "";
-  const cameraKey = useRef("");
   useEffect(() => {
     const st = stRef.current;
     if (!st.scene) return;

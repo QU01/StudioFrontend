@@ -10,7 +10,12 @@
 
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
+import type { FlightConditions } from "./cfdAnalysis";
 import type { CfdEngine } from "./cfdDomain";
+import {
+  buildRotationSystem, caseGasMaterial, fluidFromSystem, rotationFromSystem, rotationIssues, unitAxis, withWallFrames, type CellZoneInfo, type RotationForm,
+} from "./cfdRotation";
+import { periodicIssues, periodicZone, type RotationalPeriodicSpec } from "./cfdPeriodic";
 
 const BASE = `${API_BASE}/api/cfd`;
 
@@ -30,7 +35,9 @@ export type BoundaryType =
   | "total_pressure_inlet"
   | "supersonic_inlet"
   | "pressure_outlet"
-  | "farfield";
+  | "farfield"
+  /** Fase 20: contorno de una región sólida (calor conjugado). No se ofrece en el editor de zonas fluidas. */
+  | "solid_wall";
 export const BOUNDARY_TYPES: BoundaryType[] = [
   "no_slip_wall",
   "slip_wall",
@@ -51,11 +58,30 @@ export interface BoundarySpec {
   total_temperature?: number | null;
   direction?: Vec3 | null;
   mach?: number | null;
+  /** Pared (fase 19): marco con el que gira; "absolute" si está fija; sin él, el de su región. */
+  frame?: string | null;
+  /** Fase 20: W/m² impuesto, positivo = entra en el dominio (fluido o sólido). */
+  heat_flux?: number | null;
+  /** Fase 20: convección (Robin) q = h (T∞ − T_w), con `ambient_temperature`. */
+  heat_transfer_coefficient?: number | null;
+  ambient_temperature?: number | null;
+}
+
+/** Valores térmicos de una pared (fase 20): uno solo de isoterma, flujo impuesto o convección. */
+export const WALL_THERMAL_VALUES = ["temperature", "heat_flux", "heat_transfer_coefficient", "ambient_temperature"] as const;
+
+/** Modo térmico de una pared, o `conflict` si mezcla dos (el contrato lo rechaza). */
+export function wallThermalMode(b: BoundarySpec): "adiabatic" | "temperature" | "heat_flux" | "convection" | "conflict" | "incomplete" {
+  const given = (v: number | null | undefined) => v !== null && v !== undefined;
+  const modes = [given(b.temperature), given(b.heat_flux), given(b.heat_transfer_coefficient) || given(b.ambient_temperature)];
+  if (modes.filter(Boolean).length > 1) return "conflict";
+  if (modes[2] && !(given(b.heat_transfer_coefficient) && given(b.ambient_temperature))) return "incomplete";
+  return modes[0] ? "temperature" : modes[1] ? "heat_flux" : modes[2] ? "convection" : "adiabatic";
 }
 
 /** Valores que admite cada condición (el contrato rechaza los demás). */
 export const BOUNDARY_VALUES: Record<BoundaryType, (keyof Omit<BoundarySpec, "type">)[]> = {
-  no_slip_wall: ["temperature"],
+  no_slip_wall: [...WALL_THERMAL_VALUES],
   slip_wall: [],
   symmetry: [],
   farfield: [],
@@ -63,6 +89,7 @@ export const BOUNDARY_VALUES: Record<BoundaryType, (keyof Omit<BoundarySpec, "ty
   total_pressure_inlet: ["total_pressure", "total_temperature"],
   supersonic_inlet: ["mach", "pressure", "temperature"],
   pressure_outlet: ["pressure"],
+  solid_wall: [...WALL_THERMAL_VALUES],
 };
 
 export interface FluidSpec {
@@ -121,21 +148,181 @@ export function forceDirections(reference: ReferenceSpec | undefined, velocity: 
 export interface CfdNativeRequest {
   contract: "cfd-native/1.0" | "cfd-native/1.1";
   title?: string | null;
+  flight_conditions?: FlightConditions | null;
   mesh_run_id: string;
   physics: NativePhysics;
   sa_freestream_ratio?: number;
-  fluid: FluidSpec;
+  fluid?: FluidSpec;
   freestream: { mach?: number | null; velocity?: number | null; pressure: number; temperature: number; direction?: string | number[] | null };
   boundaries: Record<string, BoundarySpec>;
   numerics: NumericsSpec;
   convergence: ConvergenceSpec;
   reference: ReferenceSpec;
   snapshot_every: number;
+  /** Instantáneas parciales que se conservan para explorar la convergencia (fase 17.3). */
+  snapshot_keep?: number;
+  /** Regiones, interfaces, materiales y marcos (`cfd-system/1.0`, fase 18). Sin él, monorregión. */
+  system?: CfdSystemSpec | null;
+  /** Fase 20: gravedad con densidad de operación (presión modificada p − ρ₀ g·x). */
+  buoyancy?: { gravity: number[]; operating_density?: number | null } | null;
+}
+
+// ── Sistema multirregión (fase 18) ───────────────────────────────────────────
+
+export type InterfaceType = "fluid_fluid" | "solid_fluid" | "thermal_contact" | "moving";
+
+export interface CfdSystemSpec {
+  periodic?: RotationalPeriodicSpec[];
+  contract?: "cfd-system/1.0";
+  regions: { id: string; kind?: "fluid" | "solid"; cell_zones?: string[] | null; material: string;
+    physics?: NativePhysics | "conduction" | null; frame?: string;
+    /** Fase 20: W/m³ de generación uniforme (sólo regiones sólidas). */
+    heat_source?: number | null }[];
+  interfaces?: { id: string; type: InterfaceType; sides: [{ region: string; zone?: string | null }, { region: string; zone?: string | null }];
+    method?: "shared" | "conformal" | "non_conformal"; tolerance?: number; thermal_resistance?: number | null }[];
+  /** Fase 21: `liquid` (EOS de compresibilidad y dilatación constantes, viscosidad newtoniana o Carreau-Yasuda). */
+  materials: { id: string; catalog?: string | null; model?: "ideal_gas" | "solid_constant" | "liquid" | null; name?: string | null;
+    properties?: Record<string, number | string> | null; valid_range?: { T_min: number; T_max: number; p_min?: number | null; p_max?: number | null } | null }[];
+  frames?: { id: string; kind: "absolute" | "rotating"; origin?: number[]; axis?: number[] | null; omega?: number | null; rpm?: number | null;
+    velocity?: "absolute" | "relative" }[];
+  /** Fase 19: paredes que forman un rotor (empuje, par y potencia). */
+  rotors?: { id: string; frame: string; zones: string[]; diameter?: number | null; thrust_direction?: number[] | null }[];
+  /** Fase 20: acoplamiento exterior del calor conjugado. */
+  coupling?: { max_outer_iterations?: number; relaxation?: number; relaxation_mode?: "aitken" | "fixed"; heat_balance_rel?: number;
+    interface_temperature_abs?: number; scheme?: "robin" | "dirichlet_neumann"; inner_iterations?: number; robin_h?: number | null;
+    balances?: ("mass" | "momentum" | "energy")[] };
+  time?: { mode: "steady" | "transient"; physical?: { dt: number; end_time: number; order?: 1 | 2 } | null; pseudo?: "local" };
+}
+
+export interface InterfaceCoverage {
+  method: "conformal" | "non_conformal";
+  zones: [string, string];
+  faces: [number, number];
+  subfaces: number;
+  coverage: [number, number];
+  face_coverage_min: [number, number];
+  unmatched_faces: [number, number];
+  partial_faces: [number, number];
+  uncovered_zones: string[];
+  complete: boolean;
+}
+
+/** Sistema resuelto que guarda el informe (también la monorregión implícita de una 1.x). */
+export interface SystemReport {
+  periodic?: (RotationalPeriodicSpec & { pairs: number; sectors: number; complete: boolean; loads_scope: string;
+    max_centroid_gap_rel: number; max_node_gap_rel: number })[];
+  periodic_balances?: { id: string; mass_flow: [number, number]; energy_flow: [number, number]; max_rotated_flux_defect_rel: number }[];
+  contract: "cfd-system/1.0";
+  implicit: boolean;
+  regions: { id: string; index: number; kind: "fluid" | "solid"; material: string; material_version: string; frame: string;
+    physics: string | null; cell_zones: string[] | null; cells: number; volume: number; heat_source?: number | null }[];
+  interfaces: { id: string; type: InterfaceType; method: string; sides: { region: string; zone: string | null }[]; orientation: string;
+    operation: { transmits: string[]; blocks: string[]; temperature_jump: boolean; phase: number }; faces: number; area: number;
+    coverage?: InterfaceCoverage; thermal_resistance?: number }[];
+  materials: { id: string; version: string; phase: string; name: string; source: string; model: Record<string, unknown>;
+    valid_range: { T: [number, number]; p?: [number | null, number | null] }; units: Record<string, string> }[];
+  frames: { id: string; kind: string; origin: number[]; axis?: number[] | null; omega?: number | null }[];
+  time: { mode: "steady" | "transient"; physical: unknown; pseudo: string; solution_axis: string };
+  material_range: { material: string; values: number; out_of_range: number; T_below: number; T_above: number };
+  balances?: {
+    interfaces: Record<string, { from: string; to: string; faces: number; area: number; mass_flow: number; momentum_flow: number[]; energy_flow: number }>;
+    regions: Record<string, { cells: number; mass_outflow_by_zone: Record<string, number>; mass_outflow_by_interface: Record<string, number>;
+      mass_net_outflow: number; mass_residual_sum: number; mass_imbalance_rel: number; energy_net_outflow: number; energy_imbalance_rel: number;
+      identity_error: number }>;
+  };
+  warnings: { code: string; message: string }[];
+  rotors?: { id: string; frame: string; zones: string[]; diameter: number | null; thrust_direction: number[] | null }[];
+  motion?: { frames: unknown[]; rotating_cells: number; frozen_rotor: string;
+    interface?: { faces: number; normal_speed_rel: number; axisymmetric: boolean } } | null;
+}
+
+/** Térmica de una región (fase 20, T1): balance de energía con signos, potencia por pared y mezcla. */
+export interface ThermalReport {
+  energy_balance: { sign: string; T_ref: number; net_W: number; scale_W: number; relative_imbalance: number;
+    energy_residual_sum_W: number; heat_in_walls_W: number; enthalpy_rise_W: number; buoyancy_work_W?: number;
+    zones: { zone: string; type: string; mass_flow: number; energy_out_W: number; energy_out_rel_W: number;
+      heat_in_W?: number; viscous_work_in_W?: number }[] };
+  walls: { zone: string; thermal: "adiabatic" | "temperature" | "heat_flux" | "convection"; area: number; heat_in_W: number;
+    viscous_work_in_W: number; heat_flux_mean: number; heat_flux_min: number; heat_flux_max: number;
+    T_mean: number; T_min: number; T_max: number }[];
+  mixed_temperature: Record<string, { mass_flow: number; mass_flow_out: number; mass_flow_in: number; backflow_mass_fraction: number;
+    backflow_faces: number; T_mixed: number | null; T0_mixed: number | null; T_mixed_out: number | null; T_mixed_in: number | null;
+    defined: boolean; recirculation: boolean }>;
+  buoyancy?: { gravity: number[]; operating_density: number; pressure: string; source: string };
+  /** Fase 21: un circuito por componente conexa del fluido con entrada y salida. */
+  circuits?: CircuitReport[];
+}
+
+/** Circuito de fluido (fase 21): potencias positivas si el circuito gana calor. */
+export interface CircuitReport {
+  id: string; regions: string[]; cells: number; inlets: string[]; outlets: string[]; walls: string[];
+  mass_flow: number; mass_imbalance: number; T_in: number | null; T_out: number | null; cp: number; capacity_rate: number;
+  p_in: number; p_out: number; dp_static: number; dp_total: number; power_gained_W: number; wall_heat_in_W: number;
+  wall_viscous_work_W: number; energy_closure_rel: number; flow_direction: number[]; volume: number; wetted_area: number;
+  hydraulic_diameter: number | null; hydraulic_diameter_definition: string;
+}
+
+/** Intercambiador entre dos circuitos (fase 21). Lo que no se puede definir sale null con su motivo. */
+export interface ExchangerReport {
+  defined: boolean; reason?: string; hot?: string; cold?: string; power_hot_W?: number; power_cold_W?: number; power_W?: number;
+  power_imbalance_rel?: number; C_hot?: number; C_cold?: number; C_min?: number; C_ratio?: number;
+  effectiveness?: number | null; effectiveness_reason?: string; arrangement?: "counterflow" | "parallel"; arrangement_source?: string;
+  lmtd?: number | null; UA?: number | null; NTU?: number | null; lmtd_reason?: string;
+}
+
+/** Calor conjugado (fase 20, T2). Interfaz: positivo del sólido al fluido; contornos del sólido: positivo entrando. */
+export interface ChtReport {
+  scheme: "robin" | "dirichlet_neumann";
+  status: "converged" | "max_outer_iterations" | "cancelled" | "diverged";
+  converged: boolean;
+  outer_iterations: number;
+  history: { outer: number; fluid_iterations: number; fluid_status: string; power_fluid_W: number; power_solid_W: number;
+    power_mismatch_rel: number; max_wall_temperature_change: number | null; T_wall_max: number; T_solid_max: number;
+    relaxation?: number }[];
+  criteria: { interface_temperature_abs: number; heat_balance_rel: number; relaxation: number; relaxation_mode: string;
+    inner_iterations: number };
+  power_mismatch_rel: number | null;
+  max_wall_temperature_change: number | null;
+  sign: string;
+  interfaces: { id: string; solid_region: string; fluid_region: string; faces: number; area: number; resistance: number;
+    power_fluid_W: number | null; power_solid_W: number; T_wall: { mean: number; min: number; max: number };
+    T_solid: { mean: number; min: number; max: number }; temperature_jump_max: number; robin_h_mean: number }[];
+  solid: { nodes: number; elements: number; element: string;
+    regions: { id: string; material: string; elements: number; volume: number; heat_source: number }[];
+    boundaries: { zone: string; kind: string; faces: number }[];
+    contacts: { id: string; resistance: number; area: number }[];
+    regions_result: { id: string; T_min: number; T_max: number; T_mean: number; heat_source_W: number }[];
+    boundaries_result: { zone: string; kind: string; heat_in_W: number; area: number }[];
+    heat_balance: { net_W: number; scale_W: number; relative_error: number } };
+  /** Fase 21: h y Nu por interfaz con su temperatura de referencia y su longitud declaradas. */
+  interface_coefficients?: { id: string; circuit: string | null; h: number | null; nusselt: number | null; reason?: string;
+    T_ref?: number; T_ref_definition?: string; q_mean?: number; T_wall_mean?: number; length?: number | null; length_definition?: string }[];
+  global_balance?: { solid_heat_in_W: number; fluid_walls_heat_in_W: number; fluid_enthalpy_rise_W: number; net_W: number;
+    relative_imbalance: number; sign: string };
+}
+
+/** Cargas de un rotor (fase 19). Q es el par del eje sobre +eje y P = Ω·Q (positiva si absorbe potencia). */
+export interface RotorLoads {
+  force: number[];
+  moment: number[];
+  thrust: number;
+  torque: number;
+  power: number;
+  omega: number;
+  thrust_direction: number[];
+  conventions: Record<string, string>;
+  radial?: { r: number[]; dT_dr: number[]; dQ_dr: number[]; units: Record<string, string> };
+  frame?: string;
+  zones?: string[];
+  diameter?: { value: number; source: string };
+  coefficients?: { n: number; D?: number; J: number | null; CT: number | null; CQ: number | null; CP: number | null;
+    eta: number | null; note: string | null };
+  frozen_rotor?: boolean;
 }
 
 // ── Malla ────────────────────────────────────────────────────────────────────
 
-export type ZoneKind = "wall" | "inlet" | "outlet" | "farfield" | "symmetry" | "patch";
+export type ZoneKind = "wall" | "inlet" | "outlet" | "farfield" | "symmetry" | "patch" | "interface" | "periodic";
 
 export interface MeshZone {
   name: string;
@@ -144,6 +331,9 @@ export interface MeshZone {
 }
 
 export interface NativeMeshInfo {
+  periodic?: RotationalPeriodicSpec[];
+  /** Zonas de celda del `.msh` (fase 19: la región giratoria del MRF sale de aquí). */
+  cell_zones?: CellZoneInfo[];
   mode: "external" | "internal";
   flow_direction: string | number[];
   body_length: number | null;
@@ -163,6 +353,8 @@ export interface LiveMonitor {
   cfl: number;
   cd: number | null;
   cl: number | null;
+  /** Fase 19: empuje, par y potencia de cada rotor en esta iteración. */
+  rotors?: Record<string, { thrust: number; torque: number; power: number }> | null;
   directions?: ForceDirections;
   cy?: number | null;
   c_roll?: number | null; c_pitch?: number | null; c_yaw?: number | null;
@@ -170,7 +362,22 @@ export interface LiveMonitor {
   s_per_iter?: number;
   second_order?: boolean;
   krylov_iterations?: number;
+  // Fase 15: calidad de la solución lineal, etapa y aceptación de incrementos.
+  krylov_info?: number;
+  linear_residual?: number;
+  limited_fraction?: number;
+  rejections?: number;
+  stage?: NumericStage;
+  flux?: string;
+  order_blend?: number;
 }
+
+export type NumericStage = "first_order" | "order_ramp" | "second_order" | "second_order_frozen_limiter";
+export type ResumeMode = "resume" | "warm_start";
+
+export interface CheckpointInfo { id: string; iteration: number; reason: string; created_at: string; sha256?: string }
+export interface RunRecovery { available: boolean; checkpoint?: string; iteration?: number; reason?: string; modes?: ResumeMode[]; relaunch?: boolean }
+export interface RunLineage { mode: ResumeMode; parent_run_id: string; checkpoint: string; iteration: number; changes: string[] }
 
 export interface NativeRunStatus {
   run_id: string;
@@ -189,6 +396,13 @@ export interface NativeRunStatus {
   warnings?: { code: string; message: string }[];
   summary?: { converged: boolean; convergence_status: string; iterations: number; cd: number | null; cl: number | null; mass_imbalance: number | null };
   error?: { code: string; message: string; field?: string };
+  checkpoint?: CheckpointInfo;
+  recovery?: RunRecovery;
+  lineage?: RunLineage;
+  children?: { run_id: string; mode: ResumeMode; created_at: string }[];
+  /** El backend dueño murió y el worker está cerrando con checkpoint (fase 15). */
+  orphaned?: boolean;
+  numerics?: { rejected_steps: number | null; rejected_time_s: number | null; resumed_from: number | null };
 }
 
 export interface NativeReport {
@@ -218,6 +432,13 @@ export interface NativeReport {
   field_ranges: Record<string, { min: number; max: number }>;
   mesh: { cells: number; faces: number; zones: Record<string, string>; quality_verdict: string | null };
   warnings?: { code: string; message: string }[];
+  /** Fase 18: regiones, interfaces (con cobertura y balances), materiales y marcos de la corrida. */
+  system?: SystemReport;
+  /** Fase 19: cargas finales y coeficientes de hélice de cada rotor. */
+  rotors?: Record<string, RotorLoads>;
+  thermal?: ThermalReport;
+  cht?: ChtReport;
+  exchanger?: ExchangerReport | null;
 }
 
 export interface ResidualHistory {
@@ -278,7 +499,34 @@ export type VolumeField =
   | "velocity"
   | "nu_tilde"
   | "turbulent_viscosity"
-  | "wall_distance";
+  | "wall_distance"
+  // fase 17.2: gradientes calculados en el posproceso, con máscara de validez (NaN)
+  | "vorticity"
+  | "q_criterion"
+  | "density_gradient"
+  // fases 18–19: presión total y campos del marco del rotor
+  | "total_pressure"
+  | "total_pressure_relative"
+  | "velocity_relative"
+  | "mach_relative"
+  | "velocity_axial"
+  | "velocity_radial"
+  | "velocity_tangential";
+
+/** Método, tratamiento de contorno y máscara de un campo de gradiente (`derived_fields.field_info`). */
+export interface GradientFieldInfo {
+  kind: "gradient";
+  method: string;
+  boundary: string;
+  association: "cell";
+  invalid_cells: number;
+  degenerate_stencil_cells: number;
+  nonfinite_stencil_cells: number;
+  boundary_cells: number;
+  min_stencil_ratio: number | null;
+  stencil_ratio_threshold: number;
+  mask: string;
+}
 
 // ── Posproceso tipado (fase 13, `services/cfd/post_contract.py`) ─────────────
 
@@ -340,8 +588,9 @@ export interface SliceResult {
   origin: number[];
   normal: number[];
   /** Muestreo: por punto (interpolado) o por triángulo (valor de la celda). */
-  sampling?: { mode: SliceSampling; association: "point" | "triangle"; method: string; smooths_discontinuities: boolean; beyond_cell_range: number; beyond_cell_range_max?: number };
+  sampling?: { mode: SliceSampling; association: "point" | "triangle"; method: string; smooths_discontinuities: boolean; beyond_cell_range?: number; beyond_cell_range_max?: number };
   precision?: string;
+  field_info?: GradientFieldInfo | null;
   points: number[];
   triangles: number[];
   /** Celda original de cada triángulo y arista original (par de nodos) de cada punto. */
@@ -377,8 +626,29 @@ export interface StreamlinesResult {
   max: number | null;
 }
 
-export type PostJobKind = "slice" | "streamlines";
-export interface PostJob<T = SliceResult | StreamlinesResult> {
+// ── Isosuperficies y umbral (fase 17.1, `services/cfd/isosurfaces.py`) ───────
+
+export interface IsosurfaceSpec { field: VolumeField; component?: Component | null; value: number; color_field?: VolumeField; color_component?: Component | null; dataset?: DatasetRef }
+export interface ThresholdSpec { field: VolumeField; component?: Component | null; lower?: number | null; upper?: number | null; color_field?: VolumeField; color_component?: Component | null; dataset?: DatasetRef }
+/** Mismo formato de geometría que un corte (puntos, triángulos, valores del campo de color). */
+export interface ExtractResult extends Omit<SliceResult, "origin" | "normal" | "plane"> {
+  kind: "isosurface" | "threshold";
+  iso?: { field: VolumeField; component: Component | null; unit: string; value: number; field_info: GradientFieldInfo | null };
+  filter?: { field: VolumeField; component: Component | null; unit: string; lower: number | null; upper: number | null; field_info: GradientFieldInfo | null };
+  area: number;
+  cells_crossed?: number;
+  candidate_cells?: number;
+  nonfinite_cells?: number;
+  skipped_nonfinite_tets?: number;
+  iso_range?: [number | null, number | null];
+  selected_cells?: number;
+  volume?: number;
+  volume_fraction?: number | null;
+  domain_boundary_faces?: number;
+}
+
+export type PostJobKind = "slice" | "streamlines" | "isosurface" | "threshold";
+export interface PostJob<T = SliceResult | StreamlinesResult | ExtractResult> {
   job_id: string;
   run_id: string;
   kind: PostJobKind;
@@ -410,6 +680,8 @@ export function errorText(body: unknown, fallback: string): string {
     if (Array.isArray(d.errors)) return d.errors.map((e) => (e.campo && e.campo !== "body" ? `${e.campo}: ${e.mensaje}` : e.mensaje)).join(" · ");
   }
   if (typeof detail === "string") return detail;
+  const message = (detail as { message?: unknown } | null)?.message;
+  if (typeof message === "string") return message; // 409 de reanudación: {code, message, problems}
   return fallback;
 }
 
@@ -435,7 +707,7 @@ export const postStreamlines = (id: string, body: { count?: number; seeds?: numb
   post<StreamlinesResult>(`/runs/${encodeURIComponent(id)}/streamlines`, body, signal);
 
 /** Trabajo de posproceso (13.7): encola, espera con `?wait=` y, si se aborta, lo cancela en el servidor. */
-export async function runPostJob<T extends SliceResult | StreamlinesResult>(id: string, kind: PostJobKind, spec: SliceSpec | StreamlineSpec, signal?: AbortSignal): Promise<T> {
+export async function runPostJob<T extends SliceResult | StreamlinesResult | ExtractResult>(id: string, kind: PostJobKind, spec: SliceSpec | StreamlineSpec | IsosurfaceSpec | ThresholdSpec, signal?: AbortSignal): Promise<T> {
   const base = `${run(id)}/post-jobs`;
   let job = await post<PostJob<T>>(`/runs/${encodeURIComponent(id)}/post-jobs`, { kind, spec }, signal);
   const cancel = () => { void fetchWithAuth(`${base}/${encodeURIComponent(job.job_id)}`, { method: "DELETE" }).catch(() => undefined); };
@@ -460,6 +732,18 @@ export const reprojectReport = (id: string, reference: ReferenceSpec) => post<Na
 export async function startNativeSolve(req: CfdNativeRequest): Promise<{ run: NativeRunStatus } | { error: string }> {
   try {
     return { run: await post<NativeRunStatus>("/solve", req) };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * Corrida hija desde el último checkpoint (fase 15). `resume` sólo admite cambios en los criterios de
+ * parada y la logística; `warm_start`, cualquier cambio salvo la malla (se mandan en `changes`).
+ */
+export async function resumeNativeRun(id: string, mode: ResumeMode, changes?: Partial<CfdNativeRequest>): Promise<{ run: NativeRunStatus } | { error: string }> {
+  try {
+    return { run: await post<NativeRunStatus>(`/runs/${encodeURIComponent(id)}/resume`, { mode, ...(changes ? { changes } : {}) }) };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -531,6 +815,69 @@ export async function loadNativeSurface(id: string, partial = false, signal?: Ab
   }
   throw last ?? new SurfaceDecodeError("lectura_incoherente", "la superficie cambió mientras se leía");
 }
+
+// ── Instantáneas por iteración de pseudotiempo (fase 17.3) ──────────────────
+
+export interface SnapshotEntry { generation: number | null; iteration: number | null; bytes: number | null; sha256: string | null; dataset: "partial" | "final" }
+export interface SnapshotList {
+  format: "quasar-cfd-snapshots/1";
+  run_id: string;
+  status: string;
+  /** Siempre la iteración del pseudotiempo: `physical_time` es null (no es un transitorio físico). */
+  axis: { kind: "pseudo_time_iteration"; unit: "iteration"; physical_time: null; note: string };
+  snapshot_every: number | null;
+  snapshot_keep: number;
+  snapshots: SnapshotEntry[];
+}
+export const getNativeSnapshots = (id: string) => getJson<SnapshotList>(`${run(id)}/snapshots`);
+
+/** Superficie de una instantánea conservada: la final o una generación parcial concreta (inmutable). */
+export async function loadSnapshotSurface(id: string, entry: SnapshotEntry, signal?: AbortSignal): Promise<SurfaceData | null> {
+  if (entry.dataset === "final" || entry.generation === null) return loadNativeSurface(id, false, signal);
+  const q = `?partial=true&generation=${entry.generation}`;
+  const ires = await fetchWithAuth(`${run(id)}/surface${q}`, { signal });
+  const body = await ires.json().catch(() => null);
+  if (ires.status === 410) throw new SurfaceDecodeError("generacion_retirada", errorText(body, "HTTP 410"));
+  if (!ires.ok) throw new SurfaceDecodeError("indice", errorText(body, `HTTP ${ires.status}`));
+  const index = body as SurfaceIndex;
+  const bres = await fetchWithAuth(`${run(id)}/surface.bin${q}`, { signal });
+  if (bres.status === 410) throw new SurfaceDecodeError("generacion_retirada", "HTTP 410");
+  if (!bres.ok) throw new SurfaceDecodeError("binario", `HTTP ${bres.status}`);
+  const buf = await bres.arrayBuffer();
+  if (buf.byteLength !== index.bytes) throw new SurfaceDecodeError("longitud", `el binario tiene ${buf.byteLength} bytes y el índice dice ${index.bytes}`);
+  if (index.sha256) {
+    const digest = await sha256Hex(buf);
+    if (digest !== null && digest !== index.sha256) throw new SurfaceDecodeError("hash", "el hash del binario no coincide con el índice");
+  }
+  return decodeSurface(index, buf);
+}
+
+// ── Estudio de convergencia de malla (fase 17.6) ────────────────────────────
+
+export interface GridTriplet {
+  r21: number; r32: number; epsilon21: number; epsilon32: number; R: number | null;
+  convergence: "monotonic" | "oscillatory" | "divergent" | "unmeasurable" | null;
+  observed_order: number | null; order_iteration_converged: boolean | null; extrapolated: number | null;
+  e_a21: number | null; e_ext21: number | null; gci_fine: number | null; gci_medium: number | null;
+  asymptotic_ratio: number | null; asymptotic: boolean; reasons: string[];
+}
+export interface GridStudy {
+  format: "quasar-cfd-grid-convergence/1";
+  method: string;
+  quantity: string;
+  p_formal: number;
+  dimension: number | null;
+  tolerances: Record<string, number | number[]>;
+  grids: { label: string; run_id?: string; cells?: number; h: number; value: number; iterative_error: number | null; termination?: string; converged?: boolean }[];
+  used: string[];
+  prerequisites: { check: string; ok: boolean; detail: string }[];
+  verdict: "asymptotic" | "not_asymptotic" | "oscillatory" | "divergent" | "unmeasurable" | "prerequisites_not_met";
+  result: GridTriplet | null;
+  domain_note: string;
+  scope: string;
+}
+export const postGridConvergence = (body: { run_ids: string[]; quantity: "cd" | "cl"; p_formal?: number }, signal?: AbortSignal) =>
+  post<GridStudy>("/grid-convergence", body, signal);
 
 /** Como `loadNativeSurface`, pero null también si falla (para los consumidores tolerantes). */
 export async function getNativeSurface(id: string, partial = false): Promise<SurfaceData | null> {
@@ -638,6 +985,11 @@ export async function downloadNative(id: string, format: "vtu" | "csv" | "report
 // ── Pantalla 3: formulario del caso ──────────────────────────────────────────
 
 export interface CfdCaseForm {
+  title?: string;
+  flightConditions?: FlightConditions | null;
+  flightDirection?: number[] | null;
+  /** Instantáneas parciales que se conservan (17.3); el solver guarda una cada `snapshot_every`. */
+  snapshotKeep?: number;
   physics: PhysicsModel;
   saFreestreamRatio?: number;
   speedMode: "velocity" | "mach";
@@ -654,6 +1006,9 @@ export interface CfdCaseForm {
   boundaries: Record<string, BoundarySpec>;
   numerics: NumericsSpec;
   convergence: ConvergenceSpec;
+  /** Fase 19 (pantalla 12): rotor con pared que gira o región MRF; null o ausente ⇒ sin rotación. */
+  rotation?: RotationForm | null;
+  periodic?: RotationalPeriodicSpec[];
 }
 
 export function defaultCaseForm(): CfdCaseForm {
@@ -771,8 +1126,10 @@ export interface FormIssue {
 }
 
 /** Problemas que impiden lanzar (espejo de la validación cruzada del contrato), o []. */
-export function formIssues(form: CfdCaseForm, zones: MeshZone[], engine: CfdEngine): FormIssue[] {
+export function formIssues(form: CfdCaseForm, zones: MeshZone[], engine: CfdEngine, cellZones: CellZoneInfo[] = []): FormIssue[] {
   const out: FormIssue[] = [];
+  out.push(...periodicIssues(form, zones, engine));
+  if (form.rotation) out.push(...rotationIssues(form.rotation, zones, cellZones, engine));
   const pos = (x: number | null | undefined) => typeof x === "number" && Number.isFinite(x) && x > 0;
   if (!pos(form.pressure) || !pos(form.temperature)) out.push({ key: "cad.cfd.physics.issue.state" });
   if (form.speedMode === "velocity" ? !(form.velocity >= 0) : !(form.mach >= 0)) out.push({ key: "cad.cfd.physics.issue.speed" });
@@ -780,9 +1137,16 @@ export function formIssues(form: CfdCaseForm, zones: MeshZone[], engine: CfdEngi
   if (model) out.push({ key: model });
   if (engine === "fluent") return out;
   const fs = freestream(form, null);
-  if (form.physics === "sa" && !zones.some((z) => zoneCondition(form, z).type === "no_slip_wall")) out.push({ key: "cad.cfd.physics.issue.saWall" });
-  const outletP = zones.map((z) => zoneCondition(form, z)).filter((b) => b.type === "pressure_outlet").map((b) => b.pressure ?? form.pressure);
-  for (const z of zones) {
+  const physicalZones = zones.filter(z => !periodicZone(form, z.name));
+  if (form.physics === "sa" && !physicalZones.some((z) => zoneCondition(form, z).type === "no_slip_wall")) out.push({ key: "cad.cfd.physics.issue.saWall" });
+  for (const z of physicalZones) {
+    const b = zoneCondition(form, z);
+    if (b.type !== "no_slip_wall") continue;
+    const mode = wallThermalMode(b);
+    if (mode === "conflict" || mode === "incomplete") out.push({ key: `cad.cfd.physics.issue.wallThermal_${mode}`, vars: { zone: z.name } });
+  }
+  const outletP = physicalZones.map((z) => zoneCondition(form, z)).filter((b) => b.type === "pressure_outlet").map((b) => b.pressure ?? form.pressure);
+  for (const z of physicalZones) {
     const b = zoneCondition(form, z);
     const lim = engineLimit(engine, b.type, form.physics);
     if (lim) out.push({ key: lim, vars: { zone: z.name } });
@@ -796,10 +1160,13 @@ export function formIssues(form: CfdCaseForm, zones: MeshZone[], engine: CfdEngi
   return out;
 }
 
-/** Petición `cfd-native/1.0` a partir del formulario (sólo para el motor Quasar). */
-export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: MeshZone[], direction?: string | number[] | null): CfdNativeRequest {
-  const boundaries: Record<string, BoundarySpec> = {};
-  const names = new Set(zones.map((z) => z.name));
+/** Petición `cfd-native/1.1` a partir del formulario (sólo para el motor Quasar). Con rotación lleva
+ * `system` (`lib/cfdRotation.ts`) y el gas va como material, sin `fluid`. */
+export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: MeshZone[], direction?: string | number[] | null,
+  cellZones: CellZoneInfo[] = []): CfdNativeRequest {
+  let boundaries: Record<string, BoundarySpec> = {};
+  const physicalZones = zones.filter(z => !periodicZone(form, z.name));
+  const names = new Set(physicalZones.map((z) => z.name));
   for (const [name, b] of Object.entries(form.boundaries)) {
     if (!names.has(name)) continue;
     const spec: BoundarySpec = { type: b.type };
@@ -809,23 +1176,32 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
     }
     boundaries[name] = spec;
   }
+  const rotation = form.rotation ? buildRotationSystem(form.rotation, form.fluid, cellZones) : null;
+  if (rotation) boundaries = withWallFrames(boundaries, rotation.frames, physicalZones, (z) => defaultBoundary(z.kind, form.physics));
+  const periodic = (form.periodic ?? []).map(p => ({ ...p, axis: unitAxis(p.axis) ?? p.axis }));
+  const system: CfdSystemSpec | null = rotation?.system ?? (periodic.length ? { contract: "cfd-system/1.0" as const,
+    regions: [{ id: "fluid", material: "gas" }], materials: [caseGasMaterial(form.fluid)] } : null);
+  if (system && periodic.length) system.periodic = periodic;
   return {
     contract: "cfd-native/1.1",
+    title: form.title || null,
+    flight_conditions: form.flightConditions ?? null,
     mesh_run_id: meshRunId,
     physics: form.physics,
     ...(form.physics === "sa" ? { sa_freestream_ratio: form.saFreestreamRatio ?? 3 } : {}),
-    fluid: { ...form.fluid },
+    ...(system ? { system } : { fluid: { ...form.fluid } }),
     freestream: {
       ...(form.speedMode === "velocity" ? { velocity: form.velocity } : { mach: form.mach }),
       pressure: form.pressure,
       temperature: form.temperature,
-      ...(direction !== undefined && direction !== null ? { direction } : {}),
+      ...(form.flightConditions ? { direction: form.flightDirection ?? null } : direction !== undefined && direction !== null ? { direction } : {}),
     },
     boundaries,
     numerics: { ...form.numerics },
     convergence: { ...form.convergence },
     reference: { ...form.reference, area: form.refArea, length: form.refLength },
     snapshot_every: 25,
+    snapshot_keep: form.snapshotKeep ?? 3,
   };
 }
 
@@ -833,8 +1209,13 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
 export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
   const base = defaultCaseForm();
   const fs = req.freestream;
+  const rot = rotationFromSystem(req.system, req.boundaries);
   return {
     ...base,
+    title: req.title ?? "",
+    snapshotKeep: req.snapshot_keep ?? 3,
+    flightConditions: req.flight_conditions ?? null,
+    flightDirection: Array.isArray(fs.direction) ? fs.direction : null,
     physics: req.physics,
     saFreestreamRatio: req.sa_freestream_ratio ?? 3,
     speedMode: fs.mach !== null && fs.mach !== undefined ? "mach" : "velocity",
@@ -845,8 +1226,14 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
     refLength: req.reference?.length ?? null,
     refArea: req.reference?.area ?? null,
     reference: { ...req.reference, ...(req.contract === "cfd-native/1.0" ? { lift_direction: req.reference.lift_direction ?? [0, 1, 0] } : {}) },
-    fluid: { ...base.fluid, ...req.fluid },
-    boundaries: { ...req.boundaries },
+    fluid: { ...base.fluid, ...req.fluid, ...fluidFromSystem(req.system) },
+    boundaries: Object.fromEntries(Object.entries(req.boundaries).map(([k, b]) => {
+      const rest = { ...b };
+      delete rest.frame;
+      return [k, rest];
+    })),
+    rotation: rot?.rotation ?? null,
+    periodic: req.system?.periodic?.map(p => ({ ...p, zones: [...p.zones], axis: [...p.axis], origin: [...p.origin] })) ?? [],
     numerics: { ...base.numerics, ...req.numerics },
     convergence: { ...base.convergence, ...req.convergence },
   };

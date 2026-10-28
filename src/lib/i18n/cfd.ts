@@ -10,11 +10,17 @@ import { cfdRunEn, cfdRunEs } from "./cfdRun";
 import { cfdPostEn, cfdPostEs } from "./cfdPost";
 import { cfdViewEn, cfdViewEs } from "./cfdView";
 import { cfdDiagnosticsEn, cfdDiagnosticsEs } from "./cfdDiagnostics";
+import { cfdRotationEn, cfdRotationEs } from "./cfdRotation";
+import { cfdPeriodicEn, cfdPeriodicEs } from "./cfdPeriodic";
+import { cfdThermalEn, cfdThermalEs } from "./cfdThermal";
 
 export const cfdEn = {
   hitl: cfdHitlEn,
   post: cfdPostEn,
   diagnostics: cfdDiagnosticsEn,
+  rotation: cfdRotationEn,
+  periodic: cfdPeriodicEn,
+  thermal: cfdThermalEn,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",
@@ -181,6 +187,9 @@ export const cfdEs: Widen<typeof cfdEn> = {
   hitl: cfdHitlEs,
   post: cfdPostEs,
   diagnostics: cfdDiagnosticsEs,
+  rotation: cfdRotationEs,
+  periodic: cfdPeriodicEs,
+  thermal: cfdThermalEs,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",

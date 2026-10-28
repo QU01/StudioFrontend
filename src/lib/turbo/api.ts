@@ -301,7 +301,7 @@ export interface RunView {
   y?: Record<string, number>;
   units?: Record<string, string>;
   /** Mesh size, as MULTALL printed it. Present once the run has finished. */
-  grid?: { IM?: number; JM?: number; KM?: number } | null;
+  grid?: { IM?: number; JM?: number; KM?: number; JM_total?: number } | null;
   /** Mesh flags the solver declares and keeps running through anyway. */
   mesh?: Record<string, unknown> | null;
 }

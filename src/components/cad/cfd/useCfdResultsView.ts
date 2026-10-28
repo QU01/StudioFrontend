@@ -22,10 +22,15 @@
 //   (`useCfdPostItems`).
 // - Cámara: órdenes al visor (vistas, encuadre, proyección) y el último estado que informa.
 // - Vistas: `toViewBody` / `applyView` (`quasar-cfd-view/1`, con los cortes y las líneas de la 13).
+// - Extracciones (17.1): isosuperficies y umbrales con nombre, definidos por cualquier campo de volumen
+//   que los admita y coloreados con el campo de volumen vigente (comparten capa y escala con los
+//   cortes). Un barrido de valores (17.3) recorre valores del campo, no tiempo. Con `volumeEnabled`
+//   falso (una instantánea parcial a la vista) no se piden: la solución por celda es la final.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   runPostJob,
+  type ExtractResult,
   type PlaneInfo,
   type SliceResult,
   type SliceSpec,
@@ -62,6 +67,7 @@ import {
   type SliceDef,
 } from "@/lib/cfdSlices";
 import { DEFAULT_LAYERS, VIEW_SCHEMA, type CameraState, type FieldChoice, type LayerId, type LayerState, type Layers, type LegendState, type ViewBody, type ViewDoc } from "@/lib/cfdView";
+import { MAX_EXTRACTS, defaultExtract, extractSpec, extractSummary, isoSweepValues, type ExtractDef, type ExtractKind, type ExtractSummary } from "@/lib/cfdExtracts";
 import { useCfdPostItems, type PostEntry } from "./useCfdPostItems";
 import { useCfdDiagnostics, type CfdDiagnosticsState } from "./useCfdDiagnostics";
 
@@ -110,6 +116,19 @@ export interface SliceLayerView {
   values: (number | null)[] | null;
   active: boolean;
   pending: boolean;
+}
+
+/** Estado de una isosuperficie o un umbral: lo calculado, si está pendiente y lo que declara. */
+export interface ExtractState {
+  result: ExtractResult | null;
+  busy: boolean;
+  error: string | null;
+  at: number | null;
+  pending: boolean;
+  fieldMatches: boolean;
+  summary: ExtractSummary | null;
+  /** El campo que la define admite esta operación en la corrida. */
+  supported: boolean;
 }
 
 export interface CfdResultsView {
@@ -171,7 +190,7 @@ export interface CfdResultsView {
   seedPoints: { points: number[]; ok: boolean[] } | null;
   autoApply: boolean;
   setAutoApply: (on: boolean) => void;
-  busy: "slice" | "streamlines" | "seeds" | null;
+  busy: "slice" | "streamlines" | "seeds" | "extract" | null;
   error: string | null;
   cancelAll: () => void;
   scales: Record<string, ScaleSpec>;
@@ -187,8 +206,19 @@ export interface CfdResultsView {
   onCamera: (c: CameraState) => void;
   cameraCommand: CameraCommand | null;
   commandCamera: (c: CameraOrder) => void;
+  // extracciones (17.1) y barrido de valores (17.3)
+  extracts: ExtractDef[];
+  extractStates: Record<string, ExtractState>;
+  addExtract: (kind: ExtractKind) => void;
+  updateExtract: (id: string, patch: Partial<ExtractDef>) => void;
+  removeExtract: (id: string) => void;
+  computeExtract: (id: string) => Promise<void>;
+  startIsoSweep: (id: string, steps: number) => Promise<void>;
+  isoSweep: { id: string; total: number; step: number; value: number } | null;
+  /** Las operaciones de volumen están disponibles (no con una instantánea parcial a la vista). */
+  volumeEnabled: boolean;
   /** Un análisis de la vista abierta que hay que volver a calcular (los cortes y las líneas no se guardan). */
-  pendingAnalysis: ("slice" | "streamlines")[];
+  pendingAnalysis: ("slice" | "streamlines" | "extract")[];
   toViewBody: (title: string) => ViewBody | null;
   applyView: (doc: ViewDoc) => string[];
 }
@@ -204,7 +234,7 @@ function defaultZones(surface: SurfaceData): Set<number> {
 const componentOf = (d: FieldDescriptor | null, c: FieldChoice) => (d && d.components.length ? c.component ?? "magnitude" : null);
 const display = (vals: (number | null)[], conv: { scale: number; offset: number }) => vals.map((v) => (v === null ? null : v * conv.scale + conv.offset));
 
-export function useCfdResultsView(runId: string | null, surface: SurfaceData | null, catalogIn?: FieldCatalog | null, refLength?: number | null): CfdResultsView {
+export function useCfdResultsView(runId: string | null, surface: SurfaceData | null, catalogIn?: FieldCatalog | null, refLength?: number | null, volumeEnabled = true): CfdResultsView {
   const diagnostics = useCfdDiagnostics(runId, surface?.index.sha256, !!surface && !surface.index.partial);
   const catalog = useMemo(() => catalogIn ?? (surface && runId ? fallbackCatalog(surface, runId) : null), [catalogIn, surface, runId]);
   const [choice, setChoice] = useState<{ surface: FieldChoice; volume: FieldChoice }>({ surface: DEFAULT_SURFACE, volume: DEFAULT_VOLUME });
@@ -215,7 +245,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const [legend, setLegendState] = useState<LegendState>({ show: true, title: null, ticks: 5 });
   const [camera, setCamera] = useState<CameraState | null>(null);
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
-  const [pendingAnalysis, setPendingAnalysis] = useState<("slice" | "streamlines")[]>([]);
+  const [pendingAnalysis, setPendingAnalysis] = useState<("slice" | "streamlines" | "extract")[]>([]);
   const [revision, setRevision] = useState({ surface, value: 0 });
   if (revision.surface !== surface) setRevision({ surface, value: revision.value + 1 });
 
@@ -233,7 +263,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const sComp = componentOf(surfaceField, choice.surface);
   const vComp = componentOf(volumeField, choice.volume);
   const volumeName = volumeField?.source.kind === "cell" ? (volumeField.source.name as VolumeField) : null;
-  const volumeReady = !!volumeField && volumeField.available && !!volumeName && volumeField.operations.includes("slice");
+  const volumeReady = volumeEnabled && !!volumeField && volumeField.available && !!volumeName && volumeField.operations.includes("slice");
 
   // ── cortes con nombre y líneas (fase 13) ──
   const [slices, setSlices] = useState<SliceDef[]>([defaultSlice()]);
@@ -245,7 +275,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
 
   // Aislamiento (H05): otra corrida u otra revisión de la superficie descarta todo lo calculado.
   const datasetKey = JSON.stringify([runId, "surface", revision.value]);
-  const { items, request, cancel, drop } = useCfdPostItems<SliceResult | StreamlinesResult>(datasetKey);
+  const { items, request, cancel, drop } = useCfdPostItems<SliceResult | StreamlinesResult | ExtractResult>(datasetKey);
   const fieldKey = requestKey([volumeName, vComp]);
   const geomOf = useCallback((d: SliceDef) => requestKey([d.plane, d.sampling]), []);
   const lineGeom = requestKey([lineSettings]);
@@ -285,6 +315,29 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     await request("seeds", lineGeom, (signal) => runPostJob<StreamlinesResult>(runId, "streamlines", spec, signal));
   }, [runId, volumeReady, lineSpec, request, lineGeom]);
 
+  // ── isosuperficies y umbrales (17.1) ──
+  const [extracts, setExtracts] = useState<ExtractDef[]>([]);
+  const [isoSweep, setIsoSweep] = useState<{ id: string; total: number; step: number; value: number } | null>(null);
+  const extractGeom = useCallback((d: ExtractDef) => requestKey([d.kind, d.field.id, d.field.component, d.value, d.lower, d.upper]), []);
+  const extractField = useCallback((d: ExtractDef) => {
+    const f = fieldById(catalog, d.field.id);
+    const name = f?.source.kind === "cell" ? (f.source.name as VolumeField) : null;
+    const ok = volumeEnabled && !!f && f.available && !!name && f.operations.includes(d.kind);
+    return { f, name, ok, comp: f && f.components.length ? d.field.component ?? "magnitude" : null };
+  }, [catalog, volumeEnabled]);
+  const computeExtractDef = useCallback(async (d: ExtractDef) => {
+    const { name, ok, comp } = extractField(d);
+    if (!runId || !ok || !name) return false;
+    const spec = extractSpec(d, name, comp, volumeReady && volumeName ? { name: volumeName, component: vComp } : null);
+    if (!spec) return false;
+    const done = await request(`extract:${d.id}`, `${extractGeom(d)}§${fieldKey}`, (signal) => runPostJob<ExtractResult>(runId, d.kind, spec, signal));
+    if (done) {
+      setLayers((l) => (l.slice.visible ? l : { ...l, slice: { ...l.slice, visible: true } }));
+      setPendingAnalysis((p) => p.filter((x) => x !== "extract"));
+    }
+    return done;
+  }, [runId, extractField, volumeReady, volumeName, vComp, request, extractGeom, fieldKey]);
+
   const active = slices.find((s) => s.id === activeSlice) ?? slices[0];
   const computeSlice = useCallback(async () => { if (active) await computeSliceDef(active); }, [active, computeSliceDef]);
   const computeAllSlices = useCallback(async () => { await Promise.all(slices.filter((s) => s.visible).map((s) => computeSliceDef(s))); }, [slices, computeSliceDef]);
@@ -293,8 +346,8 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   // del corte y de las líneas y sólo vuelve a muestrear); con «aplicar al cambiar», también lo que
   // cambió de plano o de parámetros, tras una pausa (debounce): mover un control deprisa lanza un solo
   // trabajo, y cada petición nueva de un elemento cancela la anterior en el servidor.
-  const latestCompute = useRef({ computeSliceDef, computeLines });
-  useEffect(() => { latestCompute.current = { computeSliceDef, computeLines }; });
+  const latestCompute = useRef({ computeSliceDef, computeLines, computeExtractDef });
+  useEffect(() => { latestCompute.current = { computeSliceDef, computeLines, computeExtractDef }; });
   const toRun: { id: string; debounce: boolean }[] = [];
   for (const d of slices) {
     const e = items[`slice:${d.id}`];
@@ -306,6 +359,12 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     const sameGeom = (e.applied ?? "").split("§")[0] === geomOf(d);
     if (sameGeom && e.applied) toRun.push({ id: d.id, debounce: false });
     else if (autoApply && d.visible && !sweep) toRun.push({ id: d.id, debounce: true });
+  }
+  // una extracción ya calculada sólo se vuelve a pedir sola si cambia el campo de color
+  for (const d of extracts) {
+    const e = items[`extract:${d.id}`];
+    if (!e || e.tried === `${extractGeom(d)}§${fieldKey}` || isoSweep) continue;
+    if (e.applied && e.applied.split("§")[0] === extractGeom(d)) toRun.push({ id: `x:${d.id}`, debounce: false });
   }
   const le = items.lines;
   if (le && le.tried !== `${lineGeom}§${fieldKey}`) {
@@ -319,7 +378,10 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     const timer = setTimeout(() => {
       for (const { id } of toRun) {
         if (id === "lines") void latestCompute.current.computeLines();
-        else {
+        else if (id.startsWith("x:")) {
+          const d = extracts.find((x) => x.id === id.slice(2));
+          if (d) void latestCompute.current.computeExtractDef(d);
+        } else {
           const d = slices.find((s) => s.id === id);
           if (d) void latestCompute.current.computeSliceDef(d);
         }
@@ -377,6 +439,38 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   }, [active, sweep, updateSlice, computeSliceDef]);
   const stopSweep = useCallback(() => { sweepStop.current = true; }, []);
 
+  const addExtract = useCallback((kind: ExtractKind) => {
+    if (extracts.length >= MAX_EXTRACTS) return;
+    const usable = (catalog?.fields ?? []).find((f) => f.available && f.association === "cell" && f.operations.includes(kind));
+    const field = fieldById(catalog, choice.volume.id)?.operations.includes(kind) ? choice.volume : usable ? { id: usable.id, component: null, display_unit: null } : choice.volume;
+    setExtracts([...extracts, defaultExtract(kind, extracts, field)]);
+  }, [extracts, catalog, choice.volume]);
+  const updateExtract = useCallback((id: string, patch: Partial<ExtractDef>) => setExtracts((all) => all.map((x) => (x.id === id ? { ...x, ...patch } : x))), []);
+  const removeExtract = useCallback((id: string) => {
+    drop(`extract:${id}`);
+    setExtracts((all) => all.filter((x) => x.id !== id));
+  }, [drop]);
+  const computeExtract = useCallback(async (id: string) => {
+    const d = extracts.find((x) => x.id === id);
+    if (d) await computeExtractDef(d);
+  }, [extracts, computeExtractDef]);
+  const startIsoSweep = useCallback(async (id: string, steps: number) => {
+    const d = extracts.find((x) => x.id === id);
+    if (!d || d.kind !== "isosurface" || isoSweep || sweep) return;
+    const last = items[`extract:${id}`]?.data as ExtractResult | null | undefined;
+    const stats = extractField(d).f?.stats;
+    const lo = last?.iso_range?.[0] ?? stats?.min ?? null;
+    const hi = last?.iso_range?.[1] ?? stats?.max ?? null;
+    const values = isoSweepValues(lo, hi, steps);
+    sweepStop.current = false;
+    for (let k = 0; k < values.length && !sweepStop.current; k++) {
+      setIsoSweep({ id, total: values.length, step: k + 1, value: values[k] });
+      updateExtract(id, { value: values[k] });
+      if (!(await computeExtractDef({ ...d, value: values[k] }))) break;
+    }
+    setIsoSweep(null);
+  }, [extracts, isoSweep, sweep, items, extractField, updateExtract, computeExtractDef]);
+
   const setLineSettings = useCallback((patch: Partial<LineSettings>) => setLineSettingsState((s) => ({ ...s, ...patch })), []);
 
   // ── estado de cada corte: resultado, procedencia y si está pendiente ──
@@ -399,6 +493,24 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     }
     return out;
   }, [slices, items, geomOf, fieldKey, volumeName, vComp, planeOf]);
+  const extractStates = useMemo(() => {
+    const out: Record<string, ExtractState> = {};
+    for (const d of extracts) {
+      const e = items[`extract:${d.id}`] as PostEntry<ExtractResult> | undefined;
+      const result = (e?.data as ExtractResult | null) ?? null;
+      out[d.id] = {
+        result,
+        busy: !!e?.busy,
+        error: e?.error ?? null,
+        at: e?.at ?? null,
+        pending: !!result && (e?.applied ?? "") !== `${extractGeom(d)}§${fieldKey}`,
+        fieldMatches: !!result && result.field === volumeName && (result.component ?? null) === (vComp ?? null),
+        summary: result ? extractSummary(result) : null,
+        supported: extractField(d).ok,
+      };
+    }
+    return out;
+  }, [extracts, items, extractGeom, fieldKey, volumeName, vComp, extractField]);
   const linesEntry = items.lines as PostEntry<StreamlinesResult> | undefined;
   const linesData = (linesEntry?.data as StreamlinesResult | null) ?? null;
   const linesPending = !!linesData && linesEntry?.applied !== `${lineGeom}§${fieldKey}`;
@@ -406,7 +518,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const seedEntry = items.seeds as PostEntry<StreamlinesResult> | undefined;
   const seedPreview = seedEntry?.data && seedEntry.applied === lineGeom ? (seedEntry.data as StreamlinesResult) : null;
   const slice = sliceStates[active?.id ?? ""]?.result ?? null;
-  const busy = Object.entries(items).some(([k, e]) => e.busy && k.startsWith("slice:")) ? "slice" : items.lines?.busy ? "streamlines" : items.seeds?.busy ? "seeds" : null;
+  const busy = Object.entries(items).some(([k, e]) => e.busy && k.startsWith("slice:")) ? "slice" : items.lines?.busy ? "streamlines" : items.seeds?.busy ? "seeds" : Object.entries(items).some(([k, e]) => e.busy && k.startsWith("extract:")) ? "extract" : null;
   const error = items[`slice:${active?.id}`]?.error ?? items.lines?.error ?? items.seeds?.error ?? null;
   const cancelAll = useCallback(() => {
     sweepStop.current = true;
@@ -449,8 +561,15 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       const geo = sliceGeometry(st.result, raw ?? []);
       out.push({ id: d.id, points: geo.points, triangles: geo.triangles, values: raw ? geo.values : null, active: d.id === active?.id, pending: st.pending, raw, weights: sliceWeights(st.result) });
     }
+    for (const d of extracts) {
+      const st = extractStates[d.id];
+      if (!d.visible || !st?.result?.triangles?.length) continue;
+      const raw = st.fieldMatches && vDisplay ? display(st.result.values ?? [], vDisplay) : null;
+      const geo = sliceGeometry(st.result, raw ?? []);
+      out.push({ id: `x:${d.id}`, points: geo.points, triangles: geo.triangles, values: raw ? geo.values : null, active: false, pending: st.pending, raw, weights: sliceWeights(st.result) });
+    }
     return out;
-  }, [slices, sliceStates, vDisplay, active]);
+  }, [slices, sliceStates, extracts, extractStates, vDisplay, active]);
   const lineValues = useMemo(() => (linesData && linesFieldMatches && vDisplay ? (linesData.lines ?? []).map((l) => display(l.values ?? [], vDisplay)) : null), [linesData, linesFieldMatches, vDisplay]);
 
   const { bars, layerScale } = useMemo(() => {
@@ -520,9 +639,10 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       slices,
       active_slice: active?.id ?? null,
       line_params: lineSettings,
+      extracts,
       legend,
     };
-  }, [runId, surface, camera, layers, visibleZones, isolatedZone, selectedZone, choice, sComp, vComp, bars, active, slices, lineSettings, legend]);
+  }, [runId, surface, camera, layers, visibleZones, isolatedZone, selectedZone, choice, sComp, vComp, bars, active, slices, lineSettings, extracts, legend]);
 
   const applyView = useCallback((doc: ViewDoc): string[] => {
     const notes: string[] = [];
@@ -536,6 +656,11 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     setSlices(restored);
     setActiveSlice(doc.active_slice && restored.some((s) => s.id === doc.active_slice) ? doc.active_slice : restored[0].id);
     setLineSettingsState(doc.line_params ?? { ...DEFAULT_LINES, seeding: { kind: "auto", count: doc.streamlines.count } });
+    setExtracts(doc.extracts ?? []);
+    for (const x of doc.extracts ?? []) {
+      const f = fieldById(catalog, x.field.id);
+      if (!f || !f.available) notes.push(`field:${x.field.id}`);
+    }
     if (surface) {
       const idx = (n: string | null) => (n === null ? null : surface.index.zones.find((z) => z.name === n)?.index ?? null);
       const visible = surface.index.zones.filter((z) => doc.zones.visible.includes(z.name)).map((z) => z.index);
@@ -548,7 +673,7 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       const f = c ? fieldById(catalog, c.id) : null;
       if (c && (!f || !f.available)) notes.push(`field:${c.id}`);
     }
-    setPendingAnalysis((["slice", "streamlines"] as const).filter((k) => doc.layers[k]?.visible));
+    setPendingAnalysis([...(["slice", "streamlines"] as const).filter((k) => doc.layers[k]?.visible), ...(doc.extracts?.length ? (["extract"] as const) : [])]);
     setCameraCommand((c) => ({ nonce: (c?.nonce ?? 0) + 1, kind: "set", state: doc.camera }));
     return notes;
   }, [catalog, items, drop, surface]);
@@ -628,6 +753,15 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     onCamera: setCamera,
     cameraCommand,
     commandCamera: (c) => setCameraCommand((prev) => ({ ...c, nonce: (prev?.nonce ?? 0) + 1 })),
+    extracts,
+    extractStates,
+    addExtract,
+    updateExtract,
+    removeExtract,
+    computeExtract,
+    startIsoSweep,
+    isoSweep,
+    volumeEnabled,
     pendingAnalysis,
     toViewBody,
     applyView,

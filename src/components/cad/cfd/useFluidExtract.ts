@@ -38,7 +38,8 @@ export interface UseFluidExtract {
 }
 
 async function exportDraftStep(draftId: string): Promise<{ path: string } | { error: string }> {
-  const out = await exportCadDraft(draftId, { outputs: ["step"] });
+  // El backend exige siempre STEP y STL al exportar un borrador (D-160), como `MeshStudio` al mallar.
+  const out = await exportCadDraft(draftId, { outputs: ["step", "stl"] });
   if (!("ok" in out)) {
     return { error: "unavailable" in out ? out.unavailable.reason : "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error };
   }

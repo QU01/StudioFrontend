@@ -1,4 +1,5 @@
 import { turboEs } from "./turbo";
+import { turboGuideEs } from "./turboGuide";
 // Spanish dictionary. Typed as `Dictionary` (the widened shape of `en`), so an
 // omitted or misspelled key fails `tsc --noEmit` rather than silently falling
 // back to English at runtime.
@@ -746,6 +747,7 @@ export const es: Dictionary = {
     // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
     cfd: cfdEs,
     turbo: turboEs,
+    turboGuide: turboGuideEs,
     nav: {
       label: "CAD",
     },
@@ -1472,6 +1474,9 @@ export const es: Dictionary = {
         solid: "Sólido (FEM)",
         externalHint: "Se crea un recinto alrededor del cuerpo; entrada, salida y campo lejano se etiquetan solos.",
         internalHint: "El sólido es el volumen de fluido (conducto, tobera…). Define entrada y salida en Selecciones.",
+        perSolid: "Una región de volumen por sólido",
+        perSolidHint: "Conserva cada sólido del STEP como región de volumen propia (region-1, region-2… en el orden del fichero) con caras comunes conformes. Para un rotor (MRF) el STEP tiene que traer el cilindro del rotor (con las palas restadas) y el fluido exterior como sólidos que se tocan.",
+        perSolidNoInflation: "Todavía no se combina con capas de inflación: desactiva «Una región de volumen por sólido» para añadir capas.",
         flowDir: "dirección del flujo",
         stlUnits: "unidades del STL",
         upstream: "aguas arriba (×L)",

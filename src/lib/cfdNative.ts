@@ -191,7 +191,10 @@ export interface CfdSystemSpec {
   coupling?: { max_outer_iterations?: number; relaxation?: number; relaxation_mode?: "aitken" | "fixed"; heat_balance_rel?: number;
     interface_temperature_abs?: number; scheme?: "robin" | "dirichlet_neumann"; inner_iterations?: number; robin_h?: number | null;
     balances?: ("mass" | "momentum" | "energy")[] };
-  time?: { mode: "steady" | "transient"; physical?: { dt: number; end_time: number; order?: 1 | 2 } | null; pseudo?: "local" };
+  /** Fase 23: tiempo físico con doble paso (una de dt, cfl o steps_per_revolution). */
+  time?: { mode: "steady" | "transient"; physical?: { end_time: number; dt?: number | null; cfl?: number | null;
+    steps_per_revolution?: number | null; order?: 1 | 2; inner_orders?: number; inner_max_iterations?: number;
+    save_every?: number; monitor_points?: number[][] } | null; pseudo?: "local" };
 }
 
 export interface InterfaceCoverage {
@@ -290,6 +293,24 @@ export interface TransportReport {
     enthalpy_diffusion: { reference_temperature: number; max_face_W: number; max_conduction_face_W: number;
       ratio_to_conduction: number | null } };
   zones: Record<string, { mass_flow: number; values: Record<string, number | null> }>;
+}
+
+/** Estadística de una señal del transitorio (fase 23). */
+export interface SignalStatistics {
+  samples: number; defined: boolean; reason?: string; t_start?: number; t_end?: number; mean?: number; rms?: number;
+  min?: number; max?: number; amplitude?: number;
+  spectrum?: { dominant_frequency: number; dominant_amplitude: number; resolution: number | null; window: string } | null;
+  cycles?: { cycle: number; mean: number; amplitude: number }[]; phase_average?: (number | null)[];
+}
+
+/** Tiempo físico con doble paso de tiempo (fase 23). */
+export interface TransientReport {
+  format: string; status: "completed" | "cancelled" | "diverged"; scheme: string; dt: number;
+  dt_policy: { policy: string; period?: number; degrees_per_step?: number; cfl?: number; max_speed?: number };
+  end_time: number; t: number; steps: number; period: number | null; revolutions: number | null;
+  inner: { orders: number; max_iterations: number; cfl_start: number; cfl_max: number; total_iterations: number;
+    unconverged_steps: number; unconverged_first: number[]; mean_iterations: number | null };
+  statistics: Record<string, SignalStatistics>;
 }
 
 /** Calor conjugado (fase 20, T2). Interfaz: positivo del sólido al fluido; contornos del sólido: positivo entrando. */
@@ -419,6 +440,8 @@ export interface NativeRunStatus {
   summary?: { converged: boolean; convergence_status: string; iterations: number; cd: number | null; cl: number | null; mass_imbalance: number | null };
   error?: { code: string; message: string; field?: string };
   checkpoint?: CheckpointInfo;
+  /** Fase 23: reloj del transitorio en curso. */
+  time?: { t: number; step: number; dt: number; end_time: number; inner_iterations: number; inner_converged: boolean };
   recovery?: RunRecovery;
   lineage?: RunLineage;
   children?: { run_id: string; mode: ResumeMode; created_at: string }[];
@@ -462,6 +485,7 @@ export interface NativeReport {
   cht?: ChtReport;
   exchanger?: ExchangerReport | null;
   transport?: TransportReport;
+  transient?: TransientReport;
 }
 
 export interface ResidualHistory {

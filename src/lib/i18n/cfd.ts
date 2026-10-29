@@ -14,6 +14,7 @@ import { cfdRotationEn, cfdRotationEs } from "./cfdRotation";
 import { cfdPeriodicEn, cfdPeriodicEs } from "./cfdPeriodic";
 import { cfdThermalEn, cfdThermalEs } from "./cfdThermal";
 import { cfdTransportEn, cfdTransportEs } from "./cfdTransport";
+import { cfdTransientEn, cfdTransientEs } from "./cfdTransient";
 
 export const cfdEn = {
   hitl: cfdHitlEn,
@@ -23,6 +24,7 @@ export const cfdEn = {
   periodic: cfdPeriodicEn,
   thermal: cfdThermalEn,
   transport: cfdTransportEn,
+  transient: cfdTransientEn,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",
@@ -193,6 +195,7 @@ export const cfdEs: Widen<typeof cfdEn> = {
   periodic: cfdPeriodicEs,
   thermal: cfdThermalEs,
   transport: cfdTransportEs,
+  transient: cfdTransientEs,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",

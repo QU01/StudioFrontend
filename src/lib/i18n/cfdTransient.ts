@@ -22,6 +22,8 @@ export const cfdTransientEn = {
   policy_cfl: "convective CFL",
   policy_steps_per_revolution: "steps per revolution",
   policy_resumed: "resumed",
+  sliding: "Sliding mesh: the rotor turned {angle}° and its interface was re-intersected every step. GCL volume drift {drift}.",
+  deforming: "Deforming mesh driven by {zones}. GCL volume drift {drift} (relative to the geometric volume).",
 } as const;
 
 export const cfdTransientEs: Widen<typeof cfdTransientEn> = {
@@ -42,4 +44,6 @@ export const cfdTransientEs: Widen<typeof cfdTransientEn> = {
   policy_cfl: "CFL convectivo",
   policy_steps_per_revolution: "pasos por vuelta",
   policy_resumed: "reanudado",
+  sliding: "Malla deslizante: el rotor giró {angle}° y su interfaz se reintersecó en cada paso. Deriva del volumen GCL {drift}.",
+  deforming: "Malla deformable movida por {zones}. Deriva del volumen GCL {drift} (frente al volumen geométrico).",
 };

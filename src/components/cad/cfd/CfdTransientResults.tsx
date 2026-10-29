@@ -24,6 +24,12 @@ export function CfdTransientResults({ report }: { report: NativeReport }) {
         cfl0: fmt(tr.inner.cfl_start, 2), cfl1: fmt(tr.inner.cfl_max, 2) })}</span>
       {tr.revolutions !== null ? <span style={mono(12)}>{t("cad.cfd.transient.revolutions", {
         rev: fmt(tr.revolutions, 4), deg: fmt(tr.dt_policy.degrees_per_step ?? (tr.period ? 360 * tr.dt / tr.period : null), 3) })}</span> : null}
+      {tr.moving_mesh ? <span style={mono(12)} data-testid="cfd-transient-moving">
+        {tr.moving_mesh.kind === "sliding"
+          ? t("cad.cfd.transient.sliding", { angle: fmt(tr.moving_mesh.angle_deg?.[0], 4), drift: fmt(tr.volume_drift, 2) })
+          : t("cad.cfd.transient.deforming", { zones: (tr.moving_mesh.walls ?? []).flatMap(w => w.zones).join(", "),
+            drift: fmt(tr.volume_drift, 2) })}
+      </span> : null}
       {signals.length ? <div className="flex flex-col gap-1" data-testid="cfd-transient-signals">
         <span style={hint}>{t("cad.cfd.transient.signals")}</span>
         <table className="w-full" style={{ ...mono(11), borderCollapse: "collapse" }}>

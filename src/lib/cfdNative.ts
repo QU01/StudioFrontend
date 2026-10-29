@@ -194,7 +194,9 @@ export interface CfdSystemSpec {
   /** Fase 23: tiempo físico con doble paso (una de dt, cfl o steps_per_revolution). */
   time?: { mode: "steady" | "transient"; physical?: { end_time: number; dt?: number | null; cfl?: number | null;
     steps_per_revolution?: number | null; order?: 1 | 2; inner_orders?: number; inner_max_iterations?: number;
-    save_every?: number; monitor_points?: number[][] } | null; pseudo?: "local" };
+    save_every?: number; monitor_points?: number[][]; rotor_motion?: "mrf" | "sliding";
+    boundary_motion?: { zones: string[]; amplitude: number[]; frequency: number; phase_deg?: number }[] } | null;
+    pseudo?: "local" };
 }
 
 export interface InterfaceCoverage {
@@ -311,6 +313,10 @@ export interface TransientReport {
   inner: { orders: number; max_iterations: number; cfl_start: number; cfl_max: number; total_iterations: number;
     unconverged_steps: number; unconverged_first: number[]; mean_iterations: number | null };
   statistics: Record<string, SignalStatistics>;
+  /** Fases 23.2–23.3: malla móvil (deslizante o deformable) y deriva del volumen GCL frente al geométrico. */
+  moving_mesh?: { kind: "sliding" | "deforming"; angle_deg?: number[]; t?: number; rotating_cells?: number;
+    walls?: { zones: string[]; amplitude: number[]; frequency: number; phase_deg: number }[] } | null;
+  volume_drift?: number | null;
 }
 
 /** Calor conjugado (fase 20, T2). Interfaz: positivo del sólido al fluido; contornos del sólido: positivo entrando. */

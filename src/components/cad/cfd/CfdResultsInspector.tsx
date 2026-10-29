@@ -39,6 +39,7 @@ import { CfdExtractsPanel } from "./CfdExtractsPanel";
 import { CfdDiagnosticsPanel } from "./CfdDiagnosticsPanel";
 import { CfdRotorResults } from "./CfdRotorResults";
 import { CfdThermalResults } from "./CfdThermalResults";
+import { CfdTransportResults } from "./CfdTransportResults";
 import { CfdPeriodicResults } from "./CfdPeriodicPanel";
 import type { ReactNode } from "react";
 import type { ViewerApi } from "./CfdResultsViewer";
@@ -381,6 +382,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
         <>
           <CfdRotorResults report={report} />
           <CfdThermalResults report={report} />
+          <CfdTransportResults report={report} />
           <CfdPeriodicResults report={report} />
           {quantitative}
           <Block title={t("cad.cfd.view.volumeAnalysis")}>

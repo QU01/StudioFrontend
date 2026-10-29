@@ -270,6 +270,28 @@ export interface ExchangerReport {
   lmtd?: number | null; UA?: number | null; NTU?: number | null; lmtd_reason?: string;
 }
 
+/** Balance global de una especie o escalar transportado (fase 22). Flujos en [φ]·kg/s. */
+export interface TransportBalance {
+  id: string; unit: string; label?: string | null; inflow: number; outflow: number; boundary_diffusion: number;
+  imposed_flux: number; source: number; imbalance: number; flow_defect_term: number; imbalance_rel: number;
+  min: number; max: number; outlet_mean: number | null; source_kind?: string; outlet_index?: number;
+  molar_mass?: number; diffusivity_ref?: number; property_source?: string;
+}
+
+/** Especies miscibles y escalares pasivos (fase 22), acoplamiento de una vía sobre el flujo convergido. */
+export interface TransportReport {
+  format: string; coupling: "one_way"; order: 1 | 2; turbulent_schmidt: number | null; signature: string;
+  converged: boolean; flow_mass_defect: number;
+  solves: Record<string, { iterations: number; max_change: number; linear_solver: string | null }>;
+  species: TransportBalance[]; scalars: TransportBalance[];
+  sum?: { max_abs_error: number; min: number; max: number };
+  mixture?: { species: string[]; molar_mass: { min: number; max: number }; density: { min: number; max: number };
+    cp: { min: number; max: number }; mismatch: { density: number; cp: number; viscosity?: number; conductivity?: number };
+    enthalpy_diffusion: { reference_temperature: number; max_face_W: number; max_conduction_face_W: number;
+      ratio_to_conduction: number | null } };
+  zones: Record<string, { mass_flow: number; values: Record<string, number | null> }>;
+}
+
 /** Calor conjugado (fase 20, T2). Interfaz: positivo del sólido al fluido; contornos del sólido: positivo entrando. */
 export interface ChtReport {
   scheme: "robin" | "dirichlet_neumann";
@@ -439,6 +461,7 @@ export interface NativeReport {
   thermal?: ThermalReport;
   cht?: ChtReport;
   exchanger?: ExchangerReport | null;
+  transport?: TransportReport;
 }
 
 export interface ResidualHistory {

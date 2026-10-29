@@ -319,6 +319,19 @@ export interface TransientReport {
   volume_drift?: number | null;
 }
 
+/** Dos fases inmiscibles con VOF isotermo (fase 24, `quasar-cfd-vof/1`). Masas en kg, por fase [α = 1, α = 0]. */
+export interface VofReport {
+  format: string; phases: [string, string]; time_order: number; velocity_scale: number | null;
+  model: { temperature: number; density_ref: number[]; sound_speed_ref: number[]; [k: string]: unknown };
+  numerics: Record<string, unknown>;
+  mass: { final: number[]; final_volume: number[]; initial?: number[]; initial_volume?: number[]; outflow?: number[];
+    imbalance?: number[]; imbalance_rel?: number[] };
+  alpha: { min: number; max: number; final_min: number; final_max: number };
+  interface: { level: number; isosurface_field: string; band_cells: number; area: number };
+  speed: { max: number; final_max: number };
+  capillary_time_step: number | null;
+}
+
 /** Calor conjugado (fase 20, T2). Interfaz: positivo del sólido al fluido; contornos del sólido: positivo entrando. */
 export interface ChtReport {
   scheme: "robin" | "dirichlet_neumann";
@@ -492,6 +505,7 @@ export interface NativeReport {
   exchanger?: ExchangerReport | null;
   transport?: TransportReport;
   transient?: TransientReport;
+  vof?: VofReport;
 }
 
 export interface ResidualHistory {

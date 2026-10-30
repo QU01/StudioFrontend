@@ -22,6 +22,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import {
   getDesignRun,
+  resumeDesignRun,
   stopDesignRun,
   type DesignRunProgress,
   type DesignRunSnapshot,
@@ -59,6 +60,10 @@ function phaseLabel(t: Translate, phase: string, round: number): string {
       return t("designWorkflows.run.phases.verification");
     case "staircase_verify":
       return t("designWorkflows.run.phases.staircaseVerify");
+    case "sim_verification":
+      return t("designWorkflows.sim.phaseSimVerification");
+    case "residual_ladder":
+      return t("designWorkflows.sim.phaseResidual", { round });
     default:
       return t("designWorkflows.run.phases.fallback");
   }
@@ -90,6 +95,10 @@ export function CampaignRunMonitor({
   const [hvSeries, setHvSeries] = useState<HvPoint[]>([]);
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // Fase 30: reanudar una corrida CFD/FEM interrumpida (el polling se reabre con `pollKey`).
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [pollKey, setPollKey] = useState(0);
 
   // Polling — setTimeout recursivo con cancelación (patrón RunProgressPanel).
   // Sin `active` no hay trabajo oculto; el estado terminal corta el ciclo.
@@ -111,7 +120,12 @@ export function CampaignRunMonitor({
             prev.some((p) => p.round === point.round) ? prev : [...prev, point],
           );
         }
-        if (s.status === "done" || s.status === "stopped" || s.status === "failed") {
+        if (
+          s.status === "done" ||
+          s.status === "stopped" ||
+          s.status === "failed" ||
+          s.status === "interrupted"
+        ) {
           return; // estado terminal: detener el polling.
         }
       }
@@ -124,7 +138,20 @@ export function CampaignRunMonitor({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [runId, active]);
+  }, [runId, active, pollKey]);
+
+  const handleResume = useCallback(async () => {
+    setResuming(true);
+    setResumeError(null);
+    const err = await resumeDesignRun(runId);
+    setResuming(false);
+    if (err) {
+      setResumeError(err);
+      return;
+    }
+    setSnap(null);
+    setPollKey((k) => k + 1); // vuelve a sondear la corrida reanudada
+  }, [runId]);
 
   const handleStop = useCallback(async () => {
     setStopping(true);
@@ -140,6 +167,78 @@ export function CampaignRunMonitor({
   const nEvals = progress?.n_evals ?? 0;
   const pct = nEvals > 0 ? Math.min(100, Math.round((evalsDone / nEvals) * 100)) : 0;
   const result = snap?.result;
+
+  // ── Fase 30: corrida CFD/FEM interrumpida (o fallida con checkpoint) → Reanudar ──
+  if (status === "interrupted" || (status === "failed" && snap?.resumable)) {
+    const solverS = typeof progress?.solver_s === "number" ? progress.solver_s : 0;
+    return (
+      <div className="flex flex-col gap-4">
+        <div
+          className="rounded-lg p-4 flex flex-col gap-2"
+          style={{ background: "var(--surface-2)", border: "1px solid rgba(245,158,11,0.35)" }}
+          data-testid="design-run-interrupted"
+        >
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11px",
+              textTransform: "uppercase",
+              letterSpacing: "0.15em",
+              color: "var(--warning)",
+            }}
+          >
+            {status === "failed"
+              ? t("designWorkflows.run.failedEyebrow")
+              : t("designWorkflows.sim.interruptedEyebrow")}
+          </span>
+          <p style={{ fontSize: "13px", color: "var(--ink-muted)", lineHeight: 1.5 }}>
+            {status === "failed" && snap?.error ? snap.error : t("designWorkflows.sim.interruptedBody")}
+          </p>
+          <p style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-primary)" }}>
+            {t("designWorkflows.sim.interruptedProgress", {
+              round: progress?.round ?? 0,
+              done: evalsDone,
+              total: nEvals,
+              hours: (solverS / 3600).toFixed(2),
+            })}
+          </p>
+          {resumeError ? (
+            <p style={{ fontSize: "13px", color: "var(--error)" }}>
+              {t("designWorkflows.sim.resumeFailed", { reason: resumeError })}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void handleResume()}
+            disabled={resuming}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
+            style={{
+              background: "transparent",
+              color: "var(--ink-primary)",
+              border: "1px solid rgba(245,158,11,0.5)",
+              opacity: resuming ? 0.6 : 1,
+            }}
+          >
+            {resuming ? <Loader2 size={14} className="animate-spin" /> : null}
+            {resuming ? t("designWorkflows.sim.resuming") : t("designWorkflows.sim.resume")}
+          </button>
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
+            style={{
+              background: "transparent",
+              color: "var(--ink-primary)",
+              border: "1px solid var(--surface-3)",
+            }}
+          >
+            <ArrowLeft size={14} />
+            {t("common.back")}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // ── Modo terminal: failed → card de error + Volver ──────────────────────────
   if (status === "failed") {

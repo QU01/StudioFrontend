@@ -341,7 +341,9 @@ export interface DesignRunProgress {
 }
 
 /** Estado de una corrida de diseño. */
-export type DesignRunStatus = "running" | "done" | "failed" | "stopped";
+// ``interrupted`` (fase 30 del CFD): corrida con niveles CFD/FEM que quedó a medias por un
+// reinicio del backend; se reanuda desde su checkpoint con ``resumeDesignRun``.
+export type DesignRunStatus = "running" | "done" | "failed" | "stopped" | "interrupted";
 
 /** Respuesta de polling de una corrida (GET /design-runs/{run_id}). */
 export interface DesignRunSnapshot {
@@ -358,6 +360,8 @@ export interface DesignRunSnapshot {
    * la UI lo declara, no lo finge.
    */
   rehydrated_from?: "bundle";
+  /** Fase 30: hay checkpoint y la corrida se puede reanudar con el mismo id. */
+  resumable?: boolean;
 }
 
 /** Resultado discriminado de lanzar una corrida (202 / 404 / 422 / error). */
@@ -445,6 +449,53 @@ export async function stopDesignRun(runId: string): Promise<boolean> {
     return body.stopped === true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Reanuda desde su checkpoint una corrida con niveles CFD/FEM (fase 30 del CFD). Mismo
+ * run_id: lo ya simulado sale de la caché física. ``null`` si se lanzó; si no, el motivo.
+ */
+export async function resumeDesignRun(runId: string): Promise<string | null> {
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/designers/design-runs/${encodeURIComponent(runId)}/resume`,
+      { method: "POST" },
+    );
+    if (res.ok) return null;
+    const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+    return typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/** Fase 31.4 del CFD: contraste de una corrida CFD/FEM con su modelo barato en el mismo θ. */
+export interface SimContrast {
+  label: "contraste";
+  note: string;
+  run_id: string;
+  engine: string;
+  model_ref: string;
+  level: string;
+  cheap_level: string;
+  cheap_source: string | null;
+  out_of_envelope: boolean;
+  theta: Record<string, number>;
+  design_run: string | null;
+  rows: { qoi: string; expensive: number; cheap: number | null; diff: number | null; rel_diff: number | null }[];
+}
+
+/** ``null`` si la corrida no salió de un nivel de simulación (404) o si falla la llamada. */
+export async function getSimContrast(runId: string): Promise<SimContrast | null> {
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/designers/sim-contrast/${encodeURIComponent(runId)}`,
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as SimContrast;
+  } catch {
+    return null;
   }
 }
 

@@ -19,6 +19,7 @@ import { cockpitEn } from "./cards/cockpit";
 import { primeRadiantEn } from "./primeRadiant";
 import { world4En } from "./world4";
 import { cfdEn } from "./cfd";
+import { designSimEn } from "./designSim";
 import { composerEn } from "./cards/composer";
 
 export const en = {
@@ -388,6 +389,8 @@ export const en = {
     },
   },
   designWorkflows: {
+    // Fase 30 del CFD (pantalla 17): niveles CFD/FEM de la escalera.
+    sim: designSimEn,
     nav: {
       // Proper name chosen by the founder — identical in every locale.
       label: "Design",

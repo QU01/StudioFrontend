@@ -7,6 +7,7 @@ import { Notice, monoStyle } from "@/components/phy/ui";
 import { Section, smallInput } from "./MeshSetupForm";
 import { useT } from "@/lib/i18n";
 import { SimBatchPanel } from "../cfd/SimBatchPanel";
+import { SimDatasetPanel } from "../cfd/SimDatasetPanel";
 
 export function FemWorkspacePanel({ fem, onResults, onDraft, onCaseSaved }: { fem: ReturnType<typeof useFemSolve>; onResults: () => void; onDraft: () => void;
   onCaseSaved?: (saved: FemSavedCase) => void }) {
@@ -127,6 +128,7 @@ export function FemWorkspacePanel({ fem, onResults, onDraft, onCaseSaved }: { fe
     {fem.runId && fem.report ? <Section title={t("cad.cfd.batch.title")}>
       <SimBatchPanel engine="fem" sourceRunId={fem.runId} onOpenRun={(p) => { if (p.run_id) { void fem.selectRun(p.run_id); onResults(); } }} />
     </Section> : null}
+    {fem.runId && fem.report ? <Section title={t("cad.cfd.dataset.title")}><SimDatasetPanel engine="fem" /></Section> : null}
     {error ? <Notice tone="err">{error}</Notice> : null}
   </div>;
 }

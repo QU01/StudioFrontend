@@ -17,6 +17,7 @@ import { cfdTransportEn, cfdTransportEs } from "./cfdTransport";
 import { cfdTransientEn, cfdTransientEs } from "./cfdTransient";
 import { cfdVofEn, cfdVofEs } from "./cfdVof";
 import { cfdBatchEn, cfdBatchEs } from "./cfdBatch";
+import { cfdDatasetEn, cfdDatasetEs } from "./cfdDataset";
 
 export const cfdEn = {
   hitl: cfdHitlEn,
@@ -29,6 +30,7 @@ export const cfdEn = {
   transient: cfdTransientEn,
   vof: cfdVofEn,
   batch: cfdBatchEn,
+  dataset: cfdDatasetEn,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",
@@ -202,6 +204,7 @@ export const cfdEs: Widen<typeof cfdEn> = {
   transient: cfdTransientEs,
   vof: cfdVofEs,
   batch: cfdBatchEs,
+  dataset: cfdDatasetEs,
   workspace: {
     crumbCad: "CAD",
     crumbCfd: "CFD",

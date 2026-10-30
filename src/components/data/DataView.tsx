@@ -5,6 +5,7 @@ import { FileDropzone } from "./file-dropzone";
 import { DataExplorer } from "./DataExplorer";
 import type { UploadResponse, ProfileResponse, PreviewResponse, DemoDataset } from "@/lib/api";
 import { fetchProfile, fetchPreview, fetchDemoDatasets, loadDemoDataset, loadSavedDataset, fetchDatasetAsCsv } from "@/lib/api";
+import { SimDatasetsSection } from "./SimDatasetsSection";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
 import { agentDataLoaded } from "@/lib/agent-events";
 import { Loader2, Zap, Database, Trash2 } from "lucide-react";
@@ -288,6 +289,8 @@ export function DataView() {
             </div>
           </div>
         )}
+
+        <SimDatasetsSection onLoaded={() => void loadData()} />
 
         {/* ── Demo Datasets ── */}
         {demos.length > 0 && (

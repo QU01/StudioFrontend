@@ -31,7 +31,8 @@ import {
 import { colorFields, prettyUnit, type FieldComponent, type FieldDescriptor } from "@/lib/cfdFields";
 import { LAYER_IDS, getView, listViews, putView, viewIdOf, type FieldChoice, type ViewSummary } from "@/lib/cfdView";
 import { useT, type Translate } from "@/lib/i18n";
-import { Block, Note, Pill, button, fmt, hint, mono, pct, small } from "./cfdUi";
+import { Block, Fold, Note, Pill, button, fmt, hint, mono, pct, small } from "./cfdUi";
+import { SimBatchPanel } from "./SimBatchPanel";
 import { CfdReferenceEditor } from "./CfdReferenceEditor";
 import { CfdScaleEditor } from "./CfdScaleEditor";
 import { CfdVolumeAnalysis } from "./CfdVolumeAnalysis";
@@ -482,6 +483,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
             ) : null}
           </div>
           {downloadError ? <Note tone="error">{t("cad.cfd.results.downloadFailed")}</Note> : null}
+          {runId ? <Fold title={t("cad.cfd.batch.fromCase")}><SimBatchPanel engine="cfd-native" sourceRunId={runId} /></Fold> : null}
         </>
       ) : (
         <><CfdDiagnosticsPanel runId={runId ?? ""} state={view.diagnostics} />

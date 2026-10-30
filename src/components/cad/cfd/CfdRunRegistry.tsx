@@ -6,6 +6,7 @@ import { fetchWithAuth } from "@/lib/auth";
 import { openInCad } from "@/stores/cadNavigation";
 import { useT } from "@/lib/i18n";
 import { CfdStudyBrowser } from "./CfdStudyBrowser";
+import { SimBatchPanel } from "./SimBatchPanel";
 
 export interface CfdRegistryRun {
   engine: "quasar" | "fluent" | "multall"; run_id: string; status: string;
@@ -29,6 +30,7 @@ export function CfdRunRegistry({ onSelect }: { onSelect?: (run: CfdRegistryRun) 
   useEffect(() => { void refresh(); }, []);
   return <section data-testid="cfd-run-registry" className="flex flex-col gap-2 text-xs">
     <CfdStudyBrowser />
+    <SimBatchPanel engine="cfd-native" />
     <div className="flex justify-between"><strong>{t("cad.turbo.runs")}</strong><button type="button" onClick={refresh}>{t("cad.turbo.refresh")}</button></div>
     {error && <p role="alert">{error}</p>}
     {!runs.length && <p>{t("cad.turbo.noRuns")}</p>}

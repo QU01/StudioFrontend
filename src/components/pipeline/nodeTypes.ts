@@ -35,7 +35,12 @@ export type NodeKind =
   // ── phycore (D-138 #3, PHYF-9, plan 08-32) — espejo de io_contracts.py (08-27) ──
   | "phycoreDesign"
   // ── CAD paramétrico (D-156, ADR 0004 §3, plan 09-13) — espejo de pipeline_service (09-10) ──
-  | "cadGeometry";
+  | "cadGeometry"
+  // ── Simulación (fase 32.6 del CFD) — espejo de pipeline/simulation_nodes.py ──
+  | "femSimulation"
+  | "cfdSimulation"
+  | "simBatch"
+  | "simDataset";
 
 export type IOPortType =
   | "DataFrame"
@@ -127,6 +132,11 @@ export const NODE_META: Record<NodeKind, NodeMeta> = {
   // (verificado en lucide 1.7); label en inglés como el resto de la paleta (D-162: el label de
   // NODE_META es dato de respaldo).
   cadGeometry:             { label: "CAD Geometry",              color: STAGE_COLORS.physics, iconName: "Cuboid",    category: "Física" },
+  // Simulación (fase 32.6 del CFD): corridas FEM/CFD, lotes y datasets como nodos del grafo.
+  femSimulation:           { label: "FEM Simulation",            color: STAGE_COLORS.physics, iconName: "Box",       category: "Física" },
+  cfdSimulation:           { label: "CFD Simulation",            color: STAGE_COLORS.physics, iconName: "Wind",      category: "Física" },
+  simBatch:                { label: "Simulation Batch",          color: STAGE_COLORS.physics, iconName: "Layers",    category: "Física" },
+  simDataset:              { label: "Simulation Dataset",        color: STAGE_COLORS.physics, iconName: "Table",     category: "Física" },
 };
 
 export interface DatasetInfo {

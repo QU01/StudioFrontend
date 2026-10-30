@@ -903,6 +903,13 @@ function NodeConfig({
     case "cadGeometry":
       return <CadGeometryNodeConfig params={params} onChange={onChange} />;
 
+    // ── Simulación (fase 32.6 del CFD): peticiones JSON de los contratos, guiadas por el catálogo ──
+    case "femSimulation":
+    case "cfdSimulation":
+    case "simBatch":
+    case "simDataset":
+      return <SimulationNodeSection params={params} onChange={onChange} />;
+
     case "replayBuffer":
       return (
         <div className="space-y-3">
@@ -1144,6 +1151,60 @@ function NodeConfig({
     default:
       return null;
   }
+}
+
+/** Parámetros json y boolean de un nodo de simulación, leídos del catálogo (``FieldContext.spec``). */
+function SimulationNodeSection({ params, onChange }: {
+  params: Record<string, unknown>;
+  onChange: (p: Record<string, unknown>) => void | Promise<UserOpsOutcome>;
+}) {
+  const t = useT();
+  const { locale } = useLocale();
+  const ctx = useContext(FieldContext);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [bad, setBad] = useState<Record<string, boolean>>({});
+  const specParams = ctx.spec?.params ?? [];
+  const text = (name: string) =>
+    drafts[name] ?? (params[name] == null ? "" : JSON.stringify(params[name], null, 2));
+  const edit = (name: string, value: string) => {
+    setDrafts((d) => ({ ...d, [name]: value }));
+    if (!value.trim()) {
+      setBad((b) => ({ ...b, [name]: false }));
+      void onChange({ ...params, [name]: null });
+      return;
+    }
+    try {
+      const parsed = JSON.parse(value);
+      setBad((b) => ({ ...b, [name]: false }));
+      void onChange({ ...params, [name]: parsed });
+    } catch {
+      setBad((b) => ({ ...b, [name]: true }));
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <div className="text-[12px] text-[var(--ink-muted)]">{t("pipeline.config.simulation.hint")}</div>
+      {specParams.map((p) => {
+        const label = p.label?.[locale] ?? p.name;
+        if (p.type === "boolean") {
+          return (
+            <label key={p.name} className="flex items-center gap-2 cursor-pointer text-[12px] text-[var(--ink-muted)]">
+              <input type="checkbox" checked={!!params[p.name]} onChange={(e) => void onChange({ ...params, [p.name]: e.target.checked })}
+                style={{ accentColor: "var(--cyan)" }} />
+              {label}
+            </label>
+          );
+        }
+        return (
+          <LabeledRow key={p.name} label={label} param={p.name}>
+            <textarea className={`${inputClass} font-mono`} rows={p.name === "request" ? 12 : 5} spellCheck={false}
+              value={text(p.name)} onChange={(e) => edit(p.name, e.target.value)} />
+            {bad[p.name] && <div className="text-[12px] text-[var(--warning)] mt-1">{t("pipeline.config.simulation.invalidJson")}</div>}
+          </LabeledRow>
+        );
+      })}
+    </div>
+  );
 }
 
 function ExportPDFResult({ metrics }: { metrics: Record<string, unknown> }) {
@@ -1724,6 +1785,10 @@ export function ConfigPanel({
     neuralOperatorSurrogate: t("pipeline.config.nodeNames.neuralOperatorSurrogate"),
     phycoreDesign: t("pipeline.config.nodeNames.disenoPhycore"),
     cadGeometry: t("pipeline.config.nodeNames.cADGeometry"),
+    femSimulation: t("pipeline.config.simulation.femSimulation"),
+    cfdSimulation: t("pipeline.config.simulation.cfdSimulation"),
+    simBatch: t("pipeline.config.simulation.simBatch"),
+    simDataset: t("pipeline.config.simulation.simDataset"),
   };
   const categories: Record<string, string> = {
     "Input": t("pipeline.config.categories.input"),

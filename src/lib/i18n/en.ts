@@ -3088,6 +3088,14 @@ export const en = {
   // Pipeline redesign copy contract R2 (D-230, D-162).
   pipeline: {
     config: {
+      "simulation": {
+        "femSimulation": "FEM simulation",
+        "cfdSimulation": "CFD simulation",
+        "simBatch": "Simulation batch",
+        "simDataset": "Simulation dataset",
+        "invalidJson": "Invalid JSON: the change is not saved until you fix it",
+        "hint": "Paste the contract request (fem-solve, native CFD, sim-batch or sim-dataset). It runs when the pipeline runs and is never cached.",
+      },
       "common": {
         "loadADatasetFirst": "Load a dataset first",
         "selectANodeToConfigureIt": "Select a node to configure it",

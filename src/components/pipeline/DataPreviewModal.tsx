@@ -6,7 +6,7 @@ import { useEffect, useCallback, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   X, Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
-  Atom, Sigma, Waves, Compass, Cuboid, File,
+  Atom, Sigma, Waves, Compass, Cuboid, File, Box, Wind, Layers, Table,
 } from "lucide-react";
 import { NODE_META, type NodeKind } from "./nodeTypes";
 import type { NodeResult } from "@/lib/api";
@@ -30,6 +30,8 @@ const ICON_MAP: Record<string, React.ElementType> = {
   // Física (D-55) + phycore (08-32) + cadGeometry (09-13): sin estos 5 el preview caía al
   // fallback Database.
   Atom, Sigma, Waves, Compass, Cuboid,
+  // Simulación (fase 32.6 del CFD).
+  Box, Wind, Layers, Table,
 };
 
 /** D-217: «Ver todos los datos» de una corrida guardada; la tabla se pide al backend por páginas. */

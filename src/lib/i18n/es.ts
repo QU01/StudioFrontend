@@ -3050,6 +3050,14 @@ export const es: Dictionary = {
   // Pipeline redesign copy contract R2 (D-230, D-162).
   pipeline: {
     config: {
+      "simulation": {
+        "femSimulation": "Simulación FEM",
+        "cfdSimulation": "Simulación CFD",
+        "simBatch": "Lote de simulaciones",
+        "simDataset": "Dataset de simulación",
+        "invalidJson": "JSON no válido: el cambio no se guarda hasta que lo corrijas",
+        "hint": "Pega la petición del contrato (fem-solve, CFD nativo, sim-batch o sim-dataset). Corre al ejecutar el pipeline y no se cachea.",
+      },
       "common": {
         "loadADatasetFirst": "Carga un dataset primero",
         "selectANodeToConfigureIt": "Selecciona un nodo para configurarlo",

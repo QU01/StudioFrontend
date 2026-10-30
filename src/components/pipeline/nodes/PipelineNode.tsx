@@ -4,7 +4,7 @@
 import { createContext, memo, useContext, type CSSProperties, type ElementType } from "react";
 import { Handle, Position, useStore as useFlowStore, type NodeProps } from "@xyflow/react";
 import {
-  AlignJustify, Atom, BarChart2, Binary, Book, BookOpen, Brain, Circle, CircleCheck, CircleDashed, CircleSlash, CircleX,
+  AlignJustify, Atom, BarChart2, Binary, Book, BookOpen, Box, Brain, Circle, Layers, Table, Wind, CircleCheck, CircleDashed, CircleSlash, CircleX,
   Code, Code2, Columns2, Compass, Cuboid, Database, Download, Eraser, Eye, EyeOff, FileText, Filter, Group, Hash, Hourglass, LineChart,
   LoaderCircle, Network, Play, RefreshCw, Repeat, RotateCcw, Save, Scissors, Sigma, Square, Trash2, TriangleAlert, Type, Waves,
   type LucideIcon,
@@ -31,6 +31,8 @@ const ICON_MAP: Record<string, ElementType> = {
   Type, Book, BookOpen, AlignJustify, Download, Atom, Sigma, Waves, Compass, Repeat, FileText,
   // cadGeometry (09-13): sin registrar, el icono caería al de la etapa.
   Cuboid,
+  // Nodos de simulación (fase 32.6 del CFD).
+  Box, Wind, Layers, Table,
 };
 
 export interface PipelineNodeData extends Record<string, unknown> {

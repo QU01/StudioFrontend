@@ -44,7 +44,10 @@ export interface BatchPoint {
   run_id?: string; mesh_run_id?: string; mesh_ref?: string; mesh_reused?: boolean; cad_reused?: boolean;
   candidate_id?: string; estimate_s?: number | null; elapsed_s?: number; estimated_bytes?: number | null;
   reason?: { code: string; message: string; stage?: string };
-  warm_start_from?: string | null; warm_start?: { from: string; applied: boolean; reason?: { code: string; message: string } } | null;
+  warm_start_from?: string | null;
+  /** CFD: `{from, applied, reason{code,message}}`; FEM (fase 40): `{from_run, applied, reason, iterations}` del x0. */
+  warm_start?: { from?: string; from_run?: string; applied: boolean; reason?: { code: string; message: string } | string | null;
+    iterations?: number | null } | null;
   initialization?: { mode: BatchInitialization; sources?: string[] } | null;
 }
 
@@ -177,7 +180,8 @@ export function buildBatchRequest(engine: BatchEngine, tpl: BatchTemplate, form:
     template: tpl.template, variables, sampling,
     budget: { max_points: Math.max(1, Math.trunc(num(form.maxPoints) ?? 50)), max_seconds: num(form.maxSeconds) },
     concurrency: engine === "fem" ? 1 : Math.min(4, Math.max(1, Math.trunc(num(form.concurrency) ?? 1))),
-    warm_start: engine === "cfd-native" && (form.initialization ?? (form.warmStart ? "neighbour" : "freestream")) === "neighbour",
+    // Fase 40: el FEM sólo arranca del vecino (x0 del CG / modos de LOBPCG); el resto de arranques es del CFD.
+    warm_start: (form.initialization ?? (form.warmStart ? "neighbour" : "freestream")) === "neighbour",
     ...(engine === "cfd-native" && form.initialization ? { initialization: form.initialization } : {}),
   };
 }

@@ -144,7 +144,13 @@ function BatchForm_({ engine, tpl, onCreated }: { engine: BatchEngine; tpl: Batc
               {BATCH_INITIALIZATIONS.map((m) => <option key={m} value={m}>{t(`cad.cfd.batch.init_${m}`)}</option>)}
             </select>
           </label>
-        ) : null}
+        ) : (
+          <label className="flex items-center gap-2" style={mono(11.5)} title={t("cad.cfd.batch.femX0Hint")}>
+            <input type="checkbox" data-testid="sim-batch-fem-x0" checked={form.warmStart}
+              onChange={(e) => set({ warmStart: e.target.checked, initialization: e.target.checked ? "neighbour" : "freestream" })} />
+            {t("cad.cfd.batch.femX0")}
+          </label>
+        )}
       </Block>
       <div className="flex flex-wrap gap-2">
         <button type="button" style={button(false)} disabled={busy || !form.variables.length} onClick={() => void call(false)} data-testid="sim-batch-preview">{t("cad.cfd.batch.preview")}</button>
@@ -235,7 +241,12 @@ function BatchView({ batch, onChange, onOpenRun }: { batch: SimBatch; onChange: 
                   ? <button type="button" className="text-[var(--electric)]" onClick={() => onOpenRun(p)}>{p.run_id}</button>
                   : p.run_id) : "—"}
                   {p.mesh_reused ? <span style={hint}> · {t("cad.cfd.batch.meshReused")}</span> : null}
-                  {p.warm_start?.applied ? <span style={hint}> · {t("cad.cfd.batch.warmFrom", { run: p.warm_start.from })}</span> : null}
+                  {p.warm_start?.applied ? <span style={hint}> · {p.warm_start.from_run
+                    ? t("cad.cfd.batch.x0From", { run: p.warm_start.from_run, its: String(p.warm_start.iterations ?? "—") })
+                    : t("cad.cfd.batch.warmFrom", { run: p.warm_start.from ?? "" })}</span> : null}
+                  {p.warm_start && !p.warm_start.applied && p.warm_start.from_run ? (
+                    <span style={hint}> · {t("cad.cfd.batch.x0Ignored", { reason: typeof p.warm_start.reason === "string"
+                      ? p.warm_start.reason : p.warm_start.reason?.message ?? "—" })}</span>) : null}
                 </td>
                 <td className="whitespace-nowrap text-right">{duration(p.estimate_s)} / {duration(p.elapsed_s)}</td>
                 <td>{p.reason ? `${p.reason.message}${p.reason.stage ? ` [${p.reason.stage}]` : ""}` : ""}</td>

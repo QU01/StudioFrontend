@@ -85,6 +85,7 @@ export function GeometryStage({
   // 409 tardío: el estado DLL/SDK ausente que devolvió el POST manda sobre el schema.
   const [unavailable, setUnavailable] = useState<PhyGeometryStatus | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [partOverride, setPartOverride] = useState<string | null>(null);
 
@@ -93,6 +94,8 @@ export function GeometryStage({
   const notSupported = state === "not_supported";
   const missing = state === "missing_dll" || state === "missing_sdk";
   const isGenerating = invocation?.status === "running";
+  const invocationId = invocation?.invocation_id;
+  const invocationStatus = invocation?.status;
 
   // Invocaciones previas de la corrida (disco = verdad): la más reciente. Así
   // reabrir una corrida restaura su geometría (D-136).
@@ -111,21 +114,37 @@ export function GeometryStage({
 
   // Cronómetro + polling mientras genera.
   useEffect(() => {
-    if (!active || !invocation || invocation.status !== "running") return;
-    const invId = invocation.invocation_id;
+    if (!active || !invocationId || invocationStatus !== "running") return;
+    const invId = invocationId;
     let cancelled = false;
+    let failures = 0;
     const timer = setInterval(() => setElapsed((e) => e + 1), 1000);
-    const poll = setInterval(async () => {
+    let poll: ReturnType<typeof setTimeout>;
+    const check = async () => {
       const snap = await getPhyGeometry(modelId, runId, invId);
-      if (cancelled || !snap) return;
-      if (snap.status !== "running") setInvocation(snap);
-    }, POLL_INTERVAL_MS);
+      if (cancelled) return;
+      if (!snap) {
+        failures += 1;
+        if (failures >= 3) setPollError("No se puede comprobar el estado de la geometría. Verifica la conexión con el backend.");
+      } else {
+        failures = 0;
+        setPollError(null);
+        setInvocation(snap);
+        if (typeof snap.created_at === "string") {
+          const started = Date.parse(snap.created_at);
+          if (Number.isFinite(started)) setElapsed(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+        }
+        if (snap.status !== "running") return;
+      }
+      poll = setTimeout(check, POLL_INTERVAL_MS);
+    };
+    void check();
     return () => {
       cancelled = true;
       clearInterval(timer);
-      clearInterval(poll);
+      clearTimeout(poll);
     };
-  }, [active, invocation, modelId, runId]);
+  }, [active, invocationId, invocationStatus, modelId, runId]);
 
   // Estado agregado para el riel.
   useEffect(() => {
@@ -373,12 +392,18 @@ export function GeometryStage({
       ) : null}
 
       {genError ? <Notice tone="err">{genError}</Notice> : null}
+      {pollError && isGenerating ? <Notice tone="warn">{pollError}</Notice> : null}
 
       {isGenerating ? (
         <div className="flex flex-col gap-3 py-2">
           <span style={{ ...monoStyle, fontSize: "14px", color: "var(--electric)" }}>
-            Generando geometría… ({elapsed} s)
+            {pollError ? "Estado de generación sin confirmar" : "Generando geometría…"} ({elapsed} s)
           </span>
+          {Array.isArray(invocation?.progress_log) && invocation.progress_log.length ? (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap" style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+              {invocation.progress_log.map(String).join("\n")}
+            </pre>
+          ) : null}
           <div
             className="h-1.5 w-full overflow-hidden rounded-full"
             style={{ background: "var(--surface-3)" }}
@@ -394,7 +419,9 @@ export function GeometryStage({
       {/* Fallo: código + mensaje, sin reintento automático (D-103). */}
       {invocation?.status === "error" ? (
         <Notice tone="err">
-          {invocation.error?.code === "timeout"
+          {invocation.error?.code === "interrupted"
+            ? invocation.error.message
+            : invocation.error?.code === "timeout"
             ? `El generador excedió el tiempo límite (${
                 typeof invocation.duration_s === "number"
                   ? fmtDuration(invocation.duration_s)

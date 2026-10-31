@@ -18,11 +18,15 @@
 //   5. Footer: presupuesto consumido, "Descargar dataset (CSV)", badge
 //      "Candidato preliminar", DeterminismBadge, procedencia ML (D-50/T-02-35).
 //
+// `layout="split"` (resultados de una campaña, patrón Prime Radiant): las secciones 1–4d
+// van en la columna principal y el footer (5) pasa a una columna lateral junto a `aside`
+// (las cards de la campaña). El orden y el contenido de cada sección no cambian.
+//
 // HONESTIDAD (RQ-G-3): σ cruda; las palabras vetadas del contrato (02-UI-SPEC
 // Copywriting) NO aparecen en ninguna superficie. Solo texto escapado (T-02-34).
 // Colores solo vía variables CSS.
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, Download } from "lucide-react";
 import type { DesignRunResult, DesignRunConfig } from "@/lib/designers";
 import { readPhyTrace } from "@/lib/phyTrace";
@@ -43,6 +47,10 @@ interface DesignRunDetailProps {
   result: DesignRunResult;
   config?: DesignRunConfig;
   onBack: () => void;
+  /** "stacked" (historial de Diseñadores, por defecto) o "split" (resultados de campaña). */
+  layout?: "stacked" | "split";
+  /** Columna lateral extra en `split`, encima del footer. */
+  aside?: ReactNode;
 }
 
 // Deriva θ/QoI names del resultado (adjuntos client-side o inferidos del frente).
@@ -81,7 +89,7 @@ function toCSV(rows: Array<Record<string, unknown>>): string {
   return `${header}\n${body}`;
 }
 
-export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps) {
+export function DesignRunDetail({ result, config, onBack, layout = "stacked", aside }: DesignRunDetailProps) {
   const { qoiNames, thetaNames } = useMemo(
     () => deriveNames(result, config),
     [result, config],
@@ -152,18 +160,11 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
       ? null
       : exploreCandidate.violation <= 1e-9;
 
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Volver al historial */}
-      <button
-        onClick={onBack}
-        className="inline-flex items-center gap-2 self-start text-[13px] transition-colors"
-        style={{ color: "var(--ink-muted)", fontFamily: "var(--quasar-font-sans)" }}
-      >
-        <ArrowLeft size={14} />
-        Historial de runs
-      </button>
+  const split = layout === "split";
+  const cardRadius = split ? "rounded-[14px]" : "rounded-lg";
 
+  const sections = (
+    <>
       {/* 1. Banner de degradación — PRIMERO (D-59). */}
       {result.degradation ? <DegradationBanner degradation={result.degradation} /> : null}
 
@@ -200,7 +201,7 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
           `onEvaluateTheta`: una campaña no expone evaluar θ desde el árbol. */}
       {phyTrace || isPhycore ? (
         <div
-          className="rounded-lg p-5 flex flex-col gap-3"
+          className={cardRadius + " p-5 flex flex-col gap-3"}
           style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
         >
           <span
@@ -360,103 +361,134 @@ export function DesignRunDetail({ result, config, onBack }: DesignRunDetailProps
         />
       ) : null}
 
-      {/* 5. Footer. */}
-      <div
-        className="rounded-lg p-5 flex flex-col gap-4"
-        style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
-      >
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          {/* Presupuesto consumido. */}
-          <div className="flex flex-col gap-1">
-            <span
-              style={{
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "11px",
-                textTransform: "uppercase",
-                letterSpacing: "0.15em",
-                color: "var(--ink-dim)",
-              }}
-            >
-              Presupuesto consumido
-            </span>
-            <span
-              style={{
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "14px",
-                color: "var(--ink-primary)",
-              }}
-            >
-              {budget?.n_evals ?? 0}/{config?.budget.n_evals ?? budget?.n_evals ?? 0} evaluaciones · {timeMin} min
-            </span>
-          </div>
+    </>
+  );
 
-          {/* Descargar dataset (CSV) — outline. Deshabilitado sin `dataset_rows` (08-34): una
-              corrida rehidratada desde el bundle no trae el dataset y no se ofrece un CSV vacío. */}
-          <div className="flex flex-col gap-1 items-end">
-            <button
-              onClick={handleDownloadCSV}
-              disabled={!result.dataset_rows?.length}
-              aria-disabled={!hasDatasetRows}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
-              style={{
-                background: "transparent",
-                color: "var(--ink-primary)",
-                border: "1px solid var(--surface-3)",
-                opacity: hasDatasetRows ? 1 : 0.55,
-                cursor: hasDatasetRows ? "pointer" : "not-allowed",
-              }}
-            >
-              <Download size={14} />
-              Descargar dataset (CSV)
-            </button>
-            <span style={{ fontSize: "12px", color: "var(--ink-dim)", fontFamily: "var(--quasar-font-sans)" }}>
-              {hasDatasetRows
-                ? "θ, QoIs, fidelidad y σ de cada evaluación de esta corrida."
-                : "dataset no disponible en una corrida reabierta desde el bundle de procedencia"}
-            </span>
-          </div>
-        </div>
-
-        {/* Procedencia (T-02-35): badge preliminar + determinismo + ml_effective + fingerprint. */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span
-            className="inline-flex items-center rounded-full px-3 py-1"
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "12px",
-              color: "var(--warning)",
-              background: "rgba(245,158,11,0.12)",
-              border: "1px solid rgba(245,158,11,0.35)",
-            }}
-          >
-            Candidato preliminar
-          </span>
-          <DeterminismBadge determinism="cpu-bit-exacta" seed={result.seed} compact />
-          <span
-            title={result.fingerprint}
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "12px",
-              color: "var(--ink-muted)",
-            }}
-          >
-            fingerprint {result.fingerprint?.slice(0, 12) ?? "—"}
-          </span>
-          {/* Replay (D-62/D-63): prueba la reproducibilidad — verde/rojo + aviso de
-              entorno divergente. Solo si hay run_id persistido (clave del bundle). */}
-          {result.run_id ? <ReplayButton runId={result.run_id} /> : null}
+  const footer = (
+    <div
+      className={cardRadius + " p-5 flex flex-col gap-4"}
+      style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
+    >
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        {/* Presupuesto consumido. */}
+        <div className="flex flex-col gap-1">
           <span
             style={{
               fontFamily: "var(--quasar-font-mono)",
-              fontSize: "12px",
+              fontSize: "11px",
+              textTransform: "uppercase",
+              letterSpacing: "0.15em",
               color: "var(--ink-dim)",
             }}
           >
-            ml {String(mlEffective.surrogate_family ?? "—")} · backend{" "}
-            {String(mlEffective.backend ?? "—")} · estrategia {result.strategy}
+            Presupuesto consumido
+          </span>
+          <span
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "14px",
+              color: "var(--ink-primary)",
+            }}
+          >
+            {budget?.n_evals ?? 0}/{config?.budget.n_evals ?? budget?.n_evals ?? 0} evaluaciones · {timeMin} min
+          </span>
+        </div>
+
+        {/* Descargar dataset (CSV) — outline. Deshabilitado sin `dataset_rows` (08-34): una
+            corrida rehidratada desde el bundle no trae el dataset y no se ofrece un CSV vacío. */}
+        <div className={"flex flex-col gap-1 " + (split ? "items-start" : "items-end")}>
+          <button
+            onClick={handleDownloadCSV}
+            disabled={!result.dataset_rows?.length}
+            aria-disabled={!hasDatasetRows}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
+            style={{
+              background: "transparent",
+              color: "var(--ink-primary)",
+              border: "1px solid var(--surface-3)",
+              opacity: hasDatasetRows ? 1 : 0.55,
+              cursor: hasDatasetRows ? "pointer" : "not-allowed",
+            }}
+          >
+            <Download size={14} />
+            Descargar dataset (CSV)
+          </button>
+          <span style={{ fontSize: "12px", color: "var(--ink-dim)", fontFamily: "var(--quasar-font-sans)" }}>
+            {hasDatasetRows
+              ? "θ, QoIs, fidelidad y σ de cada evaluación de esta corrida."
+              : "dataset no disponible en una corrida reabierta desde el bundle de procedencia"}
           </span>
         </div>
       </div>
+
+      {/* Procedencia (T-02-35): badge preliminar + determinismo + ml_effective + fingerprint. */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span
+          className="inline-flex items-center rounded-full px-3 py-1"
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "12px",
+            color: "var(--warning)",
+            background: "rgba(245,158,11,0.12)",
+            border: "1px solid rgba(245,158,11,0.35)",
+          }}
+        >
+          Candidato preliminar
+        </span>
+        <DeterminismBadge determinism="cpu-bit-exacta" seed={result.seed} compact />
+        <span
+          title={result.fingerprint}
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "12px",
+            color: "var(--ink-muted)",
+          }}
+        >
+          fingerprint {result.fingerprint?.slice(0, 12) ?? "—"}
+        </span>
+        {/* Replay (D-62/D-63): prueba la reproducibilidad — verde/rojo + aviso de
+            entorno divergente. Solo si hay run_id persistido (clave del bundle). */}
+        {result.run_id ? <ReplayButton runId={result.run_id} /> : null}
+        <span
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "12px",
+            color: "var(--ink-dim)",
+          }}
+        >
+          ml {String(mlEffective.surrogate_family ?? "—")} · backend{" "}
+          {String(mlEffective.backend ?? "—")} · estrategia {result.strategy}
+        </span>
+      </div>
+    </div>
+  );
+
+  if (split) {
+    return (
+      <div className="flex flex-wrap items-start gap-5">
+        <div className="flex min-w-0 flex-[999_1_620px] flex-col gap-5">{sections}</div>
+        <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
+          {aside}
+          {footer}
+        </aside>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Volver al historial */}
+      <button
+        onClick={onBack}
+        className="inline-flex items-center gap-2 self-start text-[13px] transition-colors"
+        style={{ color: "var(--ink-muted)", fontFamily: "var(--quasar-font-sans)" }}
+      >
+        <ArrowLeft size={14} />
+        Historial de runs
+      </button>
+      {sections}
+      {/* 5. Footer. */}
+      {footer}
     </div>
   );
 }

@@ -803,17 +803,24 @@ export function MeshStudio({
     elementsByType: report?.elements?.by_type ?? null,
   });
   const openedRegistry = useRef("");
+  const openNativeRun = solve.native.openRun;
+  const selectFluentRun = fluent.selectRun;
   useEffect(() => {
     if (target.kind !== "mesh" || !target.solveRunId || !nativeMeshId || openedRegistry.current === target.solveRunId) return;
     openedRegistry.current = target.solveRunId;
     setEngine(target.solveEngine ?? "quasar"); setCfdStep("results");
-    if (target.solveEngine === "fluent") void fluent.selectRun(target.solveRunId);
-    else solve.native.openRun(target.solveRunId);
-  }, [target, nativeMeshId, fluent.selectRun, solve.native.openRun]);
+    if (target.solveEngine === "fluent") void selectFluentRun(target.solveRunId);
+    else openNativeRun(target.solveRunId);
+  }, [target, nativeMeshId, selectFluentRun, openNativeRun]);
   const restoredStudyView = useRef("");
+  const restoreActions = useRef({ applyView: solve.view.applyView, setQuantitative: solve.setQuantitative });
+  useEffect(() => { restoreActions.current = { applyView: solve.view.applyView, setQuantitative: solve.setQuantitative }; });
+  const restoreRunId = solve.native.run?.run_id;
+  const restoreSurface = solve.native.surface;
+  const restoreCatalogId = solve.native.catalog?.run_id;
   useEffect(() => {
     if (target.kind !== "mesh" || !target.solveViewId || !target.solveRunId ||
-        solve.native.run?.run_id !== target.solveRunId || !solve.native.surface) return;
+        restoreRunId !== target.solveRunId || !restoreSurface || restoreCatalogId !== target.solveRunId) return;
     const key = `${target.solveRunId}:${target.solveViewId}:${target.solveViewSnapshot?.revision ?? "current"}:${target.solveAnalysisId ?? ""}`;
     if (restoredStudyView.current === key) return;
     let cancelled = false;
@@ -822,18 +829,18 @@ export function MeshStudio({
       target.solveAnalysisId ? analysisApi<AnalysisDoc>(`/runs/${target.solveRunId}/analyses/${target.solveAnalysisId}`) : Promise.resolve(null),
     ]).then(([doc, analysisDoc]) => {
       if (!cancelled) {
-        if (doc.dataset.run_id !== target.solveRunId || (doc.dataset.surface_sha256 && doc.dataset.surface_sha256 !== solve.native.surface?.index.sha256)) {
+        if (doc.dataset.run_id !== target.solveRunId || (doc.dataset.surface_sha256 && doc.dataset.surface_sha256 !== restoreSurface.index.sha256)) {
           throw new Error("La vista del estudio pertenece a otro dataset / study view belongs to a different dataset");
         }
-        const warnings = solve.view.applyView(doc);
-        solve.setQuantitative({ selected: analysisDoc, viewError: warnings.length ? warnings.join(" · ") : null });
+        const warnings = restoreActions.current.applyView(doc);
+        restoreActions.current.setQuantitative({ selected: analysisDoc, viewError: warnings.length ? warnings.join(" · ") : null });
         restoredStudyView.current = key;
       }
     }).catch(e => {
-      if (!cancelled) { restoredStudyView.current = key; solve.setQuantitative({ viewError: String(e) }); }
+      if (!cancelled) { restoredStudyView.current = key; restoreActions.current.setQuantitative({ viewError: String(e) }); }
     });
     return () => { cancelled = true; };
-  }, [target, solve]);
+  }, [target, restoreRunId, restoreSurface, restoreCatalogId]);
   const solveInspector = cfdCase && isSolveStep(step);
   const solveViewer = solveInspector && (engine === "quasar" || step === "physics");
   const caseSteps = buildCaseSteps(

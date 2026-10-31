@@ -78,6 +78,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
   const setSessionId = useAgentStream((s) => s.setSessionId);
   const switchSession = useAgentStream((s) => s.switchSession);
   const clear = useAgentStream((s) => s.clear);
+  const isStreaming = useAgentStream((s) => s.isStreaming);
 
   const [abierto, setAbierto] = useState(false);
   /** `null` = aún cargando (skeleton). `[]` = el backend dice que no hay chats. */
@@ -102,7 +103,9 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
   }, []);
 
   // La lista se pide al backend al montar (hace falta para titular el chat activo),
-  // al abrir el panel y tras cada mutación. Nunca se parchea en memoria: el UI no
+  // al abrir el panel, tras cada mutación y cuando cambia el chat activo o un turno
+  // empieza/termina: el backend autonombra el chat con su primer mensaje y el selector
+  // debe mostrar ese título sin abrirlo. Nunca se parchea en memoria: el UI no
   // guarda copia (D-123) — mismo patrón de fetch con cancelación que la topología
   // en AgentPage.
   useEffect(() => {
@@ -114,7 +117,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
     return () => {
       cancelado = true;
     };
-  }, [abierto, refresco]);
+  }, [abierto, refresco, sessionId, isStreaming]);
 
   // Cerrar al hacer click fuera o con Escape.
   useEffect(() => {

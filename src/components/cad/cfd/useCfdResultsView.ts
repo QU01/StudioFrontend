@@ -66,10 +66,11 @@ import {
   type LineSettings,
   type SliceDef,
 } from "@/lib/cfdSlices";
-import { DEFAULT_LAYERS, VIEW_SCHEMA, type CameraState, type FieldChoice, type LayerId, type LayerState, type Layers, type LegendState, type ViewBody, type ViewDoc } from "@/lib/cfdView";
+import { DEFAULT_LAYERS, VIEW_SCHEMA, type CameraState, type FieldChoice, type LayerId, type LayerState, type Layers, type LegendState, type ViewBody } from "@/lib/cfdView";
 import { MAX_EXTRACTS, defaultExtract, extractSpec, extractSummary, isoSweepValues, type ExtractDef, type ExtractKind, type ExtractSummary } from "@/lib/cfdExtracts";
 import { useCfdPostItems, type PostEntry } from "./useCfdPostItems";
 import { useCfdDiagnostics, type CfdDiagnosticsState } from "./useCfdDiagnostics";
+import { defaultVofView } from "@/lib/cfdVofView";
 
 export type SliceAxis = "x" | "y" | "z";
 export type ColorLayer = "surface" | "slice" | "streamlines";
@@ -220,7 +221,7 @@ export interface CfdResultsView {
   /** Un análisis de la vista abierta que hay que volver a calcular (los cortes y las líneas no se guardan). */
   pendingAnalysis: ("slice" | "streamlines" | "extract")[];
   toViewBody: (title: string) => ViewBody | null;
-  applyView: (doc: ViewDoc) => string[];
+  applyView: (doc: ViewBody) => string[];
 }
 
 const DEFAULT_SURFACE: FieldChoice = { id: "surface.cp", component: null, display_unit: null };
@@ -246,6 +247,8 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const [camera, setCamera] = useState<CameraState | null>(null);
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
   const [pendingAnalysis, setPendingAnalysis] = useState<("slice" | "streamlines" | "extract")[]>([]);
+  const [restoredDataset, setRestoredDataset] = useState("");
+  const initializedRun = useRef<string | null>(null);
   const [revision, setRevision] = useState({ surface, value: 0 });
   if (revision.surface !== surface) setRevision({ surface, value: revision.value + 1 });
 
@@ -349,11 +352,14 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   const latestCompute = useRef({ computeSliceDef, computeLines, computeExtractDef });
   useEffect(() => { latestCompute.current = { computeSliceDef, computeLines, computeExtractDef }; });
   const toRun: { id: string; debounce: boolean }[] = [];
+  const restoring = restoredDataset === datasetKey;
   for (const d of slices) {
     const e = items[`slice:${d.id}`];
     const cur = `${geomOf(d)}§${fieldKey}`;
     if (!e || e.tried === cur) {
-      if (!e && autoApply && d.visible && !sweep) toRun.push({ id: d.id, debounce: true });
+      if (!e && d.visible && !sweep && (autoApply || (restoring && layers.slice.visible && pendingAnalysis.includes("slice")))) {
+        toRun.push({ id: d.id, debounce: autoApply && !restoring });
+      }
       continue;
     }
     const sameGeom = (e.applied ?? "").split("§")[0] === geomOf(d);
@@ -363,10 +369,16 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
   // una extracción ya calculada sólo se vuelve a pedir sola si cambia el campo de color
   for (const d of extracts) {
     const e = items[`extract:${d.id}`];
+    if (!e && restoring && d.visible && layers.slice.visible && pendingAnalysis.includes("extract")) {
+      toRun.push({ id: `x:${d.id}`, debounce: false });
+    }
     if (!e || e.tried === `${extractGeom(d)}§${fieldKey}` || isoSweep) continue;
     if (e.applied && e.applied.split("§")[0] === extractGeom(d)) toRun.push({ id: `x:${d.id}`, debounce: false });
   }
   const le = items.lines;
+  if (!le && restoring && layers.streamlines.visible && pendingAnalysis.includes("streamlines")) {
+    toRun.push({ id: "lines", debounce: false });
+  }
   if (le && le.tried !== `${lineGeom}§${fieldKey}`) {
     const sameGeom = (le.applied ?? "").split("§")[0] === lineGeom;
     if (sameGeom && le.applied) toRun.push({ id: "lines", debounce: false });
@@ -644,7 +656,9 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
     };
   }, [runId, surface, camera, layers, visibleZones, isolatedZone, selectedZone, choice, sComp, vComp, bars, active, slices, lineSettings, extracts, legend]);
 
-  const applyView = useCallback((doc: ViewDoc): string[] => {
+  const applyView = useCallback((doc: ViewBody): string[] => {
+    initializedRun.current = runId;
+    setRestoredDataset(datasetKey);
     const notes: string[] = [];
     for (const k of Object.keys(items)) drop(k);
     setChoice({ surface: doc.surface_field ?? DEFAULT_SURFACE, volume: doc.volume_field ?? DEFAULT_VOLUME });
@@ -673,10 +687,17 @@ export function useCfdResultsView(runId: string | null, surface: SurfaceData | n
       const f = c ? fieldById(catalog, c.id) : null;
       if (c && (!f || !f.available)) notes.push(`field:${c.id}`);
     }
-    setPendingAnalysis([...(["slice", "streamlines"] as const).filter((k) => doc.layers[k]?.visible), ...(doc.extracts?.length ? (["extract"] as const) : [])]);
+    setPendingAnalysis([...(["slice", "streamlines"] as const).filter((k) => doc.layers[k]?.visible), ...(doc.extracts?.some(x => x.visible) ? (["extract"] as const) : [])]);
     setCameraCommand((c) => ({ nonce: (c?.nonce ?? 0) + 1, kind: "set", state: doc.camera }));
     return notes;
-  }, [catalog, items, drop, surface]);
+  }, [catalog, items, drop, surface, runId, datasetKey]);
+
+  // The catalog arrives asynchronously. Initialize once, then preserve edits and explicit saved views.
+  useEffect(() => {
+    if (!runId || !surface || !catalog || initializedRun.current === runId) return;
+    const initial = defaultVofView(runId, surface, catalog);
+    if (initial) applyView(initial);
+  }, [runId, surface, catalog, applyView]);
 
   return {
     diagnostics,

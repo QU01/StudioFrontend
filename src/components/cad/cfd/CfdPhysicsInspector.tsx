@@ -14,6 +14,7 @@ import { CfdConditionsPanel } from "./CfdConditionsPanel";
 import {
   BOUNDARY_TYPES,
   BOUNDARY_VALUES,
+  WALL_THERMAL_VALUES,
   PHYSICS_MODELS,
   caseWarnings,
   defaultBoundary,
@@ -34,6 +35,7 @@ import { Block, Fold, Note, NumberField, Pill, Swatch, button, fmt, hint, mono, 
 import { CfdReferenceEditor } from "./CfdReferenceEditor";
 import { CfdRotationPanel } from "./CfdRotationPanel";
 import { CfdPeriodicPanel } from "./CfdPeriodicPanel";
+import { CfdVofPanel } from "./CfdVofPanel";
 import { periodicZone } from "@/lib/cfdPeriodic";
 import { wallMotion, type CellZoneInfo } from "@/lib/cfdRotation";
 
@@ -194,7 +196,7 @@ function ZoneEditor({ zone, form, setForm, engine }: { zone: MeshZone; form: Cfd
       {limit ? <Note tone={fluent ? "info" : "warn"}>{t(limit, { zone: zone.name })}</Note> : null}
       {!fluent ? (
         <div className="flex flex-col gap-2">
-          {BOUNDARY_VALUES[b.type].map((k) =>
+          {BOUNDARY_VALUES[b.type].filter(k => !form.system?.multiphase || !WALL_THERMAL_VALUES.some(v => v === k)).map((k) =>
             k === "velocity" ? (
               <VectorField key={k} id={`bc-${zone.name}-velocity`} label={t("cad.cfd.physics.velocity")} value={b.velocity} onChange={(v) => setValue("velocity", v)} />
             ) : (
@@ -211,6 +213,9 @@ function ZoneEditor({ zone, form, setForm, engine }: { zone: MeshZone; form: Cfd
               />
             ),
           )}
+          {form.system?.multiphase && ["velocity_inlet", "pressure_outlet"].includes(b.type) &&
+            <NumberField id={`bc-${zone.name}-alpha`} label={t("cad.cfd.vof.boundaryAlpha")} value={b.volume_fraction}
+              nullable onChange={v => setValue("volume_fraction", v)} />}
           {custom ? (
             <button type="button" onClick={() => set(null)} className="self-start" style={{ ...button(false), padding: "4px 10px", fontSize: "11px" }}>
               {t("cad.cfd.physics.resetZone", { condition: t(`cad.cfd.physics.bc.${defaultBoundary(zone.kind, form.physics)}`) })}
@@ -262,7 +267,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
           <Pill on={form.speedMode === "velocity"} onClick={() => setForm((f) => ({ ...f, speedMode: "velocity" }))}>
             {t("cad.cfd.physics.byVelocity")}
           </Pill>
-          <Pill on={form.speedMode === "mach"} onClick={() => setForm((f) => ({ ...f, speedMode: "mach" }))}>
+          <Pill on={form.speedMode === "mach"} disabled={!!form.system?.multiphase} onClick={() => setForm((f) => ({ ...f, speedMode: "mach" }))}>
             {t("cad.cfd.physics.byMach")}
           </Pill>
         </div>
@@ -284,7 +289,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
             onChange={(v) => setForm((f) => ({ ...f, refLength: v }))}
           />
         </div>
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1" data-testid="cfd-freestream-derived">
+        {!form.system?.multiphase && <><dl className="grid grid-cols-2 gap-x-3 gap-y-1" data-testid="cfd-freestream-derived">
           {[
             ["Mach", fmt(fs.mach, 4), "fs-mach-out"],
             ["Re", fs.reynolds === null ? "—" : fmt(fs.reynolds, 3), "fs-re-out"],
@@ -301,7 +306,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
             </div>
           ))}
         </dl>
-        <span style={hint}>{t(form.fluid.viscosity_law === "sutherland" ? "cad.cfd.physics.sutherlandNote" : "cad.cfd.physics.constantMuNote")}</span>
+        <span style={hint}>{t(form.fluid.viscosity_law === "sutherland" ? "cad.cfd.physics.sutherlandNote" : "cad.cfd.physics.constantMuNote")}</span></>}
       </Block>
 
       {!fluent ? <Fold title={t("cad.cfd.reference.title")}>
@@ -312,7 +317,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
           {PHYSICS_MODELS.map((m) => {
             const lim = engineModelLimit(engine, m);
             return (
-              <Pill key={m} on={form.physics === m} disabled={m === "sa" && lim !== null} title={lim ? t(lim) : undefined} onClick={() => setForm((f) => ({ ...f, physics: m }))}>
+              <Pill key={m} on={form.physics === m} disabled={m === "sa" && (lim !== null || !!form.system?.multiphase)} title={lim ? t(lim) : undefined} onClick={() => setForm((f) => ({ ...f, physics: m }))}>
                 {t(`cad.cfd.physics.model_${m}`)}
               </Pill>
             );
@@ -321,8 +326,9 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
         <span style={hint}>{t(`cad.cfd.physics.model_${form.physics}_help`)}</span>
       </Block>
 
-      {!fluent ? <CfdRotationPanel form={form} setForm={setForm} zones={zones} cellZones={cellZones} bodyLength={bodyLength} /> : null}
-      {!fluent ? <CfdPeriodicPanel form={form} setForm={setForm} zones={zones} /> : null}
+      {!fluent ? <CfdVofPanel form={form} setForm={setForm} /> : null}
+      {!fluent && !form.system?.multiphase ? <CfdRotationPanel form={form} setForm={setForm} zones={zones} cellZones={cellZones} bodyLength={bodyLength} /> : null}
+      {!fluent && !form.system?.multiphase ? <CfdPeriodicPanel form={form} setForm={setForm} zones={zones} /> : null}
 
       {!fluent ? (
         <Fold title={t("cad.cfd.physics.numerics")}>
@@ -331,7 +337,7 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
               <span style={hint}>{t("cad.cfd.physics.flux")}</span>
               <select value={num.flux} onChange={(e) => setNum({ flux: e.target.value as typeof num.flux })} style={small}>
                 <option value="ausm">AUSM+-up</option>
-                <option value="roe">Roe</option>
+                <option value="roe" disabled={!!form.system?.multiphase}>Roe</option>
                 <option value="rusanov">Rusanov</option>
               </select>
             </label>

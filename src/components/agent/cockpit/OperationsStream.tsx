@@ -512,6 +512,26 @@ function comoTexto(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
+const FASES: Record<string, string> = {
+  init: "designWorkflows.run.phases.init",
+  lhs: "designWorkflows.run.phases.lhs",
+  gate: "designWorkflows.run.phases.gate",
+  remediation: "designWorkflows.run.phases.remediation",
+  round: "designWorkflows.run.phases.round",
+  verification: "designWorkflows.run.phases.verification",
+  staircase_verify: "designWorkflows.run.phases.staircaseVerify",
+  sim_verification: "designWorkflows.sim.phaseSimVerification",
+  residual_ladder: "designWorkflows.sim.phaseResidual",
+};
+
+/** Texto de la fase de una corrida (los mismos del monitor de campañas); el id si no se conoce. */
+function faseLegible(t: ReturnType<typeof useT>, progress: Record<string, unknown>): string | null {
+  const fase = comoTexto(progress.phase);
+  if (!fase) return null;
+  const clave = FASES[fase];
+  return clave ? t(clave, { round: comoNumero(progress.round) ?? 0 }) : fase;
+}
+
 // Copy en el diccionario (`cards.stream.*`).
 // Ojo: "Corrida detenida" NO lleva `run {id}` — la tabla del UI-SPEC es así.
 
@@ -539,7 +559,14 @@ function colorDeCorrida(status: string): string {
 function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_progress" }> }) {
   const t = useT();
   const terminal = TERMINAL_RUN_STATUSES.has(entry.status);
-  const fase = comoTexto(entry.progress.phase);
+  // El ``message`` de la fase (p. ej. «FEM: punto 2/4 (done)») dice más que su id interno; sin él,
+  // el texto de la fase del monitor de campañas, y sólo si no se conoce, el id tal cual.
+  const fase = comoTexto(entry.progress.message) ?? faseLegible(t, entry.progress);
+  // Fase 30 del CFD: lote CFD/FEM del nivel caro, punto a punto.
+  const sim =
+    typeof entry.progress.sim === "object" && entry.progress.sim !== null
+      ? (entry.progress.sim as Record<string, unknown>)
+      : null;
   const hechas = comoNumero(entry.progress.evals_done);
   const total = comoNumero(entry.progress.n_evals);
   const color = colorDeCorrida(entry.status);
@@ -635,6 +662,37 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
               {hechas}/{total} {t("cards.stream.evaluations")}
             </span>
           )}
+        </div>
+      )}
+
+      {!terminal && sim && (
+        <div
+          data-testid="run-progress-sim"
+          style={{ display: "flex", flexDirection: "column", gap: 2, fontFamily: "var(--quasar-font-mono)", fontSize: "12px" }}
+        >
+          {comoNumero(sim.point_total) ? (
+            <span style={{ color: "var(--ink-primary)" }}>
+              {t("cards.stream.simPoint", {
+                level: comoTexto(sim.level) ?? "—",
+                done: comoNumero(sim.point_done) ?? 0,
+                total: comoNumero(sim.point_total) ?? 0,
+              })}
+            </span>
+          ) : null}
+          <span style={{ color: "var(--ink-dim)" }}>
+            {comoNumero(sim.cap_h) !== null
+              ? t("cards.stream.simTotalsCap", {
+                  data: comoNumero(sim.with_data) ?? 0,
+                  nodata: comoNumero(sim.no_data) ?? 0,
+                  hours: (comoNumero(sim.spent_h) ?? 0).toFixed(3),
+                  cap: comoNumero(sim.cap_h) ?? 0,
+                })
+              : t("cards.stream.simTotals", {
+                  data: comoNumero(sim.with_data) ?? 0,
+                  nodata: comoNumero(sim.no_data) ?? 0,
+                  hours: (comoNumero(sim.spent_h) ?? 0).toFixed(3),
+                })}
+          </span>
         </div>
       )}
 

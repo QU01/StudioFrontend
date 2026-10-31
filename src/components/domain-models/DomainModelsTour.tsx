@@ -65,7 +65,14 @@ const STEPS: TourStepKeys[] = [
   },
 ];
 
-export function DomainModelsTour() {
+interface DomainModelsTourProps {
+  /** El host cambia de pestaña (resumen / editor / banco) antes de mostrar cada paso. */
+  onStepChange?: (stepIndex: number) => void;
+  /** Con un modelo seleccionado los pasos del editor existen tras navegar: no se saltan. */
+  includeMissingSteps?: boolean;
+}
+
+export function DomainModelsTour({ onStepChange, includeMissingSteps = false }: DomainModelsTourProps = {}) {
   const t = useT();
 
   const steps = useMemo<GuidedTourStep[]>(
@@ -89,5 +96,13 @@ export function DomainModelsTour() {
     [t],
   );
 
-  return <GuidedTour tourId={DOMAIN_MODELS_TOUR_ID} steps={steps} labels={labels} />;
+  return (
+    <GuidedTour
+      tourId={DOMAIN_MODELS_TOUR_ID}
+      steps={steps}
+      labels={labels}
+      onStepChange={onStepChange}
+      includeMissingSteps={includeMissingSteps}
+    />
+  );
 }

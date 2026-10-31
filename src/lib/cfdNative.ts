@@ -51,6 +51,7 @@ export const BOUNDARY_TYPES: BoundaryType[] = [
 
 export interface BoundarySpec {
   type: BoundaryType;
+  volume_fraction?: number | null;
   velocity?: Vec3 | null;
   temperature?: number | null;
   pressure?: number | null;
@@ -242,6 +243,7 @@ export interface RunCompute {
 export type InterfaceType = "fluid_fluid" | "solid_fluid" | "thermal_contact" | "moving";
 
 export interface CfdSystemSpec {
+  multiphase?: CfdMultiphaseSpec | null;
   periodic?: RotationalPeriodicSpec[];
   contract?: "cfd-system/1.0";
   regions: { id: string; kind?: "fluid" | "solid"; cell_zones?: string[] | null; material: string;
@@ -267,6 +269,30 @@ export interface CfdSystemSpec {
     save_every?: number; monitor_points?: number[][]; rotor_motion?: "mrf" | "sliding";
     boundary_motion?: { zones: string[]; amplitude: number[]; frequency: number; phase_deg?: number }[] } | null;
     pseudo?: "local" };
+}
+
+export interface VofInitialPatch {
+  shape: "box" | "half_space" | "sphere" | "cylinder";
+  alpha?: number;
+  min?: number[] | null; max?: number[] | null;
+  point?: number[] | null; normal?: number[] | null;
+  center?: number[] | null; axis?: number[] | null; radius?: number | null;
+}
+
+export interface CfdMultiphaseSpec {
+  model?: "vof";
+  phases: string[];
+  temperature?: number | null;
+  gravity?: number[] | null;
+  surface_tension?: number;
+  contact_angles?: Record<string, number>;
+  initial?: VofInitialPatch[];
+  background_alpha?: number;
+  reference_point?: number[] | null;
+  velocity_scale?: number | null;
+  compression?: number;
+  alpha_scheme?: "van_leer" | "superbee" | "upwind";
+  curvature_smoothing?: number;
 }
 
 export interface InterfaceCoverage {
@@ -1126,6 +1152,8 @@ export async function downloadNative(id: string, format: "vtu" | "csv" | "report
 // ── Pantalla 3: formulario del caso ──────────────────────────────────────────
 
 export interface CfdCaseForm {
+  /** The VOF material system and physical time, preserved when reopening a two-phase run. */
+  system?: CfdSystemSpec | null;
   title?: string;
   flightConditions?: FlightConditions | null;
   flightDirection?: number[] | null;
@@ -1271,6 +1299,36 @@ export interface FormIssue {
 /** Problemas que impiden lanzar (espejo de la validación cruzada del contrato), o []. */
 export function formIssues(form: CfdCaseForm, zones: MeshZone[], engine: CfdEngine, cellZones: CellZoneInfo[] = []): FormIssue[] {
   const out: FormIssue[] = [];
+  const mp = form.system?.multiphase;
+  if (mp) {
+    const time = form.system?.time?.physical;
+    const vector = (v: number[] | null | undefined) => !!v && v.length === 3 && v.every(Number.isFinite);
+    const patchesOk = (mp.initial ?? []).every(p => {
+      if (p.alpha !== undefined && !(p.alpha >= 0 && p.alpha <= 1)) return false;
+      if (p.shape === "box") return vector(p.min) && vector(p.max) && p.min!.every((x, i) => x < p.max![i]);
+      if (p.shape === "half_space") return vector(p.point) && vector(p.normal) && p.normal!.some(x => x !== 0);
+      return vector(p.center) && (p.radius ?? 0) > 0 && (p.shape !== "cylinder" || (vector(p.axis) && p.axis!.some(x => x !== 0)));
+    });
+    if (engine !== "quasar" || form.physics === "sa" || form.rotation || (form.periodic ?? []).length ||
+        form.speedMode !== "velocity" || form.numerics.flux === "roe" || mp.phases.length !== 2 ||
+        mp.phases[0] === mp.phases[1] || !patchesOk || !vector(mp.gravity ?? [0, 0, 0]) ||
+        (mp.reference_point != null && !vector(mp.reference_point)) ||
+        !(Number.isFinite(mp.surface_tension ?? 0) && (mp.surface_tension ?? 0) >= 0) ||
+        !((mp.background_alpha ?? 0) >= 0 && (mp.background_alpha ?? 0) <= 1) ||
+        form.system?.time?.mode !== "transient" || !time || !(time.end_time > 0) ||
+        !((time.dt ?? time.cfl ?? 0) > 0) || !(time.inner_max_iterations! > 0) || !(time.inner_orders! > 0)) {
+      out.push({ key: "cad.cfd.vof.formInvalid" });
+    }
+    for (const zone of zones) {
+      const b = zoneCondition(form, zone);
+      if (!["slip_wall", "no_slip_wall", "symmetry", "velocity_inlet", "pressure_outlet"].includes(b.type) ||
+          WALL_THERMAL_VALUES.some(k => b[k] != null) ||
+          (b.type === "velocity_inlet" && b.volume_fraction == null) ||
+          (b.volume_fraction != null && !(b.volume_fraction >= 0 && b.volume_fraction <= 1))) {
+        out.push({ key: "cad.cfd.vof.boundaryInvalid", vars: { zone: zone.name } });
+      }
+    }
+  }
   out.push(...periodicIssues(form, zones, engine));
   if (form.rotation) out.push(...rotationIssues(form.rotation, zones, cellZones, engine));
   const pos = (x: number | null | undefined) => typeof x === "number" && Number.isFinite(x) && x > 0;
@@ -1317,12 +1375,13 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
       const v = b[k];
       if (v !== null && v !== undefined) (spec as unknown as Record<string, unknown>)[k] = v;
     }
+    if (form.system?.multiphase && b.volume_fraction != null) spec.volume_fraction = b.volume_fraction;
     boundaries[name] = spec;
   }
   const rotation = form.rotation ? buildRotationSystem(form.rotation, form.fluid, cellZones) : null;
   if (rotation) boundaries = withWallFrames(boundaries, rotation.frames, physicalZones, (z) => defaultBoundary(z.kind, form.physics));
   const periodic = (form.periodic ?? []).map(p => ({ ...p, axis: unitAxis(p.axis) ?? p.axis }));
-  const system: CfdSystemSpec | null = rotation?.system ?? (periodic.length ? { contract: "cfd-system/1.0" as const,
+  const system: CfdSystemSpec | null = rotation?.system ?? (form.system ? structuredClone(form.system) : null) ?? (periodic.length ? { contract: "cfd-system/1.0" as const,
     regions: [{ id: "fluid", material: "gas" }], materials: [caseGasMaterial(form.fluid)] } : null);
   if (system && periodic.length) system.periodic = periodic;
   return {
@@ -1356,6 +1415,7 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
   const rot = rotationFromSystem(req.system, req.boundaries);
   return {
     ...base,
+    system: req.system?.multiphase ? structuredClone(req.system) : null,
     title: req.title ?? "",
     snapshotKeep: req.snapshot_keep ?? 3,
     flightConditions: req.flight_conditions ?? null,

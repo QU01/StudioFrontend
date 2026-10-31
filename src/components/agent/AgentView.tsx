@@ -24,6 +24,7 @@ import { TaskNotice } from "@/components/agent/cockpit/TaskNotice";
 import { RequestDocsCard } from "@/components/agent/cockpit/RequestDocsCard";
 import { TasksPendingStrip } from "@/components/agent/cockpit/TasksPendingSection";
 import { goToCard, type CardTarget } from "@/lib/attention";
+import { placeTasksAfterMessages, type TaskSnapshot } from "@/lib/agentTasks";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { SessionPicker } from "@/components/agent/SessionPicker";
 import { AttachmentBar } from "@/components/agent/AttachmentBar";
@@ -318,10 +319,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   // Los veredictos ya llegan indexados por run_id desde el store (gating de
   // recommend_candidate en la HitlCard, D-79); la lista es su proyección para render.
   const verdicts = Object.values(verdictsMap);
-  // Tarjetas de la sesión activa, por orden de creación; debajo del último mensaje.
-  const tasks = Object.values(tasksMap)
-    .filter((t) => t.session_id === sessionId)
-    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+  // Tarjetas de la sesión activa, cada una tras el mensaje que la lanzó (por orden de creación).
+  const tasks = Object.values(tasksMap).filter((t) => t.session_id === sessionId);
+  const tasksByAnchor = placeTasksAfterMessages(messages, tasks);
+  const taskCard = (task: TaskSnapshot) => (
+    <TaskCard key={task.task_id} task={task} sessionId={sessionId} onSnapshot={upsertTask} />
+  );
   const taskNotices = entries.filter(
     (e): e is Extract<typeof e, { kind: "task_notice" }> => e.kind === "task_notice",
   );
@@ -439,23 +442,23 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         onScroll={onMessagesScroll}
         className="flex-1 overflow-y-auto px-4 py-4 space-y-4 custom-scrollbar"
       >
-        {messages.length === 0 ? (
-          <WelcomeCard />
-        ) : (
-          messages.map((msg) =>
+        {/* Mensajes y tareas asíncronas (D-184) en UNA lista plana con claves estables: cada
+            tarjeta va tras el mensaje cuya tool la lanzó (al reabrir un chat no se apilan todas
+            al final) y, al cambiar de sitio, React la mueve sin remontarla. Sin ancla —o con la
+            tool aún corriendo— va al final. Mismo componente que el cockpit. */}
+        {messages.length === 0 && <WelcomeCard />}
+        {[
+          ...messages.flatMap((msg) => [
             msg.role === "user" ? (
               <UserBubble key={msg.id} msg={msg} />
             ) : (
               <AssistantBubble key={msg.id} msg={msg} isStreaming={isStreaming && msg.id === "streaming"} />
-            )
-          )
-        )}
-
-        {/* Tareas asíncronas (D-184): UNA tarjeta por tarea, actualizada en sitio, y el aviso
-            de sistema de fin de tarea (S6.3). Mismo componente que el cockpit. */}
-        {tasks.map((task) => (
-          <TaskCard key={task.task_id} task={task} sessionId={sessionId} onSnapshot={upsertTask} />
-        ))}
+            ),
+            ...(tasksByAnchor.get(msg.id) ?? []).map(taskCard),
+          ]),
+          ...(tasksByAnchor.get(null) ?? []).map(taskCard),
+        ]}
+        {/* Aviso de sistema de fin de tarea (S6.3). */}
         {taskNotices.map((n) => (
           <div key={n.id} className="animate-fade-in-up">
             <TaskNotice taskId={n.taskId} agent={n.taskAgent} status={n.status} autoResume={n.autoResume} />

@@ -415,6 +415,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       subscribeAuthGeneration(() => alCambiarCuenta(set, get));
     }
     generacionSocket = getAuthGeneration();
+    let cayo = false;
     socket = createAgentWebSocket(
       (event) => reduce(set, get, event),
       // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
@@ -422,7 +423,19 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       // reinició, la red parpadeó) dejaba el chat mudo para siempre esperando un `done`
       // que ya no puede llegar. Lo que se sabe es que no hay canal; se dice y se devuelve
       // el control. Las tool calls en curso se marcan "conexión perdida" en el stream.
-      (connected) => set(connected ? { connected } : { connected, isStreaming: false }),
+      (connected) => {
+        set(connected ? { connected } : { connected, isStreaming: false });
+        if (!connected) {
+          cayo = true;
+          return;
+        }
+        // Reconexión: el `task_update` del cierre (`interrupted · shutdown` cuando el backend se
+        // reinicia) se publicó con el socket ya caído y no llegó; sin releer el registro la
+        // tarjeta seguía en «running» para siempre.
+        const id = get().sessionId;
+        if (cayo && id && !get().loadingSession) sincronizarTareas(set, get, id);
+        cayo = false;
+      },
     );
   },
 
@@ -606,19 +619,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
 
     // Tarjetas de tarea (D-184): se reconstruyen desde el REGISTRO de tareas del backend, no
     // desde el replay del WS — el historial de ADK no las contiene y una tarea sigue viva
-    // aunque su turno terminara. Por promesa y con el mismo guard de chat que el historial.
-    void listSessionTasks(id).then((lista) => {
-      if (get().sessionId !== id || lista.length === 0) return;
-      set((s) => {
-        // Un `task_update` en vivo pudo llegar mientras volaba el fetch: gana el más nuevo.
-        const frescas = lista.filter((t) => {
-          const actual = s.tasks[t.task_id];
-          return !actual || actual.updated_at <= t.updated_at;
-        });
-        const r = seedTasks(s.entries, s.tasks, frescas, id);
-        return { ...r, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
-      });
-    });
+    // aunque su turno terminara.
+    sincronizarTareas(set, get, id);
 
     // Documentos pedidos (11-39 · D-192): el replay dejó cada tarjeta con la salida de la tool
     // (todo `pendiente`); el backend dice qué llegó de verdad, y además conoce las solicitudes de
@@ -706,6 +708,25 @@ function withTaskUpdate(
 ): Pick<AgentStreamState, "entries" | "tasks"> {
   const r = applyTaskUpdate(s.entries, s.tasks, snapshot);
   return { tasks: r.tasks, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
+}
+
+/**
+ * Relee las tareas del chat del REGISTRO del backend y las aplica: al abrir el chat y al
+ * reconectar el socket. Por promesa, con guard de chat (el usuario pudo cambiar mientras volaba).
+ */
+function sincronizarTareas(set: SetState, get: () => AgentStreamState, id: string): void {
+  void listSessionTasks(id).then((lista) => {
+    if (get().sessionId !== id || lista.length === 0) return;
+    set((s) => {
+      // Un `task_update` en vivo pudo llegar mientras volaba el fetch: gana el más nuevo.
+      const frescas = lista.filter((t) => {
+        const actual = s.tasks[t.task_id];
+        return !actual || actual.updated_at <= t.updated_at;
+      });
+      const r = seedTasks(s.entries, s.tasks, frescas, id);
+      return { ...r, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
+    });
+  });
 }
 
 // ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──

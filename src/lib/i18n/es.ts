@@ -16,6 +16,8 @@ import { primeRadiantEs } from "./primeRadiant";
 import { world4Es } from "./world4";
 import { cfdEs } from "./cfd";
 import { designSimEs } from "./designSim";
+import { domainModelsLayoutEs } from "./domainModelsLayout";
+import { designLayoutEs } from "./designLayout";
 import { composerEs } from "./cards/composer";
 
 export const es: Dictionary = {
@@ -43,6 +45,7 @@ export const es: Dictionary = {
     },
   },
   domainModels: {
+    layout: domainModelsLayoutEs,
     nav: {
       label: "Modelos de Dominio",
     },
@@ -386,6 +389,7 @@ export const es: Dictionary = {
   designWorkflows: {
     // Fase 30 del CFD (pantalla 17): niveles CFD/FEM de la escalera.
     sim: designSimEs,
+    layout: designLayoutEs,
     nav: {
       // Nombre propio elegido por el fundador — idéntico en todos los idiomas.
       label: "Design",
@@ -2634,7 +2638,7 @@ export const es: Dictionary = {
       nonBlocking: "El agente sigue trabajando; tu decisión se aplica cuando la des.",
       approved: "Aprobado",
       rejected: "Rechazado",
-      approvedPending: "Aprobada — el resultado llega a QUO en su próximo turno.",
+      approvedPending: "Aprobada — QUO sigue con el resultado en cuanto termine.",
       expired: "Caducada sin respuesta",
       expiredDetail: "El agente sabe que caducó, no que la rechazaste.",
       legacy: "Confirmación de una sesión anterior — ya no se puede responder.",

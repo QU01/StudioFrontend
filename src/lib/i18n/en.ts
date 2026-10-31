@@ -20,6 +20,8 @@ import { primeRadiantEn } from "./primeRadiant";
 import { world4En } from "./world4";
 import { cfdEn } from "./cfd";
 import { designSimEn } from "./designSim";
+import { domainModelsLayoutEn } from "./domainModelsLayout";
+import { designLayoutEn } from "./designLayout";
 import { composerEn } from "./cards/composer";
 
 export const en = {
@@ -47,6 +49,7 @@ export const en = {
     },
   },
   domainModels: {
+    layout: domainModelsLayoutEn,
     nav: {
       label: "Domain Models",
     },
@@ -391,6 +394,7 @@ export const en = {
   designWorkflows: {
     // Fase 30 del CFD (pantalla 17): niveles CFD/FEM de la escalera.
     sim: designSimEn,
+    layout: designLayoutEn,
     nav: {
       // Proper name chosen by the founder — identical in every locale.
       label: "Design",
@@ -2659,7 +2663,7 @@ export const en = {
       nonBlocking: "The agent keeps working; your decision is applied when you give it.",
       approved: "Approved",
       rejected: "Rejected",
-      approvedPending: "Approved — the result reaches QUO in its next turn.",
+      approvedPending: "Approved — QUO continues with the result once it finishes.",
       expired: "Expired without an answer",
       expiredDetail: "The agent was told it expired, not that you rejected it.",
       legacy: "Confirmation from an earlier session — it can no longer be answered.",

@@ -738,7 +738,7 @@ export function ParamPanel({
       </div>
 
       <div className="flex flex-col gap-3.5 px-4 pb-4 pt-2">
-        {step && step.op === "polyline" && onEditDrawing && !readOnly ? (
+        {step && (step.op === "polyline" || step.op === "profile") && onEditDrawing && !readOnly ? (
           <button
             type="button"
             onClick={() => onEditDrawing(step.step_id)}
@@ -819,6 +819,17 @@ export function ParamPanel({
                   return <BodyRefField key={field.name} {...fieldProps(field)} />;
                 case "points":
                   return <PointsField key={field.name} {...fieldProps(field)} />;
+                case "point":
+                case "segments":
+                  // Contorno con curvas: se edita en el lienzo («Editar dibujo»); aquí sólo el resumen.
+                  return (
+                    <div key={field.name} className="flex items-baseline gap-2">
+                      <span style={microLabel}>{field.name}</span>
+                      <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}>
+                        {field.type === "point" ? JSON.stringify(step[field.name]) : row?.summary ?? ""}
+                      </span>
+                    </div>
+                  );
                 default:
                   return <StringField key={field.name} {...fieldProps(field)} />;
               }

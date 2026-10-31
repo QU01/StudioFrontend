@@ -217,6 +217,18 @@ export function defaultStepFor(
           [10, 10],
         ];
         break;
+      case "point":
+        step[f.name] = [0, 0];
+        break;
+      case "segments":
+        // Contorno de partida (desde [0, 0]): tres rectas y un lado en arco; se retoca en «Editar dibujo».
+        step[f.name] = [
+          { kind: "line", to: [10, 0] },
+          { kind: "arc", through: [12, 5], to: [10, 10] },
+          { kind: "line", to: [0, 10] },
+          { kind: "line", to: [0, 0] },
+        ];
+        break;
       case "body_ref": {
         // El último cuerpo distinto del destino: normalmente la herramienta recién añadida.
         const others = (tree?.bodies ?? []).filter((b) => b.name !== bodyName);
@@ -706,6 +718,11 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
       return `n ${fmtNum(s.n_sides)} · Ø ${qty(schema, s, "diameter")}`;
     case "polyline":
       return `${Array.isArray(s.points) ? s.points.length : 0} pts`;
+    case "profile": {
+      const segs = Array.isArray(s.segments) ? (s.segments as Array<{ kind?: string }>) : [];
+      const icon: Record<string, string> = { line: "—", arc: "◠", tangent_arc: "⌒", spline: "∿" };
+      return segs.length ? `${segs.length} · ${segs.map((g) => icon[g.kind ?? ""] ?? "?").join("")}`.slice(0, 40) : "";
+    }
     case "slot":
       return `${qty(schema, s, "length")} × Ø ${qty(schema, s, "diameter")}`;
     case "extrude": {

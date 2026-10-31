@@ -986,6 +986,7 @@ export const es: Dictionary = {
       circle: "Círculo",
       polygon: "Polígono",
       polyline: "Polilínea",
+      profile: "Contorno (líneas y curvas)",
       slot: "Ranura",
       extrude: "Extruir",
       revolve: "Revolucionar",

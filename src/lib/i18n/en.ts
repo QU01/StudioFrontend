@@ -996,6 +996,7 @@ export const en = {
       circle: "Circle",
       polygon: "Polygon",
       polyline: "Polyline",
+      profile: "Profile (lines and curves)",
       slot: "Slot",
       extrude: "Extrude",
       revolve: "Revolve",

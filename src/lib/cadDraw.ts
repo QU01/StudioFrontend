@@ -151,3 +151,291 @@ export function niceGrid(size: number): number {
   const m = raw / p;
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
 }
+
+// ── Contornos con curvas: líneas, arcos por 3 puntos, arcos tangentes y splines ─────────────────
+//
+// Un contorno es `start` + tramos encadenados (espejo de `ProfileStep` del backend). Para dibujarlo
+// y validarlo se muestrea a una polilínea: arcos exactos y splines por Catmull-Rom centrípeto (pasa
+// por los mismos puntos que la B-spline interpolante de CadQuery; la forma entre ellos difiere poco).
+// Si todos los tramos son rectos se guarda como `polyline`, si no como `profile`.
+
+export type SegKind = "line" | "arc" | "tangent_arc" | "spline";
+
+export interface Seg {
+  kind: SegKind;
+  to: Pt;
+  /** `arc`: punto intermedio del arco. */
+  through?: Pt;
+  /** `spline`: puntos intermedios (≥ 1). */
+  via?: Pt[];
+}
+
+export interface Contour {
+  start: Pt;
+  segs: Seg[];
+}
+
+const ARC_SAMPLES = 32;
+const SPLINE_SAMPLES = 12;
+
+const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
+const norm = (a: Pt): number => Math.hypot(a[0], a[1]);
+const unitVec = (a: Pt): Pt => {
+  const n = norm(a);
+  return n > 0 ? [a[0] / n, a[1] / n] : [1, 0];
+};
+
+/** Centro y radio de la circunferencia por tres puntos (null si están alineados). */
+export function circleThrough(a: Pt, b: Pt, c: Pt): { center: Pt; r: number } | null {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  const size = Math.max(norm(sub(b, a)), norm(sub(c, a)), 1e-12);
+  if (Math.abs(d) < 1e-9 * size * size) return null;
+  const a2 = a[0] ** 2 + a[1] ** 2;
+  const b2 = b[0] ** 2 + b[1] ** 2;
+  const c2 = c[0] ** 2 + c[1] ** 2;
+  const center: Pt = [
+    (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d,
+    (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d,
+  ];
+  return { center, r: norm(sub(a, center)) };
+}
+
+/** Muestras de un arco de `from` a `to` alrededor de `center` (sin `from`, con `to`). */
+function arcSamples(center: Pt, r: number, from: Pt, to: Pt, ccw: boolean): Pt[] {
+  const a0 = Math.atan2(from[1] - center[1], from[0] - center[0]);
+  let a1 = Math.atan2(to[1] - center[1], to[0] - center[0]);
+  if (ccw && a1 <= a0) a1 += 2 * Math.PI;
+  if (!ccw && a1 >= a0) a1 -= 2 * Math.PI;
+  const n = Math.max(4, Math.ceil((ARC_SAMPLES * Math.abs(a1 - a0)) / (2 * Math.PI)));
+  const out: Pt[] = [];
+  for (let i = 1; i < n; i++) {
+    const a = a0 + ((a1 - a0) * i) / n;
+    out.push([center[0] + r * Math.cos(a), center[1] + r * Math.sin(a)]);
+  }
+  out.push(to);
+  return out;
+}
+
+/** Arco tangente: centro sobre la normal a `tangent` en `from` que equidista de `to` (null si `to` cae en la tangente). */
+export function tangentArc(from: Pt, tangent: Pt, to: Pt): { center: Pt; r: number; ccw: boolean } | null {
+  const n: Pt = [-tangent[1], tangent[0]];
+  const d = sub(to, from);
+  const nd = n[0] * d[0] + n[1] * d[1];
+  if (Math.abs(nd) < 1e-9 * Math.max(norm(d), 1e-12)) return null;
+  const s = (d[0] ** 2 + d[1] ** 2) / (2 * nd);
+  return { center: [from[0] + n[0] * s, from[1] + n[1] * s], r: Math.abs(s), ccw: s > 0 };
+}
+
+/** Catmull-Rom centrípeto por `pts` (devuelve las muestras sin el primero). */
+function splineSamples(pts: Pt[]): Pt[] {
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const P: Pt[] = [sub([2 * first[0], 2 * first[1]], pts[1]), ...pts, sub([2 * last[0], 2 * last[1]], pts[pts.length - 2])];
+  const out: Pt[] = [];
+  const tj = (a: Pt, b: Pt) => Math.max(Math.sqrt(norm(sub(b, a))), 1e-9);
+  for (let i = 1; i < P.length - 2; i++) {
+    const [p0, p1, p2, p3] = [P[i - 1], P[i], P[i + 1], P[i + 2]];
+    const t1 = tj(p0, p1);
+    const t2 = t1 + tj(p1, p2);
+    const t3 = t2 + tj(p2, p3);
+    for (let k = 1; k <= SPLINE_SAMPLES; k++) {
+      if (k === SPLINE_SAMPLES) {
+        out.push(p2);
+        continue;
+      }
+      const t = t1 + ((t2 - t1) * k) / SPLINE_SAMPLES;
+      const lerp = (a: Pt, b: Pt, ta: number, tb: number): Pt => {
+        const w = (t - ta) / (tb - ta);
+        return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w];
+      };
+      const a1 = lerp(p0, p1, 0, t1);
+      const a2 = lerp(p1, p2, t1, t2);
+      const a3 = lerp(p2, p3, t2, t3);
+      out.push(lerp(lerp(a1, a2, 0, t2), lerp(a2, a3, t1, t3), t1, t2));
+    }
+  }
+  return out;
+}
+
+/** Muestras de un tramo desde `from` (sin `from`) y tangente al final; null si el tramo es imposible. */
+export function segmentSamples(from: Pt, tangentIn: Pt | null, seg: Seg): { pts: Pt[]; tangentOut: Pt } | null {
+  const tangentAt = (center: Pt, ccw: boolean): Pt => {
+    const rad = sub(seg.to, center);
+    return unitVec(ccw ? [-rad[1], rad[0]] : [rad[1], -rad[0]]);
+  };
+  if (seg.kind === "line") return { pts: [seg.to], tangentOut: unitVec(sub(seg.to, from)) };
+  if (seg.kind === "arc") {
+    const through = seg.through;
+    const c = through ? circleThrough(from, through, seg.to) : null;
+    if (!through || !c) return null;
+    // Sentido: el que pasa por `through` (giro from → through → to antihorario ⇔ producto vectorial > 0).
+    const cross = (through[0] - from[0]) * (seg.to[1] - from[1]) - (through[1] - from[1]) * (seg.to[0] - from[0]);
+    const ccw = cross > 0;
+    return { pts: arcSamples(c.center, c.r, from, seg.to, ccw), tangentOut: tangentAt(c.center, ccw) };
+  }
+  if (seg.kind === "tangent_arc") {
+    const c = tangentIn ? tangentArc(from, tangentIn, seg.to) : null;
+    if (!c) return null;
+    return { pts: arcSamples(c.center, c.r, from, seg.to, c.ccw), tangentOut: tangentAt(c.center, c.ccw) };
+  }
+  const via = seg.via ?? [];
+  if (via.length === 0) return null;
+  const pts = splineSamples([from, ...via, seg.to]);
+  const prev = pts.length >= 2 ? pts[pts.length - 2] : from;
+  return { pts, tangentOut: unitVec(sub(seg.to, prev)) };
+}
+
+/** Polilínea muestreada del contorno (empieza en `start`) y tangente final; null si algún tramo es imposible. */
+function walk(c: Contour): { pts: Pt[]; tangent: Pt | null } | null {
+  const pts: Pt[] = [c.start];
+  let cur = c.start;
+  let tangent: Pt | null = null;
+  for (const seg of c.segs) {
+    const s = segmentSamples(cur, tangent, seg);
+    if (!s) return null;
+    pts.push(...s.pts);
+    cur = seg.to;
+    tangent = s.tangentOut;
+  }
+  return { pts, tangent };
+}
+
+export function sampleContour(c: Contour): Pt[] | null {
+  return walk(c)?.pts ?? null;
+}
+
+/** Tangente al final del contorno (la del arco tangente siguiente), o null si aún no hay tramos. */
+export function endTangent(c: Contour): Pt | null {
+  return walk(c)?.tangent ?? null;
+}
+
+export function contourEnd(c: Contour): Pt {
+  return c.segs.length ? c.segs[c.segs.length - 1].to : c.start;
+}
+
+export function contourClosed(c: Contour): boolean {
+  return c.segs.length >= 2 && samePoint(contourEnd(c), c.start, 1e-9);
+}
+
+/** ¿Se cortan dos lados no contiguos de la polilínea (cerrada o abierta)? */
+export function pathSelfIntersects(pts: Pt[], closed: boolean): boolean {
+  const n = pts.length;
+  const edges = closed ? n : n - 1;
+  for (let i = 0; i < edges; i++) {
+    for (let j = i + 2; j < edges; j++) {
+      if (closed && i === 0 && j === n - 1) continue;
+      if (segmentsIntersect(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) return true;
+    }
+  }
+  return false;
+}
+
+/** ¿El contorno con el tramo `seg` añadido se cruzaría consigo mismo (o el tramo es imposible)? */
+export function segmentCrosses(c: Contour, seg: Seg): boolean {
+  const pts = sampleContour({ start: c.start, segs: [...c.segs, seg] });
+  if (!pts) return true;
+  const closing = samePoint(seg.to, c.start, 1e-9);
+  return pathSelfIntersects(closing ? pts.slice(0, -1) : pts, closing);
+}
+
+export type ContourError = DrawError | "tramoImposible";
+
+/** Problemas del contorno cerrado para la operación elegida (vacío ⇒ se puede crear). */
+export function contourErrors(c: Contour, op: DrawOperation): ContourError[] {
+  const pts = sampleContour(c);
+  if (!pts) return ["tramoImposible"];
+  const ring = contourClosed(c) ? pts.slice(0, -1) : pts;
+  if (ring.length < 3) return ["pocosPuntos"];
+  const out: ContourError[] = drawErrors(ring, op).filter((e) => e !== "autointerseccion");
+  if (pathSelfIntersects(ring, true)) out.push("autointerseccion");
+  return out;
+}
+
+/** Círculo de centro `center` que pasa por `edge`: dos arcos por tres puntos. */
+export function circleContour(center: Pt, edge: Pt): Contour | null {
+  const r = norm(sub(edge, center));
+  if (!(r > 0)) return null;
+  // `snap` sin rejilla redondea a 1e-6 mm: fuera el ruido de cos/sin (1e-15) en el árbol.
+  const at = (a: number): Pt => snap([center[0] + r * Math.cos(a), center[1] + r * Math.sin(a)], null);
+  const a0 = Math.atan2(edge[1] - center[1], edge[0] - center[0]);
+  const start: Pt = [edge[0], edge[1]];
+  return {
+    start,
+    segs: [
+      { kind: "arc", through: at(a0 + Math.PI / 2), to: at(a0 + Math.PI) },
+      { kind: "arc", through: at(a0 + (3 * Math.PI) / 2), to: start },
+    ],
+  };
+}
+
+/** Rectángulo de esquinas opuestas `a` y `b`. */
+export function rectContour(a: Pt, b: Pt): Contour | null {
+  if (Math.abs(a[0] - b[0]) < 1e-9 || Math.abs(a[1] - b[1]) < 1e-9) return null;
+  const corners: Pt[] = [[b[0], a[1]], b, [a[0], b[1]], a];
+  return { start: a, segs: corners.map((to) => ({ kind: "line", to })) };
+}
+
+/** Contorno de un paso existente (`polyline` o `profile`), cerrado como lo cierra CadQuery; o null. */
+export function contourFromStep(step: Record<string, unknown>): Contour | null {
+  const pt = (p: unknown): Pt | null =>
+    Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === "number" && Number.isFinite(x)) ? [p[0], p[1]] : null;
+  const closeTo = (segs: Seg[], start: Pt) => {
+    if (step.close !== false && segs.length && !samePoint(segs[segs.length - 1].to, start)) segs.push({ kind: "line", to: start });
+  };
+  if (step.op === "polyline" && Array.isArray(step.points)) {
+    const pts = step.points.map(pt).filter((p): p is Pt => p !== null);
+    if (pts.length < 2) return null;
+    const segs: Seg[] = pts.slice(1).map((to) => ({ kind: "line", to }));
+    closeTo(segs, pts[0]);
+    return { start: pts[0], segs };
+  }
+  if (step.op === "profile" && Array.isArray(step.segments)) {
+    const start = pt(step.start);
+    if (!start) return null;
+    const segs: Seg[] = [];
+    for (const raw of step.segments as Array<Record<string, unknown>>) {
+      const to = pt(raw.to);
+      const kind = raw.kind as SegKind;
+      if (!to || !["line", "arc", "tangent_arc", "spline"].includes(kind)) return null;
+      const seg: Seg = { kind, to };
+      if (kind === "arc") {
+        const through = pt(raw.through);
+        if (!through) return null;
+        seg.through = through;
+      }
+      if (kind === "spline") seg.via = (Array.isArray(raw.via) ? raw.via.map(pt) : []).filter((p): p is Pt => p !== null);
+      segs.push(seg);
+    }
+    closeTo(segs, start);
+    return { start, segs };
+  }
+  return null;
+}
+
+/** Campos del paso de boceto: `polyline` si todo son rectas, `profile` si hay curvas. */
+export function contourStepFields(c: Contour): Record<string, unknown> & { op: string } {
+  const r = (p: Pt) => [p[0], p[1]];
+  if (c.segs.every((s) => s.kind === "line")) {
+    const pts = [c.start, ...c.segs.map((s) => s.to)];
+    if (samePoint(pts[pts.length - 1], pts[0])) pts.pop();
+    return { op: "polyline", points: pts.map(r), close: true, note: "dibujo" };
+  }
+  return {
+    op: "profile",
+    start: r(c.start),
+    segments: c.segs.map((s) => ({
+      kind: s.kind,
+      to: r(s.to),
+      ...(s.kind === "arc" && s.through ? { through: r(s.through) } : {}),
+      ...(s.kind === "spline" ? { via: (s.via ?? []).map(r) } : {}),
+    })),
+    close: true,
+    note: "dibujo",
+  };
+}
+
+/** Pasos del árbol para un cuerpo nuevo con el contorno (como `drawSteps`, pero con curvas). */
+export function contourSteps(plane: DrawPlane, c: Contour, op: DrawOperation): Array<Record<string, unknown> & { op: string }> {
+  const [wp, , solid] = drawSteps(plane, [c.start, c.start, c.start], op);
+  return [wp, contourStepFields(c), solid];
+}

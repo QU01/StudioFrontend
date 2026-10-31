@@ -22,6 +22,7 @@
 
 import type { CadStep, CadWorkplane, OpTree } from "@/lib/cadGenerators";
 import type { StepSummary } from "@/lib/cadDocument";
+import { contourClosed, contourFromStep, sampleContour } from "@/lib/cadDraw";
 
 export type Vec3 = [number, number, number];
 
@@ -163,6 +164,13 @@ export function sketchProfile(step: CadStep): { points: Array<[number, number]>;
       const c = Math.cos(ang);
       const s = Math.sin(ang);
       return { points: local.map(([u, v]) => [u * c - v * s, u * s + v * c]), closed: true };
+    }
+    case "profile": {
+      const c = contourFromStep(step as unknown as Record<string, unknown>);
+      const pts = c ? sampleContour(c) : null;
+      if (!c || !pts || pts.length < 2) return null;
+      const closed = contourClosed(c);
+      return { points: closed ? pts.slice(0, -1) : pts, closed };
     }
     case "polyline":
     case "spline": {

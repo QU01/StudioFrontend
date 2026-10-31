@@ -141,7 +141,7 @@ import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
 import { ExportCadDialog } from "./ExportCadDialog";
 import { SketchDrawDialog, type SketchDrawResult } from "./SketchDrawDialog";
-import { drawSteps, type DrawPlane, type Pt } from "@/lib/cadDraw";
+import { contourFromStep, contourStepFields, contourSteps, type Contour, type DrawPlane } from "@/lib/cadDraw";
 import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
 import { MeshStudio } from "./mesh/MeshStudio";
 
@@ -529,7 +529,7 @@ export function CadEditor({
   // Diálogos de export / publicación (09-16, §S2.7/§S2.8).
   const [exportOpen, setExportOpen] = useState(false);
   // Dibujo libre con líneas: nuevo (stepId null) o edición de una polilínea.
-  const [draw, setDraw] = useState<{ stepId: string | null; initial: { points: Pt[]; plane: DrawPlane | null } | null } | null>(null);
+  const [draw, setDraw] = useState<{ stepId: string | null; initial: { contour: Contour; plane: DrawPlane | null } | null } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
   // Propuesta de QUO sobre el borrador abierto (09-19, D-153): última conocida (cualquier
@@ -1298,7 +1298,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   const onDrawCreate = useCallback(
     (r: SketchDrawResult) => {
       const ok = edit(null, (d) => {
-        const [wp, ...rest] = drawSteps(r.plane, r.points, r.operation);
+        const [wp, ...rest] = contourSteps(r.plane, r.contour, r.operation);
         const target = d.tree.bodies.find((b) => b.name === d.tree.result_body);
         let work = d;
         let name: string;
@@ -1334,12 +1334,12 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   );
   const onEditDrawing = useCallback((stepId: string) => {
     const loc = findStep(docRef.current.tree, stepId);
-    if (!loc || loc.step.op !== "polyline") return;
+    const contour = loc ? contourFromStep(loc.step as unknown as Record<string, unknown>) : null;
+    if (!loc || !contour) return;
     const steps = loc.body.steps.slice(0, loc.index).reverse();
     const wp = steps.find((s) => s.op === "workplane");
     const plane = wp && ["XZ", "XY", "YZ"].includes(String(wp.plane)) ? (wp.plane as DrawPlane) : null;
-    const points = (loc.step.points as unknown as Pt[] | undefined) ?? [];
-    setDraw({ stepId, initial: { points: points.map(([u, v]) => [Number(u), Number(v)] as Pt), plane } });
+    setDraw({ stepId, initial: { contour, plane } });
   }, []);
   // 09-26 (G3, CAD-24): objetivo del picking derivado del documento — una sola verdad para la
   // barra persistente sobre el visor y el toggle del panel (`canPick`).
@@ -2167,9 +2167,20 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
           initial={draw.initial}
           onClose={() => setDraw(null)}
           onCreate={onDrawCreate}
-          onApply={(points) => {
+          onApply={(contour) => {
             const id = draw.stepId;
-            if (id && edit(null, (d) => updateStep(d, id, { points, close: true }))) setDraw(null);
+            // Con curvas, una `polyline` pasa a `profile` (y al revés): se sustituye el paso entero, mismo id.
+            const ok = id && edit(null, (d) => {
+              const loc = findStep(d.tree, id);
+              if (!loc) return d;
+              const tree = structuredClone(d.tree);
+              const old = tree.bodies[loc.bodyIndex].steps[loc.index];
+              tree.bodies[loc.bodyIndex].steps[loc.index] = {
+                ...contourStepFields(contour), step_id: id, enabled: old.enabled ?? true,
+              } as typeof old;
+              return replaceTree(d, tree);
+            });
+            if (ok) setDraw(null);
           }}
         />
       ) : null}

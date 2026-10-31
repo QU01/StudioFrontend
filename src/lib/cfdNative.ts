@@ -572,7 +572,7 @@ export interface NativeRunStatus {
 export interface NativeReport {
   contract?: string;
   historical?: { cl_projection: number[] | null; note: string };
-  derived?: { source_run_id: string; source_report_sha256: string };
+  derived?: { source_run_id: string; source_report_sha256: string; forces_recomputed?: { source: string; precision: string; note: string } };
   assessment?: { termination_reason: string; policy: { version: string; required: string[]; mass_tolerance: number }; accepted: boolean;
     residual_convergence: { status: string }; force_stationarity: { status: string }; conservation: { status: string }; physical_admissibility: { status: string }; mesh_quality: { status: string } };
   physics: NativePhysics;
@@ -1442,7 +1442,9 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
     temperature: fs.temperature,
     refLength: req.reference?.length ?? null,
     refArea: req.reference?.area ?? null,
-    reference: { ...req.reference, ...(req.contract === "cfd-native/1.0" ? { lift_direction: req.reference.lift_direction ?? [0, 1, 0] } : {}) },
+    // Una petición 1.0 suponía «arriba» = +y: se traduce a la vertical del caso (visible y editable), no a un
+    // lift_direction fijo que luego se arrastra a mallas con otra vertical (el Cl acabaría midiendo la fuerza lateral).
+    reference: { ...req.reference, ...(req.contract === "cfd-native/1.0" && !req.reference.lift_direction ? { vertical: [0, 1, 0] } : {}) },
     fluid: { ...base.fluid, ...req.fluid, ...fluidFromSystem(req.system) },
     boundaries: Object.fromEntries(Object.entries(req.boundaries).map(([k, b]) => {
       const rest = { ...b };

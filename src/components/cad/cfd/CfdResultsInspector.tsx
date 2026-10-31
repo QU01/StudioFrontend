@@ -403,6 +403,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
           <Block title={t("cad.cfd.results.coefficients")}>
             {originalReport?.historical ? <Note tone="warn">{t("cad.cfd.reference.historical", { axis: JSON.stringify(originalReport.historical.cl_projection) })}</Note> : null}
             {report.derived ? <Note tone="info">{t("cad.cfd.reference.derived")} · {report.derived.source_report_sha256}</Note> : null}
+            {report.derived?.forces_recomputed ? <Note tone="info">{t("cad.cfd.reference.recomputed")}</Note> : null}
             <span style={hint}>D {JSON.stringify(report.reference.directions?.drag)} · L {JSON.stringify(report.reference.directions?.lift)} · Y {JSON.stringify(report.reference.directions?.side)}</span>
             <table className="w-full" style={{ borderCollapse: "collapse" }} data-testid="cfd-coefficients">
               <thead>

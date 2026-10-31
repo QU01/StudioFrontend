@@ -164,6 +164,19 @@ export function SolverHealth({ live, history }: { live: LiveMonitor | null; hist
   );
 }
 
+/** Insignia del arranque (fase 38). «Verificado por el solver» sólo con el modelo sellado y sin retroceso: la red
+ * propone W₀ y el solver certifica; nunca se muestra una aceleración sin un par medido. */
+export function initializationLabel(init: NonNullable<NativeRunStatus["initialization"]>, t: (k: string, v?: Record<string, string>) => string): string {
+  if (init.fallback) {
+    return init.kind === "neural"
+      ? t("cad.cfd.run.init_neural_rejected", { reason: init.fallback.message })
+      : t("cad.cfd.run.init_fallback", { reason: init.fallback.message });
+  }
+  if (init.kind === "interpolated") return t("cad.cfd.run.init_interpolated", { n: String(init.sources?.length ?? 0) });
+  if (init.model_state !== "verificada") return `${t("cad.cfd.run.init_neural_unverified")} · ${t("cad.cfd.run.init_neural_experimental")}`;
+  return t("cad.cfd.run.init_neural_verified");
+}
+
 /** Linaje, checkpoint y, si la corrida terminó con uno, las dos formas de continuarla (15.6, 15.8). */
 export function RunRecovery({ run, onResume, resuming }: { run: NativeRunStatus | null; onResume?: (mode: ResumeMode) => void; resuming?: boolean }) {
   const t = useT();
@@ -173,6 +186,19 @@ export function RunRecovery({ run, onResume, resuming }: { run: NativeRunStatus 
   return (
     <>
       {run.orphaned ? <Note tone="warn">{t("cad.cfd.run.orphaned")}</Note> : null}
+      {run.compute ? (
+        <span style={hint} data-testid="cfd-run-compute" title={run.compute.backend_id}>
+          {run.compute.backend === "torch"
+            ? t("cad.cfd.run.computeGpu", { gpu: run.compute.gpu ?? run.compute.device ?? "GPU", precision: run.compute.jacobian_precision.toUpperCase() })
+            : t("cad.cfd.run.computeCpu", { reason: run.compute.reason || "—" })}
+          {run.compute.fallback ? ` · ${t("cad.cfd.run.computeFallback")}` : ""}
+        </span>
+      ) : null}
+      {run.initialization ? (
+        <span style={hint} data-testid="cfd-run-initialization" title={run.initialization.fallback?.message ?? undefined}>
+          {initializationLabel(run.initialization, t)}
+        </span>
+      ) : null}
       {run.lineage ? (
         <span style={hint} data-testid="cfd-run-lineage">
           {t(`cad.cfd.run.lineage_${run.lineage.mode}`, { parent: run.lineage.parent_run_id, iteration: String(run.lineage.iteration) })}

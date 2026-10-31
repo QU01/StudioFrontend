@@ -17,6 +17,8 @@ import { cfdTransportEn, cfdTransportEs } from "./cfdTransport";
 import { cfdTransientEn, cfdTransientEs } from "./cfdTransient";
 import { cfdVofEn, cfdVofEs } from "./cfdVof";
 import { cfdBatchEn, cfdBatchEs } from "./cfdBatch";
+import { cfdNeuralEn, cfdNeuralEs } from "./cfdNeural";
+import { cfdAdjointEn, cfdAdjointEs } from "./cfdAdjoint";
 import { cfdDatasetEn, cfdDatasetEs } from "./cfdDataset";
 
 export const cfdEn = {
@@ -30,6 +32,8 @@ export const cfdEn = {
   transient: cfdTransientEn,
   vof: cfdVofEn,
   batch: cfdBatchEn,
+  neural: cfdNeuralEn,
+  adjoint: cfdAdjointEn,
   dataset: cfdDatasetEn,
   workspace: {
     crumbCad: "CAD",
@@ -85,6 +89,8 @@ export const cfdEn = {
     alpha: "Angle of attack α",
     beta: "Sideslip β",
     alphaHint: "Tilts the flow towards «up» ({up}).",
+    up: "Up (α tilts towards)",
+    upHint: "The model's vertical axis: α tilts the flow towards it and β sideways. +Z by default (+Y if the flow runs along z); use +Y for CAD exported Y-up.",
     betaHint: "Turns the flow towards the side ({side}).",
     vector: "Unit vector",
     enclosure: "Enclosure",
@@ -204,6 +210,8 @@ export const cfdEs: Widen<typeof cfdEn> = {
   transient: cfdTransientEs,
   vof: cfdVofEs,
   batch: cfdBatchEs,
+  neural: cfdNeuralEs,
+  adjoint: cfdAdjointEs,
   dataset: cfdDatasetEs,
   workspace: {
     crumbCad: "CAD",
@@ -259,6 +267,8 @@ export const cfdEs: Widen<typeof cfdEn> = {
     alpha: "Ángulo de ataque α",
     beta: "Derrape β",
     alphaHint: "Inclina el flujo hacia «arriba» ({up}).",
+    up: "Arriba (hacia donde inclina α)",
+    upHint: "Eje vertical del modelo: α inclina el flujo hacia él y β de lado. Por defecto +Z (+Y si el flujo va en z); usa +Y en CAD exportado con Y arriba.",
     betaHint: "Gira el flujo hacia el lateral ({side}).",
     vector: "Vector unitario",
     enclosure: "Recinto",

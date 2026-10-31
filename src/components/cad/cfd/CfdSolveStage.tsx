@@ -23,6 +23,7 @@ import type { CaseStepsInput, CfdStepId } from "./CfdCaseSteps";
 import { CfdPhysicsInspector, CfdZoneTable, effectiveCondition } from "./CfdPhysicsInspector";
 import { CfdResultsInspector, fieldLabel, useCfdResultsView, type CfdResultsView } from "./CfdResultsInspector";
 import { CfdSnapshotStrip, useCfdSnapshots } from "./CfdSnapshots";
+import { CfdAdjointPanel, type AdjointMap } from "./CfdAdjointPanel";
 import { CfdResultsViewer, type ViewerApi, type CfdResultsViewerProps } from "./CfdResultsViewer";
 import { CfdQuantitativePanel, EMPTY_QUANTITATIVE, type QuantitativeState } from "./CfdQuantitativePanel";
 import { CfdCompareViewer } from "./CfdCompareViewer";
@@ -291,7 +292,21 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
   const runId = native.run?.run_id ?? null;
   // 17.3: en la vista parcial se puede recorrer cualquier instantánea conservada (y la final).
   const snaps = useCfdSnapshots(runId, partial);
-  const surface = partial ? snaps.surface ?? native.partial : native.surface;
+  // 39: mapa dJ/dn del adjunto (superficie propia, misma malla), sólo sobre el dataset final.
+  const [adjState, setAdjState] = useState<{ runId: string; map: AdjointMap } | null>(null);
+  const adjMap = !partial && runId && adjState?.runId === runId ? adjState.map : null;
+  const surface = partial ? snaps.surface ?? native.partial : adjMap ? adjMap.surface : native.surface;
+  const adjointView = useMemo(() => {
+    if (!adjMap) return null;
+    const values = adjMap.surface.fields[adjMap.field];
+    if (!values) return null;
+    const zones = defaultVisibleZones(adjMap.surface.index);
+    const spec = { ...defaultScale("cp"), mode: "percentile" as const };
+    const faceZone = adjMap.surface.faceZone;
+    const resolved = resolveScale(spec, [{ values, visible: (f: number) => zones.has(faceZone[f]) && Number.isFinite(values[f]) }]);
+    const label = { cd: "CD", cl: "CL", cm_pitch: "Cm" }[adjMap.objective];
+    return { values, zones, resolved, label, unit: "1/m³", key: `adjoint.${adjMap.field}` };
+  }, [adjMap]);
   // La instantánea parcial tiene sus zonas por defecto y su propia escala automática (la superficie final aún no existe).
   const partialView = useMemo(() => {
     if (!partial || !surface || !runId) return null;
@@ -307,12 +322,14 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
     return { field, zones, values, resolved, unit: conv.unit, key: scaleKey(field.definition, null, conv.unit) };
   }, [partial, surface, runId, view.surfaceChoice.id]);
   const unitOf = (u: string | undefined) => prettyUnit(u ?? "");
-  const items = partialView
+  const items = adjointView
+    ? [{ key: adjointView.key, title: `dJ/dn · ${adjointView.label}`, unit: adjointView.unit, resolved: adjointView.resolved }]
+    : partialView
     ? [{ key: partialView.key, title: fieldLabel(t, partialView.field), unit: unitOf(partialView.unit), resolved: partialView.resolved }]
     : view.bars.map((b) => ({ key: b.key, title: view.legend.title && view.bars.length === 1 ? view.legend.title : `${fieldLabel(t, b.field)}${b.component && b.component !== "magnitude" ? ` ${b.component}` : ""}`, unit: unitOf(b.unit), resolved: b.resolved }));
   const sBar = view.layerScale.surface;
   const vBar = view.layerScale.slice ?? view.layerScale.streamlines;
-  const zoneShown = partialView ? (z: number) => partialView.zones.has(z) : view.zoneShown;
+  const zoneShown = adjointView ? (z: number) => adjointView.zones.has(z) : partialView ? (z: number) => partialView.zones.has(z) : view.zoneShown;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {partial ? (
@@ -326,12 +343,16 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
           {native.surfaceError ? <span style={mono(11, "#EF4444")}>{native.surfaceError}</span> : null}
           <CfdSnapshotStrip state={snaps} />
         </div>
+      ) : runId && native.run?.status === "ok" ? (
+        <div className="shrink-0 p-2" style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+          <CfdAdjointPanel key={runId} runId={runId} onMap={(map) => setAdjState(map ? { runId, map } : null)} />
+        </div>
       ) : null}
       <QuantitativeViewer stage={stage} partial={partial}
         active={active}
         surface={surface}
-        surfaceValues={partialView ? partialView.values : view.surfaceValues}
-        surfaceScale={partialView ? partialView.resolved : sBar?.resolved ?? null}
+        surfaceValues={adjointView ? adjointView.values : partialView ? partialView.values : view.surfaceValues}
+        surfaceScale={adjointView ? adjointView.resolved : partialView ? partialView.resolved : sBar?.resolved ?? null}
         zoneShown={zoneShown}
         selectedZone={partial ? null : view.selectedZone}
         onSelectZone={partial ? undefined : view.selectZone}
@@ -349,15 +370,16 @@ function ResultsViewer({ stage, partial, active }: { stage: CfdSolveStage; parti
         legendItems={items}
         legend={view.legend}
         readout={{
-          surface: partialView ? fieldLabel(t, partialView.field) : fieldLabel(t, view.surfaceField),
-          surfaceUnit: unitOf(partialView ? partialView.unit : sBar?.unit),
+          surface: adjointView ? `dJ/dn · ${adjointView.label}` : partialView ? fieldLabel(t, partialView.field) : fieldLabel(t, view.surfaceField),
+          surfaceUnit: adjointView ? adjointView.unit : unitOf(partialView ? partialView.unit : sBar?.unit),
           volume: fieldLabel(t, view.volumeField),
           volumeUnit: unitOf(vBar?.unit),
         }}
         vertical={native.report?.reference.vertical ?? null}
         cameraCommand={view.cameraCommand}
         onCamera={view.onCamera}
-        banner={partial && surface ? t(snaps.surface ? "cad.cfd.results.snapshotBanner" : "cad.cfd.results.partialBanner", { it: surface.index.iteration }) : null}
+        banner={adjointView ? t("cad.cfd.adjoint.mapBanner", { objective: adjointView.label })
+          : partial && surface ? t(snaps.surface ? "cad.cfd.results.snapshotBanner" : "cad.cfd.results.partialBanner", { it: surface.index.iteration }) : null}
         annotation={runId ? `${runId} · ${surface?.index.sha256?.slice(0, 12) ?? surface?.index.format ?? ""} · ${fieldLabel(t, partialView?.field ?? view.surfaceField)}` : undefined}
         apiRef={stage.viewerApi}
       />

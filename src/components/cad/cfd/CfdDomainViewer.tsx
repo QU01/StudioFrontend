@@ -114,7 +114,7 @@ function buildContent(p: CfdDomainViewerProps, t: ReturnType<typeof useT>): { gr
     new THREE.MeshStandardMaterial({ color: ZONE_COLORS.wall, roughness: 0.6, metalness: 0.1 }),
   );
   group.add(bodyMesh);
-  const v = flowVector(p.flow.axis, p.flow.alpha, p.flow.beta);
+  const v = flowVector(p.flow.axis, p.flow.alpha, p.flow.beta, p.flow.up);
   const V = v3(v);
   const axes = forceDirections(p.reference, v);
   if (axes) {
@@ -225,7 +225,7 @@ function placeCamera(st: SceneState, view: View, radius: number, axis: FlowState
 /** Inserto 2D: el eje base y el flujo proyectado en el plano (eje, lateral), con el ángulo β. */
 export function SideslipInset({ flow }: { flow: FlowState }) {
   const t = useT();
-  const v = flowVector(flow.axis, flow.alpha, flow.beta);
+  const v = flowVector(flow.axis, flow.alpha, flow.beta, flow.up);
   const a = AXIS_VEC[flow.axis];
   const s = cross(AXIS_VEC[defaultUp(flow.axis)], a);
   const x = dot(v, a);
@@ -329,7 +329,7 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
 
   // Contenido en vivo: se reconstruye con cada cambio (es una docena de objetos). La cámara sólo se
   // recoloca al cambiar de vista, de eje base, de tipo o de tamaño del recinto, no con cada grado.
-  const { axis, alpha, beta } = flow;
+  const { axis, alpha, beta, up } = flow;
   const { upstream, downstream, lateral } = margins;
   const bodyKey = bodyBox ? bodyBox.join(",") : "";
   useEffect(() => {
@@ -341,7 +341,7 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
     }
     const box = bodyKey ? bodyKey.split(",").map(Number) : null;
     const { group, radius } = buildContent(
-      { active, kind, flow: { axis, alpha, beta }, orientation, margins: { upstream, downstream, lateral }, bodyBox: box, bodyLength, reference },
+      { active, kind, flow: { axis, alpha, beta, up }, orientation, margins: { upstream, downstream, lateral }, bodyBox: box, bodyLength, reference },
       t,
     );
     st.content = group;
@@ -351,7 +351,7 @@ export function CfdDomainViewer(props: CfdDomainViewerProps) {
       cameraKey.current = key;
       placeCamera(st, view, radius, axis);
     }
-  }, [active, kind, axis, alpha, beta, orientation, upstream, downstream, lateral, bodyKey, bodyLength, view, t, reference]);
+  }, [active, kind, axis, alpha, beta, up, orientation, upstream, downstream, lateral, bodyKey, bodyLength, view, t, reference]);
 
   const legend = useMemo(() => (kind === "internal" ? (["wall"] as const) : (["inlet", "outlet", "farfield", "wall"] as const)), [kind]);
 

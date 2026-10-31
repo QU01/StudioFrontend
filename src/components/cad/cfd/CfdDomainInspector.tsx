@@ -12,6 +12,8 @@ import { AlertTriangle, Droplets, Info, Layers, RotateCcw, XCircle } from "lucid
 import type { CfdMeshRequest } from "@/lib/meshing";
 import {
   ANGLE_LIMIT_DEG,
+  upCandidates,
+  upOf,
   AXIS_VEC,
   DEFAULT_MARGINS,
   FLOW_AXES,
@@ -90,6 +92,7 @@ function AngleSlider({ id, label, title, value, onChange, disabled }: { id: stri
           {fmtDeg(value)}
         </span>
       </label>
+      <div className="flex items-center gap-2">
       <input
         id={id}
         type="range"
@@ -99,8 +102,25 @@ function AngleSlider({ id, label, title, value, onChange, disabled }: { id: stri
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        style={{ accentColor: "var(--electric)" }}
+        style={{ accentColor: "var(--electric)", flex: 1 }}
       />
+      <input
+        type="number"
+        aria-label={label}
+        data-testid={`${id}-input`}
+        min={-ANGLE_LIMIT_DEG}
+        max={ANGLE_LIMIT_DEG}
+        step={0.1}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => {
+          const x = Number(e.target.value);
+          if (Number.isFinite(x)) onChange(Math.max(-ANGLE_LIMIT_DEG, Math.min(ANGLE_LIMIT_DEG, Math.round(x * 100) / 100)));
+        }}
+        style={{ ...monoStyle, fontSize: "12px", width: 64, padding: "2px 6px", background: "var(--surface-2)",
+                 color: "var(--ink-primary)", border: "1px solid rgba(255,255,255,0.10)", borderRadius: 6 }}
+      />
+      </div>
     </div>
   );
 }
@@ -114,8 +134,8 @@ export interface FlowDirectionControlProps {
 /** Seis botones de eje, deslizadores de α y β (±30°) y la lectura del vector unitario. */
 export function FlowDirectionControl({ flow, onChange, disabled }: FlowDirectionControlProps) {
   const t = useT();
-  const v = flowVector(flow.axis, flow.alpha, flow.beta);
-  const up = defaultUp(flow.axis);
+  const v = flowVector(flow.axis, flow.alpha, flow.beta, flow.up);
+  const up = upOf(flow.axis, flow.up);
   const side = nearestAxis(cross(AXIS_VEC[up], AXIS_VEC[flow.axis]));
   return (
     <div className="flex flex-col gap-3">
@@ -123,7 +143,17 @@ export function FlowDirectionControl({ flow, onChange, disabled }: FlowDirection
         <span style={hint}>{t("cad.cfd.domain.axes")}</span>
         <div className="grid grid-cols-6 gap-1" role="group" aria-label={t("cad.cfd.domain.axes")}>
           {FLOW_AXES.map((a) => (
-            <Pill key={a} on={flow.axis === a} disabled={disabled} onClick={() => onChange({ ...flow, axis: a })}>
+            <Pill key={a} on={flow.axis === a} disabled={disabled} onClick={() => onChange({ ...flow, axis: a, up: flow.up && flow.up[1] !== a[1] ? flow.up : null })}>
+              {a.toUpperCase()}
+            </Pill>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1" title={t("cad.cfd.domain.upHint")}>
+        <span style={hint}>{t("cad.cfd.domain.up")}</span>
+        <div className="grid grid-cols-4 gap-1" role="group" aria-label={t("cad.cfd.domain.up")} data-testid="cfd-flow-up">
+          {upCandidates(flow.axis).map((a) => (
+            <Pill key={a} on={up === a} disabled={disabled} onClick={() => onChange({ ...flow, up: a === defaultUp(flow.axis) ? null : a })}>
               {a.toUpperCase()}
             </Pill>
           ))}
@@ -248,7 +278,7 @@ export function CfdDomainInspector({ req, onChange, engine, bodyLength, disabled
   const write = (p: Partial<{ kind: FlowKind; flow: FlowState; orientation: EnclosureOrientation; margins: EnclosureMargins }>) =>
     onChange(applyDomain(req, { kind, flow, orientation, margins, ...p }));
 
-  const v = flowVector(flow.axis, flow.alpha, flow.beta);
+  const v = flowVector(flow.axis, flow.alpha, flow.beta, flow.up);
   const warnings = domainWarnings({ kind, engine, axis: flow.axis, v, orientation });
   const counts = { inlet: 0, outlet: 0, farfield: 0 };
   for (const f of enclosureBox(UNIT_BODY, 1, flow.axis, v, orientation, margins).faces) counts[f.label] += 1;

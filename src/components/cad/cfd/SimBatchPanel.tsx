@@ -15,10 +15,10 @@ import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { openInCad } from "@/stores/cadNavigation";
 import {
-  BatchCallError, POINT_STATES, batchActive, buildBatchRequest, canResume, cancelBatch, createBatch, duration, emptyForm,
+  BATCH_INITIALIZATIONS, BatchCallError, POINT_STATES, batchActive, buildBatchRequest, canResume, cancelBatch, createBatch, duration, emptyForm,
   filterPoints, getBatch, getBatchTemplate, listBatches, previewBatch, resumeBatch, thetaText, variableName,
   type BatchEngine, type BatchError, type BatchForm, type BatchPoint, type BatchPreview, type BatchTemplate, type PointState,
-  type SamplingMethod, type SimBatch,
+  type BatchInitialization, type SamplingMethod, type SimBatch,
 } from "@/lib/simBatch";
 import { Block, Fold, Note, button, hint, mono, small } from "./cfdUi";
 
@@ -137,9 +137,12 @@ function BatchForm_({ engine, tpl, onCreated }: { engine: BatchEngine; tpl: Batc
         </div>
         <span style={hint}>{t("cad.cfd.batch.concurrencyHint")}</span>
         {engine === "cfd-native" ? (
-          <label className="flex items-center gap-2" style={mono(11.5)} title={t("cad.cfd.batch.warmStartHint")}>
-            <input type="checkbox" checked={form.warmStart} onChange={(e) => set({ warmStart: e.target.checked })} />
-            {t("cad.cfd.batch.warmStart")}
+          <label className="flex items-center gap-2" style={mono(11.5)} title={t("cad.cfd.batch.initializationHint")}>
+            {t("cad.cfd.batch.initialization")}
+            <select data-testid="sim-batch-initialization" value={form.initialization ?? (form.warmStart ? "neighbour" : "freestream")}
+              onChange={(e) => set({ initialization: e.target.value as BatchInitialization, warmStart: e.target.value === "neighbour" })}>
+              {BATCH_INITIALIZATIONS.map((m) => <option key={m} value={m}>{t(`cad.cfd.batch.init_${m}`)}</option>)}
+            </select>
           </label>
         ) : null}
       </Block>

@@ -32,7 +32,12 @@ export interface BatchRequest {
   budget: { max_points: number; max_seconds?: number | null };
   concurrency: number;
   warm_start: boolean;
+  /** Fase 38: arranque de cada punto; ausente ⇒ se lee de warm_start. */
+  initialization?: BatchInitialization | null;
 }
+
+export type BatchInitialization = "freestream" | "neighbour" | "interpolated" | "neural" | "neural_or_neighbour";
+export const BATCH_INITIALIZATIONS: BatchInitialization[] = ["freestream", "neighbour", "interpolated", "neural", "neural_or_neighbour"];
 
 export interface BatchPoint {
   point_id: string; index: number; theta: Record<string, number | string>; state: PointState; stage?: string | null;
@@ -40,6 +45,7 @@ export interface BatchPoint {
   candidate_id?: string; estimate_s?: number | null; elapsed_s?: number; estimated_bytes?: number | null;
   reason?: { code: string; message: string; stage?: string };
   warm_start_from?: string | null; warm_start?: { from: string; applied: boolean; reason?: { code: string; message: string } } | null;
+  initialization?: { mode: BatchInitialization; sources?: string[] } | null;
 }
 
 export interface BatchTiming {
@@ -123,6 +129,8 @@ export interface BatchForm {
   designRunId: string; candidates: string;
   maxPoints: string; maxSeconds: string;
   concurrency: string; warmStart: boolean;
+  /** Fase 38: sustituye a warmStart (que queda para formularios antiguos). */
+  initialization?: BatchInitialization;
 }
 
 export const emptyForm = (title = ""): BatchForm => ({
@@ -169,7 +177,8 @@ export function buildBatchRequest(engine: BatchEngine, tpl: BatchTemplate, form:
     template: tpl.template, variables, sampling,
     budget: { max_points: Math.max(1, Math.trunc(num(form.maxPoints) ?? 50)), max_seconds: num(form.maxSeconds) },
     concurrency: engine === "fem" ? 1 : Math.min(4, Math.max(1, Math.trunc(num(form.concurrency) ?? 1))),
-    warm_start: engine === "cfd-native" && form.warmStart,
+    warm_start: engine === "cfd-native" && (form.initialization ?? (form.warmStart ? "neighbour" : "freestream")) === "neighbour",
+    ...(engine === "cfd-native" && form.initialization ? { initialization: form.initialization } : {}),
   };
 }
 

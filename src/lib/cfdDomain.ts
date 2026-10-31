@@ -50,15 +50,26 @@ export function defaultUp(axis: FlowDirection): FlowDirection {
   return axis[1] === "z" ? "+y" : "+z";
 }
 
+/** Ejes que pueden ser «arriba» para un eje base: los cuatro perpendiculares. */
+export function upCandidates(axis: FlowDirection): FlowDirection[] {
+  return FLOW_AXES.filter((a) => a[1] !== axis[1]);
+}
+
+/** El «arriba» efectivo: el elegido si es perpendicular al eje base; si no, el de por defecto. */
+export function upOf(axis: FlowDirection, up?: FlowDirection | null): FlowDirection {
+  return up && up[1] !== axis[1] ? up : defaultUp(axis);
+}
+
 export function nearestAxis(v: Vec3): FlowDirection {
   const i = [0, 1, 2].reduce((best, k) => (Math.abs(v[k]) > Math.abs(v[best]) ? k : best), 0);
   return `${v[i] >= 0 ? "+" : "-"}${"xyz"[i]}` as FlowDirection;
 }
 
-/** Vector unitario del flujo para un eje base y los ángulos α (ataque) y β (derrape), en grados. */
-export function flowVector(axis: FlowDirection, alphaDeg: number, betaDeg: number): Vec3 {
+/** Vector unitario del flujo para un eje base y los ángulos α (ataque, hacia «arriba») y β (derrape), en grados.
+ *  Misma fórmula que `meshing/worker/flowdir.py`: v = cos α cos β · eje + sin β · (arriba × eje) + sin α cos β · arriba. */
+export function flowVector(axis: FlowDirection, alphaDeg: number, betaDeg: number, up?: FlowDirection | null): Vec3 {
   const a = AXIS_VEC[axis];
-  const u = AXIS_VEC[defaultUp(axis)];
+  const u = AXIS_VEC[upOf(axis, up)];
   const s = cross(u, a);
   const al = rad(alphaDeg);
   const be = rad(betaDeg);
@@ -69,12 +80,15 @@ export interface FlowState {
   axis: FlowDirection;
   alpha: number;
   beta: number;
+  /** Hacia dónde inclina α (eje «arriba» del modelo); null/ausente ⇒ +z (+y si el eje base es z). */
+  up?: FlowDirection | null;
 }
 
 /** Lo que viaja en la petición: el eje solo si no hay ángulos (válido también en `cfd-mesh/1.0`). */
-export function flowSpec({ axis, alpha, beta }: FlowState): FlowDirectionSpec {
+export function flowSpec({ axis, alpha, beta, up }: FlowState): FlowDirectionSpec {
   if (alpha === 0 && beta === 0) return axis;
-  return { axis, alpha_deg: alpha, beta_deg: beta };
+  const custom = up && up[1] !== axis[1] && up !== defaultUp(axis);
+  return custom ? { axis, alpha_deg: alpha, beta_deg: beta, up } : { axis, alpha_deg: alpha, beta_deg: beta };
 }
 
 /** Estado de la interfaz desde cualquier forma de `flow_direction` (un vector se lee en ángulos). */
@@ -83,7 +97,7 @@ export function readFlow(spec: FlowDirectionSpec | null | undefined): FlowState 
   if (typeof spec === "string") return { axis: spec, alpha: 0, beta: 0 };
   if (!Array.isArray(spec)) {
     const ang = spec as FlowAngles;
-    return { axis: ang.axis ?? "+x", alpha: ang.alpha_deg ?? 0, beta: ang.beta_deg ?? 0 };
+    return { axis: ang.axis ?? "+x", alpha: ang.alpha_deg ?? 0, beta: ang.beta_deg ?? 0, up: ang.up ?? null };
   }
   const v = normalize(spec as Vec3);
   const axis = nearestAxis(v);
@@ -97,7 +111,7 @@ export function readFlow(spec: FlowDirectionSpec | null | undefined): FlowState 
 export function specVector(spec: FlowDirectionSpec | null | undefined): Vec3 {
   if (Array.isArray(spec)) return normalize(spec as Vec3);
   const f = readFlow(spec);
-  return flowVector(f.axis, f.alpha, f.beta);
+  return flowVector(f.axis, f.alpha, f.beta, f.up);
 }
 
 /** Ángulo (grados) entre el flujo y el eje base. */
@@ -240,7 +254,7 @@ export function domainWarnings(p: {
 export function domainSummary(kind: FlowKind, f: FlowState, labels: { external: string; internal: string }): string {
   if (kind === "internal") return labels.internal;
   const parts = [labels.external, f.axis.toUpperCase()];
-  if (f.alpha) parts.push(`α ${fmtDeg(f.alpha)}`);
+  if (f.alpha) parts.push(`α ${fmtDeg(f.alpha)}${f.up && f.up !== defaultUp(f.axis) ? ` (↑${f.up.toUpperCase()})` : ""}`);
   if (f.beta) parts.push(`β ${fmtDeg(f.beta)}`);
   return parts.join(" · ");
 }

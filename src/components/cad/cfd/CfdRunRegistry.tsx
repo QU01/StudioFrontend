@@ -8,6 +8,7 @@ import { useT } from "@/lib/i18n";
 import { CfdStudyBrowser } from "./CfdStudyBrowser";
 import { SimBatchPanel } from "./SimBatchPanel";
 import { SimDatasetPanel } from "./SimDatasetPanel";
+import { NeuralModelsPanel } from "./NeuralModelsPanel";
 
 export interface CfdRegistryRun {
   engine: "quasar" | "fluent" | "multall"; run_id: string; status: string;
@@ -33,6 +34,7 @@ export function CfdRunRegistry({ onSelect }: { onSelect?: (run: CfdRegistryRun) 
     <CfdStudyBrowser />
     <SimBatchPanel engine="cfd-native" />
     <SimDatasetPanel engine="cfd-native" />
+    <NeuralModelsPanel />
     <div className="flex justify-between"><strong>{t("cad.turbo.runs")}</strong><button type="button" onClick={refresh}>{t("cad.turbo.refresh")}</button></div>
     {error && <p role="alert">{error}</p>}
     {!runs.length && <p>{t("cad.turbo.noRuns")}</p>}

@@ -145,6 +145,18 @@ export function forceDirections(reference: ReferenceSpec | undefined, velocity: 
   return { drag: d, lift: l, side: [l[1] * d[2] - l[2] * d[1], l[2] * d[0] - l[0] * d[2], l[0] * d[1] - l[1] * d[0]] };
 }
 
+export interface MeshDeformationSpec {
+  name: string;
+  kind?: "droop";
+  zones: string[];
+  axis: "x" | "y" | "z";
+  direction: number[];
+  start: number;
+  end: number;
+  exponent?: number;
+  amplitude: number;
+}
+
 export interface CfdNativeRequest {
   contract: "cfd-native/1.0" | "cfd-native/1.1";
   title?: string | null;
@@ -165,6 +177,64 @@ export interface CfdNativeRequest {
   system?: CfdSystemSpec | null;
   /** Fase 20: gravedad con densidad de operación (presión modificada p − ρ₀ g·x). */
   buoyancy?: { gravity: number[]; operating_density?: number | null } | null;
+  /** Fase 35: backend numérico; null o ausente ⇒ automático (lo decide el worker). */
+  compute?: ComputeSpec | null;
+  /** Fase 38: estado inicial; null o ausente ⇒ corriente libre. */
+  initialization?: InitializationSpec | null;
+  /** Fase 39: deformaciones de diseño de la malla (caída de un extremo); None ⇒ la malla tal cual. */
+  deformations?: MeshDeformationSpec[] | null;
+}
+
+export interface InitializationSpec {
+  kind: "freestream" | "interpolated" | "neural";
+  sources?: string[];
+  model_id?: string | null;
+  allow_unverified?: boolean;
+  fallback?: "freestream" | "fail";
+}
+
+/** `status.initialization` (fase 38): de dónde salió W₀ y si hubo retroceso. */
+export interface RunInitialization {
+  kind: "interpolated" | "neural";
+  model_id: string | null;
+  model_state: "inerte" | "verificada" | "retirada" | null;
+  experimental?: boolean;
+  sources: { run_id: string; weight: number }[] | null;
+  sanitize: { accepted: boolean; sanitized_fraction: number; residual_ratio: number | null; reason: string | null } | null;
+  fallback: { code: string; message: string } | null;
+  inference_s: number | null;
+  discarded: { iterations: number; code: string; message: string } | null;
+}
+
+export type ComputeBackend = "auto" | "numpy" | "torch";
+
+export interface ComputeSpec {
+  backend: ComputeBackend;
+  device?: string | null;
+  jacobian_precision?: "auto" | "fp64" | "fp32";
+  deterministic?: boolean;
+  min_cells?: number | null;
+  vram_fraction?: number;
+}
+
+/** `status.compute` (fase 35): qué backend eligió el worker y por qué. */
+export interface RunCompute {
+  requested: ComputeBackend;
+  backend: "numpy" | "torch";
+  device: string | null;
+  gpu: string | null;
+  torch: string | null;
+  cuda: string | null;
+  capability: string | null;
+  jacobian_precision: "fp64" | "fp32";
+  determinism: string;
+  backend_id: string;
+  reason: string;
+  rejected: { code: string; message: string }[];
+  vram_estimate_mb: number | null;
+  vram_free_mb: number | null;
+  vram_peak_mb?: number;
+  fallback?: { code: string; message: string };
 }
 
 // ── Sistema multirregión (fase 18) ───────────────────────────────────────────
@@ -467,6 +537,10 @@ export interface NativeRunStatus {
   /** El backend dueño murió y el worker está cerrando con checkpoint (fase 15). */
   orphaned?: boolean;
   numerics?: { rejected_steps: number | null; rejected_time_s: number | null; resumed_from: number | null };
+  /** Fase 35: backend elegido por el worker. */
+  compute?: RunCompute;
+  /** Fase 38: arranque interpolado o neural. */
+  initialization?: RunInitialization;
 }
 
 export interface NativeReport {
@@ -1076,6 +1150,8 @@ export interface CfdCaseForm {
   /** Fase 19 (pantalla 12): rotor con pared que gira o región MRF; null o ausente ⇒ sin rotación. */
   rotation?: RotationForm | null;
   periodic?: RotationalPeriodicSpec[];
+  /** Fase 35: «Cálculo»: automático, CPU o GPU. Ausente ⇒ automático. */
+  compute?: ComputeBackend;
 }
 
 export function defaultCaseForm(): CfdCaseForm {
@@ -1269,6 +1345,7 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
     reference: { ...form.reference, area: form.refArea, length: form.refLength },
     snapshot_every: 25,
     snapshot_keep: form.snapshotKeep ?? 3,
+    ...(form.compute && form.compute !== "auto" ? { compute: { backend: form.compute } } : {}),
   };
 }
 
@@ -1303,6 +1380,7 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
     periodic: req.system?.periodic?.map(p => ({ ...p, zones: [...p.zones], axis: [...p.axis], origin: [...p.origin] })) ?? [],
     numerics: { ...base.numerics, ...req.numerics },
     convergence: { ...base.convergence, ...req.convergence },
+    compute: req.compute?.backend ?? "auto",
   };
 }
 

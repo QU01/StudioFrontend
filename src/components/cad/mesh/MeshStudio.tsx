@@ -771,7 +771,7 @@ export function MeshStudio({
     kind: cfdReq.domain.mode,
     engine,
     axis: cfdFlow.axis,
-    v: flowVector(cfdFlow.axis, cfdFlow.alpha, cfdFlow.beta),
+    v: flowVector(cfdFlow.axis, cfdFlow.alpha, cfdFlow.beta, cfdFlow.up),
     orientation: cfdOrientation,
   });
   const cfdPath = cfdReq.geometry.path;

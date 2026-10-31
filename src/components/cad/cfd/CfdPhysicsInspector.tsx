@@ -358,6 +358,14 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
                 <option value="off">{t("cad.cfd.physics.off")}</option>
               </select>
             </label>
+            <label className="flex flex-col gap-1" title={t("cad.cfd.physics.computeHelp")}>
+              <span style={hint}>{t("cad.cfd.physics.compute")}</span>
+              <select data-testid="cfd-compute" value={form.compute ?? "auto"} onChange={(e) => setForm((f) => ({ ...f, compute: e.target.value as CfdCaseForm["compute"] }))} style={small}>
+                <option value="auto">{t("cad.cfd.physics.computeAuto")}</option>
+                <option value="numpy">{t("cad.cfd.physics.computeCpu")}</option>
+                <option value="torch">{t("cad.cfd.physics.computeGpu")}</option>
+              </select>
+            </label>
             <NumberField id="num-cfl0" label={t("cad.cfd.physics.cflStart")} value={num.cfl_start} onChange={(v) => setNum({ cfl_start: v ?? NaN })} />
             <NumberField id="num-cflmax" label={t("cad.cfd.physics.cflMax")} value={num.cfl_max} onChange={(v) => setNum({ cfl_max: v ?? NaN })} />
             <NumberField id="conv-orders" label={t("cad.cfd.physics.orders")} value={form.convergence.orders} onChange={(v) => setConv({ orders: v ?? NaN })} />

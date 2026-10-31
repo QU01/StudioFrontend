@@ -437,6 +437,18 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
             <span style={hint}>{t("cad.cfd.results.reference", { area: fmt(report.reference.area, 4), length: fmt(report.reference.length, 4), q: fmt(report.freestream.dynamic_pressure, 4) })}</span>
             <span style={hint}>{t("cad.cfd.reference.source", { source: report.reference.provenance?.area?.source ?? "historical" })}</span>
             <span style={hint}>{t("cad.cfd.reference.comparison")}</span>
+            {report.two_d?.kind === "planar" && report.two_d.force_per_span ? (
+              <span style={mono(11.5)}>
+                {t("cad.sketch.results.planar", { thickness: fmt(report.two_d.thickness ?? null, 4), fx: fmt(report.two_d.force_per_span[0], 4),
+                  fy: fmt(report.two_d.force_per_span[1], 4), fz: fmt(report.two_d.force_per_span[2], 4) })}
+              </span>
+            ) : null}
+            {report.two_d?.kind === "axisymmetric" ? (
+              <span style={mono(11.5)}>
+                {t("cad.sketch.results.axisymmetric", { wedge: fmt(report.two_d.wedge_deg ?? null, 3), axis: report.two_d.axis ?? "x",
+                  force: fmt(report.two_d.axial_force_full ?? null, 4) })}
+              </span>
+            ) : null}
             {!fluent ? <span style={hint}>{t("cad.cfd.results.noFluent")}</span> : null}
           </Block>
 

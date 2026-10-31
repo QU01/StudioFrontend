@@ -19,7 +19,7 @@
 // `despromover`. Sin panel de expresiones (D-148). Copy por `t` bajo `cad.params.*` (D-162).
 
 import { useMemo, useState, type CSSProperties, type InputHTMLAttributes } from "react";
-import { Plus, Trash2, Variable } from "lucide-react";
+import { PenTool, Plus, Trash2, Variable } from "lucide-react";
 import type { CadParamSpec, CadSchemaResponse, CadStep } from "@/lib/cadGenerators";
 import {
   IDENT_RE,
@@ -81,6 +81,8 @@ export interface ParamPanelProps {
   selectorHelper: ParamPanelSelectorHelper;
   /** Plantillas extra del schema (`x-cad-selectors`), si el backend las expone. */
   selectorTemplates?: readonly string[];
+  /** Abre el lienzo de dibujo con los vértices de la polilínea seleccionada. */
+  onEditDrawing?: (stepId: string) => void;
 }
 
 const microLabel: CSSProperties = { ...labelStyle };
@@ -701,6 +703,7 @@ export function ParamPanel({
   onParamRename,
   selectorHelper,
   selectorTemplates,
+  onEditDrawing,
 }: ParamPanelProps) {
   const t = useT();
   const loc = selectedStepId ? findStep(doc.tree, selectedStepId) : null;
@@ -735,6 +738,17 @@ export function ParamPanel({
       </div>
 
       <div className="flex flex-col gap-3.5 px-4 pb-4 pt-2">
+        {step && step.op === "polyline" && onEditDrawing && !readOnly ? (
+          <button
+            type="button"
+            onClick={() => onEditDrawing(step.step_id)}
+            className="inline-flex h-8 items-center gap-2 self-start rounded-lg px-3 transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-primary)", border: "1px solid var(--surface-3)", background: "transparent", cursor: "pointer" }}
+          >
+            <PenTool size={13} aria-hidden="true" />
+            {t("cad.sketch.editDrawing")}
+          </button>
+        ) : null}
         {!step ? null : !known ? (
           <>
             <Notice tone="info">{t("cad.params.unknownOp", { kind: step.op })}</Notice>

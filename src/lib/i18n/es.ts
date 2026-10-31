@@ -15,6 +15,7 @@ import { cockpitEs } from "./cards/cockpit";
 import { primeRadiantEs } from "./primeRadiant";
 import { world4Es } from "./world4";
 import { cfdEs } from "./cfd";
+import { cadDrawEs } from "./cadDraw";
 import { designSimEs } from "./designSim";
 import { domainModelsLayoutEs } from "./domainModelsLayout";
 import { designLayoutEs } from "./designLayout";
@@ -753,6 +754,8 @@ export const es: Dictionary = {
   cad: {
     // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
     cfd: cfdEs,
+    // Dibujo libre con líneas (src/lib/i18n/cadDraw.ts).
+    sketch: cadDrawEs,
     turbo: turboEs,
     turboGuide: turboGuideEs,
     nav: {

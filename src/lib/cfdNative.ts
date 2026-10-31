@@ -595,6 +595,19 @@ export interface NativeReport {
   mass_imbalance: number;
   field_ranges: Record<string, { min: number; max: number }>;
   mesh: { cells: number; faces: number; zones: Record<string, string>; quality_verdict: string | null };
+  /** Caso 2D: fuerza por unidad de envergadura (planar) o axial del cuerpo completo (axisimétrico). */
+  two_d?: {
+    kind: "planar" | "axisymmetric";
+    normal: string;
+    thickness?: number;
+    force_per_span?: number[];
+    axis?: string;
+    wedge_deg?: number;
+    full_revolution_factor?: number;
+    axial_force_full?: number;
+    unit: string;
+    note: string;
+  };
   warnings?: { code: string; message: string }[];
   /** Fase 18: regiones, interfaces (con cobertura y balances), materiales y marcos de la corrida. */
   system?: SystemReport;

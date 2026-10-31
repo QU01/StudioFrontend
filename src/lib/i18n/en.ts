@@ -19,6 +19,7 @@ import { cockpitEn } from "./cards/cockpit";
 import { primeRadiantEn } from "./primeRadiant";
 import { world4En } from "./world4";
 import { cfdEn } from "./cfd";
+import { cadDrawEn } from "./cadDraw";
 import { designSimEn } from "./designSim";
 import { domainModelsLayoutEn } from "./domainModelsLayout";
 import { designLayoutEn } from "./designLayout";
@@ -758,6 +759,8 @@ export const en = {
   cad: {
     // Espacio de trabajo «Caso CFD» (src/lib/i18n/cfd.ts).
     cfd: cfdEn,
+    // Dibujo libre con líneas (src/lib/i18n/cadDraw.ts).
+    sketch: cadDrawEn,
     turbo: turboEn,
     turboGuide: turboGuideEn,
     nav: {

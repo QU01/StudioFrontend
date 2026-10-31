@@ -88,6 +88,34 @@ export interface CfdMeshRequest {
   outputs: CfdOutput[];
   /** Interno (fase 19): "per_solid" conserva cada sólido del STEP como región de volumen (MRF). */
   volume_regions?: "merge" | "per_solid";
+  /** Caso 2D o axisimétrico: sección del dominio con UNA celda de espesor (caras `frontAndBack`, simetría). */
+  two_d?: TwoDSpec | null;
+}
+
+export type Axis3 = "x" | "y" | "z";
+
+export interface TwoDSpec {
+  kind: "planar" | "axisymmetric";
+  /** Normal del plano de la sección. */
+  normal: Axis3;
+  /** m, planar: plano de corte a lo largo de la normal; null ⇒ centro del cuerpo. */
+  position?: number | null;
+  /** m, planar: espesor de la capa; null ⇒ √(tamaño en paredes · tamaño máximo). */
+  thickness?: number | null;
+  /** Axisimétrico: eje de revolución (en el plano) y un punto suyo (null ⇒ centro del cuerpo). */
+  axis?: Axis3;
+  axis_origin?: number[] | null;
+  wedge_deg?: number;
+}
+
+/** Selección reservada de las dos caras de la sección 2D. */
+export const TWO_D_PATCH = "frontAndBack";
+
+/** 2D por defecto coherente con el CFD: sección XZ (normal y), flujo en x y «arriba» en z. */
+export function defaultTwoD(kind: TwoDSpec["kind"]): TwoDSpec {
+  return kind === "planar"
+    ? { kind, normal: "y", position: null, thickness: null }
+    : { kind, normal: "y", axis: "x", axis_origin: null, wedge_deg: 5 };
 }
 
 /** Activa o desactiva una región de volumen por sólido; al activarla se apagan las capas de inflación. */

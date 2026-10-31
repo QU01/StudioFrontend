@@ -18,7 +18,10 @@ import {
   PATCH_TYPES,
   PLANES,
   estimateYPlus,
+  defaultTwoD,
   setPerSolid,
+  type Axis3,
+  type TwoDSpec,
   type CfdMeshRequest,
   type FlowDirection,
   type CfdOutput,
@@ -468,6 +471,8 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlo
         <span style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>{t("cad.cfd.periodic.meshing")}</span>
       </fieldset> : null}
 
+      <TwoDSection req={req} disabled={disabled} onChange={(two_d) => set({ two_d })} />
+
       <Section title={t("cad.mesh.setup.sizing")}>
         <div className="grid grid-cols-3 gap-2">
           <Field label={t("cad.mesh.setup.bodySize")} hint={t("cad.mesh.setup.autoHint")}>
@@ -659,3 +664,69 @@ export function MeshSetupForm({ value, onChange, disabled, bodyLength, domainSlo
 }
 
 export default MeshSetupForm;
+
+/** Caso 2D o axisimétrico: una sección del dominio con una sola celda de espesor (`two_d`). */
+function TwoDSection({ req, disabled, onChange }: { req: CfdMeshRequest; disabled?: boolean; onChange: (v: TwoDSpec | null) => void }) {
+  const t = useT();
+  const td = req.two_d ?? null;
+  const stl = (req.geometry.path ?? "").toLowerCase().endsWith(".stl");
+  const blocked = req.volume_regions === "per_solid" || Boolean(req.periodic?.length);
+  const off = disabled || stl || blocked;
+  const axes: Axis3[] = ["x", "y", "z"];
+  const hint: CSSProperties = { ...monoStyle, fontSize: "11px", color: "var(--ink-dim)", lineHeight: 1.5 };
+  return (
+    <Section title={t("cad.sketch.mesh2d.title")}>
+      <div className="flex flex-wrap gap-2">
+        <Toggle on={!td} disabled={disabled} onClick={() => onChange(null)}>{t("cad.sketch.mesh2d.full")}</Toggle>
+        <Toggle on={td?.kind === "planar"} disabled={off} onClick={() => onChange(defaultTwoD("planar"))}>{t("cad.sketch.mesh2d.planar")}</Toggle>
+        <Toggle on={td?.kind === "axisymmetric"} disabled={off} onClick={() => onChange(defaultTwoD("axisymmetric"))}>{t("cad.sketch.mesh2d.axisymmetric")}</Toggle>
+      </div>
+      {stl ? <span style={hint}>{t("cad.sketch.mesh2d.stlBlocked")}</span> : blocked ? <span style={hint}>{t("cad.sketch.mesh2d.blocked")}</span> : null}
+      {td ? (
+        <>
+          <div className="grid grid-cols-3 gap-2">
+            <Field label={t("cad.sketch.mesh2d.normal")}>
+              <select value={td.normal} disabled={disabled} style={smallInput}
+                onChange={(e) => {
+                  const normal = e.target.value as Axis3;
+                  // El eje de revolución tiene que quedar en el plano de la sección.
+                  const axis = td.kind === "axisymmetric" && td.axis === normal ? axes.find((a) => a !== normal) : td.axis;
+                  onChange({ ...td, normal, ...(td.kind === "axisymmetric" ? { axis } : {}) });
+                }}>
+                {axes.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </Field>
+            {td.kind === "planar" ? (
+              <>
+                <Field label={t("cad.sketch.mesh2d.position")} hint={t("cad.mesh.setup.autoHint")}>
+                  <NumberInput value={td.position ?? null} disabled={disabled} placeholder="auto" onChange={(v) => onChange({ ...td, position: v })} />
+                </Field>
+                <Field label={t("cad.sketch.mesh2d.thickness")} hint={t("cad.mesh.setup.autoHint")}>
+                  <NumberInput value={td.thickness ?? null} disabled={disabled} placeholder="auto"
+                    onChange={(v) => onChange({ ...td, thickness: v !== null && v > 0 ? v : null })} />
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field label={t("cad.sketch.mesh2d.axis")}>
+                  <select value={td.axis ?? "x"} disabled={disabled} style={smallInput} onChange={(e) => onChange({ ...td, axis: e.target.value as Axis3 })}>
+                    {axes.filter((a) => a !== td.normal).map((a) => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </Field>
+                <Field label={t("cad.sketch.mesh2d.wedge")}>
+                  <NumberInput value={td.wedge_deg ?? 5} disabled={disabled}
+                    onChange={(v) => onChange({ ...td, wedge_deg: v !== null && v > 0 && v <= 30 ? v : 5 })} />
+                </Field>
+              </>
+            )}
+          </div>
+          <span style={hint}>
+            {td.kind === "planar"
+              ? t("cad.sketch.mesh2d.planarHint", { normal: td.normal })
+              : t("cad.sketch.mesh2d.axisymmetricHint", { axis: td.axis ?? "x" })}
+          </span>
+        </>
+      ) : null}
+    </Section>
+  );
+}

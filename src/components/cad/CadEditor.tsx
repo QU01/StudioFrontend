@@ -140,6 +140,8 @@ import { OpTreeDiff } from "./OpTreeDiff";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
 import { ExportCadDialog } from "./ExportCadDialog";
+import { SketchDrawDialog, type SketchDrawResult } from "./SketchDrawDialog";
+import { drawSteps, type DrawPlane, type Pt } from "@/lib/cadDraw";
 import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
 import { MeshStudio } from "./mesh/MeshStudio";
 
@@ -526,6 +528,8 @@ export function CadEditor({
 
   // Diálogos de export / publicación (09-16, §S2.7/§S2.8).
   const [exportOpen, setExportOpen] = useState(false);
+  // Dibujo libre con líneas: nuevo (stepId null) o edición de una polilínea.
+  const [draw, setDraw] = useState<{ stepId: string | null; initial: { points: Pt[]; plane: DrawPlane | null } | null } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
   // Propuesta de QUO sobre el borrador abierto (09-19, D-153): última conocida (cualquier
@@ -1289,6 +1293,54 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       return addBody(d, name);
     });
   }, [edit, t]);
+  // Dibujo libre: un cuerpo con `workplane` + `polyline` + `extrude`/`revolve` en UNA entrada de historia.
+  // Si el cuerpo resultado sólo tiene planos de trabajo (documento recién creado), se rellena ése.
+  const onDrawCreate = useCallback(
+    (r: SketchDrawResult) => {
+      const ok = edit(null, (d) => {
+        const [wp, ...rest] = drawSteps(r.plane, r.points, r.operation);
+        const target = d.tree.bodies.find((b) => b.name === d.tree.result_body);
+        let work = d;
+        let name: string;
+        if (target && target.steps.every((s) => s.op === "workplane")) {
+          name = target.name;
+          const tree = structuredClone(d.tree);
+          tree.bodies.find((b) => b.name === name)!.steps = [];
+          work = replaceTree(d, tree);
+        } else {
+          const used = new Set(d.tree.bodies.map((b) => b.name));
+          for (const n of promotedNames(d.tree)) used.add(n);
+          let n = d.tree.bodies.length + 1;
+          name = t("cad.editor.bodyDefaultName", { n });
+          while (used.has(name)) name = t("cad.editor.bodyDefaultName", { n: ++n });
+          work = addBody(work, name);
+          const tree = structuredClone(work.tree);
+          tree.bodies.find((b) => b.name === name)!.steps = [];
+          work = replaceTree(work, tree);
+        }
+        let after: string | null = null;
+        let sketchId: string | null = null;
+        for (const step of [wp, ...rest]) {
+          work = addStep(work, name, step, after);
+          after = work.selectedStepId;
+          if (step.op === "polyline") sketchId = after;
+        }
+        if (r.makeResult) work = setResultBody(work, name);
+        return selectStep(replaceTree(d, work.tree), sketchId);
+      });
+      if (ok) setDraw(null);
+    },
+    [edit, t],
+  );
+  const onEditDrawing = useCallback((stepId: string) => {
+    const loc = findStep(docRef.current.tree, stepId);
+    if (!loc || loc.step.op !== "polyline") return;
+    const steps = loc.body.steps.slice(0, loc.index).reverse();
+    const wp = steps.find((s) => s.op === "workplane");
+    const plane = wp && ["XZ", "XY", "YZ"].includes(String(wp.plane)) ? (wp.plane as DrawPlane) : null;
+    const points = (loc.step.points as unknown as Pt[] | undefined) ?? [];
+    setDraw({ stepId, initial: { points: points.map(([u, v]) => [Number(u), Number(v)] as Pt), plane } });
+  }, []);
   // 09-26 (G3, CAD-24): objetivo del picking derivado del documento — una sola verdad para la
   // barra persistente sobre el visor y el toggle del panel (`canPick`).
   const target = useMemo(() => pickTarget(doc, schema ?? null), [doc, schema]);
@@ -1592,6 +1644,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       onToggle={(stepId) => edit(null, (d) => setStepEnabled(d, stepId, !(findStep(d.tree, stepId)?.step.enabled !== false)))}
       onSelect={onSelect}
       onAddBody={onAddBody}
+      onDraw={() => setDraw({ stepId: null, initial: null })}
       onRemoveBody={(name) => edit(null, (d) => removeBody(d, name))}
       onSetResultBody={(name) => edit(null, (d) => setResultBody(d, name))}
       diffOverlay={
@@ -1659,6 +1712,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       onParamRename={(oldName, newName) => tryEdit((d) => renameParam(d, oldName, newName))}
       selectorHelper={selectorHelper}
       selectorTemplates={selectorTemplates}
+      onEditDrawing={onEditDrawing}
     />
   );
 
@@ -2107,6 +2161,18 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       </div>
 
       {/* Diálogos (§S2.7 / §S2.8): montados sólo al abrir para que arranquen con el borrador actual. */}
+      {draw ? (
+        <SketchDrawDialog
+          open
+          initial={draw.initial}
+          onClose={() => setDraw(null)}
+          onCreate={onDrawCreate}
+          onApply={(points) => {
+            const id = draw.stepId;
+            if (id && edit(null, (d) => updateStep(d, id, { points, close: true }))) setDraw(null);
+          }}
+        />
+      ) : null}
       {exportOpen ? <ExportCadDialog open draftId={draftId} capabilities={backend.capabilities} onClose={() => setExportOpen(false)} /> : null}
       {publishOpen ? (
         <PublishGeneratorDialog

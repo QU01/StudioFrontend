@@ -99,8 +99,9 @@ export interface CadViewerProps {
   error?: string | null;
   /** Se invoca además del encuadre interno al pulsar «Ajustar vista». */
   onFit?: () => void;
-  /** Picking 3D (slice final, D-159): índice de cara del mesh_index bajo el puntero. */
-  onPick?: (faceIndex: number) => void;
+  /** Picking 3D (slice final, D-159): índice de cara del mesh_index bajo el puntero (y su
+   *  entrada, con `geom`/`area`/`center`). */
+  onPick?: (faceIndex: number, entry: CadMeshIndexEntry | null) => void;
   /** Modo «Seleccionar en el visor» activo: hover `--electric-bright` y click ⇒ `onPick`. */
   pickMode?: boolean;
   /** 09-28: wires de los bocetos del árbol (`cadSketch.sketchWires`); vacío ⇒ nada que pintar. */
@@ -1013,7 +1014,7 @@ export function CadViewer({
       down = null;
       if (moved > PICK_SLOP_PX) return; // fue una órbita, no un click
       const face = pickFaceAt(st, raycaster, ev.clientX, ev.clientY, canvas.getBoundingClientRect());
-      if (face !== null) onPick(face);
+      if (face !== null) onPick(face, st.meshIndex?.find((e) => e.face === face) ?? null);
     };
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerleave", onLeave);

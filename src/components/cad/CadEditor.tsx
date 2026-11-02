@@ -131,7 +131,7 @@ import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
 import { onAgentEvent, type AgentCadDraftChanged } from "@/lib/agent-events";
 import type { CadBackendState } from "./BackendStatusBadge";
-import { CadViewer, type CadViewerHighlight } from "./CadViewer";
+import { CadViewer, type CadMeshIndexEntry, type CadViewerHighlight } from "./CadViewer";
 import { CategoryTile, OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
 import { FloatingPanel } from "./FloatingPanel";
 import { QuoSuggestionsPanel } from "./QuoSuggestionsPanel";
@@ -537,6 +537,13 @@ export function CadEditor({
 
   // Diálogos de export / publicación (09-16, §S2.7/§S2.8).
   const [exportOpen, setExportOpen] = useState(false);
+  // Caras del DXF elegidas sobre el preview completo; sólo valen para el `nonce` en que se eligieron.
+  const [dxfPick, setDxfPick] = useState<{ nonce: string | null; faces: CadMeshIndexEntry[]; active: boolean; notice: string | null }>({
+    nonce: null,
+    faces: [],
+    active: false,
+    notice: null,
+  });
   // Dibujo libre con líneas: nuevo (stepId null) o edición de una polilínea.
   const [draw, setDraw] = useState<{ stepId: string | null; initial: { contour: Contour; plane: DrawPlane | null } | null } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -1528,6 +1535,48 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
 
   const canPick = useCallback((stepId: string) => hasPreviousStep(doc.tree, stepId), [doc.tree]);
 
+  // ── Caras del DXF (export): selección múltiple en el visor ───────────────────
+  const dxfFaces = useMemo(() => (dxfPick.nonce !== null && dxfPick.nonce === regen.nonce ? dxfPick.faces : []), [dxfPick, regen.nonce]);
+  // Los índices de cara son los del preview del árbol entero: sin preview al día no hay qué pinchar.
+  const dxfPickable = regen.url !== null && regen.meshIndexUrl !== null && regen.nonce !== null && !isStale && running === null;
+  const startDxfPick = useCallback(() => {
+    cancelPick();
+    if (view === "code") setView("split");
+    setDxfPick((p) => ({ nonce: regen.nonce, faces: p.nonce === regen.nonce ? p.faces : [], active: true, notice: null }));
+  }, [cancelPick, view, regen.nonce]);
+  const finishDxfPick = useCallback(() => setDxfPick((p) => ({ ...p, active: false, notice: null })), []);
+  const onDxfPick = useCallback(
+    (faceIndex: number, entry: CadMeshIndexEntry | null) => {
+      if (!entry) return;
+      if (entry.geom !== "PLANE") {
+        setDxfPick((p) => ({ ...p, notice: t("cad.export.dxfNotPlanar", { geom: entry.geom ?? "?" }) }));
+        return;
+      }
+      setDxfPick((p) => {
+        // Si el preview se regeneró mientras tanto, lo elegido antes ya no indexa estas caras.
+        const faces = p.nonce === regen.nonce ? p.faces : [];
+        return {
+          ...p,
+          nonce: regen.nonce,
+          notice: null,
+          faces: faces.some((f) => f.face === faceIndex) ? faces.filter((f) => f.face !== faceIndex) : [...faces, entry],
+        };
+      });
+    },
+    [t, regen.nonce],
+  );
+  // Esc termina la selección (vuelve al diálogo con lo elegido).
+  useEffect(() => {
+    if (!dxfPick.active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finishDxfPick();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dxfPick.active, finishDxfPick]);
+  const dxfPicking = dxfPick.active && exportOpen;
+  const dxfHighlight = useMemo<CadViewerHighlight>(() => ({ faces: dxfFaces.map((f) => f.face), edges: [] }), [dxfFaces]);
+
   const onSelect = useCallback(
     (stepId: string) => {
       edit(null, (d) => selectStep(d, stepId));
@@ -1823,14 +1872,14 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   const viewerBlock = (
     <div className="relative h-full min-h-0 w-full overflow-hidden" style={{ background: "var(--surface-0)" }}>
       <CadViewer
-        url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
-        meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
-        workplanes={pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
+        url={dxfPicking ? regen.url : pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
+        meshIndexUrl={dxfPicking ? regen.meshIndexUrl : pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
+        workplanes={dxfPicking ? regen.workplanes : pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
         active={active && stage === "design" && view !== "code"}
         height="100%"
-        highlight={highlight}
-        pickMode={pickReady && !pick.loading}
-        onPick={onPick}
+        highlight={dxfPicking ? dxfHighlight : highlight}
+        pickMode={dxfPicking || (pickReady && !pick.loading)}
+        onPick={dxfPicking ? onDxfPick : onPick}
         regenerating={running !== null || (pick !== null && pick.loading) || (proposalPreview !== null && proposalPreview.loading)}
         elapsedS={elapsedS}
         triangles={regen.triangles}
@@ -1842,6 +1891,42 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       />
       {viewerStatus && pick === null && !proposalPreviewReady ? (
         <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
+      ) : null}
+
+      {/* Selección de caras del DXF: el diálogo de export queda oculto (montado) hasta «Listo» o Esc. */}
+      {dxfPicking ? (
+        <div className="absolute bottom-4 left-1/2 z-20 flex w-full max-w-xl -translate-x-1/2 flex-col gap-2 px-3">
+          {dxfPick.notice ? <Notice tone="warn">{dxfPick.notice}</Notice> : null}
+          <div
+            role="toolbar"
+            aria-label={t("cad.export.dxfPick")}
+            className="flex items-center gap-3 flex-wrap rounded-xl px-4 py-3"
+            style={{ background: "var(--surface-2)", border: "1px solid var(--electric)" }}
+          >
+            <span className="flex-1" style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-primary)" }}>
+              {t("cad.export.dxfPickHint")}
+            </span>
+            <Badge tone={dxfFaces.length > 0 ? "ok" : "dim"}>{t("cad.export.dxfPickCount", { n: dxfFaces.length })}</Badge>
+            {dxfFaces.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setDxfPick((p) => ({ ...p, faces: [], notice: null }))}
+                className={ghostButtonClass}
+                style={ghostButtonStyle}
+              >
+                {t("cad.export.dxfClear")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={finishDxfPick}
+              className={ghostButtonClass}
+              style={{ ...ghostButtonStyle, color: "var(--surface-0)", background: "var(--electric)", borderColor: "var(--electric)", fontWeight: 600 }}
+            >
+              {t("cad.export.dxfDone")}
+            </button>
+          </div>
+        </div>
       ) : null}
 
       {/* Columna central: avisos + badge del preview de la propuesta (la barra de picking vive en la barra superior). */}
@@ -2259,7 +2344,17 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
           }}
         />
       ) : null}
-      {exportOpen ? <ExportCadDialog open draftId={draftId} capabilities={backend.capabilities} onClose={() => setExportOpen(false)} /> : null}
+      {exportOpen ? (
+        <ExportCadDialog
+          open={!dxfPicking}
+          draftId={draftId}
+          capabilities={backend.capabilities}
+          onClose={() => setExportOpen(false)}
+          dxfFaces={dxfFaces}
+          onPickDxfFaces={dxfPickable ? startDxfPick : undefined}
+          onClearDxfFaces={() => setDxfPick((p) => ({ ...p, faces: [] }))}
+        />
+      ) : null}
       {publishOpen ? (
         <PublishGeneratorDialog
           open

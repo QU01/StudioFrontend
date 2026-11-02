@@ -366,10 +366,20 @@ export interface RunCadGeneratorBody {
   origin?: Record<string, unknown> | null;
 }
 
+/** Cara elegida en el visor para el DXF: `face`, `center` y `area` del `mesh_index.json`
+ *  del preview (el worker comprueba que el export ve la misma cara). */
+export interface CadDxfFace {
+  face: number;
+  center?: number[];
+  area?: number;
+}
+
 export interface ExportCadDraftBody {
   outputs?: string[];
   tolerance_mm?: number | null;
   params?: Record<string, number> | null;
+  /** Caras planas a dibujar en el DXF; sin ellas, el DXF es la sección del workplane. */
+  dxf_faces?: CadDxfFace[] | null;
 }
 
 // ── Campaña → CAD (09-09, D-154/D-155/D-157) ──────────────────────────────────

@@ -170,9 +170,24 @@ export interface Seg {
   via?: Pt[];
 }
 
+/**
+ * Cota del dibujo (espejo de `SketchDimension` del backend; la resuelve `lib/cadDimensions.ts`).
+ * `refs`: índices de puntos (`distance`/`horizontal`/`vertical`; −1 = origen del plano) o de tramos
+ * (`radius`: un arco; `angle`: dos rectas). `value` en mm, o en grados en `angle`.
+ */
+export type DimKind = "distance" | "horizontal" | "vertical" | "radius" | "angle";
+
+export interface Dim {
+  kind: DimKind;
+  refs: number[];
+  value: number;
+}
+
 export interface Contour {
   start: Pt;
   segs: Seg[];
+  /** Cotas del lienzo: viajan con el paso (`dimensions`) pero no son geometría. */
+  dims?: Dim[];
 }
 
 const ARC_SAMPLES = 32;
@@ -382,12 +397,21 @@ export function contourFromStep(step: Record<string, unknown>): Contour | null {
   const closeTo = (segs: Seg[], start: Pt) => {
     if (step.close !== false && segs.length && !samePoint(segs[segs.length - 1].to, start)) segs.push({ kind: "line", to: start });
   };
+  // Cotas: sólo la forma; las que no casan con el contorno las descarta `pruneDims` al abrir el lienzo.
+  const dims = (Array.isArray(step.dimensions) ? (step.dimensions as Array<Record<string, unknown>>) : []).flatMap((d): Dim[] =>
+    d && ["distance", "horizontal", "vertical", "radius", "angle"].includes(String(d.kind))
+      && Array.isArray(d.refs) && d.refs.every((r) => Number.isInteger(r) && (r as number) >= -1)
+      && typeof d.value === "number" && Number.isFinite(d.value)
+      ? [{ kind: d.kind as DimKind, refs: [...(d.refs as number[])], value: d.value }]
+      : [],
+  );
+  const withDims = (c: Contour): Contour => (dims.length ? { ...c, dims } : c);
   if (step.op === "polyline" && Array.isArray(step.points)) {
     const pts = step.points.map(pt).filter((p): p is Pt => p !== null);
     if (pts.length < 2) return null;
     const segs: Seg[] = pts.slice(1).map((to) => ({ kind: "line", to }));
     closeTo(segs, pts[0]);
-    return { start: pts[0], segs };
+    return withDims({ start: pts[0], segs });
   }
   if (step.op === "profile" && Array.isArray(step.segments)) {
     const start = pt(step.start);
@@ -407,18 +431,19 @@ export function contourFromStep(step: Record<string, unknown>): Contour | null {
       segs.push(seg);
     }
     closeTo(segs, start);
-    return { start, segs };
+    return withDims({ start, segs });
   }
   return null;
 }
 
-/** Campos del paso de boceto: `polyline` si todo son rectas, `profile` si hay curvas. */
+/** Campos del paso de boceto: `polyline` si todo son rectas, `profile` si hay curvas (con sus cotas, si las hay). */
 export function contourStepFields(c: Contour): Record<string, unknown> & { op: string } {
   const r = (p: Pt) => [p[0], p[1]];
+  const dimensions = c.dims?.length ? { dimensions: c.dims.map((d) => ({ kind: d.kind, refs: [...d.refs], value: d.value })) } : {};
   if (c.segs.every((s) => s.kind === "line")) {
     const pts = [c.start, ...c.segs.map((s) => s.to)];
     if (samePoint(pts[pts.length - 1], pts[0])) pts.pop();
-    return { op: "polyline", points: pts.map(r), close: true, note: "dibujo" };
+    return { op: "polyline", points: pts.map(r), close: true, note: "dibujo", ...dimensions };
   }
   return {
     op: "profile",
@@ -431,6 +456,7 @@ export function contourStepFields(c: Contour): Record<string, unknown> & { op: s
     })),
     close: true,
     note: "dibujo",
+    ...dimensions,
   };
 }
 

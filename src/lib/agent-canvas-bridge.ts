@@ -4,6 +4,7 @@ import {
   agentSwitchView,
   agentNNTrainComplete,
   agentModelEvaluation,
+  agentCadDraftChanged,
 } from "@/lib/agent-events";
 import { openInCad } from "@/stores/cadNavigation";
 
@@ -70,6 +71,13 @@ export function dispatchCanvasEvent(
         valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
         valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
       });
+    } else if (tool === "cad_script_edit") {
+      // El script aprobado ya está guardado en disco: el editor CAD abierto sobre ese borrador
+      // se recarga (las propuestas de árbol tienen su propio sondeo; las de script no).
+      const result = JSON.parse(output);
+      if (result.applied === true && typeof result.draft_id === "string") {
+        agentCadDraftChanged({ draftId: result.draft_id, rev: typeof result.rev === "number" ? result.rev : null });
+      }
     } else if (tool === "get_model_evaluation") {
       agentModelEvaluation({ metrics: { raw: output } });
     } else if (tool === "propose_design_workflow" || tool === "launch_design_workflow") {

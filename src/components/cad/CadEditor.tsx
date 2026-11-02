@@ -63,7 +63,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { Activity, ArrowLeft, Box, Code2, Columns2, Droplets, Layers, PenLine, Redo2, Undo2 } from "lucide-react";
+import { Activity, ArrowLeft, Box, Code2, Columns2, Download, Droplets, Layers, PackagePlus, PenLine, Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CadDeviation,
@@ -129,6 +129,7 @@ import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/p
 import { sketchWires, type SketchWire } from "@/lib/cadSketch";
 import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
+import { onAgentEvent, type AgentCadDraftChanged } from "@/lib/agent-events";
 import type { CadBackendState } from "./BackendStatusBadge";
 import { CadViewer, type CadViewerHighlight } from "./CadViewer";
 import { CategoryTile, OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
@@ -290,6 +291,12 @@ const ghostButtonStyle: CSSProperties = {
 };
 const iconButtonClass =
   "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
+// Textos de la barra que se ocultan (queda el icono, con title y aria-label) cuando la barra
+// no cabe: primero vistas, selección, extraer y publicar; luego etapas y exportar.
+const TOOLBAR_LABEL_WIDE = "@max-[112rem]:hidden";
+const TOOLBAR_LABEL_NARROW = "@max-[76rem]:hidden";
+/** Pausa tras teclear un parámetro del script antes de regenerar la geometría. */
+const PARAM_RUN_DEBOUNCE_MS = 600;
 
 type SaveState = "saved" | "saving" | "conflict" | "error";
 
@@ -522,6 +529,8 @@ export function CadEditor({
   const [freeScript, setFreeScript] = useState<string | null>(null);
   const [scriptSaved, setScriptSaved] = useState<string | null>(null);
   const [headerParams, setHeaderParams] = useState<Record<string, number>>(() => headerDefaults(initialDraft?.params ?? []));
+  /** El ingeniero cambió un parámetro de la cabecera (no la carga del borrador): dispara la regeneración. */
+  const paramsTouched = useRef(false);
   const [scriptRun, setScriptRun] = useState<ScriptRunState>(EMPTY_RUN);
   const scriptCtrl = useRef<AbortController | null>(null);
   const scriptSeq = useRef(0);
@@ -576,6 +585,7 @@ export function CadEditor({
     setFreeScript(null);
     setScriptSaved(null);
     setHeaderParams(headerDefaults(next.params ?? []));
+    paramsTouched.current = false; // los valores por defecto del borrador no son una edición
     setDraft(next);
     setDoc(nextDoc);
     setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
@@ -1036,6 +1046,48 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     }, 0);
     return () => clearTimeout(timer);
   }, [active, draft, draftId, degraded, backend.loading, freeScript, runScript]);
+
+  // Cambiar un parámetro en modo script regenera la geometría sola, como en modo árbol, tras una
+  // pausa al teclear (cada ejecución nueva aborta la anterior). Con un valor fuera de rango no se
+  // lanza: el campo ya lo marca en rojo. `runScript` va por ref para que editar el CÓDIGO no
+  // dispare ejecuciones: eso sigue siendo «Ejecutar script».
+  const runScriptRef = useRef(runScript);
+  const paramSpecsRef = useRef(draft?.params ?? []);
+  useEffect(() => {
+    runScriptRef.current = runScript;
+    paramSpecsRef.current = draft?.params ?? [];
+  }, [runScript, draft]);
+  useEffect(() => {
+    if (!paramsTouched.current || !active || degraded) return;
+    const fuera = paramSpecsRef.current.some((p) => {
+      const v = headerParams[p.nombre] ?? p.default;
+      return (typeof p.min === "number" && v < p.min) || (typeof p.max === "number" && v > p.max);
+    });
+    if (fuera) return;
+    const timer = setTimeout(() => runScriptRef.current(), PARAM_RUN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [headerParams, active, degraded]);
+
+  // QUO guardó un script nuevo en ESTE borrador (`cad_script_edit` aprobado desde el drawer, el
+  // cockpit o el panel): se recarga y se vuelve a generar la geometría. Con cambios locales sin
+  // guardar no se pisan: se marca el conflicto de rev y el ingeniero decide con «Recargar».
+  const unsavedRef = useRef(false);
+  useEffect(
+    () =>
+      onAgentEvent<AgentCadDraftChanged>("cad:draftChanged", ({ draftId: changed, rev }) => {
+        if (changed !== draftId || (rev !== null && rev <= revRef.current)) return;
+        if (unsavedRef.current) {
+          setSaved((s) => ({ ...s, state: "conflict", error: null }));
+          return;
+        }
+        void getCadDraft(draftId).then((d) => {
+          if (!d) return;
+          autoRanDraft.current = null; // el efecto de arriba regenera la geometría con el script nuevo
+          applyDraft(d);
+        });
+      }),
+    [draftId, applyDraft],
+  );
 
   // ── Propuestas de QUO (09-19, D-153, CAD-25) ────────────────────────────────
   const canPollProposals = active && !!draft && draft.mode === "optree" && !draftMissing;
@@ -1567,6 +1619,9 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     : null;
 
   const unsaved = treeDirty || scriptDirty || saved.state === "saving" || saved.state === "conflict" || saved.state === "error";
+  useEffect(() => {
+    unsavedRef.current = unsaved;
+  }, [unsaved]);
   const disabledTitle = degraded
     ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") })
     : hasFailedStep
@@ -1672,7 +1727,10 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       params={draft.params ?? []}
       values={headerParams}
       readOnly={degraded}
-      onChange={(nombre, value) => setHeaderParams((prev) => ({ ...prev, [nombre]: value }))}
+      onChange={(nombre, value) => {
+        paramsTouched.current = true;
+        setHeaderParams((prev) => ({ ...prev, [nombre]: value }));
+      }}
     />
   ) : (
     <ParamPanel
@@ -1887,8 +1945,10 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         type="button"
         role="tab"
         aria-selected={on}
+        aria-label={label}
+        title={label}
         onClick={() => setView(key)}
-        className="inline-flex h-[30px] items-center gap-2 rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+        className="inline-flex h-[30px] shrink-0 items-center gap-2 whitespace-nowrap rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] @max-[112rem]:px-2.5"
         style={{
           fontFamily: "var(--quasar-font-sans)",
           fontSize: "12.5px",
@@ -1900,7 +1960,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         }}
       >
         <Icon size={15} aria-hidden="true" />
-        {label}
+        <span className={TOOLBAR_LABEL_WIDE}>{label}</span>
       </button>
     );
   };
@@ -1914,8 +1974,10 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         type="button"
         role="tab"
         aria-selected={on}
+        aria-label={label}
+        title={label}
         onClick={() => setStage(key)}
-        className="inline-flex h-[30px] items-center gap-2 rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+        className="inline-flex h-[30px] shrink-0 items-center gap-2 whitespace-nowrap rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] @max-[76rem]:px-2.5"
         style={{
           fontFamily: "var(--quasar-font-sans)",
           fontSize: "12.5px",
@@ -1927,16 +1989,18 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         }}
       >
         <Icon size={15} aria-hidden="true" />
-        {label}
+        <span className={TOOLBAR_LABEL_NARROW}>{label}</span>
       </button>
     );
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Barra de herramientas única (09-28): lo que antes era la cabecera + las pestañas de vista. */}
+      {/* Barra de herramientas única (09-28): lo que antes era la cabecera + las pestañas de vista.
+          Es un contenedor (`@container`): con el drawer de QUO abierto el editor estrecha sin que
+          cambie la ventana, así que los textos se ocultan por el ancho de la BARRA, no del viewport. */}
       <header
-        className="flex shrink-0 items-center gap-3 px-4"
+        className="@container flex shrink-0 items-center gap-3 px-4"
         style={{ height: "52px", background: "var(--surface-1)", borderBottom: "1px solid rgba(255,255,255,0.08)" }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1985,8 +2049,14 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
               </h1>
             </button>
           )}
-          {freeMode ? <Badge tone="warn">{t("cad.studio.modeScript")}</Badge> : <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>}
-          {draft.published_as ? <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge> : null}
+          <span className="shrink-0 whitespace-nowrap" title={freeMode ? t("cad.studio.modeScript") : undefined}>
+            {freeMode ? <Badge tone="warn">{t("cad.studio.modeScriptShort")}</Badge> : <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>}
+          </span>
+          {draft.published_as ? (
+            <span className={`shrink-0 whitespace-nowrap ${TOOLBAR_LABEL_NARROW}`}>
+              <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge>
+            </span>
+          ) : null}
           <span
             role="status"
             className="truncate"
@@ -2069,19 +2139,21 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
               setExtractSignal((n) => n + 1);
             }}
             disabled={actionsDisabled}
+            aria-label={t("cad.cfd.extract.openFromEditor")}
             title={disabledTitle ?? t("cad.cfd.extract.intro")}
-            className="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
             style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "13px", background: "transparent", color: "var(--ink-muted)", border: "1px solid var(--surface-3)" }}
           >
             <Droplets size={14} aria-hidden="true" />
-            {t("cad.cfd.extract.openFromEditor")}
+            <span className={TOOLBAR_LABEL_WIDE}>{t("cad.cfd.extract.openFromEditor")}</span>
           </button>
           <button
             type="button"
             onClick={() => setExportOpen(true)}
             disabled={actionsDisabled}
-            title={disabledTitle ?? undefined}
-            className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={t("cad.editor.export")}
+            title={disabledTitle ?? t("cad.editor.export")}
+            className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50 @max-[76rem]:px-3"
             style={{
               fontFamily: "var(--quasar-font-mono)",
               fontSize: "13px",
@@ -2091,14 +2163,16 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
               fontWeight: 600,
             }}
           >
-            {t("cad.editor.export")}
+            <Download size={14} aria-hidden="true" />
+            <span className={TOOLBAR_LABEL_NARROW}>{t("cad.editor.export")}</span>
           </button>
           <button
             type="button"
             onClick={() => setPublishOpen(true)}
             disabled={actionsDisabled}
-            title={disabledTitle ?? undefined}
-            className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={t("cad.editor.publish")}
+            title={disabledTitle ?? t("cad.editor.publish")}
+            className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50 @max-[112rem]:px-3"
             style={{
               fontFamily: "var(--quasar-font-mono)",
               fontSize: "13px",
@@ -2107,7 +2181,8 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
               border: "1px solid rgba(255,255,255,0.10)",
             }}
           >
-            {t("cad.editor.publish")}
+            <PackagePlus size={14} aria-hidden="true" />
+            <span className={TOOLBAR_LABEL_WIDE}>{t("cad.editor.publish")}</span>
           </button>
         </div>
       </header>

@@ -202,7 +202,8 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
   }, [porBorrar, sessionId, sesiones, recargar, switchSession, clear, setSessionId]);
 
   return (
-    <div ref={raizRef} style={{ position: "relative", flexShrink: 0 }}>
+    // Encogible: en el drawer (420px) un título largo empujaba fuera «Abrir cockpit» y los ajustes.
+    <div ref={raizRef} style={{ position: "relative", flexShrink: 1, minWidth: 0 }}>
       {/* ── Trigger: el título del chat activo ── */}
       <button
         type="button"
@@ -215,6 +216,8 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
           display: "flex",
           alignItems: "center",
           gap: "4px",
+          minWidth: 0,
+          maxWidth: "100%",
           padding: "4px 8px",
           borderRadius: "var(--radius-md)",
           background: abierto ? "var(--surface-3)" : "transparent",
@@ -238,6 +241,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
             lineHeight: 1.5,
             color: "var(--ink-primary)",
             maxWidth: "32ch",
+            minWidth: 0,
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",

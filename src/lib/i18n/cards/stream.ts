@@ -29,6 +29,7 @@ export const streamEn = {
   emptyBody:
     "Describe your goal and QUO will draft a plan with the design copilot. Here you will see every tool call, the plan to confirm and the verifier's verdict.",
   attachmentCited: "Attachment {id} — cited by the agent",
+  thinking: "thinking",
 } as const;
 
 export const streamEs: Widen<typeof streamEn> = {
@@ -55,4 +56,5 @@ export const streamEs: Widen<typeof streamEn> = {
   emptyBody:
     "Describe tu objetivo y QUO armará un plan con el copiloto de diseño. Verás aquí cada tool call, el plan a confirmar y el veredicto del verificador.",
   attachmentCited: "Adjunto {id} — citado por el agente",
+  thinking: "pensando",
 };

@@ -1459,8 +1459,11 @@ html.demo-mode ::-webkit-scrollbar { display: none; }
 @keyframes quo-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
 .animate-quo-pulse { animation: quo-pulse 1.4s ease-in-out infinite; }
 .animate-quo-bar { animation: quo-bar 1.8s ease-in-out infinite; }
+/* Puntos de «pensando» al pie del stream mientras dura el turno; el retardo escalona cada punto. */
+@keyframes quo-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.35; } 30% { transform: translateY(-3px); opacity: 1; } }
+.animate-quo-dot { animation: quo-dot 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .animate-quo-pulse, .animate-quo-bar { animation: none; }
+  .animate-quo-pulse, .animate-quo-bar, .animate-quo-dot { animation: none; }
 }
 
 /* Elementos de la barra lateral: el aspecto de siempre (tokens de la casa), con el

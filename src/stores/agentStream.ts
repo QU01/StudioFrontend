@@ -166,6 +166,17 @@ function tarjetaRechazada(entries: readonly StreamEntry[], tool: string | undefi
   return entries.slice(inicio + 1).some((e) => e.kind === "hitl" && e.tool === tool && e.status === "rejected");
 }
 
+/**
+ * Sella con id definitivo las burbujas que se quedaron en `"streaming"`. Sólo `done` y la
+ * cancelación las sellaban; un turno cerrado por `error` o por desconexión dejaba la suya
+ * colgada y la siguiente nacía con la MISMA key (React: «two children with the same key»).
+ */
+function sellarStreaming(messages: ChatMessage[]): ChatMessage[] {
+  return messages.some((m) => m.id === "streaming")
+    ? messages.map((m) => (m.id === "streaming" ? { ...m, id: nanoid() } : m))
+    : messages;
+}
+
 const AGENT_FALLBACK = "quo";
 
 /**
@@ -1074,7 +1085,7 @@ function reduce(
                 { ...lastMsg, content: lastMsg.content + (event.content ?? "") },
               ]
             : [
-                ...s.messages,
+                ...sellarStreaming(s.messages),
                 {
                   id: "streaming",
                   role: "assistant",
@@ -1137,7 +1148,7 @@ function reduce(
                 { ...lastMsg, toolCalls: [...(lastMsg.toolCalls ?? []), newTc] },
               ]
             : [
-                ...s.messages,
+                ...sellarStreaming(s.messages),
                 {
                   id: "streaming",
                   role: "assistant",
@@ -1550,7 +1561,7 @@ function reduce(
           },
         ],
         messages: [
-          ...s.messages,
+          ...sellarStreaming(s.messages),
           {
             id: nanoid(),
             role: "assistant",

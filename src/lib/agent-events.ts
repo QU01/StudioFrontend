@@ -122,6 +122,16 @@ export function loadArchitecture(detail: LoadArchitectureEvent): void {
   dispatchAgentEvent("architecture:load", detail);
 }
 
+/** QUO guardó una revisión nueva de un borrador CAD (`cad_script_edit` aprobado). */
+export interface AgentCadDraftChanged {
+  draftId: string;
+  rev: number | null;
+}
+
+export function agentCadDraftChanged(detail: AgentCadDraftChanged): void {
+  dispatchAgentEvent("cad:draftChanged", detail);
+}
+
 // ── Dashboard Builder (260913-dqw, DW-5) ─────────────────────────────────────
 // Artefactos INERTES de QUO (`propose_dashboard_widget` / `propose_dashboard`): NO se
 // despachan desde el puente de canvas al terminar la tool (D-128); los dispara el botón

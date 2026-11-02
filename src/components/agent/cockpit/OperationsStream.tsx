@@ -794,6 +794,49 @@ function ErrorEntry({ entry }: { entry: Extract<StreamEntry, { kind: "error" }> 
   );
 }
 
+// ── «Pensando…» al pie del stream ───────────────────────────────────────────────
+// Entre una tool y la siguiente el modelo puede tardar decenas de segundos sin emitir
+// nada, y el stream parecía parado. Mientras dure el turno se pinta el agente activo
+// con su diamante latiendo y tres puntos. No es una entrada: no entra en `entries`.
+function ThinkingIndicator({ agent }: { agent: string }) {
+  const t = useT();
+  const meta = agentMeta(agent, t);
+  return (
+    <div
+      role="status"
+      className="animate-fade-in-up"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        fontFamily: "var(--quasar-font-sans)",
+        fontSize: "12.5px",
+        color: "#7A8797",
+        padding: "2px 0 4px",
+      }}
+    >
+      <Diamond color={meta.color} size={8} pulse />
+      <span style={{ color: meta.ink, fontWeight: 500 }}>{meta.label}</span>
+      {t("cards.stream.thinking")}
+      <span aria-hidden="true" style={{ display: "inline-flex", gap: 3, marginLeft: 1 }}>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            className="animate-quo-dot"
+            style={{
+              width: 4,
+              height: 4,
+              borderRadius: "50%",
+              background: meta.ink,
+              animationDelay: `${i * 0.15}s`,
+            }}
+          />
+        ))}
+      </span>
+    </div>
+  );
+}
+
 function PlaceholderEntry({ entry }: { entry: Extract<StreamEntry, { kind: "placeholder" }> }) {
   // TODO(04-09): reemplazar por cards ricas de plan-confirm / veredicto.
   return (
@@ -932,6 +975,9 @@ export function OperationsStream({
   // sin conexión los botones se deshabilitan y la tarjeta sigue abierta (C-15).
   const confirmations = useAgentStream((s) => s.confirmations);
   const online = useAgentStream((s) => s.connected);
+  const isStreaming = useAgentStream((s) => s.isStreaming);
+  const activeAgent = useAgentStream((s) => s.activeAgent);
+  const agentePensando = activeAgent && !isUserAgent(activeAgent) ? activeAgent : "quo";
 
   // Las no coincidentes se OCULTAN, no se atenúan: la lente es limpia (UI-SPEC §2).
   const visibles = filtroAgente
@@ -1125,6 +1171,7 @@ export function OperationsStream({
               {renderEntry(entry)}
             </div>
           ))}
+          {isStreaming && <ThinkingIndicator agent={agentePensando} />}
         </div>
       )}
     </div>

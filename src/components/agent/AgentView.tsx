@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, KeyboardEvent } from "react";
+import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
 import {
   restoreProviderFromBridge,
@@ -351,6 +351,23 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
     [scrollRef],
   );
 
+  // Una confirmación NUEVA lleva el drawer hasta su tarjeta. El autoscroll sigue sólo a
+  // `messages`, y la tarjeta es una entrada que se pinta tras todos ellos: sin esto quedaba
+  // fuera de la vista (con `cad_script_edit`, script + diff + miniaturas) y el ingeniero sólo
+  // veía la tool girando, sin nada que aprobar.
+  const confirmacionesVistas = useRef(new Set<string>());
+  const pendientesVivas = openConfirmations
+    .filter((c) => c.status === "pending")
+    .map((c) => c.confirmId)
+    .join("|");
+  useEffect(() => {
+    const nuevas = pendientesVivas ? pendientesVivas.split("|").filter((id) => !confirmacionesVistas.current.has(id)) : [];
+    if (nuevas.length === 0) return;
+    for (const id of nuevas) confirmacionesVistas.current.add(id);
+    const frame = requestAnimationFrame(() => goToCard(scrollRef.current, { confirmId: nuevas[nuevas.length - 1] }));
+    return () => cancelAnimationFrame(frame);
+  }, [pendientesVivas, scrollRef]);
+
   const openCockpit = useCallback(() => {
     agentSwitchView("agente"); // la vista Agente existe desde 04-06
     onClose?.();
@@ -390,13 +407,13 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
               mide 420px y el panel no cabe abriéndose hacia la derecha. */}
           <SessionPicker align="right" />
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-shrink-0 items-center gap-1">
           {/* Enlace al cockpit (D-88) — misma superficie coherente que el chat (AG-10) */}
           <button
             onClick={openCockpit}
             aria-label="Abrir cockpit del agente"
             title="Abrir cockpit →"
-            className="hitl-focusable flex items-center gap-1 px-2 h-7 rounded-lg text-[11px] font-medium text-white/50 hover:text-white hover:bg-white/8 transition-all"
+            className="hitl-focusable flex items-center gap-1 px-2 h-7 rounded-lg text-[11px] font-medium whitespace-nowrap text-white/50 hover:text-white hover:bg-white/8 transition-all"
           >
             Abrir cockpit →
           </button>

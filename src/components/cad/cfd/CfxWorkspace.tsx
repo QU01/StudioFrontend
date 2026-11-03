@@ -140,6 +140,12 @@ export function CfxWorkspace({ onBack, initialSource, initialRun }: { onBack: ()
     return () => { cancelled = true; clearInterval(id); };
   }, [runId, running]);
 
+  // La lista de simulaciones refleja el final de la abierta.
+  const runStatus = run?.status;
+  useEffect(() => {
+    if (sourceId && runStatus && runStatus !== "running") void listCfxRuns(sourceId).then(setRuns);
+  }, [sourceId, runStatus]);
+
   const set = <K extends keyof CfxRunRequest>(k: K, v: CfxRunRequest[K]) => setReq((r) => (r ? { ...r, [k]: v } : r));
   const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
 

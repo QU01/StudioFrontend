@@ -41,6 +41,7 @@ import { useCadBackend } from "./BackendStatusBadge";
 import { CadEditor, type CadEditorOpenedFrom, type CadEditorStage } from "./CadEditor";
 import { CadHome, type CadHomeTab } from "./CadHome";
 import { TurboWorkspace } from "./cfd/TurboWorkspace";
+import { CfxWorkspace } from "./cfd/CfxWorkspace";
 import { MeshStudio, type MeshStudioTarget } from "./mesh/MeshStudio";
 
 export interface CadStudioViewProps {
@@ -92,7 +93,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   const [homeTab, setHomeTab] = useState<CadHomeTab | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [turbo, setTurbo] = useState<{caseId?: string; runId?: string}>({});
+  const [turbo, setTurbo] = useState<{caseId?: string; runId?: string; engine?: "multall" | "cfx"; cfxSourceId?: string; cfxRunId?: string}>({});
   const [mesh, setMesh] = useState<MeshState | null>(null);
   /** Apertura en curso (`pendingOpen` o «Nuevo diseño») y su error, si lo hubo. */
   const [opening, setOpening] = useState<{ busy: boolean; error: string | null }>({
@@ -228,6 +229,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     setRefreshKey((k) => k + 1);
   }, []);
 
+  if (view === "turbo" && turbo.engine === "cfx") return <CfxWorkspace key={`cfx:${turbo.cfxSourceId}:${turbo.cfxRunId}`} onBack={backHome} initialSource={turbo.cfxSourceId} initialRun={turbo.cfxRunId} />;
   if (view === "turbo") return <TurboWorkspace key={`${turbo.caseId}:${turbo.runId}`} part={null} onBack={backHome} initialCase={turbo.caseId} initialRun={turbo.runId} />;
 
   if (view === "mesh" && mesh) {

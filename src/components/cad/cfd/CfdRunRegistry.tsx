@@ -11,13 +11,14 @@ import { SimDatasetPanel } from "./SimDatasetPanel";
 import { NeuralModelsPanel } from "./NeuralModelsPanel";
 
 export interface CfdRegistryRun {
-  engine: "quasar" | "fluent" | "multall"; run_id: string; status: string;
-  case_id?: string; mesh_run_id?: string; trust?: string | null;
+  engine: "quasar" | "fluent" | "multall" | "cfx"; run_id: string; status: string;
+  case_id?: string; mesh_run_id?: string; trust?: string | null; source_id?: string;
 }
 export function CfdRunRegistry({ onSelect }: { onSelect?: (run: CfdRegistryRun) => void }) {
   const t = useT();
   const open = onSelect ?? ((r: CfdRegistryRun) => {
     if (r.engine === "multall") openInCad({kind: "cfd_turbo", caseId: r.case_id, runId: r.run_id});
+    else if (r.engine === "cfx") openInCad({kind: "cfd_turbo", engine: "cfx", cfxRunId: r.run_id, cfxSourceId: r.source_id});
     else if (r.mesh_run_id) openInCad({kind: "mesh", runId: r.mesh_run_id, solveRunId: r.run_id, solveEngine: r.engine});
   });
   const [runs, setRuns] = useState<CfdRegistryRun[]>([]);

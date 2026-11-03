@@ -42,7 +42,11 @@ export type CadOpenTarget =
       params?: Record<string, number>;
     }
   /** Abrir una corrida de mallado CFD (la lance la UI o QUO con `mesh_cfd`). */
-  | { kind: "cfd_turbo"; caseId?: string; runId?: string }
+  /**
+   * CFD de turbomaquinaria: MULTALL (caso/corrida) o ANSYS CFX sobre una malla TurboGrid de un
+   * modelo Phy (`cfxSourceId` = `phy--<modelo>--<corrida>`) o una simulación CFX ya lanzada.
+   */
+  | { kind: "cfd_turbo"; caseId?: string; runId?: string; engine?: "multall" | "cfx"; cfxSourceId?: string; cfxRunId?: string }
   | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent"; solveViewId?: string; solveViewSnapshot?: ViewDoc; solveAnalysisId?: string }
   /**
    * Mallado nuevo: desde un borrador abierto (se exporta su STEP antes de mallar) o desde una

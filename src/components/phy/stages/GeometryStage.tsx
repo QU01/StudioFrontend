@@ -35,6 +35,7 @@ import {
 import { FidelityBadge } from "../../geometry/FidelityBadge";
 import { Badge, Notice, PanelHeader, inputStyle, labelStyle, monoStyle } from "../ui";
 import { ArtifactLink, BUTTON_CLASS, HAIRLINE, fmtBytes, fmtDuration } from "./common";
+import { CfdMeshPanel } from "./CfdMeshPanel";
 
 // Visor STL client-only con import dinámico ssr:false (Next 16): el MISMO visor
 // que usan Phy-CC y Phy-RP (sin cambios, D-134).
@@ -268,6 +269,7 @@ export function GeometryStage({
           {status?.reason ??
             `${modelName} no genera geometría: su fuente no incluye capa de voxels. Las demás etapas funcionan completas.`}
         </Notice>
+        <CfdMeshPanel modelId={modelId} runId={runId} verdictOk={verdictOk} active={active} />
       </>
     );
   }
@@ -571,6 +573,9 @@ export function GeometryStage({
           Sin geometría generada todavía para esta corrida.
         </span>
       ) : null}
+
+      {/* Capa 5d: malla CFD con ANSYS TurboGrid (sólo si el modelo la declara). */}
+      <CfdMeshPanel modelId={modelId} runId={runId} verdictOk={verdictOk} active={active} />
     </>
   );
 }

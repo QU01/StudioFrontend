@@ -220,7 +220,7 @@ export function TurboWorkspace({ part, onBack, initialCase, initialRun }: { part
           <GuideButton disabled={busy} onClick={importExample}>{g("overview.example")}</GuideButton>
         </div>
       </Card>
-      <Card><CfdRunRegistry onSelect={r => { if (r.engine === "multall") { setCaseId(r.case_id ?? ""); setRunId(r.run_id); setStep("results"); } else if (r.mesh_run_id) openInCad({kind: "mesh", runId: r.mesh_run_id, solveRunId: r.run_id, solveEngine: r.engine}); }} /></Card>
+      <Card><CfdRunRegistry onSelect={r => { if (r.engine === "multall") { setCaseId(r.case_id ?? ""); setRunId(r.run_id); setStep("results"); } else if (r.engine === "cfx") openInCad({kind: "cfd_turbo", engine: "cfx", cfxRunId: r.run_id, cfxSourceId: r.source_id}); else if (r.mesh_run_id) openInCad({kind: "mesh", runId: r.mesh_run_id, solveRunId: r.run_id, solveEngine: r.engine}); }} /></Card>
       <GuideGlossary />
     </>;
   }
@@ -497,6 +497,7 @@ export function TurboWorkspace({ part, onBack, initialCase, initialRun }: { part
       <button type="button" onClick={onBack} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-[13px]" style={{ color: "var(--ink-muted)", border: "1px solid rgba(255,255,255,0.10)" }}>
         <ArrowLeft size={14} aria-hidden="true" />{t("cad.turbo.back")}</button>
       <CfdWorkspaceHeader part={part} engine="multall" onEngine={() => {}} />
+      <button type="button" data-testid="turbo-open-cfx" onClick={() => openInCad({kind: "cfd_turbo", engine: "cfx"})} title={t("cad.cfx.switchHint")} className="min-h-[32px] rounded-lg border border-[var(--surface-3)] px-3 text-[12px]" style={mono}>{t("cad.cfx.switch")}</button>
       {name && caseId && <span className="ml-auto text-[13px]" style={{ color: "var(--ink-muted)" }}>{name}</span>}
     </header>
     <GuideStepper steps={states} active={step} onSelect={setStep} />

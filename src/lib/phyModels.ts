@@ -70,7 +70,7 @@ export interface PhyModelInfo {
   fidelities: string[];
   release_blocked: PhyReleaseBlocked | null;
   source_missing?: boolean;
-  /** El manifest declara capa de geometría (voxels). */
+  /** El manifest declara etapa de geometría. */
   has_geometry: boolean;
 }
 
@@ -157,13 +157,11 @@ export interface PhyProvenance {
 
 /** Estado de la etapa Geometría (D-131) — espejo de `geometry_status()`. */
 export interface PhyGeometryStatus {
-  state: "available" | "missing_dll" | "missing_sdk" | "not_supported";
+  state: "available" | "missing_cad" | "not_supported";
   reason: string | null;
   remedy_command: string | null;
-  dll_path?: string | null;
-  dll_rel?: string | null;
-  sln?: string | null;
-  dotnet?: string | null;
+  /** Generador CAD del modelo en el registro (`name@version`). */
+  generator?: string | null;
   note?: string | null;
 }
 
@@ -208,7 +206,7 @@ export interface PhySchema {
   honesty: { rq_g_3: string; note: string | null };
   capabilities?: string[];
   geometry?: PhyGeometryStatus & {
-    voxel_mm_default?: number | null;
+    tolerance_mm_default?: number | null;
     contract?: string | null;
   };
   trace?: { source?: string | null; available: boolean; reason: string | null };
@@ -372,11 +370,20 @@ export interface PhyGeometryInvocation {
   invocation_id: string;
   status: "running" | "ok" | "error";
   stage?: string;
+  /** Centinela B-rep: el CAD de Studio no discretiza por voxel. */
   voxel_mm?: number;
+  /** Tolerancia lineal de teselado del STL (mm). */
+  tolerance_mm?: number;
+  /** Desviaciones declaradas por el generador CAD respecto del original. */
+  notes?: string[];
   backend?: string;
   contract?: string | null;
   part_name?: string | null;
   artifacts?: PhyStlArtifact[];
+  /** Archivos de esta generación que ya no están en disco. */
+  artifacts_removed?: number;
+  /** Borrador del CAD con estas piezas; QUO lo edita. */
+  draft_id?: string;
   duration_s?: number | null;
   error?: { code?: string; message?: string } | null;
   log?: string[];
@@ -729,12 +736,27 @@ export async function fetchPhyArtifactBlobUrl(
  * Resultado discriminado: `{invocation_id}`; `{unavailable}` con el
  * `geometry_status` del 409 (DLL/SDK ausente — la etapa se DECLARA, no se
  * repara); `{errors}` con la lista del 409/422 (corrida sin terminar, sin θ,
- * voxel fuera de rango); o `null` si el backend no respondió.
+ * tolerancia fuera de rango); o `null` si el backend no respondió.
  */
+/** Crea un borrador del CAD de Studio con el generador del modelo y el contrato de la corrida. */
+export async function openPhyGeometryDraft(modelId: string, runId: string): Promise<string | null> {
+  try {
+    const res = await fetchWithAuth(
+      `${modelBase(modelId)}/runs/${encodeURIComponent(runId)}/geometry/cad-draft`,
+      { method: "POST" },
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { draft_id?: string };
+    return body.draft_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function generatePhyGeometry(
   modelId: string,
   runId: string,
-  voxelMm: number,
+  toleranceMm: number,
 ): Promise<
   | { invocation_id: string }
   | { unavailable: PhyGeometryStatus }
@@ -747,7 +769,7 @@ export async function generatePhyGeometry(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voxel_mm: voxelMm }),
+        body: JSON.stringify({ tolerance_mm: toleranceMm }),
       },
     );
     if (!res.ok) {

@@ -900,7 +900,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             failedStep: null,
             stepErrors: {},
             notice: isTimeout
-              ? t("cad.editor.timeout", { t: message.match(/\d+\s*s/)?.[0] ?? "60 s", n: lastN })
+              ? t("cad.editor.timeout", { t: message.match(/\d+\s*s/)?.[0] ?? "900 s", n: lastN })
               : t("cad.editor.regenError", { code: code || "error", message }),
             ran,
             stepStatus: stepStatusOf(v.steps),

@@ -618,8 +618,7 @@ export function PhyGenericView({
     geometry:
       geometryState === "not_supported"
         ? "not_applicable"
-        : geometryState === "missing_dll" ||
-            geometryState === "missing_sdk" ||
+        : geometryState === "missing_cad" ||
             geometryStatus === "unavailable" ||
             geometryStatus === "error"
           ? "degraded"
@@ -1012,7 +1011,7 @@ export function PhyGenericView({
 function GeometryPlaceholder({ schema, modelName }: { schema: PhySchema; modelName: string }) {
   const g = schema.geometry ?? null;
   const state = g?.state ?? "available";
-  const missing = state === "missing_dll" || state === "missing_sdk";
+  const missing = state === "missing_cad";
   return (
     <>
       <PanelHeader title="5 · Geometría">
@@ -1023,7 +1022,7 @@ function GeometryPlaceholder({ schema, modelName }: { schema: PhySchema; modelNa
       {state === "not_supported" ? (
         <Notice tone="info">
           {g?.reason ??
-            `${modelName} no genera geometría: su fuente no incluye capa de voxels. Las demás etapas funcionan completas.`}
+            `${modelName} no genera geometría. Las demás etapas funcionan completas.`}
         </Notice>
       ) : missing ? (
         <Notice tone="warn">

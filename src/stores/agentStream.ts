@@ -1017,6 +1017,25 @@ function isAgentEvent(x: unknown): x is AgentEvent {
 }
 
 /**
+ * Eventos del turno en curso. El socket es uno para todos los chats y el turno sigue vivo si el
+ * usuario cambia de chat: sin este filtro su respuesta se pintaba en el chat abierto, que en el
+ * backend sigue vacío. El resto de eventos ya comprueba su chat en su propio `case`.
+ */
+const EVENTOS_DEL_TURNO = new Set([
+  "text_chunk",
+  "thinking",
+  "tool_start",
+  "tool_end",
+  "agent_transfer",
+  "agent_state",
+  "verdict",
+  "session_mode",
+  "cancelled",
+  "done",
+  "error",
+]);
+
+/**
  * `replay = true` → MODO LECTURA: se re-proyecta el historial de un chat, no llega
  * nada en vivo. Misma proyección, sin efectos de borde ni estado vivo resucitado
  * (el análogo exacto de `_adapt_event(track_calls=False)` del backend, 05.1-04).
@@ -1027,6 +1046,19 @@ function reduce(
   event: AgentEvent,
   replay = false,
 ): void {
+  if (
+    !replay &&
+    event.session_id &&
+    event.session_id !== get().sessionId &&
+    EVENTOS_DEL_TURNO.has(event.type)
+  ) {
+    // El dot del navbar lo encendió ese turno: si nada más corre, se apaga con su cierre.
+    if (event.type === "done" && !get().isStreaming) {
+      dispatchAgentEvent("activity", { kind: "idle" });
+    }
+    return;
+  }
+
   const agent = event.agent ?? AGENT_FALLBACK;
 
   switch (event.type) {

@@ -1394,7 +1394,11 @@ export async function fetchCadBlob(
   try {
     const res = await fetchWithAuth(url);
     if (!res.ok) return { ok: false, reason: `http_${res.status}` };
-    return { ok: true, blobUrl: URL.createObjectURL(await res.blob()) };
+    // Sin `res.blob()`: con el disco del perfil casi lleno, Chromium la rechaza por encima de unos
+    // 50 MB y el visor mostraba `network` con el backend sano (medido: STL de 104 MB, 2,4 GB libres).
+    const type = res.headers.get("content-type") ?? "";
+    const blob = new Blob([await res.arrayBuffer()], { type });
+    return { ok: true, blobUrl: URL.createObjectURL(blob) };
   } catch {
     return { ok: false, reason: "network" };
   }

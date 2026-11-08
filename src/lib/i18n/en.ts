@@ -3046,6 +3046,9 @@ export const en = {
       toolsUnavailable: "tools unavailable",
       disabledByConfig: "disabled by configuration",
       less: "less",
+      moreAgents: "More ({n})",
+      moreAgentsAria: "Other registered agents",
+      noActivity: "No activity in this chat",
     },
     states: {
       idle: "idle",
@@ -3056,6 +3059,7 @@ export const en = {
     agents: {
       you: "You",
       unknownRole: "agent",
+      subagentRole: "sub-agent",
       quo: {
         label: "QUO",
         role: "coordinator",

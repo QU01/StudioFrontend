@@ -60,9 +60,11 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>) {
             fontSize: "14px",
             fontWeight: 600,
             color: "var(--ink-primary)",
+            whiteSpace: "nowrap",
           }}
+          title={data.name}
         >
-          {data.name}
+          {agentMeta(data.name, t).label}
         </span>
       </div>
       <div
@@ -120,91 +122,89 @@ const nodeTypes: NodeTypes = {
   groupbox: GroupBoxNode,
 };
 
-const edges: Edge[] = [
-  {
-    id: "quo-copilot",
-    source: "quo",
-    target: "design_copilot",
-    animated: true,
-    style: { stroke: "var(--electric)", strokeWidth: 1.5 },
-  },
-  // ADR 0005: segundo sub-agente (investigación con red acotada), misma arista de transfer.
-  {
-    id: "quo-researcher",
-    source: "quo",
-    target: "researcher",
-    animated: true,
-    style: { stroke: "var(--electric)", strokeWidth: 1.5 },
-  },
+// Agentes conocidos mientras la topología no responde (dependencia blanda 04-04).
+const FALLBACK: Array<{ name: string; kind: "coordinator" | "sub_agent" | "service" }> = [
+  { name: "quo", kind: "coordinator" },
+  { name: "design_copilot", kind: "sub_agent" },
+  { name: "researcher", kind: "sub_agent" },
+  { name: "verification_agent", kind: "service" },
 ];
 
+// Rejilla de sub-agentes bajo el coordinador: con la fase 16 hay hasta 22 tipos, así que la
+// disposición ya no puede ser a mano. Columnas fijas; las filas crecen y el grafo con ellas.
+const COLS = 3;
+const COL_W = 170;
+const ROW_H = 84;
+
+function layout(agentes: Array<{ name: string; kind: string }>, st: (n: string) => AgentDisplayState) {
+  const coord = agentes.filter((a) => a.kind === "coordinator");
+  const subs = agentes.filter((a) => a.kind === "sub_agent");
+  const servicios = agentes.filter((a) => a.kind === "service");
+  const cols = Math.max(1, Math.min(COLS, subs.length));
+  const ancho = cols * COL_W;
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  coord.forEach((a, i) => {
+    nodes.push({
+      id: a.name, type: "agent", position: { x: ancho / 2 - 75 + i * COL_W, y: 12 },
+      data: { name: a.name, state: st(a.name) }, draggable: false, selectable: false,
+    });
+  });
+  const padre = coord[0]?.name;
+  subs.forEach((a, i) => {
+    const fila = Math.floor(i / cols);
+    const col = i % cols;
+    nodes.push({
+      id: a.name, type: "agent", position: { x: col * COL_W, y: 108 + fila * ROW_H },
+      data: { name: a.name, state: st(a.name) }, draggable: false, selectable: false,
+    });
+    if (padre) {
+      const activo = st(a.name) === "running";
+      edges.push({
+        id: `${padre}-${a.name}`, source: padre, target: a.name, animated: activo,
+        style: { stroke: activo ? "var(--electric)" : "rgba(255,255,255,0.14)", strokeWidth: activo ? 1.5 : 1 },
+      });
+    }
+  });
+  const filas = Math.max(1, Math.ceil(subs.length / cols));
+  const yServicio = 108 + filas * ROW_H + 22;
+  servicios.forEach((a, i) => {
+    // Caja de grupo (se dibuja detrás por ir primera en orden respecto al agente).
+    nodes.push({
+      id: `${a.name}-group`, type: "groupbox", position: { x: ancho / 2 - 130 + i * 280, y: yServicio },
+      data: {}, style: { width: 260, height: 108 }, draggable: false, selectable: false,
+    });
+    nodes.push({
+      id: a.name, type: "agent", position: { x: ancho / 2 - 108 + i * 280, y: yServicio + 36 },
+      data: { name: a.name, state: st(a.name) }, draggable: false, selectable: false,
+    });
+  });
+  const alto = Math.min(640, Math.max(300, yServicio + 140));
+  return { nodes, edges, alto };
+}
+
 /**
- * Grafo estático de topología multi-agente (@xyflow/react 12 — ya instalado, sin
- * lib nueva). quo (coordinador) → design_copilot (sub-agente) por arista de
- * transfer; verification_agent APARTE en grupo punteado ("servicio independiente").
- * Estados desde props (derivados del stream). Nodos no arrastrables, sin minimap.
+ * Grafo de topología multi-agente (@xyflow/react 12). El coordinador arriba, los sub-agentes
+ * que la topología declare (dinámicos, fase 16) en rejilla con su arista de delegación —
+ * animada sólo mientras el sub-agente ejecuta— y el verificador APARTE en grupo punteado
+ * ("servicio independiente", D-78). Nodos no arrastrables, sin minimap.
  */
 export function TopologyGraph({
   agentStates,
+  topology,
 }: {
   agentStates: AgentStates;
   topology: AgentTopology | null;
 }) {
-  const st = (name: string): AgentDisplayState => agentStates[name] ?? "idle";
-
-  const nodes: Node[] = useMemo(
-    () => [
-      {
-        id: "quo",
-        type: "agent",
-        position: { x: 150, y: 12 },
-        data: { name: "quo", state: st("quo") },
-        draggable: false,
-        selectable: false,
-      },
-      {
-        id: "design_copilot",
-        type: "agent",
-        position: { x: 20, y: 108 },
-        data: { name: "design_copilot", state: st("design_copilot") },
-        draggable: false,
-        selectable: false,
-      },
-      {
-        id: "researcher",
-        type: "agent",
-        position: { x: 280, y: 108 },
-        data: { name: "researcher", state: st("researcher") },
-        draggable: false,
-        selectable: false,
-      },
-      // Caja de grupo (se dibuja detrás por ir primera en orden respecto al agente)
-      {
-        id: "verifier-group",
-        type: "groupbox",
-        position: { x: 98, y: 214 },
-        data: {},
-        style: { width: 260, height: 108 },
-        draggable: false,
-        selectable: false,
-      },
-      {
-        id: "verification_agent",
-        type: "agent",
-        position: { x: 120, y: 250 },
-        data: { name: "verification_agent", state: st("verification_agent") },
-        draggable: false,
-        selectable: false,
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [agentStates]
-  );
+  const { nodes, edges, alto } = useMemo(() => {
+    const st = (name: string): AgentDisplayState => agentStates[name] ?? "idle";
+    return layout(topology?.agents ?? FALLBACK, st);
+  }, [agentStates, topology]);
 
   return (
     <div
       style={{
-        height: 360,
+        height: alto,
         borderRadius: "var(--radius-lg)",
         background: "var(--surface-1)",
         border: "1px solid rgba(255,255,255,0.06)",

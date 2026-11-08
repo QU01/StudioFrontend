@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Square, ShieldCheck, Folder, X } from "lucide-react";
+import { ArrowUp, Square, ShieldCheck, Folder, X, ChevronDown } from "lucide-react";
 import {
   fetchAgentTopology,
   type AgentTopology,
@@ -15,6 +15,7 @@ import { useAgentStream } from "@/stores/agentStream";
 import { useAgentSessions } from "@/stores/agentSessions";
 import { useT } from "@/lib/i18n";
 import { goToCard, type CardTarget } from "@/lib/attention";
+import { computeAgentTabs } from "@/lib/agentTabs";
 import { agentesVisibles, type AgenteVisible } from "./cockpit/AgentCards";
 import { OperationsStream } from "./cockpit/OperationsStream";
 import { ProviderIndicator } from "./ProviderIndicator";
@@ -24,9 +25,10 @@ import { WorkspacePanel } from "./WorkspacePanel";
 import { agentMeta, Diamond } from "./agentMeta";
 
 // ── Vista Agente (rediseño 2026-09-29, estilo ZCode/Codex) ─────────────────────────
-// Es la ENTRADA de la app. Cabecera con el título del chat y una pestaña por agente
-// («Todos» + una por sub-agente; el verificador aparte, porque es un servicio al que no
-// se le habla — D-78). Chat vacío → la mascota de QUO con el resumen del workspace en
+// Es la ENTRADA de la app. Cabecera con el título del chat y una pestaña por agente que
+// EXISTE en el chat («Todos» + QUO + los sub-agentes con actividad; el resto de registrados
+// en «Más», `lib/agentTabs`; el verificador aparte, porque es un servicio al que no se le
+// habla — D-78). Chat vacío → la mascota de QUO con el resumen del workspace en
 // órbita. Chat con actividad → stream + panel de Workspace arriba a la derecha.
 //
 // El WS y su reductor viven en `stores/agentStream` — UNA sola conexión para toda la
@@ -70,6 +72,8 @@ export type StreamEntry =
       content: string;
       attachments?: AttachmentRef[];
       modelId?: string;
+      /** Tarea de sub-agente de la que sale el texto (`task_event`, ADR 0008). */
+      taskId?: string;
     }
   | {
       kind: "tool";
@@ -87,13 +91,15 @@ export type StreamEntry =
       // Resultado de dominio de la tool (D-219), calculado de su salida estructurada al cerrarla;
       // el `status` sigue siendo sólo el estado del transporte.
       outcome?: "success" | "failed" | "rejected" | "unknown";
+      /** Tarea de sub-agente que hizo la llamada (`task_event`, ADR 0008). */
+      taskId?: string;
     }
   // Razonamiento del modelo (thought parts de ADK, 05.1). Es una entrada SEPARADA del
   // `text`: 04-10 probó que mezclarlo con la respuesta rompe el markdown. Se acumula por
   // turno y se pinta en una sección plegable, colapsada por defecto.
-  | { kind: "thinking"; id: string; agent: string; content: string; ts: number }
+  | { kind: "thinking"; id: string; agent: string; content: string; ts: number; taskId?: string }
   | { kind: "transfer"; id: string; from: string; to: string; ts: number }
-  | { kind: "error"; id: string; tool?: string; message: string; ts: number }
+  | { kind: "error"; id: string; tool?: string; message: string; ts: number; taskId?: string }
   // Plan parseado editable (D-89): tool_confirmation CON payload.plan. Y HITL por clase de
   // consecuencia (D-93): tool_confirmation SIN payload.plan. Sus tipos viven en
   // `pendingConfirmations.ts` (11-22 · D-187) con los estados `expired` (caducó sin respuesta) y
@@ -150,10 +156,6 @@ const C = {
   composer: "#131922",
   composerLine: "#242D39",
 };
-
-function tieneAgente(entry: StreamEntry): entry is Extract<StreamEntry, { agent: string }> {
-  return "agent" in entry;
-}
 
 interface AgentPageProps {
   active: boolean;
@@ -273,13 +275,25 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
 
   const isResearch = sessionMode === "research";
   const lista = agentesVisibles(topology);
-  const pestañas = lista.filter((a) => a.kind !== "service");
+  const taskAgents = Object.values(tasks ?? {}).map((tk) => tk.agent);
+  const { tabs: pestañas, overflow: otrosAgentes, counts } = computeAgentTabs({
+    registered: lista,
+    entries: entries as ReadonlyArray<{ kind: string; agent?: string }>,
+    taskAgents,
+    agentStates,
+    selected: agenteFiltro,
+  });
   const verificador = lista.find((a) => a.kind === "service");
   const estadoVerificador = verificador ? agentStates[verificador.name] ?? "idle" : "idle";
   const titulo = sessions?.find((s) => s.id === sessionId)?.title || t("shell.sidebar.defaultTitle");
   const vacio = entries.length === 0 && !loadingSession;
-  const conteo = (nombre: string) => entries.filter((e) => tieneAgente(e) && e.agent === nombre).length;
-  const agenteActivo = agenteFiltro ? lista.find((a) => a.name === agenteFiltro) ?? null : null;
+  const conteo = (nombre: string) => counts[nombre] ?? 0;
+  // Un agente descubierto en el stream y ausente de la topología también tiene ficha (sin tools).
+  const agenteActivo: AgenteVisible | null = agenteFiltro
+    ? lista.find((a) => a.name === agenteFiltro) ?? {
+        name: agenteFiltro, role: "", tools: null, kind: "sub_agent", enabled: true, dynamicTools: [],
+      }
+    : null;
 
   const composer = (
     <Composer
@@ -345,17 +359,18 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
           <Tab activa={agenteFiltro === null} onClick={() => setAgenteFiltro(null)}>
             {t("shell.agentView.all")}
           </Tab>
-          {pestañas.map((a) => {
-            const m = agentMeta(a.name, t);
-            const estado = agentStates[a.name] ?? "idle";
+          {pestañas.map((nombre) => {
+            const a = lista.find((x) => x.name === nombre);
+            const m = agentMeta(nombre, t);
+            const estado = agentStates[nombre] ?? "idle";
             return (
               <Tab
-                key={a.name}
-                activa={agenteFiltro === a.name}
-                onClick={() => setAgenteFiltro(a.name)}
-                apagada={!a.enabled}
+                key={nombre}
+                activa={agenteFiltro === nombre}
+                onClick={() => setAgenteFiltro(nombre)}
+                apagada={a ? !a.enabled : false}
                 title={`${m.label} · ${t(`shell.states.${estado}`)}`}
-                contador={conteo(a.name) || undefined}
+                contador={conteo(nombre) || undefined}
               >
                 <Diamond color={m.color} size={8} pulse={estado === "running"} />
                 {m.label}
@@ -368,6 +383,9 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
               </Tab>
             );
           })}
+          {otrosAgentes.length > 0 && (
+            <MasAgentes nombres={otrosAgentes} lista={lista} onElegir={(n) => setAgenteFiltro(n)} />
+          )}
         </div>
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           <span
@@ -519,6 +537,147 @@ function Tab({
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: 10.5, color: C.dim }}>{contador}</span>
       )}
     </button>
+  );
+}
+
+/**
+ * Desplegable «Más (n)»: agentes REGISTRADOS sin actividad en este chat (fase 16: hasta 22
+ * tipos de sub-agente). Elegir uno abre su ficha y lo filtra; mientras esté elegido tiene pestaña.
+ */
+function MasAgentes({
+  nombres,
+  lista,
+  onElegir,
+}: {
+  nombres: string[];
+  lista: AgenteVisible[];
+  onElegir: (nombre: string) => void;
+}) {
+  const t = useT();
+  const [abierto, setAbierto] = useState(false);
+  const raiz = useRef<HTMLDivElement>(null);
+  const boton = useRef<HTMLButtonElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => {
+      if (raiz.current && !raiz.current.contains(e.target as Node)) setAbierto(false);
+    };
+    const esc = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setAbierto(false);
+    };
+    document.addEventListener("mousedown", fuera);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", fuera);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [abierto]);
+
+  const alternar = () => {
+    // El menú va en `position: fixed`: la tira de pestañas tiene `overflow-x: auto` y
+    // recortaría un menú absoluto.
+    const r = boton.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 300)) });
+    setAbierto((v) => !v);
+  };
+
+  return (
+    <div ref={raiz} style={{ flexShrink: 0 }}>
+      <button
+        ref={boton}
+        type="button"
+        onClick={alternar}
+        aria-haspopup="menu"
+        aria-expanded={abierto}
+        title={t("shell.agentView.moreAgentsAria")}
+        className="quo-chip-btn hitl-focusable"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 5,
+          height: 28,
+          padding: "0 9px",
+          borderRadius: 7,
+          background: abierto ? C.tab : "transparent",
+          border: "none",
+          color: C.muted,
+          fontFamily: "inherit",
+          fontSize: 12.5,
+          whiteSpace: "nowrap",
+          cursor: "pointer",
+        }}
+      >
+        {t("shell.agentView.moreAgents", { n: nombres.length })}
+        <ChevronDown size={12} />
+      </button>
+      {abierto && pos && (
+        <div
+          role="menu"
+          aria-label={t("shell.agentView.moreAgentsAria")}
+          className="animate-fade-in-up"
+          style={{
+            position: "fixed",
+            top: pos.top,
+            left: pos.left,
+            zIndex: 50,
+            width: 290,
+            maxHeight: "min(420px, 60vh)",
+            overflowY: "auto",
+            padding: 6,
+            borderRadius: 12,
+            background: "#121820",
+            border: "1px solid #1F2833",
+            boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
+          }}
+        >
+          <div style={{ padding: "4px 8px 6px", fontSize: 11, color: C.dim }}>{t("shell.agentView.noActivity")}</div>
+          {nombres.map((n) => {
+            const m = agentMeta(n, t);
+            const a = lista.find((x) => x.name === n);
+            return (
+              <button
+                key={n}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAbierto(false);
+                  onElegir(n);
+                }}
+                className="quo-chip-btn hitl-focusable"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                  width: "100%",
+                  padding: "7px 8px",
+                  borderRadius: 7,
+                  background: "transparent",
+                  border: "none",
+                  color: C.soft,
+                  opacity: a && !a.enabled ? 0.55 : 1,
+                  fontFamily: "inherit",
+                  fontSize: 12.5,
+                  textAlign: "left",
+                  cursor: "pointer",
+                }}
+              >
+                <Diamond color={m.color} size={8} />
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {m.label}
+                </span>
+                {a?.tools && (
+                  <span style={{ fontSize: 10.5, color: C.dim, fontFamily: "var(--quasar-font-mono)" }}>
+                    {t("shell.agentView.toolsAllowed", { n: a.tools.length })}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -3008,6 +3008,9 @@ export const es: Dictionary = {
       toolsUnavailable: "tools no disponibles",
       disabledByConfig: "desactivado por configuración",
       less: "menos",
+      moreAgents: "Más ({n})",
+      moreAgentsAria: "Otros agentes registrados",
+      noActivity: "Sin actividad en este chat",
     },
     states: {
       idle: "idle",
@@ -3018,6 +3021,7 @@ export const es: Dictionary = {
     agents: {
       you: "Tú",
       unknownRole: "agente",
+      subagentRole: "sub-agente",
       quo: {
         label: "QUO",
         role: "coordinador",

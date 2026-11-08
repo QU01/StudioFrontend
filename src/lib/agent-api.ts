@@ -5,6 +5,7 @@ import type { PipelineTurnTarget } from "./pipeline/contracts";
 import type { TaskSnapshot } from "./agentTasks";
 // Ídem (11-25): `attention.ts` importa `getQuasarBridge` de aquí.
 import type { AttentionBridge } from "./attention";
+import type { SubagentInnerEvent } from "./subagentEvents";
 
 // Exportado para los clientes REST hermanos (`agentTasks.ts`, 11-15): una sola base de API.
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
@@ -253,7 +254,9 @@ export interface AgentEvent {
     // ── ADR 0008 · confirmaciones persistentes (11-13/11-22, aditivo) ──────────
     | "confirmation_update" // {session_id, id, status} ← transición en el registro de confirmaciones
     // ── Documentos pedidos al usuario (11-30/11-39, aditivo) ───────────────────
-    | "documents_update"; // {session_id, request} ← solicitud completa de request_documents_from_user
+    | "documents_update" // {session_id, request} ← solicitud completa de request_documents_from_user
+    // ── Eventos de un sub-agente en segundo plano (ADR 0008, aditivo) ──────────
+    | "task_event"; // {session_id, task_id, agent, event} ← texto/tools del sub-agente desacoplado
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -295,6 +298,8 @@ export interface AgentEvent {
   result_handle?: string | null;
   // ── Additive 11-30/11-39 (documents_update; se valida antes de reducir) ──
   request?: unknown;
+  // ── Additive task_event: el evento interior del sub-agente (text_chunk, tool_start…) ──
+  event?: SubagentInnerEvent;
 }
 
 export interface ToolCallDisplay {

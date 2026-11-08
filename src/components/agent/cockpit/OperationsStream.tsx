@@ -29,6 +29,9 @@ import { parsearResultado } from "./StructuredValue";
 import { AgentTag, Diamond, agentMeta, isUserAgent } from "../agentMeta";
 import { MeshRunChip, meshRunIdFrom } from "@/components/cad/mesh/MeshRunChip";
 import { CfdNativeRunChip, nativeRunIdFrom } from "@/components/cad/cfd/CfdNativeRunChip";
+import { humanizeToolName, isFlatInput, summarizeToolInput, toolVisual } from "./toolVisuals";
+import { CadPreviewArtifact, StepRunArtifact, parseCadPreview, parseStepRun } from "./ToolArtifacts";
+import { shortTaskId } from "@/lib/agentTasks";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string, t: Translate): string {
@@ -116,6 +119,15 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
   // Mallado CFD: la corrida que lanzó o consultó QUO, con su estado real y «Abrir en CAD».
   const nativeRunId = entry.status === "done" ? nativeRunIdFrom(entry.tool, entry.output) : null;
   const meshRunId = entry.status === "done" ? meshRunIdFrom(entry.tool, entry.output) : null;
+  // CAD: la miniatura del preview (con visor 3D a demanda) y el STEP de una corrida en un visor
+  // Three.js dentro del chat — el resultado se VE, no se lee en JSON.
+  const cadPreview = entry.status === "done" ? parseCadPreview(entry.tool, entry.output) : null;
+  const stepRun = entry.status === "done" ? parseStepRun(entry.tool, entry.output) : null;
+  const visual = toolVisual(entry.tool);
+  const etiqueta = humanizeToolName(entry.tool);
+  const resumen = summarizeToolInput(entry.tool, entry.input);
+  const fallida = entry.status === "error" || entry.outcome === "failed" || entry.outcome === "rejected";
+  const IconoFamilia = visual.Icon;
   // El resto de resultados estructurados (JSON) se indentan en el panel de auditoría en
   // vez de salir en una sola línea.
   const resultadoJson = entry.output ? parsearResultado(entry.output) : null;
@@ -129,8 +141,8 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
     <PlugZap size={13} style={{ color: "var(--warning)" }} />
   ) : entry.status === "running" ? (
     <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
-  ) : entry.status === "error" ? (
-    <XCircle size={13} style={{ color: "var(--error)" }} />
+  ) : fallida ? (
+    <XCircle size={13} style={{ color: entry.outcome === "rejected" ? "var(--warning)" : "var(--error)" }} />
   ) : (
     <CheckCircle size={13} style={{ color: "var(--success)" }} />
   );
@@ -169,23 +181,61 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
         }}
       >
         {dot}
-        <AgentLabel agent={entry.agent} />
-        {/* Nombre de tool: mono 12 electric. Estaba en 13px — fuera del contrato
-            tipográfico (12/14/16/20 + la excepción de 11 en metadatos mono), y el
-            UI-SPEC §Typography mapea los ids/tools a Label 12. E2. */}
+        {/* Familia de la tool: icono en pastilla teñida con su color (CAD, CFD, FEM, red…). */}
         <span
+          aria-hidden="true"
           style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "11.5px",
-            color: "var(--ink-primary)",
-            background: "#1A222C",
-            padding: "1px 6px",
-            borderRadius: 5,
+            width: 22,
+            height: 22,
+            flexShrink: 0,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 6,
+            background: `color-mix(in oklch, ${visual.color} 16%, transparent)`,
+            border: `1px solid color-mix(in oklch, ${visual.color} 30%, transparent)`,
+          }}
+        >
+          <IconoFamilia size={13} strokeWidth={2} style={{ color: visual.color }} />
+        </span>
+        {/* Nombre legible + id técnico (mono, atenuado: es lo que se audita). */}
+        <span
+          title={entry.tool}
+          style={{
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: "13px",
+            fontWeight: 500,
+            color: fallida ? "var(--ink-muted)" : "var(--ink-primary)",
             whiteSpace: "nowrap",
           }}
         >
-          {entry.tool}
+          {etiqueta}
         </span>
+        {resumen && (
+          <span
+            title={resumen}
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11.5px",
+              color: "var(--ink-dim)",
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {resumen}
+          </span>
+        )}
+        <AgentLabel agent={entry.agent} />
+        {entry.taskId && (
+          <span
+            title={entry.taskId}
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: "var(--ink-dim)", whiteSpace: "nowrap" }}
+          >
+            ↳ {shortTaskId(entry.taskId)}
+          </span>
+        )}
         {/* S9.3 (11-34 · D-203): el MODELO sólo vio el preview de esta salida; la de aquí es la
             íntegra. Nada más cambia en la fila, y el payload de una tarjeta de confirmación
             nunca se recorta (D-115). */}
@@ -227,22 +277,50 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
               <div style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--ink-dim)", marginBottom: 4 }}>
                 {t("cards.stream.argsLabel")}
               </div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: "8px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--surface-3)",
-                  fontFamily: "var(--quasar-font-mono)",
-                  fontSize: "12px",
-                  color: "var(--ink-muted)",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  overflowX: "auto",
-                }}
-              >
-                {formatearJson(entry.input)}
-              </pre>
+              {isFlatInput(entry.input) ? (
+                // Argumentos planos: tabla clave/valor, más fácil de auditar que un JSON.
+                <dl
+                  style={{
+                    margin: 0,
+                    padding: "8px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--surface-3)",
+                    display: "grid",
+                    gridTemplateColumns: "max-content 1fr",
+                    columnGap: 14,
+                    rowGap: 4,
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                  }}
+                >
+                  {Object.entries(entry.input).map(([k, v]) => (
+                    <div key={k} style={{ display: "contents" }}>
+                      <dt style={{ color: "var(--ink-dim)" }}>{k}</dt>
+                      <dd style={{ margin: 0, color: "var(--ink-muted)", wordBreak: "break-word" }}>
+                        {v === null ? "null" : String(v)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: "8px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--surface-3)",
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    color: "var(--ink-muted)",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowX: "auto",
+                    maxHeight: 360,
+                  }}
+                >
+                  {formatearJson(entry.input)}
+                </pre>
+              )}
             </div>
           )}
           {entry.output && (
@@ -287,6 +365,8 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
       {meshRunId && <MeshRunChip runId={meshRunId} />}
       {nativeRunId && <CfdNativeRunChip runId={nativeRunId} />}
+      {cadPreview && <CadPreviewArtifact data={cadPreview} />}
+      {stepRun && <StepRunArtifact refRun={stepRun} />}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import {
   isTaskSnapshot,
   listSessionTasks,
   seedTasks,
+  TERMINAL_TASK_STATUSES,
   type TaskSnapshot,
 } from "@/lib/agentTasks";
 import {
@@ -50,6 +51,7 @@ import type { PipelineTurnTarget } from "@/lib/pipeline/contracts";
 import { getAgentTarget } from "@/stores/pipeline";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
+import { applySubagentEvent } from "@/lib/subagentEvents";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
 // en runtime aunque AgentPage importe este store). Es el mismo patrón que ya usan
 // OperationsStream/TopologyGraph/AgentCards para StreamEntry.
@@ -1235,7 +1237,9 @@ function reduce(
         let closed = -1;
         for (let i = entries.length - 1; i >= 0; i--) {
           const e = entries[i];
-          if (e.kind === "tool" && e.tool === event.tool && e.status === "running") {
+          // `!e.taskId`: la tool en curso de un sub-agente en segundo plano la cierra SU
+          // `task_event`, no el `tool_end` del turno aunque compartan nombre.
+          if (e.kind === "tool" && !e.taskId && e.tool === event.tool && e.status === "running") {
             entries[i] = { ...e, output: event.output ?? "", status: "done", outcome, ...recorte };
             closed = i;
             break;
@@ -1552,10 +1556,16 @@ function reduce(
     case "done": {
       if (!replay) dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
       set((s) => {
-        // Todos los agentes en running vuelven a idle al cerrar el turno.
+        // Los agentes en running vuelven a idle al cerrar el turno, salvo los sub-agentes con
+        // una tarea viva en segundo plano: su trabajo no terminó con el turno de QUO (ADR 0008).
+        const conTareaViva = new Set(
+          Object.values(s.tasks)
+            .filter((tk) => !TERMINAL_TASK_STATUSES.has(tk.status))
+            .map((tk) => tk.agent),
+        );
         const agentStates: AgentStates = {};
         for (const [name, st] of Object.entries(s.agentStates)) {
-          agentStates[name] = st === "running" ? "idle" : st;
+          agentStates[name] = st === "running" && !conTareaViva.has(name) ? "idle" : st;
         }
         // La burbuja en streaming del drawer se sella con un id definitivo.
         const lastMsg = s.messages[s.messages.length - 1];
@@ -1618,7 +1628,39 @@ function reduce(
       if (!isTaskSnapshot(snap)) break;
       const sid = event.session_id ?? snap.session_id;
       if (!sid || sid !== get().sessionId || snap.session_id !== sid) break;
-      set((s) => withTaskUpdate(s, snap));
+      set((s) => {
+        const next = withTaskUpdate(s, snap);
+        // Tarea terminada: su sub-agente deja de «ejecutar» en las pestañas (el `done` del turno
+        // no lo apaga si la tarea seguía viva en segundo plano).
+        if (TERMINAL_TASK_STATUSES.has(snap.status) && s.agentStates[snap.agent] === "running") {
+          return { ...next, agentStates: { ...s.agentStates, [snap.agent]: "idle" as AgentDisplayState } };
+        }
+        return next;
+      });
+      break;
+    }
+
+    case "task_event": {
+      // ADR 0008: texto y tools de un sub-agente que corre DESACOPLADO del turno (delegación
+      // asíncrona). Llegan por el hub `session_events` y sólo cuentan para el chat activo. Antes
+      // se ignoraban y los mensajes de los sub-agentes no aparecían con codex ni claude_code.
+      // En replay no llegan nunca: el historial de la tarea lo cuenta su diario (TaskCard).
+      if (replay) break;
+      const inner = event.event;
+      const tid = event.task_id;
+      if (!inner || !tid || !event.session_id || event.session_id !== get().sessionId) break;
+      const quien = event.agent ?? inner.agent ?? AGENT_FALLBACK;
+      set((s) => {
+        const entries = applySubagentEvent(
+          s.entries, inner, quien, tid, nanoid, Date.now(),
+          (tool, output) => toolOutcome(tool, output, false),
+        );
+        if (entries === s.entries) return {};
+        const estado = s.agentStates[quien];
+        return estado === "running" || estado === "awaiting"
+          ? { entries }
+          : { entries, agentStates: { ...s.agentStates, [quien]: "running" as AgentDisplayState } };
+      });
       break;
     }
 

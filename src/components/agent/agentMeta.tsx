@@ -35,14 +35,59 @@ export function isUserAgent(name: string): boolean {
   return USER_NAMES.has(name);
 }
 
-/** Metadatos de un agente; uno desconocido cae a su propio nombre en gris neutro. */
+// Paleta para los agentes SIN color propio (fase 16: 22 tipos de sub-agente que llegan por
+// la topología). Tonos fríos y cálidos de contraste suficiente sobre las superficies oscuras,
+// sin magenta (vetado por el manual de marca) ni el electric de QUO. El color de cada agente
+// se elige por hash de su id: estable entre recargas y entre chats.
+const DYNAMIC_PALETTE: ReadonlyArray<{ color: string; ink: string }> = [
+  { color: "#4FD1A5", ink: "#6FE0B8" },
+  { color: "#F2B84B", ink: "#F5C76E" },
+  { color: "#8F9BFF", ink: "#A7B0FF" },
+  { color: "#5FD3F3", ink: "#7EDCF6" },
+  { color: "#F08A5D", ink: "#F4A07A" },
+  { color: "#A3D65C", ink: "#B6E07A" },
+  { color: "#C59BFF", ink: "#D2B2FF" },
+  { color: "#5CB8B2", ink: "#7ACAC5" },
+  { color: "#E8C35A", ink: "#EED07A" },
+  { color: "#7FA8F5", ink: "#9BBCF8" },
+];
+
+function hashName(name: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Colores de un agente: los de la casa si los tiene; si no, uno estable de la paleta. */
+function colorsOf(name: string): { color: string; ink: string } {
+  return COLORS[name] ?? DYNAMIC_PALETTE[hashName(name) % DYNAMIC_PALETTE.length];
+}
+
+/** Id técnico → nombre legible: `requirements_engineer` → «Requirements Engineer». */
+export function humanizeAgentName(name: string): string {
+  const limpio = name.replace(/^se[_-]/i, "SE ").replace(/[_-]+/g, " ").trim();
+  return limpio
+    .split(/\s+/)
+    .map((w) => (w.length <= 3 && w === w.toUpperCase() ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
+}
+
+/** Metadatos de un agente; uno sin entrada en el diccionario usa su id legible y un color estable. */
 export function agentMeta(name: string, t: Translate): AgentMeta {
   if (isUserAgent(name)) {
     return { label: t("shell.agents.you"), role: "", description: "", color: "#9AA6B4", ink: "#9AA6B4" };
   }
   const c = COLORS[name];
   if (!c) {
-    return { label: name, role: t("shell.agents.unknownRole"), description: "", color: "#9AA6B4", ink: "#B0BEC5" };
+    return {
+      label: humanizeAgentName(name),
+      role: name === "subagent" ? t("shell.agents.unknownRole") : t("shell.agents.subagentRole"),
+      description: "",
+      ...colorsOf(name),
+    };
   }
   return {
     label: t(`shell.agents.${name}.label`),
@@ -54,7 +99,7 @@ export function agentMeta(name: string, t: Translate): AgentMeta {
 
 /** Color de marca de un agente, sin textos (no necesita traductor). */
 export function agentColor(name: string): string {
-  return COLORS[name]?.color ?? "#9AA6B4";
+  return isUserAgent(name) ? "#9AA6B4" : colorsOf(name).color;
 }
 
 /** Diamante de marca de un agente (o cualquier color). `outline` = sólo contorno. */

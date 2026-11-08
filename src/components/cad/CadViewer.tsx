@@ -50,8 +50,10 @@ import * as THREE from "three";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { computeStlNormals } from "@/lib/stlNormals";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, Scissors } from "lucide-react";
 import { ViewCube, type CubeView, type Quat } from "./ViewCube";
+import { buildSectionGroup, capSources, disposeSectionGroup, sectionCoordinate, sectionPlane, DEFAULT_SECTION, type CadSection } from "./cadSection";
+import { SectionControls } from "./SectionControls";
 import type { SketchWire } from "@/lib/cadSketch";
 import { Badge, Notice } from "@/components/phy/ui";
 import { type CadBlobFailure, type CadWorkplane, fetchCadBlob, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
@@ -73,7 +75,14 @@ export interface CadMeshIndexEntry {
   geom?: string;
   area?: number;
   center?: number[];
+  /** Índice del sólido del inventario al que pertenece la cara (null ⇒ cara suelta). */
+  solid?: number | null;
 }
+
+/** Color sRGB 0–1 por índice de sólido (null ⇒ color neutro del visor). */
+export type CadSolidColors = ReadonlyArray<readonly [number, number, number] | null | undefined>;
+const NO_SOLID_COLORS: CadSolidColors = [];
+const NO_HIDDEN: ReadonlySet<number> = new Set();
 
 export interface CadViewerProps {
   /** URL del STL del preview (endpoint con guard, D-104). null ⇒ sin documento. */
@@ -106,6 +115,12 @@ export interface CadViewerProps {
   pickMode?: boolean;
   /** 09-28: wires de los bocetos del árbol (`cadSketch.sketchWires`); vacío ⇒ nada que pintar. */
   sketches?: SketchWire[];
+  /** Color por sólido (material asignado), indexado por `solid` del mesh_index. */
+  solidColors?: CadSolidColors;
+  /** Sólidos ocultos (no se dibujan, no se seleccionan, no tienen tapa de sección). */
+  hiddenSolids?: ReadonlySet<number>;
+  /** Sólido destacado (seleccionado en la lista de sólidos). */
+  focusSolid?: number | null;
 }
 
 // Lee un token de color de marca computado (RQ-G-5: cero hex hardcodeados — el color real
@@ -139,6 +154,8 @@ const SLOW_S = 5;
 const PICK_SLOP_PX = 4;
 /** Opacidad del tinte de la cara bajo el cursor en modo picking (`--electric-bright`, UI-SPEC regla 4). */
 const HOVER_MIX = 0.55;
+/** Opacidad del tinte del sólido seleccionado en la lista de sólidos. */
+const FOCUS_MIX = 0.4;
 
 const WORK_PLANES = [
   { name: "XY", token: "--electric", fallback: "dodgerblue" },
@@ -333,6 +350,16 @@ export interface SceneState {
   sketchGroup: THREE.Group | null;
   /** 09-28: vuelo de cámara en curso (cubo de orientación / casa); null ⇒ ninguno. */
   anim: CameraAnim | null;
+  /** Color por sólido, sólidos ocultos y sólido destacado (lista de sólidos). */
+  solidColors: CadSolidColors;
+  hiddenSolids: ReadonlySet<number>;
+  focusSolid: number | null;
+  /** Material invisible de los grupos de triángulos de sólidos ocultos. */
+  hiddenMaterial: THREE.Material | null;
+  /** Vista de sección vigente, su plano y el grupo de tapas/contorno. */
+  section: CadSection | null;
+  sectionPlane: THREE.Plane | null;
+  sectionGroup: THREE.Group | null;
 }
 
 /** Interpolación de la pose de la cámara (posición y objetivo) durante `CAMERA_FLY_MS`. */
@@ -367,6 +394,13 @@ export function emptyScene(): SceneState {
     hoverFace: null,
     sketchGroup: null,
     anim: null,
+    solidColors: NO_SOLID_COLORS,
+    hiddenSolids: NO_HIDDEN,
+    focusSolid: null,
+    hiddenMaterial: null,
+    section: null,
+    sectionPlane: null,
+    sectionGroup: null,
   };
 }
 
@@ -436,6 +470,9 @@ function disposeHighlight(st: SceneState): void {
 function removeMesh(st: SceneState): void {
   const old = st.mesh;
   if (!old) return;
+  // Las tapas de la sección comparten la geometría que se libera: se rehacen con la malla nueva.
+  disposeSectionGroup(st.sectionGroup);
+  st.sectionGroup = null;
   st.scene?.remove(old);
   old.geometry.dispose();
   st.mesh = null;
@@ -448,7 +485,10 @@ function removeMesh(st: SceneState): void {
  * camino hacia el estado React del visor; `reason` (sólo con `ok === false`) es el motivo
  * de `fetchCadBlob` o `"parse"` si el STL no se pudo parsear.
  */
-type LoadDone = (ok: boolean, url: string, reason?: CadBlobFailure | "parse") => void;
+/** Caja de la malla montada `[min, max]` (mm); null si la malla no tiene triángulos. */
+type MeshBox = [[number, number, number], [number, number, number]] | null;
+type LoadDone = (ok: boolean, url: string, reason?: CadBlobFailure | "parse", box?: MeshBox) => void;
+type LoadedMesh = { url: string; version: number; box: MeshBox };
 
 /** Carga fallida: URL fuente y motivo (se muestra en el `Notice` de error de carga). */
 interface LoadFailure {
@@ -458,11 +498,11 @@ interface LoadFailure {
 
 /** Único puente hacia el estado React: los setters de `useState` son estables. */
 function loadDone(
-  setLoaded: React.Dispatch<React.SetStateAction<{ url: string; version: number } | null>>,
+  setLoaded: React.Dispatch<React.SetStateAction<LoadedMesh | null>>,
   setFailed: React.Dispatch<React.SetStateAction<LoadFailure | null>>,
 ): LoadDone {
-  return (ok, url, reason) => {
-    if (ok) setLoaded((prev) => ({ url, version: (prev?.version ?? 0) + 1 }));
+  return (ok, url, reason, box) => {
+    if (ok) setLoaded((prev) => ({ url, version: (prev?.version ?? 0) + 1, box: box ?? null }));
     else setFailed({ url, reason: reason ?? "parse" });
   };
 }
@@ -542,7 +582,8 @@ function loadMeshFromBlob(
       // cualquier otro caso la pose se conserva (CAD-19, H-7). `fitted` sólo queda true
       // cuando `fitCamera` encuadró un bbox real (CR-03).
       if (!st.fitted || cameraInsideMesh(st)) st.fitted = fitCamera(st);
-      onDone(true, url);
+      const bb = geom.boundingBox;
+      onDone(true, url, undefined, bb ? [[bb.min.x, bb.min.y, bb.min.z], [bb.max.x, bb.max.y, bb.max.z]] : null);
     },
     undefined,
     () => {
@@ -561,15 +602,19 @@ export function paintHighlight(st: SceneState, highlight: CadViewerHighlight | n
   const colorAttr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
   if (colorAttr) {
     const base = new THREE.Color(readToken("--ink-muted", "gray"));
-    const tint = base
-      .clone()
-      .lerp(new THREE.Color(readToken("--electric", "dodgerblue")), HIGHLIGHT_MIX);
+    const electric = new THREE.Color(readToken("--electric", "dodgerblue"));
+    const bright = new THREE.Color(readToken("--electric-bright", "deepskyblue"));
     const arr = colorAttr.array as Float32Array;
     for (let i = 0; i < colorAttr.count; i++) {
       arr[i * 3] = base.r;
       arr[i * 3 + 1] = base.g;
       arr[i * 3 + 2] = base.b;
     }
+    /** Color base de una cara: el de su sólido (material) o el neutro. */
+    const baseOf = (e: CadMeshIndexEntry | undefined): THREE.Color => {
+      const rgb = e && typeof e.solid === "number" ? st.solidColors[e.solid] : null;
+      return rgb ? new THREE.Color(rgb[0], rgb[1], rgb[2]) : base;
+    };
     const paintFace = (e: CadMeshIndexEntry, c: THREE.Color) => {
       for (let tri = e.tri_start; tri < e.tri_end; tri++) {
         for (let k = 0; k < 3; k++) {
@@ -581,20 +626,26 @@ export function paintHighlight(st: SceneState, highlight: CadViewerHighlight | n
         }
       }
     };
-    if (meshIndex && ((highlight && highlight.faces.length > 0) || st.hoverFace !== null)) {
+    if (meshIndex) {
+      // Capa 1: color de material por sólido (y el sólido destacado en la lista de sólidos).
+      if (st.solidColors.length > 0 || st.focusSolid !== null) {
+        for (const e of meshIndex) {
+          const c = baseOf(e);
+          paintFace(e, st.focusSolid !== null && e.solid === st.focusSolid ? c.clone().lerp(bright, FOCUS_MIX) : c);
+        }
+      }
       const byFace = new Map(meshIndex.map((e) => [e.face, e]));
+      // Capa 2: caras del selector (resaltado confirmado).
       if (highlight) {
         for (const face of highlight.faces) {
           const e = byFace.get(face);
-          if (e) paintFace(e, tint);
+          if (e) paintFace(e, baseOf(e).clone().lerp(electric, HIGHLIGHT_MIX));
         }
       }
-      // Capa de hover (picking): se pinta ENCIMA del resaltado confirmado.
+      // Capa 3 (picking): la cara bajo el cursor, ENCIMA del resaltado confirmado.
       if (st.hoverFace !== null) {
         const e = byFace.get(st.hoverFace);
-        if (e) {
-          paintFace(e, base.clone().lerp(new THREE.Color(readToken("--electric-bright", "deepskyblue")), HOVER_MIX));
-        }
+        if (e) paintFace(e, baseOf(e).clone().lerp(bright, HOVER_MIX));
       }
     }
     colorAttr.needsUpdate = true;
@@ -638,10 +689,101 @@ export function pickFaceAt(
     -((clientY - rect.top) / rect.height) * 2 + 1,
   );
   raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObject(mesh, false)[0];
-  if (!hit || hit.faceIndex == null) return null;
-  return faceOfTriangle(meshIndex, hit.faceIndex);
+  // El raycast de three.js ignora el clipping y los grupos invisibles: se descartan aquí los
+  // impactos en la parte cortada por la sección y en caras de sólidos ocultos.
+  for (const hit of raycaster.intersectObject(mesh, false)) {
+    if (hit.faceIndex == null) continue;
+    if (st.sectionPlane && st.sectionPlane.distanceToPoint(hit.point) < 0) continue;
+    const face = faceOfTriangle(meshIndex, hit.faceIndex);
+    if (face === null) continue;
+    if (st.hiddenSolids.size > 0) {
+      const solid = meshIndex.find((e) => e.face === face)?.solid;
+      if (typeof solid === "number" && st.hiddenSolids.has(solid)) continue;
+    }
+    return face;
+  }
+  return null;
 }
+
+/**
+ * Visibilidad por sólido: grupos de triángulos contiguos con material 0 (visible) o 1
+ * (invisible). Sin sólidos ocultos la malla vuelve a un único material sin grupos. @internal
+ */
+export function applySolidVisibility(st: SceneState): void {
+  const { mesh, material, meshIndex } = st;
+  if (!mesh || !material) return;
+  const geom = mesh.geometry;
+  geom.clearGroups();
+  if (!meshIndex || st.hiddenSolids.size === 0) {
+    mesh.material = material;
+    return;
+  }
+  if (!st.hiddenMaterial) st.hiddenMaterial = new THREE.MeshBasicMaterial({ visible: false });
+  const total = Math.floor(geom.getAttribute("position").count / 3);
+  // Triángulo → oculto (las caras sin sólido y los huecos del índice quedan visibles).
+  const hidden = new Uint8Array(total);
+  for (const e of meshIndex) {
+    if (typeof e.solid !== "number" || !st.hiddenSolids.has(e.solid)) continue;
+    hidden.fill(1, Math.max(0, e.tri_start), Math.min(total, e.tri_end));
+  }
+  let start = 0;
+  for (let tri = 1; tri <= total; tri++) {
+    if (tri === total || hidden[tri] !== hidden[start]) {
+      geom.addGroup(start * 3, (tri - start) * 3, hidden[start]);
+      start = tri;
+    }
+  }
+  mesh.material = [material, st.hiddenMaterial];
+}
+
+/**
+ * Aplica la vista de sección: plano de corte en el material de la malla (a doble cara para
+ * ver el interior de piezas abiertas) y el grupo de tapas + contorno. `section === null`
+ * quita el corte. Se rehace al cambiar la malla, los colores o la visibilidad. @internal
+ */
+export function applySection(st: SceneState, section: CadSection | null): void {
+  disposeSectionGroup(st.sectionGroup);
+  st.sectionGroup = null;
+  st.section = section;
+  const { mesh, material, scene } = st;
+  if (!material) return;
+  const geometry = mesh?.geometry;
+  if (geometry && !geometry.boundingBox) geometry.computeBoundingBox();
+  const box = geometry?.boundingBox;
+  if (!section || !mesh || !scene || !geometry || !box || box.isEmpty()) {
+    st.sectionPlane = null;
+    material.clippingPlanes = [];
+    material.side = THREE.FrontSide;
+    material.needsUpdate = true;
+    if (mesh) mesh.renderOrder = 0;
+    return;
+  }
+  const plane = sectionPlane(section, box);
+  st.sectionPlane = plane;
+  material.clippingPlanes = [plane];
+  material.side = THREE.DoubleSide;
+  material.needsUpdate = true;
+  // La pieza se pinta DESPUÉS de las tapas para ocultarlas cuando quedan detrás.
+  mesh.renderOrder = 10_000;
+  const neutral = new THREE.Color(readToken("--ink-muted", "gray"));
+  const colorOf = (solid: number | null) => {
+    const rgb = solid !== null ? st.solidColors[solid] : null;
+    return rgb ? new THREE.Color(rgb[0], rgb[1], rgb[2]) : neutral;
+  };
+  const positions = geometry.getAttribute("position").array as Float32Array;
+  const sources = section.caps ? capSources(positions, st.meshIndex, colorOf, st.hiddenSolids) : [];
+  const [token, fallback] = SECTION_AXIS_TOKEN[section.axis];
+  const group = buildSectionGroup(geometry, sources, plane, box, section, new THREE.Color(readToken(token, fallback)));
+  scene.add(group);
+  st.sectionGroup = group;
+}
+
+/** Color del contorno del corte: el del plano de origen perpendicular al eje (X → YZ…). */
+const SECTION_AXIS_TOKEN: Record<CadSection["axis"], [string, string]> = {
+  x: ["--warning", "orange"],
+  y: ["--success", "seagreen"],
+  z: ["--electric", "dodgerblue"],
+};
 
 /** Cambia la cara bajo el cursor y repinta (no-op si no cambió). @internal */
 export function setHoverFace(st: SceneState, face: number | null): boolean {
@@ -781,6 +923,9 @@ export function CadViewer({
   onPick,
   pickMode = false,
   sketches = NO_SKETCHES,
+  solidColors = NO_SOLID_COLORS,
+  hiddenSolids = NO_HIDDEN,
+  focusSolid = null,
 }: CadViewerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -789,13 +934,15 @@ export function CadViewer({
   // Estado React del visor, escrito SÓLO desde los callbacks del loader (asíncronos):
   // `loaded` = última malla montada (su URL y un contador que dispara el repintado del
   // resaltado); `failed` = URL cuya carga falló y su motivo. «Cargando» se DERIVA de ambos.
-  const [loaded, setLoaded] = useState<{ url: string; version: number } | null>(null);
+  const [loaded, setLoaded] = useState<LoadedMesh | null>(null);
   const [failed, setFailed] = useState<LoadFailure | null>(null);
   const [meshIndex, setMeshIndex] = useState<CadMeshIndexEntry[] | null>(null);
   const [showWorkplanes, setShowWorkplanes] = useState(true);
   const [visiblePlanes, setVisiblePlanes] = useState<Record<WorkPlaneName, boolean>>({ XY: true, XZ: true, YZ: true });
   // 09-28: orientación de la cámara para el cubo (se escribe desde el bucle de render, throttled por giro real).
   const [cubeQuat, setCubeQuat] = useState<Quat>(IDENTITY_QUAT);
+  // Vista de sección (estado del visor, no del documento): null ⇒ sin corte.
+  const [section, setSection] = useState<CadSection | null>(null);
 
   // ── Efecto 1 (webgl + active): escena UNA vez, sólo con la vista activa ──────
   useEffect(() => {
@@ -815,7 +962,10 @@ export function CadViewer({
       // Z arriba (el plano XY es el suelo, convención CAD): ANTES de crear los OrbitControls,
       // que fijan su cuaternión de referencia a partir de `object.up` en el constructor.
       camera.up.set(0, 0, 1);
-      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      // `stencil: true`: las tapas de la vista de sección usan el stencil (desde r163 three.js
+      // crea el renderer sin él por defecto).
+      const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
+      renderer.localClippingEnabled = true;
       renderer.setPixelRatio(window.devicePixelRatio || 1);
       renderer.setSize(width, height);
       el.appendChild(renderer.domElement);
@@ -906,6 +1056,8 @@ export function CadViewer({
       }
       disposeHighlight(st);
       disposeSketches(st);
+      disposeSectionGroup(st.sectionGroup);
+      st.hiddenMaterial?.dispose();
       disposePlaneGroup(st.workPlanes);
       disposePlaneGroup(st.designPlanes);
       const renderer = st.renderer;
@@ -973,8 +1125,25 @@ export function CadViewer({
   // ── Efecto 4: resaltado de caras (color por vértice) y aristas (LineSegments) ──
   const meshVersion = loaded?.version ?? 0;
   useEffect(() => {
-    paintHighlight(stRef.current, highlight);
-  }, [highlight, meshIndex, meshVersion]);
+    const st = stRef.current;
+    st.solidColors = solidColors;
+    st.focusSolid = focusSolid;
+    paintHighlight(st, highlight);
+  }, [highlight, meshIndex, meshVersion, solidColors, focusSolid]);
+
+  // ── Visibilidad por sólido y vista de sección (se rehacen con la malla y los colores) ──
+  useEffect(() => {
+    const st = stRef.current;
+    st.hiddenSolids = hiddenSolids;
+    applySolidVisibility(st);
+  }, [hiddenSolids, meshIndex, meshVersion]);
+
+  useEffect(() => {
+    const st = stRef.current;
+    st.solidColors = solidColors;
+    st.hiddenSolids = hiddenSolids;
+    applySection(st, section);
+  }, [section, meshIndex, meshVersion, solidColors, hiddenSolids, active]);
 
   // ── Efecto 5: picking 3D (sólo con `pickMode` + `onPick`; slice final D-159) ───
   useEffect(() => {
@@ -1073,6 +1242,8 @@ export function CadViewer({
   const showEmpty = url === null && !error && sketches.length === 0;
   const slow = regenerating && elapsedS > SLOW_S;
   const canFit = hasMesh || Object.values(visiblePlanes).some(Boolean) || (showWorkplanes && workplanes.length > 0) || sketches.length > 0;
+  const meshBox = hasMesh && loaded?.box ? new THREE.Box3(new THREE.Vector3(...loaded.box[0]), new THREE.Vector3(...loaded.box[1])) : null;
+  const sectionMm = section && meshBox ? sectionCoordinate(section, meshBox) : null;
 
   return (
     <div
@@ -1155,6 +1326,12 @@ export function CadViewer({
 
       {/* HUD (abajo a la izquierda): unidad · triángulos/tolerancia · estados · planos · Ajustar vista. */}
       <div className="absolute flex items-center gap-2 flex-wrap" style={{ left: "16px", bottom: "16px", right: "168px" }}>
+        {/* Controles de la vista de sección: primera fila del HUD (siempre encima, aunque el HUD se parta). */}
+        {section && hasMesh ? (
+          <div className="w-full">
+            <SectionControls section={section} coordinateMm={sectionMm} onChange={setSection} onClose={() => setSection(null)} />
+          </div>
+        ) : null}
         <span style={hudPillStyle}>
           <span style={{ color: "var(--electric-bright)" }}>{t("cad.viewer.unit")}</span>
         </span>
@@ -1204,6 +1381,19 @@ export function CadViewer({
           }}
         >
           {t("cad.viewer.designWorkplanes", { n: workplanes.length })}
+        </button>
+        <button
+          type="button"
+          aria-pressed={section !== null}
+          onClick={() => setSection((s) => (s ? null : DEFAULT_SECTION))}
+          disabled={!hasMesh}
+          aria-label={t(section ? "cad.viewer.sectionOff" : "cad.viewer.sectionOn")}
+          title={t(section ? "cad.viewer.sectionOff" : "cad.viewer.sectionOn")}
+          className="transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ ...hudPillStyle, cursor: "pointer", gap: "8px", color: section ? "var(--electric-bright)" : "var(--ink-muted)", border: section ? "1px solid var(--electric)" : hudPillStyle.border }}
+        >
+          <Scissors size={14} aria-hidden="true" />
+          {t("cad.viewer.section")}
         </button>
         <button
           type="button"

@@ -145,6 +145,9 @@ import { SketchDrawDialog, type SketchDrawResult } from "./SketchDrawDialog";
 import { contourFromStep, contourStepFields, contourSteps, type Contour, type DrawPlane } from "@/lib/cadDraw";
 import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
 import { MeshStudio } from "./mesh/MeshStudio";
+import { SolidsPanel } from "./SolidsPanel";
+import { listFemMaterials } from "@/lib/fem";
+import { EMPTY_MATERIALS, normalizeMaterials, solidColors as solidColorsOf, type CadDraftMaterials, type CadSolidInfo, type MaterialLike } from "@/lib/cadMaterials";
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera. */
 export type CadEditorOpenedFrom =
@@ -396,6 +399,8 @@ interface RegenResult {
   stepStatus: Record<string, string>;
   /** 09-25 (G4): deviations estructuradas del worker (`solido_invalido`/`solido_vacio`/`operacion_sin_efecto`). */
   deviations: CadDeviation[];
+  /** Inventario de sólidos del último preview correcto (lista de sólidos y materiales). */
+  solids: CadSolidInfo[];
 }
 
 /** `steps[].status` del worker como mapa por paso (`ok` si el worker no lo informó). */
@@ -417,7 +422,15 @@ const EMPTY_REGEN: RegenResult = {
   ran: new Set(),
   stepStatus: {},
   deviations: [],
+  solids: [],
 };
+
+/** Inventario del preview tal como llega (filas con índice y clave). */
+function solidsOf(v: CadPreviewResult): CadSolidInfo[] {
+  return Array.isArray(v.solids) ? v.solids.filter((x) => x && typeof x.index === "number" && typeof x.key === "string") : [];
+}
+
+const NO_SOLID_KEYS: ReadonlySet<string> = new Set();
 
 export function CadEditor({
   draftId,
@@ -553,6 +566,16 @@ export function CadEditor({
   const [proposal, setProposal] = useState<CadProposal | null>(null);
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState<string | null>(null);
+  // ── Sólidos: pestaña del panel izquierdo, materiales (guardados en el borrador), visibilidad ──
+  const [leftTab, setLeftTab] = useState<"tree" | "solids">("tree");
+  const [materials, setMaterials] = useState<CadDraftMaterials>(EMPTY_MATERIALS);
+  const [materialsSaved, setMaterialsSaved] = useState<string>(JSON.stringify(EMPTY_MATERIALS));
+  const [materialsError, setMaterialsError] = useState<string | null>(null);
+  const [materialLib, setMaterialLib] = useState<MaterialLike[] | null>(null);
+  const [materialLibError, setMaterialLibError] = useState(false);
+  /** Ocultos y destacado por CLAVE de sólido: sobreviven a una regeneración que reordena. */
+  const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(NO_SOLID_KEYS);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const [proposalPreview, setProposalPreview] = useState<{ proposalId: string; url: string | null; meshIndexUrl: string | null; workplanes: CadWorkplane[]; loading: boolean } | null>(null);
   const proposalCtrl = useRef<AbortController | null>(null);
   const proposalSeq = useRef(0);
@@ -596,6 +619,10 @@ export function CadEditor({
     setDraft(next);
     setDoc(nextDoc);
     setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
+    const mats = normalizeMaterials(next.materials);
+    setMaterials(mats);
+    setMaterialsSaved(JSON.stringify(mats));
+    setMaterialsError(null);
   }, []);
 
   const reload = useCallback(() => {
@@ -707,6 +734,67 @@ export function CadEditor({
     }, SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [currentJson, savedJson, draft, draftId, draftMissing, saved.state]);
+
+  // ── Librería de materiales (la del solver FEM, SI): una vez por editor ─────────────────
+  useEffect(() => {
+    let alive = true;
+    void listFemMaterials()
+      .then((lib) => {
+        if (!alive) return;
+        setMaterialLib(lib);
+        setMaterialLibError(lib.length === 0);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setMaterialLib([]);
+        setMaterialLibError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // ── Materiales por sólido: guardado corto con expected_rev (WR-01: un solo PUT en vuelo) ──
+  const materialsJson = JSON.stringify(materials);
+  useEffect(() => {
+    if (!draft || draftMissing || materialsJson === materialsSaved) return;
+    if (saved.state === "conflict" || saved.state === "saving" || saveInFlight.current) return;
+    const snapshot = materialsJson;
+    const timer = setTimeout(() => {
+      saveInFlight.current = true;
+      setSaved((st) => ({ ...st, state: "saving" }));
+      void saveCadDraft(draftId, { materials: JSON.parse(snapshot) as CadDraftMaterials }, revRef.current).then((out) => {
+        saveInFlight.current = false;
+        if ("ok" in out) {
+          revRef.current = out.value.rev;
+          setMaterialsSaved(snapshot);
+          setMaterialsError(null);
+          setDraft(out.value);
+          setSaved((st) => ({ ...st, state: "saved", at: Date.now(), error: null }));
+          return;
+        }
+        if ("conflict" in out) {
+          setSaved((st) => ({ ...st, state: "conflict", error: null }));
+          return;
+        }
+        const message = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
+        setMaterialsError(message);
+        // No se reintenta en bucle: se da por «guardado» el intento fallido y el error queda visible.
+        setMaterialsSaved(snapshot);
+        setSaved((st) => ({ ...st, state: "saved" }));
+      });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [materialsJson, materialsSaved, draft, draftId, draftMissing, saved.state]);
+
+  // Colores, ocultos y destacado por ÍNDICE para el visor (memo: el visor rehace la sección
+  // y el color por vértice cuando cambian, no en cada render del editor).
+  const viewerSolidColors = useMemo(() => solidColorsOf(regen.solids, materials, materialLib), [regen.solids, materials, materialLib]);
+  const viewerHidden = useMemo(
+    () => new Set(regen.solids.filter((x) => hiddenKeys.has(x.key)).map((x) => x.index)),
+    [regen.solids, hiddenKeys],
+  );
+  const viewerFocus = useMemo(() => regen.solids.find((x) => x.key === focusKey)?.index ?? null, [regen.solids, focusKey]);
 
   // ── Script libre: autoguardado 1 s con expected_rev (D-147: sólo `{script}` en modo script) ──
   const scriptDirty = freeMode && freeScript !== null && freeScript !== (scriptSaved ?? draft?.script ?? "");
@@ -851,6 +939,7 @@ export function CadEditor({
               ran,
               stepStatus: stepStatusOf(v.steps),
               deviations: v.deviations ?? [],
+              solids: solidsOf(v),
             });
             // El resaltado del selector se recalcula sobre la malla nueva.
             const sel = selectorRef.current;
@@ -1020,6 +1109,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             ran: new Set(v.steps.map((s) => s.step_id)),
             stepStatus: stepStatusOf(v.steps),
             deviations: v.deviations ?? [],
+            solids: solidsOf(v),
           });
           setScriptRun(EMPTY_RUN);
           return;
@@ -1731,6 +1821,62 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     );
   }
 
+  const solidsList = regen.solids;
+  const solidsPanel = (
+    <SolidsPanel
+      solids={solidsList}
+      materials={materials}
+      library={materialLib}
+      libraryError={materialLibError}
+      hidden={viewerHidden}
+      onToggleHidden={(index) => {
+        const key = solidsList.find((x) => x.index === index)?.key;
+        if (!key) return;
+        setHiddenKeys((prev) => {
+          const next = new Set(prev);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+      }}
+      onShowAll={() => setHiddenKeys(NO_SOLID_KEYS)}
+      focus={viewerFocus}
+      onFocus={(index) => setFocusKey(index === null ? null : solidsList.find((x) => x.index === index)?.key ?? null)}
+      onChangeMaterials={setMaterials}
+      readOnly={degraded}
+      outdated={regen.notice !== null || isStale}
+      freeMode={freeMode}
+      saveError={materialsError}
+    />
+  );
+
+  const leftTabs = (
+    <div role="tablist" aria-label={t("cad.solids.title")} className="flex shrink-0 gap-1 px-3 pt-2">
+      {(["tree", "solids"] as const).map((key) => {
+        const on = leftTab === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => setLeftTab(key)}
+            className="h-7 rounded-md px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11px",
+              color: on ? "var(--electric-bright)" : "var(--ink-dim)",
+              background: on ? "var(--surface-2)" : "transparent",
+              border: `1px solid ${on ? "var(--electric)" : "transparent"}`,
+            }}
+          >
+            {key === "tree" ? t("cad.tree.title") : t("cad.solids.tab", { n: solidsList.length })}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const treePanel = (
     <OpTreePanel
       doc={doc}
@@ -1868,6 +2014,10 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   const paramsWidth = narrow ? 320 : 340;
   const stepsBadge = <Badge tone="dim">{t("cad.tree.steps", { n: rows.length })}</Badge>;
 
+  // Colores/visibilidad por sólido sólo cuando el visor muestra la malla del preview vigente
+  // (no la del picking ni la de una propuesta: sus índices de sólido no son los mismos).
+  const viewerOnRegen = dxfPicking || (!pickReady && !proposalPreviewReady);
+
   /** Visor a pantalla completa con el árbol y los parámetros FLOTANDO encima (09-28). */
   const viewerBlock = (
     <div className="relative h-full min-h-0 w-full overflow-hidden" style={{ background: "var(--surface-0)" }}>
@@ -1888,6 +2038,9 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         stale={isStale}
         error={regen.notice}
         sketches={pickReady || proposalPreviewReady ? NO_SKETCHES : sketches}
+        solidColors={viewerOnRegen ? viewerSolidColors : undefined}
+        hiddenSolids={viewerOnRegen ? viewerHidden : undefined}
+        focusSolid={viewerOnRegen ? viewerFocus : null}
       />
       {viewerStatus && pick === null && !proposalPreviewReady ? (
         <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
@@ -1936,11 +2089,11 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       </div>
 
       <FloatingPanel
-        label={t("cad.tree.title")}
-        title={t("cad.tree.title")}
+        label={leftTab === "solids" ? t("cad.solids.title") : t("cad.tree.title")}
+        title={leftTab === "solids" ? t("cad.solids.title") : t("cad.tree.title")}
         badges={
           <>
-            {stepsBadge}
+            {leftTab === "solids" ? <Badge tone="dim">{t("cad.solids.count", { n: solidsList.length })}</Badge> : stepsBadge}
             {pendingProposal ? <Badge tone="warn">{t("cad.diff.badge")}</Badge> : null}
           </>
         }
@@ -1949,10 +2102,11 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         bottomReserve={62}
         open={treeOpen}
         onToggle={() => setTreeOpen((o) => !o)}
-        collapsedSummary={t("cad.tree.steps", { n: rows.length })}
+        collapsedSummary={leftTab === "solids" ? t("cad.solids.count", { n: solidsList.length }) : t("cad.tree.steps", { n: rows.length })}
         collapsedIcon={<Layers size={16} aria-hidden="true" style={{ color: "var(--electric-bright)" }} />}
       >
-        {treePanel}
+        {leftTabs}
+        {leftTab === "solids" ? solidsPanel : treePanel}
       </FloatingPanel>
 
       <FloatingPanel

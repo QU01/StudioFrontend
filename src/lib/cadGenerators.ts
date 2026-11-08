@@ -14,6 +14,7 @@
 //   - Las expresiones de binding NUNCA se evalúan en el navegador: `resolveCadBindings`
 //     delega al AST-walker del backend y devuelve sus errores tipados por fila (T-09-14).
 
+import type { CadDraftMaterials, CadSolidInfo } from "@/lib/cadMaterials";
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
 import type { ValidationError } from "./designers";
@@ -183,6 +184,8 @@ export interface CadDraft {
   params: CadParamSpec[];
   origin: Record<string, unknown>;
   bindings: CadBinding[];
+  /** Materiales por sólido (`{default, by_solid}`); ausente en borradores antiguos. */
+  materials?: CadDraftMaterials | null;
   published_as?: string | null;
   suggested_version?: string | null;
   rev: number;
@@ -212,6 +215,8 @@ export interface CreateCadDraftBody {
   params?: CadParamSpec[] | null;
   bindings?: CadBinding[] | null;
 }
+
+export type { CadDraftMaterials, CadSolidInfo } from "@/lib/cadMaterials";
 
 // ── Preview / selección (09-08, CAD-17/CAD-19) ────────────────────────────────
 
@@ -266,6 +271,8 @@ export interface CadPreviewResult {
   tolerances: { linear_mm: number; angular_rad: number };
   preview?: unknown;
   params?: Record<string, number>;
+  /** Inventario de sólidos del resultado (volumen, c.d.m., inercia con densidad 1, caja). */
+  solids?: CadSolidInfo[];
 }
 
 export interface CadSelectionResult {

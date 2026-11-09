@@ -2734,6 +2734,36 @@ export const en = {
       unreadable:
         "The diff for this change could not be read. Without it in view, approving would be signing blind.",
     },
+    // 16-04 · HITL card of `system_propose_edit` (D-319, D-322, D-115).
+    systemEdit: {
+      approve: "Publish {ref}",
+      intro: "Proposed change {base} → {next}",
+      introNew: "New system {next}",
+      summary: "{added} sections added · {removed} removed · {changed} changed",
+      semantic: "Semantic changes ({n})",
+      warnings: "Validator and linter warnings",
+      notApproval: "Publishing is not approving: the baseline stays pending G1–G6 and the two-key approval.",
+      blocked: "The proposal does not validate; it cannot be published.",
+    },
+    // 16-04 · HITL card of `system_risk_propose` (D-323).
+    riskEdit: {
+      approve: "Record risk {id}",
+      intro: "Risk {id} in {ref}",
+      actionCreate: "New risk",
+      actionRescore: "Rescore",
+      description: "Description",
+      anchors: "Node · requirement",
+      score: "P×I = {score} (threshold {threshold})",
+      high: "At or above the high-risk threshold",
+      reason: "Reason",
+      ownerOnly: "Accepting, mitigating or closing a risk stays with its owner; no agent can do it.",
+      blocked: "This risk action cannot be proposed by an agent.",
+    },
+    // 16-04 · «Prepared by» trail QUO → SE 01 → child (D-319). Presentation only.
+    seTrail: {
+      preparedBy: "Prepared by",
+      unknown: "Unknown origin",
+    },
     // S6 · TaskCard / TaskNotice / «Tasks and pending» (11-UI-SPEC §Copywriting `agent.tasks.*`,
     // D-184, D-185, D-186, D-188, D-210). `ago`, `cycleRow`, `budgetTimeAria`, `logLoading`,
     // `reportEmpty` and `actionFailed` complete the table for states it does not spell out.

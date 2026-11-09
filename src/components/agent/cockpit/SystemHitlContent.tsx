@@ -1,0 +1,402 @@
+"use client";
+
+// SystemHitlContent (16-04; D-319, D-322, D-323, D-115, D-162) — el CUERPO de las tarjetas HITL de
+// las propuestas de Systems Engineering. `HitlCard` despacha por NOMBRE de tool (`SYSTEM_HITL_TOOLS`),
+// nunca por palabras del hint, igual que `EditHitlContent`:
+//
+//   · `system_propose_edit`: intro `{base} → {next}` (o sistema nuevo), registro de cambios íntegro,
+//     rastro «Preparado por: QUO → SE 01 … → SE 05 …», resumen por sección, cambios semánticos,
+//     avisos del validador y del linter, el aviso fijo «publicar no es aprobar» y el `DiffView` por
+//     sección (reutiliza `readEditSections`).
+//   · `system_risk_propose`: riesgo, acción (alta o repuntuación), P, I, P×I frente al umbral,
+//     motivo, rastro y el aviso fijo de que aceptar, mitigar o cerrar es del dueño del riesgo.
+//
+// `systemHitlBlockedReason` es la fuente pura del bloqueo de la aprobación: la tarjeta nace ya
+// deshabilitada con material ilegible (D-115). El rastro es SÓLO presentación: la autoridad está en
+// la propuesta persistida del backend (D-319), que vuelve a leer `preparado_por` al ejecutar.
+//
+// Seguridad: todo el texto del payload (redactado por un modelo) se pinta como nodos de texto de
+// React, que escapa; ni markdown ni HTML crudo.
+
+import { useEffect, type ReactNode } from "react";
+
+import { Badge, Notice, labelStyle } from "@/components/phy/ui";
+import { useT, type Translate } from "@/lib/i18n";
+import { agentMeta } from "../agentMeta";
+import { DiffView, type DiffSection } from "./DiffView";
+import { readEditSections } from "./EditHitlContent";
+
+/** Tools de propuesta de Systems Engineering que pinta este componente (16-02). */
+export const SYSTEM_HITL_TOOLS = new Set(["system_propose_edit", "system_risk_propose"]);
+
+const RISK_ACTIONS = new Set(["crear", "puntuar"]);
+
+// ── Lectura DEFENSIVA del payload (llega como `unknown` del WS) ─────────────────────────
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function asString(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback;
+}
+
+function asNumber(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** Rastro «preparado por» del payload: lista NO vacía de textos no vacíos, o `null`. */
+export function readPreparedBy(payload: unknown): string[] | null {
+  const p = asRecord(payload);
+  const raw = p ? p.preparado_por : null;
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !item.trim()) return null;
+    out.push(item.trim());
+  }
+  return out;
+}
+
+/** Id del riesgo: `riesgo_id` de primer nivel (16-02) o, en su defecto, `riesgo.id`. */
+function riskIdOf(p: Record<string, unknown>): string {
+  const top = asString(p.riesgo_id);
+  if (top) return top;
+  const row = asRecord(p.riesgo);
+  return row ? asString(row.id, "—") : "—";
+}
+
+// ── Etiqueta y bloqueo de la aprobación (los usa HitlCard) ──────────────────────────────
+
+/** `Publish {ref}` para una propuesta de sistema; `Record risk {id}` para una de riesgo. */
+export function systemHitlApproveLabel(tool: string, payload: unknown, t: Translate): string {
+  const p = asRecord(payload);
+  if (tool === "system_risk_propose") return t("agent.riskEdit.approve", { id: p ? riskIdOf(p) : "—" });
+  return t("agent.systemEdit.approve", { ref: p ? asString(p.next_ref, "—") || "—" : "—" });
+}
+
+/**
+ * Motivo por el que la aprobación queda deshabilitada, o `null` si se puede aprobar. Lo ilegible
+ * primero (sin material no hay decisión posible); `tool` manda sobre `payload.kind` y, si no
+ * coinciden, el payload no es de esta tarjeta y se trata como ilegible.
+ */
+export function systemHitlBlockedReason(payload: unknown, t: Translate, tool: string): string | null {
+  const unreadable = t("agent.diff.unreadable");
+  const p = asRecord(payload);
+  if (!p || p.kind !== tool) return unreadable;
+  if (tool === "system_propose_edit") {
+    if (typeof p.next_ref !== "string" || !p.next_ref) return unreadable;
+    if (!readEditSections(p.sections)) return unreadable;
+    if (p.blocking === true) return t("agent.systemEdit.blocked");
+    return null;
+  }
+  if (tool === "system_risk_propose") {
+    // Defensa en profundidad: el backend ya rechaza toda acción que no sea alta o repuntuación.
+    if (typeof p.accion !== "string" || !RISK_ACTIONS.has(p.accion)) return t("agent.riskEdit.blocked");
+    if (asNumber(p.p) === null || asNumber(p.i) === null) return t("agent.riskEdit.blocked");
+    if (p.blocking === true) return t("agent.riskEdit.blocked");
+    return null;
+  }
+  return unreadable;
+}
+
+// ── Primitivas de presentación (tokens del kit; cero hex) ───────────────────────────────
+
+const MONO = "var(--quasar-font-mono)";
+const SANS = "var(--quasar-font-sans)";
+
+const textStyle: React.CSSProperties = {
+  fontFamily: SANS,
+  fontSize: "14px",
+  lineHeight: 1.5,
+  color: "var(--ink-primary)",
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word",
+};
+
+const monoStyle: React.CSSProperties = { fontFamily: MONO, fontSize: "12px", lineHeight: 1.5, wordBreak: "break-word" };
+
+function Body({ children }: { children: ReactNode }) {
+  return <div style={{ fontFamily: SANS, fontSize: "14px", lineHeight: 1.5, color: "var(--ink-muted)" }}>{children}</div>;
+}
+
+function Block({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <span style={labelStyle}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+/** Un valor del payload como texto: cadena tal cual, número, `—` si falta. */
+function valueText(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (v === null || v === undefined) return "—";
+  return JSON.stringify(v);
+}
+
+function Changelog({ text, t }: { text: string; t: Translate }) {
+  return (
+    <Block label={t("agent.edit.changelog")}>
+      {text.trim() ? (
+        <div data-changelog="" style={textStyle}>
+          {text}
+        </div>
+      ) : (
+        <span style={{ fontFamily: SANS, fontSize: "14px", lineHeight: 1.5, color: "var(--warning)" }}>{t("agent.edit.changelogMissing")}</span>
+      )}
+    </Block>
+  );
+}
+
+/** «Preparado por: QUO → SE 01 … → SE 05 …» con los nombres legibles de `agentMeta`. */
+function PreparedBy({ payload, t }: { payload: unknown; t: Translate }) {
+  const trail = readPreparedBy(payload);
+  return (
+    <Block label={t("agent.seTrail.preparedBy")}>
+      <span data-se-trail="" style={{ ...monoStyle, color: trail ? "var(--ink-primary)" : "var(--warning)" }}>
+        {trail ? trail.map((name) => agentMeta(name, t).label).join(" → ") : t("agent.seTrail.unknown")}
+      </span>
+    </Block>
+  );
+}
+
+// ── Rama `system_propose_edit` ──────────────────────────────────────────────────────────
+
+interface SemanticRow {
+  section: string;
+  text: string;
+}
+
+/**
+ * Filas legibles del diff semántico (`qse_core.diff`): altas y bajas por id y cambios de campo con
+ * antes, después y unidad. `null` si no tiene la forma esperada: se omite sin bloquear, el diff
+ * textual por sección manda.
+ */
+function readSemantic(raw: unknown): SemanticRow[] | null {
+  const root = asRecord(raw);
+  const sections = root ? asRecord(root.secciones) : null;
+  if (!sections) return null;
+  const rows: SemanticRow[] = [];
+  const change = (prefix: string, c: unknown): string | null => {
+    const r = asRecord(c);
+    if (!r) return null;
+    const unit = asString(r.unidad);
+    return `${prefix}${asString(r.campo, "—")}: ${valueText(r.antes)} → ${valueText(r.despues)}${unit ? ` ${unit}` : ""}`;
+  };
+  for (const [section, value] of Object.entries(sections)) {
+    const entry = asRecord(value);
+    if (!entry) continue;
+    if (section === "hooks") {
+      for (const [hook, diff] of Object.entries(entry)) {
+        if (typeof diff === "string" && diff) rows.push({ section, text: `~ ${hook}` });
+      }
+      continue;
+    }
+    if (Array.isArray(entry.added)) for (const id of entry.added) rows.push({ section, text: `+ ${valueText(id)}` });
+    if (Array.isArray(entry.removed)) for (const id of entry.removed) rows.push({ section, text: `− ${valueText(id)}` });
+    if (Array.isArray(entry.modified)) {
+      for (const m of entry.modified) {
+        const mr = asRecord(m);
+        if (!mr || !Array.isArray(mr.cambios)) continue;
+        const id = valueText(mr.id);
+        for (const c of mr.cambios) {
+          const text = change(`~ ${id} · `, c);
+          if (text) rows.push({ section, text });
+        }
+      }
+    }
+    if (Array.isArray(entry.cambios)) {
+      for (const c of entry.cambios) {
+        const text = change("~ ", c);
+        if (text) rows.push({ section, text });
+      }
+    }
+  }
+  return rows;
+}
+
+function SemanticChanges({ raw, t }: { raw: unknown; t: Translate }) {
+  const rows = readSemantic(raw);
+  if (!rows || rows.length === 0) return null;
+  return (
+    <Block label={t("agent.systemEdit.semantic", { n: rows.length })}>
+      <ul data-semantic-changes="" style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
+        {rows.map((r, i) => (
+          <li key={i} style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{r.section}</span> {r.text}
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
+/** Avisos del validador y del linter: `{campo, regla, mensaje}` o texto suelto. */
+function Warnings({ raw, t }: { raw: unknown; t: Translate }) {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const items = raw
+    .map((w) => {
+      if (typeof w === "string") return w.trim() ? { where: "", message: w } : null;
+      const r = asRecord(w);
+      if (!r) return null;
+      const where = [asString(r.campo), asString(r.regla)].filter(Boolean).join(" · ");
+      return { where, message: asString(r.mensaje) || valueText(r.message ?? r) };
+    })
+    .filter((w): w is { where: string; message: string } => w !== null);
+  if (items.length === 0) return null;
+  return (
+    <Block label={t("agent.systemEdit.warnings")}>
+      <ul data-system-warnings="" style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+        {items.map((w, i) => (
+          <li key={i} style={{ ...textStyle, color: "var(--warning)" }}>
+            {w.where ? <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{w.where} — </span> : null}
+            {w.message}
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
+function sectionCounts(sections: DiffSection[]): { added: number; removed: number; changed: number } {
+  return {
+    added: sections.filter((s) => s.status === "added").length,
+    removed: sections.filter((s) => s.status === "removed").length,
+    changed: sections.filter((s) => s.status === "changed").length,
+  };
+}
+
+function SystemEditBody({ p, payload, t, onUnreadable }: { p: Record<string, unknown>; payload: unknown; t: Translate; onUnreadable?: () => void }) {
+  const baseRef = asString(p.base_ref);
+  const nextRef = asString(p.next_ref, "—") || "—";
+  const sections = readEditSections(p.sections);
+  // Diff ilegible: se avisa a la tarjeta en un efecto (nunca en render); el bloqueo puro ya lo
+  // garantiza `systemHitlBlockedReason`, esto es la misma dirección segura del fallo (D-115).
+  const unreadable = sections === null;
+  useEffect(() => {
+    if (unreadable && onUnreadable) onUnreadable();
+  }, [unreadable, onUnreadable]);
+  return (
+    <div data-edit-kind="system_propose_edit" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <Body>{baseRef ? t("agent.systemEdit.intro", { base: baseRef, next: nextRef }) : t("agent.systemEdit.introNew", { next: nextRef })}</Body>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {baseRef ? (
+            <>
+              <Badge tone="dim">{baseRef}</Badge>
+              <span aria-hidden="true" style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-dim)" }}>
+                →
+              </span>
+            </>
+          ) : null}
+          <Badge tone="dim">{nextRef}</Badge>
+        </div>
+      </div>
+      <Changelog text={asString(p.changelog)} t={t} />
+      <PreparedBy payload={payload} t={t} />
+      {sections ? <Body>{t("agent.systemEdit.summary", sectionCounts(sections))}</Body> : null}
+      <SemanticChanges raw={p.semantic} t={t} />
+      <Warnings raw={p.warnings} t={t} />
+      <Notice tone="warn">{t("agent.systemEdit.notApproval")}</Notice>
+      {p.blocking === true ? <Notice tone="err">{t("agent.systemEdit.blocked")}</Notice> : null}
+      {sections ? (
+        <DiffView
+          sections={sections}
+          mode="versions"
+          baseLabel={baseRef || undefined}
+          nextLabel={nextRef}
+          showFullContent
+          onUnreadable={onUnreadable}
+        />
+      ) : (
+        <Notice tone="err">{t("agent.diff.unreadable")}</Notice>
+      )}
+    </div>
+  );
+}
+
+// ── Rama `system_risk_propose` ──────────────────────────────────────────────────────────
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+      <span style={{ ...labelStyle, minWidth: 96 }}>{label}</span>
+      <span style={textStyle}>{children}</span>
+    </div>
+  );
+}
+
+/** «4» o, en una repuntuación con valor actual, «3 → 4». */
+function scoreChange(current: number | null, next: number | null): string {
+  const n = next === null ? "—" : String(next);
+  return current === null ? n : `${current} → ${n}`;
+}
+
+function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unknown; t: Translate }) {
+  const id = riskIdOf(p);
+  const ref = asString(p.ref, "—") || "—";
+  const row = asRecord(p.riesgo);
+  const accion = asString(p.accion);
+  const prob = asNumber(p.p);
+  const impact = asNumber(p.i);
+  const score = asNumber(p.puntuacion) ?? (prob !== null && impact !== null ? prob * impact : null);
+  const threshold = asNumber(p.umbral);
+  const high = score !== null && threshold !== null && score >= threshold;
+  const description = row ? asString(row.descripcion) : "";
+  const anchors = row ? [asString(row.node_id), asString(row.req_id)].filter(Boolean).join(" · ") : "";
+  return (
+    <div data-edit-kind="system_risk_propose" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Body>{t("agent.riskEdit.intro", { id, ref })}</Body>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <Badge tone={RISK_ACTIONS.has(accion) ? "dim" : "err"}>
+          {accion === "crear" ? t("agent.riskEdit.actionCreate") : accion === "puntuar" ? t("agent.riskEdit.actionRescore") : accion || "—"}
+        </Badge>
+      </div>
+      {description ? <Field label={t("agent.riskEdit.description")}>{description}</Field> : null}
+      {anchors ? (
+        <Field label={t("agent.riskEdit.anchors")}>
+          <span style={monoStyle}>{anchors}</span>
+        </Field>
+      ) : null}
+      <Field label="P">
+        <span style={monoStyle}>{scoreChange(row ? asNumber(row.p_actual) : null, prob)}</span>
+      </Field>
+      <Field label="I">
+        <span style={monoStyle}>{scoreChange(row ? asNumber(row.i_actual) : null, impact)}</span>
+      </Field>
+      <div data-risk-score="" data-high={high ? "true" : "false"} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Badge tone={high ? "err" : "ok"}>
+          {t("agent.riskEdit.score", { score: score === null ? "—" : score, threshold: threshold === null ? "—" : threshold })}
+        </Badge>
+        {high ? <span style={{ fontFamily: SANS, fontSize: "12px", color: "var(--error)" }}>{t("agent.riskEdit.high")}</span> : null}
+      </div>
+      <Field label={t("agent.riskEdit.reason")}>{asString(p.motivo, "—") || "—"}</Field>
+      <PreparedBy payload={payload} t={t} />
+      <Notice tone="warn">{t("agent.riskEdit.ownerOnly")}</Notice>
+    </div>
+  );
+}
+
+// ── Componente ──────────────────────────────────────────────────────────────────────────
+
+export interface SystemHitlContentProps {
+  tool: string;
+  payload: unknown;
+  /** Se invoca si el diff resulta ilegible (la tarjeta deshabilita la aprobación). */
+  onUnreadable?: () => void;
+}
+
+/** Cuerpo de la tarjeta HITL de `system_propose_edit` / `system_risk_propose`, por nombre de tool. */
+export function SystemHitlContent({ tool, payload, onUnreadable }: SystemHitlContentProps): ReactNode {
+  const t = useT();
+  const p = asRecord(payload);
+  if (!p || p.kind !== tool) return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
+  if (tool === "system_propose_edit") return <SystemEditBody p={p} payload={payload} t={t} onUnreadable={onUnreadable} />;
+  if (tool === "system_risk_propose") return <RiskBody p={p} payload={payload} t={t} />;
+  return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
+}
+
+export default SystemHitlContent;

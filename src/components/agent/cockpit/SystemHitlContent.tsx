@@ -235,7 +235,7 @@ function SemanticChanges({ raw, t }: { raw: unknown; t: Translate }) {
 }
 
 /** Avisos del validador y del linter: `{campo, regla, mensaje}` o texto suelto. */
-function Warnings({ raw, t }: { raw: unknown; t: Translate }) {
+function Warnings({ raw, t, label }: { raw: unknown; t: Translate; label?: string }) {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   const items = raw
     .map((w) => {
@@ -248,7 +248,7 @@ function Warnings({ raw, t }: { raw: unknown; t: Translate }) {
     .filter((w): w is { where: string; message: string } => w !== null);
   if (items.length === 0) return null;
   return (
-    <Block label={t("agent.systemEdit.warnings")}>
+    <Block label={label ?? t("agent.systemEdit.warnings")}>
       <ul data-system-warnings="" style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
         {items.map((w, i) => (
           <li key={i} style={{ ...textStyle, color: "var(--warning)" }}>
@@ -376,6 +376,60 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
       <Field label={t("agent.riskEdit.reason")}>{asString(p.motivo, "—") || "—"}</Field>
       <PreparedBy payload={payload} t={t} />
       <Notice tone="warn">{t("agent.riskEdit.ownerOnly")}</Notice>
+    </div>
+  );
+}
+
+// ── Lanzamiento de campaña (WR-05) ─────────────────────────────────────────────────────
+
+/** `system_campaign_run`: costosa con tarjeta propia; la variante se elige por NOMBRE, nunca por el hint. */
+export const CAMPAIGN_HITL_TOOL = "system_campaign_run";
+
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+}
+
+/**
+ * Cuerpo de la tarjeta de `system_campaign_run`: hojas, topes, la deriva ACEPTADA resaltada y los avisos
+ * del plan. Aceptar la deriva de hojas es una decisión que se ve antes de aprobar una acción costosa.
+ * Con el payload ilegible lo dice, nunca un bloque vacío (D-115).
+ */
+export function CampaignRunContent({ payload }: { payload: unknown }): ReactNode {
+  const t = useT();
+  const p = asRecord(payload);
+  const resumen = p && p.kind === CAMPAIGN_HITL_TOOL ? asRecord(p.resumen) : null;
+  if (!p || !resumen) return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
+  const hojas = stringList(resumen.hojas);
+  const deriva = stringList(resumen.deriva_aceptada);
+  const topes = asRecord(resumen.topes);
+  const planHash = asString(p.plan_hash);
+  return (
+    <div data-edit-kind={CAMPAIGN_HITL_TOOL} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Body>{t("agent.campaignRun.intro", { ref: asString(p.ref, "—") || "—" })}</Body>
+      <Block label={t("agent.campaignRun.leaves", { n: hojas.length })}>
+        <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>{hojas.length ? hojas.join(" → ") : "—"}</span>
+      </Block>
+      {topes ? (
+        <Block label={t("agent.campaignRun.caps")}>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 2 }}>
+            {Object.entries(topes).map(([clave, valor]) => (
+              <li key={clave} style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+                {clave}: {valueText(valor)}
+              </li>
+            ))}
+          </ul>
+        </Block>
+      ) : null}
+      {deriva.length ? (
+        <Block label={t("agent.campaignRun.drift", { n: deriva.length })}>
+          <span data-campaign-drift="" style={{ ...monoStyle, color: "var(--warning)" }}>{deriva.join(", ")}</span>
+          <Notice tone="warn">{t("agent.campaignRun.driftNotice")}</Notice>
+        </Block>
+      ) : null}
+      <Warnings raw={resumen.avisos} t={t} label={t("agent.campaignRun.warnings")} />
+      {planHash ? (
+        <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{t("agent.campaignRun.plan", { hash: planHash.slice(0, 12) })}</span>
+      ) : null}
     </div>
   );
 }

@@ -2740,6 +2740,15 @@ export const es: Dictionary = {
       ownerOnly: "Aceptar, mitigar o cerrar un riesgo es del dueño del riesgo; ningún agente puede hacerlo.",
       blocked: "Un agente no puede proponer esta acción de riesgo.",
     },
+    campaignRun: {
+      intro: "Lanzar la campaña de {ref}",
+      leaves: "Hojas ({n})",
+      caps: "Topes",
+      drift: "Deriva aceptada ({n})",
+      driftNotice: "Estas hojas cambiaron desde que se publicó la baseline y se lanzan con la deriva aceptada.",
+      warnings: "Avisos del plan",
+      plan: "Plan {hash}",
+    },
     seTrail: {
       preparedBy: "Preparado por",
       unknown: "Origen desconocido",

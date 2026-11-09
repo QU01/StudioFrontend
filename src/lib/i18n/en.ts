@@ -2759,6 +2759,16 @@ export const en = {
       ownerOnly: "Accepting, mitigating or closing a risk stays with its owner; no agent can do it.",
       blocked: "This risk action cannot be proposed by an agent.",
     },
+    // 16 · WR-05 · HITL card of `system_campaign_run`: leaves, caps, accepted drift and warnings.
+    campaignRun: {
+      intro: "Launch the campaign of {ref}",
+      leaves: "Leaves ({n})",
+      caps: "Caps",
+      drift: "Accepted drift ({n})",
+      driftNotice: "These leaves changed since the baseline was published and launch with their drift accepted.",
+      warnings: "Plan warnings",
+      plan: "Plan {hash}",
+    },
     // 16-04 · «Prepared by» trail QUO → SE 01 → child (D-319). Presentation only.
     seTrail: {
       preparedBy: "Prepared by",

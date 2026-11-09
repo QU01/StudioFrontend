@@ -60,7 +60,14 @@ import { CommandDiff } from "./CommandDiff";
 import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
 import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
 import { EDIT_HITL_TOOLS, EditHitlContent, editHitlApproveLabel, editHitlBlockedReason } from "./EditHitlContent";
-import { SYSTEM_HITL_TOOLS, SystemHitlContent, systemHitlApproveLabel, systemHitlBlockedReason } from "./SystemHitlContent";
+import {
+  CAMPAIGN_HITL_TOOL,
+  CampaignRunContent,
+  SYSTEM_HITL_TOOLS,
+  SystemHitlContent,
+  systemHitlApproveLabel,
+  systemHitlBlockedReason,
+} from "./SystemHitlContent";
 import {
   PIPELINE_SAVE_TOOL,
   PipelineSaveHitlContent,
@@ -149,6 +156,9 @@ function classify(tool: string, hint: string): HitlVariant {
   // Propuestas de Systems Engineering (16-04 · D-322/D-323): aprobación NEUTRA, por el NOMBRE. Un
   // sistema o un riesgo con «elimina» en el nombre no vuelve destructivo «Publicar» ni «Registrar».
   if (SYSTEM_HITL_TOOLS.has(t)) return "costly";
+  // Lanzar una campaña de sistema (WR-05): costosa, por el NOMBRE. El hint cita el nombre del sistema;
+  // uno llamado «…elimina…» no puede volver destructivo el botón.
+  if (t === CAMPAIGN_HITL_TOOL) return "costly";
   // `pipeline_save_version` (11.5-47 · D-221): propuesta con aprobación NEUTRA, por el NOMBRE.
   // El hint cita el nombre del documento, que no puede volver el botón «destructivo».
   if (t === PIPELINE_SAVE_TOOL) return "costly";
@@ -735,6 +745,8 @@ export function HitlCard({
             {isEdit ? <EditHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Propuestas de Systems Engineering (16-04, D-319/D-322/D-323): diff por sección, rastro y avisos de autoridad. */}
             {isSystem ? <SystemHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
+            {/* Lanzamiento de campaña (WR-05): hojas, topes, deriva aceptada resaltada y avisos del plan. */}
+            {tool === CAMPAIGN_HITL_TOOL ? <CampaignRunContent payload={payload} /> : null}
             {/* Guardado de versión de QUO (11.5-47, D-221/D-115): diff completo de nodos, conexiones y parámetros. */}
             {isPipelineSave ? <PipelineSaveHitlContent payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Paquetes de Python (11-28, D-198): la lista COMPLETA antes de instalar nada. */}

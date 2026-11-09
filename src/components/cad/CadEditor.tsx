@@ -131,7 +131,7 @@ import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
 import { onAgentEvent, type AgentCadDraftChanged } from "@/lib/agent-events";
 import type { CadBackendState } from "./BackendStatusBadge";
-import { CadViewer, type CadMeshIndexEntry, type CadViewerHighlight } from "./CadViewer";
+import { CadViewer, type CadFrameRequest, type CadMeshIndexEntry, type CadViewerHighlight } from "./CadViewer";
 import { CategoryTile, OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
 import { FloatingPanel } from "./FloatingPanel";
 import { QuoSuggestionsPanel } from "./QuoSuggestionsPanel";
@@ -145,7 +145,8 @@ import { SketchDrawDialog, type SketchDrawResult } from "./SketchDrawDialog";
 import { contourFromStep, contourStepFields, contourSteps, type Contour, type DrawPlane } from "@/lib/cadDraw";
 import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
 import { MeshStudio } from "./mesh/MeshStudio";
-import { SolidsPanel } from "./SolidsPanel";
+import { SolidsPanel, solidLabel } from "./SolidsPanel";
+import { SolidChip } from "./SolidChip";
 import { listFemMaterials } from "@/lib/fem";
 import { EMPTY_MATERIALS, normalizeMaterials, solidColors as solidColorsOf, type CadDraftMaterials, type CadSolidInfo, type MaterialLike } from "@/lib/cadMaterials";
 
@@ -431,6 +432,20 @@ function solidsOf(v: CadPreviewResult): CadSolidInfo[] {
 }
 
 const NO_SOLID_KEYS: ReadonlySet<string> = new Set();
+const NO_LABELS: Record<string, string> = {};
+
+/** `solid_labels` del borrador saneado (sólo pares texto → texto no vacío). */
+function normalizeLabels(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object") return NO_LABELS;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "string" && v.trim()) out[k] = v;
+  return out;
+}
+
+/** Instantánea estable de lo que guarda el panel de sólidos (patch del borrador). */
+function solidMetaJson(materials: CadDraftMaterials, labels: Record<string, string>): string {
+  return JSON.stringify({ materials, solid_labels: labels });
+}
 
 export function CadEditor({
   draftId,
@@ -539,6 +554,11 @@ export function CadEditor({
   // Panel de script (09-16): hash del último árbol compilado en disco, texto libre en edición,
   // último texto libre confirmado, parámetros de la cabecera y estado de la ejecución.
   const [savedHash, setSavedHash] = useState<string | null>(initialDraft?.script_sha256 ?? null);
+  // Leído por el aviso «QUO cambió el borrador» para no regenerar si el script es el mismo.
+  const savedHashRef = useRef<string | null>(savedHash);
+  useEffect(() => {
+    savedHashRef.current = savedHash;
+  }, [savedHash]);
   const [freeScript, setFreeScript] = useState<string | null>(null);
   const [scriptSaved, setScriptSaved] = useState<string | null>(null);
   const [headerParams, setHeaderParams] = useState<Record<string, number>>(() => headerDefaults(initialDraft?.params ?? []));
@@ -569,7 +589,13 @@ export function CadEditor({
   // ── Sólidos: pestaña del panel izquierdo, materiales (guardados en el borrador), visibilidad ──
   const [leftTab, setLeftTab] = useState<"tree" | "solids">("tree");
   const [materials, setMaterials] = useState<CadDraftMaterials>(EMPTY_MATERIALS);
-  const [materialsSaved, setMaterialsSaved] = useState<string>(JSON.stringify(EMPTY_MATERIALS));
+  /** Nombres visibles por clave de sólido (`solid_labels` del borrador). */
+  const [labels, setLabels] = useState<Record<string, string>>(NO_LABELS);
+  /** Último `{materials, solid_labels}` guardado (JSON): el guardado corto compara contra él. */
+  const [materialsSaved, setMaterialsSaved] = useState<string>(solidMetaJson(EMPTY_MATERIALS, NO_LABELS));
+  /** Aislar el sólido destacado (los demás, en fantasma) y petición de encuadre del visor. */
+  const [isolate, setIsolate] = useState(false);
+  const [frameRequest, setFrameRequest] = useState<CadFrameRequest | null>(null);
   const [materialsError, setMaterialsError] = useState<string | null>(null);
   const [materialLib, setMaterialLib] = useState<MaterialLike[] | null>(null);
   const [materialLibError, setMaterialLibError] = useState(false);
@@ -620,8 +646,10 @@ export function CadEditor({
     setDoc(nextDoc);
     setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
     const mats = normalizeMaterials(next.materials);
+    const names = normalizeLabels(next.solid_labels);
     setMaterials(mats);
-    setMaterialsSaved(JSON.stringify(mats));
+    setLabels(names);
+    setMaterialsSaved(solidMetaJson(mats, names));
     setMaterialsError(null);
   }, []);
 
@@ -755,7 +783,7 @@ export function CadEditor({
   }, []);
 
   // ── Materiales por sólido: guardado corto con expected_rev (WR-01: un solo PUT en vuelo) ──
-  const materialsJson = JSON.stringify(materials);
+  const materialsJson = solidMetaJson(materials, labels);
   useEffect(() => {
     if (!draft || draftMissing || materialsJson === materialsSaved) return;
     if (saved.state === "conflict" || saved.state === "saving" || saveInFlight.current) return;
@@ -763,7 +791,7 @@ export function CadEditor({
     const timer = setTimeout(() => {
       saveInFlight.current = true;
       setSaved((st) => ({ ...st, state: "saving" }));
-      void saveCadDraft(draftId, { materials: JSON.parse(snapshot) as CadDraftMaterials }, revRef.current).then((out) => {
+      void saveCadDraft(draftId, JSON.parse(snapshot) as { materials: CadDraftMaterials; solid_labels: Record<string, string> }, revRef.current).then((out) => {
         saveInFlight.current = false;
         if ("ok" in out) {
           revRef.current = out.value.rev;
@@ -795,6 +823,11 @@ export function CadEditor({
     [regen.solids, hiddenKeys],
   );
   const viewerFocus = useMemo(() => regen.solids.find((x) => x.key === focusKey)?.index ?? null, [regen.solids, focusKey]);
+  const viewerSolidNames = useMemo(() => {
+    const out: string[] = [];
+    for (const x of regen.solids) out[x.index] = solidLabel(t, x, labels);
+    return out;
+  }, [regen.solids, labels, t]);
 
   // ── Script libre: autoguardado 1 s con expected_rev (D-147: sólo `{script}` en modo script) ──
   const scriptDirty = freeMode && freeScript !== null && freeScript !== (scriptSaved ?? draft?.script ?? "");
@@ -1179,7 +1212,9 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         }
         void getCadDraft(draftId).then((d) => {
           if (!d) return;
-          autoRanDraft.current = null; // el efecto de arriba regenera la geometría con el script nuevo
+          // Script nuevo ⇒ el efecto de arriba regenera la geometría. Si sólo cambiaron nombres
+          // o materiales de los sólidos (`cad_solids_update`), la malla vigente sigue valiendo.
+          if (d.script_sha256 !== savedHashRef.current) autoRanDraft.current = null;
           applyDraft(d);
         });
       }),
@@ -1843,6 +1878,19 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       focus={viewerFocus}
       onFocus={(index) => setFocusKey(index === null ? null : solidsList.find((x) => x.index === index)?.key ?? null)}
       onChangeMaterials={setMaterials}
+      labels={labels}
+      onRename={(key, name) =>
+        setLabels((prev) => {
+          const next = { ...prev };
+          if (name && name.trim()) next[key] = name.trim().slice(0, 120);
+          else delete next[key];
+          return next;
+        })
+      }
+      onFrame={(index) => {
+        const box = solidsList.find((x) => x.index === index)?.bbox;
+        if (box) setFrameRequest((prev) => ({ box: [box.min, box.max], seq: (prev?.seq ?? 0) + 1 }));
+      }}
       readOnly={degraded}
       outdated={regen.notice !== null || isStale}
       freeMode={freeMode}
@@ -2017,6 +2065,16 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   // Colores/visibilidad por sólido sólo cuando el visor muestra la malla del preview vigente
   // (no la del picking ni la de una propuesta: sus índices de sólido no son los mismos).
   const viewerOnRegen = dxfPicking || (!pickReady && !proposalPreviewReady);
+  const focusedSolid = solidsList.find((x) => x.key === focusKey) ?? null;
+  /** Clic sobre una pieza en el visor: la destaca (y la lista la muestra); vacío ⇒ nada. */
+  const onSolidClick = (index: number | null) => {
+    if (index === null) {
+      setFocusKey(null);
+      return;
+    }
+    const key = solidsList.find((x) => x.index === index)?.key ?? null;
+    setFocusKey((prev) => (prev === key ? null : key));
+  };
 
   /** Visor a pantalla completa con el árbol y los parámetros FLOTANDO encima (09-28). */
   const viewerBlock = (
@@ -2041,7 +2099,40 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         solidColors={viewerOnRegen ? viewerSolidColors : undefined}
         hiddenSolids={viewerOnRegen ? viewerHidden : undefined}
         focusSolid={viewerOnRegen ? viewerFocus : null}
+        isolateFocus={viewerOnRegen && isolate}
+        solidNames={viewerOnRegen ? viewerSolidNames : undefined}
+        onSolidClick={viewerOnRegen ? onSolidClick : undefined}
+        frameRequest={frameRequest}
       />
+      {viewerOnRegen && focusedSolid ? (
+        <div className="pointer-events-none absolute inset-x-0 flex justify-center px-3" style={{ top: "70px", zIndex: 15 }}>
+          <div className="pointer-events-auto">
+            <SolidChip
+              solid={focusedSolid}
+              name={solidLabel(t, focusedSolid, labels)}
+              total={solidsList.length}
+              materials={materials}
+              library={materialLib}
+              isolated={isolate}
+              hidden={hiddenKeys.has(focusedSolid.key)}
+              onIsolate={() => setIsolate((v) => !v)}
+              onFrame={() => {
+                const box = focusedSolid.bbox;
+                if (box) setFrameRequest((prev) => ({ box: [box.min, box.max], seq: (prev?.seq ?? 0) + 1 }));
+              }}
+              onHide={() => {
+                setHiddenKeys((prev) => new Set(prev).add(focusedSolid.key));
+                setFocusKey(null);
+              }}
+              onShowInList={() => {
+                setLeftTab("solids");
+                setTreeOpen(true);
+              }}
+              onClose={() => setFocusKey(null)}
+            />
+          </div>
+        </div>
+      ) : null}
       {viewerStatus && pick === null && !proposalPreviewReady ? (
         <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
       ) : null}

@@ -122,7 +122,8 @@ export function loadArchitecture(detail: LoadArchitectureEvent): void {
   dispatchAgentEvent("architecture:load", detail);
 }
 
-/** QUO guardó una revisión nueva de un borrador CAD (`cad_script_edit` aprobado). */
+/** QUO guardó una revisión nueva de un borrador CAD (`cad_script_edit` aprobado, o nombres y
+ *  materiales de sus sólidos con `cad_solids_update`). */
 export interface AgentCadDraftChanged {
   draftId: string;
   rev: number | null;

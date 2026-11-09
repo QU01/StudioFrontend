@@ -71,6 +71,13 @@ export function dispatchCanvasEvent(
         valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
         valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
       });
+    } else if (tool === "cad_solids_update") {
+      // QUO nombró sólidos o les asignó materiales: el editor abierto recarga el borrador
+      // (sin regenerar la geometría: el script no cambia).
+      const result = JSON.parse(output);
+      if (result.applied === true && typeof result.draft_id === "string") {
+        agentCadDraftChanged({ draftId: result.draft_id, rev: typeof result.rev === "number" ? result.rev : null });
+      }
     } else if (tool === "cad_script_edit") {
       // El script aprobado ya está guardado en disco: el editor CAD abierto sobre ese borrador
       // se recarga (las propuestas de árbol tienen su propio sondeo; las de script no).

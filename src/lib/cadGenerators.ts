@@ -186,6 +186,8 @@ export interface CadDraft {
   bindings: CadBinding[];
   /** Materiales por sólido (`{default, by_solid}`); ausente en borradores antiguos. */
   materials?: CadDraftMaterials | null;
+  /** Nombres visibles por clave de sólido (renombrados desde el editor o por QUO). */
+  solid_labels?: Record<string, string> | null;
   published_as?: string | null;
   suggested_version?: string | null;
   rev: number;

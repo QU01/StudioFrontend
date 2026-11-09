@@ -121,6 +121,19 @@ export interface CadViewerProps {
   hiddenSolids?: ReadonlySet<number>;
   /** Sólido destacado (seleccionado en la lista de sólidos). */
   focusSolid?: number | null;
+  /** Aislar el destacado: los demás sólidos se dibujan en fantasma (translúcidos). */
+  isolateFocus?: boolean;
+  /** Nombre visible por índice de sólido: etiqueta al pasar el ratón por encima. */
+  solidNames?: ReadonlyArray<string | undefined>;
+  /** Clic (sin arrastrar) fuera del modo picking: sólido bajo el puntero o null si no hay. */
+  onSolidClick?: (solid: number | null) => void;
+  /** Encuadrar una caja `[min, max]` (mm); cada `seq` nuevo dispara un vuelo de cámara. */
+  frameRequest?: CadFrameRequest | null;
+}
+
+export interface CadFrameRequest {
+  box: [readonly number[], readonly number[]];
+  seq: number;
 }
 
 // Lee un token de color de marca computado (RQ-G-5: cero hex hardcodeados — el color real
@@ -155,7 +168,12 @@ const PICK_SLOP_PX = 4;
 /** Opacidad del tinte de la cara bajo el cursor en modo picking (`--electric-bright`, UI-SPEC regla 4). */
 const HOVER_MIX = 0.55;
 /** Opacidad del tinte del sólido seleccionado en la lista de sólidos. */
-const FOCUS_MIX = 0.4;
+const FOCUS_MIX = 0.55;
+/** Opacidad de los sólidos no destacados al aislar uno. */
+const GHOST_OPACITY = 0.1;
+/** Intervalo mínimo entre raycasts de la etiqueta de hover (ms): en ensamblajes de millones de
+ *  triángulos un raycast cuesta decenas de ms. */
+const HOVER_THROTTLE_MS = 90;
 
 const WORK_PLANES = [
   { name: "XY", token: "--electric", fallback: "dodgerblue" },
@@ -356,6 +374,9 @@ export interface SceneState {
   focusSolid: number | null;
   /** Material invisible de los grupos de triángulos de sólidos ocultos. */
   hiddenMaterial: THREE.Material | null;
+  /** Aislar el destacado y el material translúcido de los demás sólidos. */
+  isolate: boolean;
+  ghostMaterial: THREE.MeshStandardMaterial | null;
   /** Vista de sección vigente, su plano y el grupo de tapas/contorno. */
   section: CadSection | null;
   sectionPlane: THREE.Plane | null;
@@ -398,6 +419,8 @@ export function emptyScene(): SceneState {
     hiddenSolids: NO_HIDDEN,
     focusSolid: null,
     hiddenMaterial: null,
+    isolate: false,
+    ghostMaterial: null,
     section: null,
     sectionPlane: null,
     sectionGroup: null,
@@ -706,34 +729,71 @@ export function pickFaceAt(
 }
 
 /**
- * Visibilidad por sólido: grupos de triángulos contiguos con material 0 (visible) o 1
- * (invisible). Sin sólidos ocultos la malla vuelve a un único material sin grupos. @internal
+ * Visibilidad por sólido: grupos de triángulos contiguos con material 0 (visible), 1
+ * (invisible, sólidos ocultos) o 2 (fantasma translúcido: los no destacados al aislar).
+ * Sin nada oculto ni aislado la malla vuelve a un único material sin grupos. @internal
  */
 export function applySolidVisibility(st: SceneState): void {
   const { mesh, material, meshIndex } = st;
   if (!mesh || !material) return;
   const geom = mesh.geometry;
   geom.clearGroups();
-  if (!meshIndex || st.hiddenSolids.size === 0) {
+  const isolating = st.isolate && st.focusSolid !== null;
+  if (!meshIndex || (st.hiddenSolids.size === 0 && !isolating)) {
     mesh.material = material;
     return;
   }
   if (!st.hiddenMaterial) st.hiddenMaterial = new THREE.MeshBasicMaterial({ visible: false });
+  if (!st.ghostMaterial) {
+    st.ghostMaterial = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(1, 1, 1),
+      vertexColors: true,
+      metalness: 0.2,
+      roughness: 0.8,
+      transparent: true,
+      opacity: GHOST_OPACITY,
+      depthWrite: false,
+    });
+  }
+  // El fantasma sigue el corte de la sección vigente (mismo plano y misma cara).
+  st.ghostMaterial.clippingPlanes = material.clippingPlanes;
+  st.ghostMaterial.side = material.side;
+  st.ghostMaterial.needsUpdate = true;
   const total = Math.floor(geom.getAttribute("position").count / 3);
-  // Triángulo → oculto (las caras sin sólido y los huecos del índice quedan visibles).
-  const hidden = new Uint8Array(total);
+  // Triángulo → estado (las caras sin sólido y los huecos del índice quedan visibles salvo al
+  // aislar, que las deja en fantasma).
+  const state = new Uint8Array(total);
+  if (isolating) state.fill(2);
   for (const e of meshIndex) {
-    if (typeof e.solid !== "number" || !st.hiddenSolids.has(e.solid)) continue;
-    hidden.fill(1, Math.max(0, e.tri_start), Math.min(total, e.tri_end));
+    const solid = typeof e.solid === "number" ? e.solid : null;
+    const lo = Math.max(0, e.tri_start);
+    const hi = Math.min(total, e.tri_end);
+    if (solid !== null && st.hiddenSolids.has(solid)) state.fill(1, lo, hi);
+    else if (isolating && solid === st.focusSolid) state.fill(0, lo, hi);
   }
   let start = 0;
   for (let tri = 1; tri <= total; tri++) {
-    if (tri === total || hidden[tri] !== hidden[start]) {
-      geom.addGroup(start * 3, (tri - start) * 3, hidden[start]);
+    if (tri === total || state[tri] !== state[start]) {
+      geom.addGroup(start * 3, (tri - start) * 3, state[start]);
       start = tri;
     }
   }
-  mesh.material = [material, st.hiddenMaterial];
+  mesh.material = [material, st.hiddenMaterial, st.ghostMaterial];
+}
+
+/** Sólido (índice del inventario) bajo el puntero, o null. @internal */
+export function solidAt(
+  st: SceneState,
+  raycaster: THREE.Raycaster,
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+): number | null {
+  const face = pickFaceAt(st, raycaster, clientX, clientY, rect);
+  if (face === null || !st.meshIndex) return null;
+  const direct = st.meshIndex[face];
+  const entry = direct && direct.face === face ? direct : st.meshIndex.find((e) => e.face === face);
+  return entry && typeof entry.solid === "number" ? entry.solid : null;
 }
 
 /**
@@ -755,6 +815,11 @@ export function applySection(st: SceneState, section: CadSection | null): void {
     material.clippingPlanes = [];
     material.side = THREE.FrontSide;
     material.needsUpdate = true;
+    if (st.ghostMaterial) {
+      st.ghostMaterial.clippingPlanes = [];
+      st.ghostMaterial.side = THREE.FrontSide;
+      st.ghostMaterial.needsUpdate = true;
+    }
     if (mesh) mesh.renderOrder = 0;
     return;
   }
@@ -763,6 +828,11 @@ export function applySection(st: SceneState, section: CadSection | null): void {
   material.clippingPlanes = [plane];
   material.side = THREE.DoubleSide;
   material.needsUpdate = true;
+  if (st.ghostMaterial) {
+    st.ghostMaterial.clippingPlanes = [plane];
+    st.ghostMaterial.side = THREE.DoubleSide;
+    st.ghostMaterial.needsUpdate = true;
+  }
   // La pieza se pinta DESPUÉS de las tapas para ocultarlas cuando quedan detrás.
   mesh.renderOrder = 10_000;
   const neutral = new THREE.Color(readToken("--ink-muted", "gray"));
@@ -887,6 +957,25 @@ function stepCameraFlight(st: SceneState): void {
   if (k >= 1) st.anim = null;
 }
 
+/** Encuadra una caja `[min, max]` (un sólido): misma dirección de vista, objetivo en su centro
+ *  y distancia ~2,5 veces su diagonal (con un mínimo para piezas diminutas). @internal */
+export function flyToBox(st: SceneState, box: [readonly number[], readonly number[]]): void {
+  const { camera, controls } = st;
+  if (!camera || !controls) return;
+  const lo = new THREE.Vector3(box[0][0], box[0][1], box[0][2]);
+  const hi = new THREE.Vector3(box[1][0], box[1][1], box[1][2]);
+  if (![lo.x, lo.y, lo.z, hi.x, hi.y, hi.z].every(Number.isFinite)) return;
+  const center = lo.clone().add(hi).multiplyScalar(0.5);
+  const diag = Math.max(hi.clone().sub(lo).length(), 1);
+  const dir = camera.position.clone().sub(controls.target);
+  if (dir.lengthSq() === 0) dir.set(1, 0.7, 1);
+  const toPos = center.clone().add(dir.normalize().multiplyScalar(diag * 2.5));
+  // El plano cercano se ajusta a la pieza pequeña para no recortarla al acercarse.
+  camera.near = Math.min(camera.near, diag / 100);
+  camera.updateProjectionMatrix();
+  st.anim = { fromPos: camera.position.clone(), toPos, fromTarget: controls.target.clone(), toTarget: center, start: performance.now() };
+}
+
 /** Vista ortogonal alineada desde el cubo: misma distancia y mismo objetivo, sólo cambia la dirección. */
 export function flyToView(st: SceneState, view: CubeView): void {
   flyTo(st, VIEW_DIRECTIONS[view]);
@@ -926,6 +1015,10 @@ export function CadViewer({
   solidColors = NO_SOLID_COLORS,
   hiddenSolids = NO_HIDDEN,
   focusSolid = null,
+  isolateFocus = false,
+  solidNames,
+  onSolidClick,
+  frameRequest = null,
 }: CadViewerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -943,6 +1036,8 @@ export function CadViewer({
   const [cubeQuat, setCubeQuat] = useState<Quat>(IDENTITY_QUAT);
   // Vista de sección (estado del visor, no del documento): null ⇒ sin corte.
   const [section, setSection] = useState<CadSection | null>(null);
+  // Etiqueta del sólido bajo el puntero (posición relativa al visor), fuera del modo picking.
+  const [hoverSolid, setHoverSolid] = useState<{ solid: number; x: number; y: number } | null>(null);
 
   // ── Efecto 1 (webgl + active): escena UNA vez, sólo con la vista activa ──────
   useEffect(() => {
@@ -1058,6 +1153,7 @@ export function CadViewer({
       disposeSketches(st);
       disposeSectionGroup(st.sectionGroup);
       st.hiddenMaterial?.dispose();
+      st.ghostMaterial?.dispose();
       disposePlaneGroup(st.workPlanes);
       disposePlaneGroup(st.designPlanes);
       const renderer = st.renderer;
@@ -1135,8 +1231,85 @@ export function CadViewer({
   useEffect(() => {
     const st = stRef.current;
     st.hiddenSolids = hiddenSolids;
+    st.focusSolid = focusSolid;
+    st.isolate = isolateFocus;
     applySolidVisibility(st);
-  }, [hiddenSolids, meshIndex, meshVersion]);
+  }, [hiddenSolids, meshIndex, meshVersion, focusSolid, isolateFocus]);
+
+  // ── Encuadre de un sólido pedido desde fuera (lista de sólidos / ficha de selección) ──
+  const frameSeq = frameRequest?.seq ?? 0;
+  const frameBoxRef = useRef<CadFrameRequest["box"] | null>(null);
+  useEffect(() => {
+    frameBoxRef.current = frameRequest?.box ?? null;
+  }, [frameRequest]);
+  useEffect(() => {
+    if (frameSeq > 0 && frameBoxRef.current) flyToBox(stRef.current, frameBoxRef.current);
+  }, [frameSeq]);
+
+  // ── Selección de sólidos con el ratón (fuera del modo picking de caras) ──────────────
+  // Clic sin arrastrar ⇒ `onSolidClick(sólido | null)`; al mover, etiqueta con el nombre del
+  // sólido bajo el puntero (raycast limitado por `HOVER_THROTTLE_MS`, nunca mientras se orbita).
+  const solidNamesRef = useRef(solidNames);
+  const onSolidClickRef = useRef(onSolidClick);
+  useEffect(() => {
+    solidNamesRef.current = solidNames;
+    onSolidClickRef.current = onSolidClick;
+  }, [solidNames, onSolidClick]);
+  const clickable = !!onSolidClick;
+  const hoverEnabled = !pickMode && (!!onSolidClick || !!solidNames);
+  useEffect(() => {
+    if (!hoverEnabled) return;
+    const st = stRef.current;
+    const renderer = st.renderer;
+    if (!renderer) return;
+    const canvas = renderer.domElement;
+    const raycaster = new THREE.Raycaster();
+    let down: { x: number; y: number } | null = null;
+    let last = 0;
+    let timer = 0;
+    const hoverAt = (x: number, y: number) => {
+      last = performance.now();
+      const rect = canvas.getBoundingClientRect();
+      const solid = solidAt(st, raycaster, x, y, rect);
+      setHoverSolid(solid === null || !solidNamesRef.current?.[solid] ? null : { solid, x: x - rect.left, y: y - rect.top });
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (ev.buttons !== 0) {
+        setHoverSolid(null);
+        return;
+      }
+      window.clearTimeout(timer);
+      const wait = HOVER_THROTTLE_MS - (performance.now() - last);
+      if (wait <= 0) hoverAt(ev.clientX, ev.clientY);
+      else timer = window.setTimeout(() => hoverAt(ev.clientX, ev.clientY), wait);
+    };
+    const onLeave = () => {
+      window.clearTimeout(timer);
+      setHoverSolid(null);
+    };
+    const onDown = (ev: PointerEvent) => {
+      down = { x: ev.clientX, y: ev.clientY };
+    };
+    const onUp = (ev: PointerEvent) => {
+      const click = onSolidClickRef.current;
+      if (!down || !click) return;
+      const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+      down = null;
+      if (moved > PICK_SLOP_PX || ev.button !== 0) return; // órbita o botón secundario
+      click(solidAt(st, raycaster, ev.clientX, ev.clientY, canvas.getBoundingClientRect()));
+    };
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerleave", onLeave);
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointerup", onUp);
+    return () => {
+      window.clearTimeout(timer);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerleave", onLeave);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointerup", onUp);
+    };
+  }, [hoverEnabled, clickable, active, meshVersion]);
 
   useEffect(() => {
     const st = stRef.current;
@@ -1408,6 +1581,29 @@ export function CadViewer({
           {t("cad.viewer.fit")}
         </button>
       </div>
+
+      {/* Etiqueta del sólido bajo el puntero. */}
+      {hoverSolid && hoverEnabled && solidNames?.[hoverSolid.solid] ? (
+        <div
+          className="pointer-events-none absolute rounded-md px-2 py-1"
+          style={{
+            left: `${hoverSolid.x + 14}px`,
+            top: `${hoverSolid.y + 14}px`,
+            background: "rgba(24,29,35,0.94)",
+            border: `1px solid ${hoverSolid.solid === focusSolid ? "var(--electric)" : "rgba(255,255,255,0.14)"}`,
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "11px",
+            color: "var(--ink-primary)",
+            whiteSpace: "nowrap",
+            maxWidth: "320px",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            zIndex: 20,
+          }}
+        >
+          {solidNames[hoverSolid.solid]}
+        </div>
+      ) : null}
 
       {/* Cubo de orientación (abajo a la derecha). */}
       <div className="absolute" style={{ right: "16px", bottom: "16px" }}>

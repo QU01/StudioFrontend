@@ -532,6 +532,9 @@ export interface LiveMonitor {
 
 export type NumericStage = "first_order" | "order_ramp" | "second_order" | "second_order_frozen_limiter";
 export type ResumeMode = "resume" | "warm_start";
+/** `changes` de `POST .../resume`: se fusiona con la petición madre; `boundaries[zona] = null` elimina la
+ *  zona (cada zona dada sustituye entera la de la madre) y `compute: null` vuelve a automático. */
+export type ResumeChanges = Omit<Partial<CfdNativeRequest>, "boundaries"> & { boundaries?: Record<string, BoundarySpec | null> };
 
 export interface CheckpointInfo { id: string; iteration: number; reason: string; created_at: string; sha256?: string }
 export interface RunRecovery { available: boolean; checkpoint?: string; iteration?: number; reason?: string; modes?: ResumeMode[]; relaunch?: boolean }
@@ -577,7 +580,7 @@ export interface NativeReport {
     residual_convergence: { status: string }; force_stationarity: { status: string }; conservation: { status: string }; physical_admissibility: { status: string }; mesh_quality: { status: string } };
   physics: NativePhysics;
   turbulence?: { model: string; variant: string; prandtl_t: number; wall_functions: boolean; yplus: { min: number; max: number; mean: number; fraction_above_2: number }; mu_t_max: number };
-  convergence: { status: string; converged: boolean; iterations: number; criterion_orders: number; drop_orders: Record<string, number> | null; wall_time_s: number };
+  convergence: { status: string; converged: boolean; mode?: "steady" | "transient"; iterations: number; criterion_orders: number; drop_orders: Record<string, number> | null; wall_time_s: number };
   freestream: { pressure: number; temperature: number; speed: number; density: number; mach: number; dynamic_pressure: number; reynolds?: number; mu?: number };
   reference: { area: number; length: number; moment_center: number[]; zones: string[]; directions?: ForceDirections; axes?: string; vertical?: number[];
     pitch_length?: number; roll_length?: number; yaw_length?: number; provenance?: Record<string, { source: string; value?: number }> };
@@ -624,6 +627,17 @@ export interface NativeReport {
 export interface ResidualHistory {
   run_id: string;
   history: LiveMonitor[];
+  /** Entradas del historial completo (con `since`, `history` trae sólo las nuevas). */
+  length?: number;
+  since?: number;
+}
+
+/** Historial nuevo tras pedir sólo lo posterior a `prev` (`since`): concatena, o null si el historial se
+ *  rehízo en el backend (transitorio reanudado, guarda de divergencia) y hay que pedirlo entero. */
+export function appendResiduals(prev: LiveMonitor[], res: ResidualHistory): LiveMonitor[] | null {
+  const next = prev.concat(res.history);
+  if (res.length !== undefined && res.length !== next.length) return null;
+  return next;
 }
 
 export type SurfaceField = "cp" | "p" | "mach" | "shear_magnitude" | "T" | "heat_flux";
@@ -878,7 +892,9 @@ export const getNativeMesh = (meshRunId: string) => getJson<NativeMeshInfo>(`${B
 export const getNativeRun = (id: string) => getJson<NativeRunStatus>(run(id));
 export const getNativeReport = (id: string) => getJson<NativeReport>(`${run(id)}/report`);
 export const getNativeRequest = (id: string) => getJson<CfdNativeRequest>(`${run(id)}/request`);
-export const getNativeResiduals = (id: string) => getJson<ResidualHistory>(`${run(id)}/residuals`);
+/** Historial de monitores; con `since`, sólo las iteraciones posteriores (y `length` = total). */
+export const getNativeResiduals = (id: string, since?: number | null) =>
+  getJson<ResidualHistory>(`${run(id)}/residuals${since != null ? `?since=${Math.max(0, Math.floor(since))}` : ""}`);
 export const listNativeRuns = (meshRunId: string) => getJson<NativeRunStatus[]>(`${BASE}/runs?mesh_run_id=${encodeURIComponent(meshRunId)}`);
 type Component = "x" | "y" | "z" | "magnitude";
 export const postSlice = (id: string, body: { axis?: "x" | "y" | "z"; normal?: number[]; position?: number; origin?: number[]; field: VolumeField; component?: Component | null }, signal?: AbortSignal) =>
@@ -921,7 +937,7 @@ export async function startNativeSolve(req: CfdNativeRequest): Promise<{ run: Na
  * Corrida hija desde el último checkpoint (fase 15). `resume` sólo admite cambios en los criterios de
  * parada y la logística; `warm_start`, cualquier cambio salvo la malla (se mandan en `changes`).
  */
-export async function resumeNativeRun(id: string, mode: ResumeMode, changes?: Partial<CfdNativeRequest>): Promise<{ run: NativeRunStatus } | { error: string }> {
+export async function resumeNativeRun(id: string, mode: ResumeMode, changes?: ResumeChanges):Promise<{ run: NativeRunStatus } | { error: string }> {
   try {
     return { run: await post<NativeRunStatus>(`/runs/${encodeURIComponent(id)}/resume`, { mode, ...(changes ? { changes } : {}) }) };
   } catch (e) {
@@ -1421,6 +1437,17 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
   };
 }
 
+/** `changes` del arranque en caliente: la petición del formulario más lo que hay que BORRAR de la madre
+ *  (el backend fusiona): `boundaries[zona] = null` para las zonas que la madre tenía y el formulario ya
+ *  no, y `compute: null` cuando el formulario está en automático. */
+export function warmStartChanges(req: CfdNativeRequest, parent: CfdNativeRequest | null): ResumeChanges {
+  const boundaries: Record<string, BoundarySpec | null> = { ...req.boundaries };
+  for (const zone of Object.keys(parent?.boundaries ?? {})) {
+    if (!(zone in boundaries)) boundaries[zone] = null;
+  }
+  return { ...req, boundaries, compute: req.compute ?? null };
+}
+
 /** Formulario a partir de una petición ya lanzada (para reabrir una corrida). */
 export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
   const base = defaultCaseForm();
@@ -1463,11 +1490,20 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
 
 export type RunPhase = "queued" | "solving" | "converged" | "unconverged" | "cancelled" | "error";
 
+/** ¿Terminó convergida? Un estacionario sólo con `status === "converged"` (`forces_stable` y
+ *  `max_iterations` no lo son); un transitorio termina con `status === "completed"` (y
+ *  `mode === "transient"`) y cuenta como convergido cuando el backend marca `converged`. */
+export function terminatedConverged(status: string | null | undefined, converged: boolean | null | undefined,
+                                    mode?: string | null): boolean {
+  if (status === "converged") return true;
+  return (mode === "transient" || status === "completed") && converged === true;
+}
+
 export function runPhase(st: NativeRunStatus | null): RunPhase | null {
   if (!st) return null;
   if (st.status === "queued") return "queued";
   if (st.status === "running") return "solving";
-  if (st.status === "ok") return (st.summary?.convergence_status ? st.summary.convergence_status === "converged" : st.summary?.converged) ? "converged" : "unconverged";
+  if (st.status === "ok") return (st.summary?.convergence_status ? terminatedConverged(st.summary.convergence_status, st.summary.converged) : st.summary?.converged) ? "converged" : "unconverged";
   if (st.status === "cancelled") return "cancelled";
   return "error";
 }
@@ -1557,7 +1593,8 @@ export type SolutionVerdict = "good" | "check" | "poor";
 /** Calidad de la solución: convergencia, balance de masa y veredicto de la malla. */
 export function solutionQuality(report: NativeReport): { verdict: SolutionVerdict; reasons: string[] } {
   const reasons: string[] = [];
-  if (report.convergence.status !== "converged") reasons.push("notConverged");
+  const conv = report.convergence;
+  if (!terminatedConverged(conv.status, conv.converged, conv.mode)) reasons.push("notConverged");
   if (report.assessment?.physical_admissibility.status === "fail") reasons.push("physicalFail");
   if (report.mass_imbalance > 1e-2) reasons.push("massImbalance");
   else if (report.mass_imbalance > 1e-3) reasons.push("massImbalanceSmall");

@@ -10,11 +10,14 @@
 // React se escribe sólo después de cada await y con una secuencia contra respuestas viejas (la regla
 // de lint no permite `setState` síncrono en los efectos). `resume` (fase 15) crea una corrida hija desde
 // el último checkpoint: reanudar manda sólo los criterios de parada del formulario; el arranque en
-// caliente, la petición entera del formulario.
+// caliente, la petición entera del formulario más las zonas de la madre que ya no están (`null`) y
+// `compute: null` en automático (el backend fusiona). El historial se pide incremental (`?since=`) y un
+// sondeo fallido se reintenta hasta MAX_POLL_FAILURES veces seguidas antes de dejar de seguir.
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { updatePeriodic } from "@/lib/cfdPeriodic";
 import {
+  appendResiduals,
   buildNativeRequest,
   cancelNativeRun,
   defaultCaseForm,
@@ -29,6 +32,8 @@ import {
   loadNativeSurface,
   resumeNativeRun,
   startNativeSolve,
+  warmStartChanges,
+  type ResumeChanges,
   type ResumeMode,
   type CfdCaseForm,
   type LiveMonitor,
@@ -41,6 +46,8 @@ import { getFieldCatalog, type FieldCatalog } from "@/lib/cfdFields";
 
 const POLL_MS = 1000;
 const RESIDUALS_EVERY = 3;
+/** Sondeos fallidos seguidos antes de dejar de seguir la corrida (con un error visible). */
+const MAX_POLL_FAILURES = 5;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -86,17 +93,42 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
   /** Sondea una corrida hasta que termina y carga sus resultados. */
   const follow = useCallback(async (runId: string, mine: number) => {
     let tick = 0;
+    let failures = 0;
+    let hist: LiveMonitor[] = [];
     for (;;) {
       const st = await getNativeRun(runId);
       if (mine !== seq.current) return;
-      if (st) setRun(st);
-      if (!st || tick % RESIDUALS_EVERY === 0 || !isLive(st)) {
-        const res = await getNativeResiduals(runId);
+      if (!st) {
+        // Un sondeo fallido (red, backend reiniciándose) no es una corrida terminada: se reintenta.
+        failures += 1;
+        if (failures >= MAX_POLL_FAILURES) {
+          setError(`se perdió el contacto con la corrida ${runId} (${failures} sondeos fallidos seguidos)`);
+          return;
+        }
+        await sleep(POLL_MS);
         if (mine !== seq.current) return;
-        if (res) setHistory(res.history);
+        continue;
       }
-      if (!st || !isLive(st)) {
-        if (st?.status === "ok") {
+      failures = 0;
+      setRun(st);
+      if (tick % RESIDUALS_EVERY === 0 || !isLive(st)) {
+        // Sólo lo nuevo desde la última iteración recibida; entero si el historial se rehízo.
+        const last = hist.length ? hist[hist.length - 1].iteration : null;
+        let res = await getNativeResiduals(runId, last);
+        if (mine !== seq.current) return;
+        let next = res ? (last === null ? res.history : appendResiduals(hist, res)) : hist;
+        if (next === null) {
+          res = await getNativeResiduals(runId);
+          if (mine !== seq.current) return;
+          next = res ? res.history : hist;
+        }
+        if (next !== hist) {
+          hist = next;
+          setHistory(next);
+        }
+      }
+      if (!isLive(st)) {
+        if (st.status === "ok") {
           const surf = loadNativeSurface(runId).then(
             (data) => ({ data, error: null }),
             (e: unknown) => ({ data: null, error: e instanceof Error ? e.message : String(e) }),
@@ -108,7 +140,7 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
           setSurfaceError(s.error);
           setCatalog(cat);
         }
-        const list = await listNativeRuns(st?.mesh_run_id ?? "");
+        const list = await listNativeRuns(st.mesh_run_id ?? "");
         if (mine === seq.current && list) setRuns(list);
         return;
       }
@@ -197,7 +229,14 @@ export function useCfdRun(active: boolean, meshRunId: string | null): UseCfdRun 
       setStarting(true);
       setError(null);
       const req = buildNativeRequest(form, meshRunId, info.zones, direction, info.cell_zones ?? []);
-      const out = await resumeNativeRun(run.run_id, mode, mode === "resume" ? { convergence: req.convergence } : req);
+      let changes: ResumeChanges = { convergence: req.convergence };
+      if (mode === "warm_start") {
+        // El backend fusiona con la petición madre: hay que decirle qué zonas ya no están.
+        const parent = await getNativeRequest(run.run_id);
+        if (mine !== seq.current) return false;
+        changes = warmStartChanges(req, parent);
+      }
+      const out = await resumeNativeRun(run.run_id, mode, changes);
       if (mine !== seq.current) return false;
       setStarting(false);
       if ("error" in out) {

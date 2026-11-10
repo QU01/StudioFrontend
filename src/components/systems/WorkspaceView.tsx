@@ -14,6 +14,8 @@
 // - Selección de nodo compartida entre Requisitos, Interfaces y Presupuestos; por defecto la raíz.
 // - Tras cada veredicto automático listo, se guarda su resumen con la misma clave que usa el
 //   catálogo, para que su chip de aprobación salga ya resuelto al volver.
+// - Firma (17-10, D-347): el rail abre `SignBaselineDialog` con el veredicto listo; tras aprobar
+//   se reevalúa con la misma campaña y el rail pinta la aprobación que devuelve el servidor.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -32,6 +34,7 @@ import type {
   CatalogVersion,
   CauseWaiverHint,
   SystemVersionResponse,
+  Verdict,
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
@@ -44,6 +47,7 @@ import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
 import { EvidenceDialog, type EvidenceTarget } from "./EvidenceDialog";
 import { VcrmPanel, evidenceAction, type WaivableCause } from "./VcrmPanel";
+import { SignBaselineDialog } from "./SignBaselineDialog";
 import { WaiverDialog } from "./WaiverDialog";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
@@ -129,6 +133,9 @@ export function WorkspaceView({
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceTarget | null>(null);
   const [waiverAviso, setWaiverAviso] = useState<CauseWaiverHint | null>(null);
   const [dialogKey, setDialogKey] = useState(0);
+  // Firma (S10, D-347): el veredicto que se revisa queda fijado al abrir; se remonta en cada apertura.
+  const [signVerdict, setSignVerdict] = useState<Verdict | null>(null);
+  const [signOpen, setSignOpen] = useState(false);
   // Asistente de lanzamiento (S8b): se remonta en cada apertura para empezar limpio.
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardKey, setWizardKey] = useState(0);
@@ -319,6 +326,28 @@ export function WorkspaceView({
     retryVerdict();
   };
 
+  /** «Firmar baseline»: congela el veredicto listo y abre el diálogo limpio. */
+  const openSign = () => {
+    if (verdictState.status !== "ready") return;
+    setDialogKey((n) => n + 1);
+    setSignVerdict(verdictState.verdict);
+    setSignOpen(true);
+  };
+  /** Cerrar sin firmar; si el diálogo recargó un veredicto distinto, el rail también se recalcula. */
+  const onSignClosed = (verdictChanged: boolean) => {
+    setSignOpen(false);
+    if (verdictChanged) retryVerdict();
+  };
+  /**
+   * Aprobación aceptada por el servidor: nueva evaluación con la misma campaña, para que
+   * `aprobacion.vigente` llegue del servidor y el rail pinte el chip; con el veredicto automático,
+   * el efecto de arriba vuelve a guardar el resumen del catálogo (`rememberVerdictSummary`).
+   */
+  const onApproved = () => {
+    setSignOpen(false);
+    retryVerdict();
+  };
+
   const changeCampaign = (campaignId: string | null) => {
     setVerdictState({ status: "loading" });
     setEvaluatedCampaignId(campaignId);
@@ -506,6 +535,18 @@ export function WorkspaceView({
         onClose={() => setWaiverAviso(null)}
         onRecorded={onHumanRecorded}
       />
+      {signVerdict ? (
+        <SignBaselineDialog
+          key={`sign-${dialogKey}`}
+          open={signOpen}
+          name={name}
+          version={version}
+          systemName={title}
+          verdict={signVerdict}
+          onClose={onSignClosed}
+          onApproved={onApproved}
+        />
+      ) : null}
 
       <GateRail
         verdictState={verdictState}
@@ -516,6 +557,7 @@ export function WorkspaceView({
         onRetry={retryVerdict}
         openGate={causesOpenGate}
         onOpenGate={onOpenGate}
+        onSign={openSign}
       />
 
       <div

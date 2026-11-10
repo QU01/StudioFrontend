@@ -10,21 +10,26 @@
 //   (`campaignOption`). La campaña del veredicto automático no se repite como opción explícita:
 //   elegirla equivale a la opción automática, y así una campaña heredada de otra versión también
 //   aparece (en la propia opción automática).
+// - «Firmar baseline» (17-10, D-347) a la derecha del selector, según `signAvailability`: primario
+//   si se puede firmar; deshabilitado con el motivo visible y `aria-describedby` si no; con una
+//   aprobación vigente, el chip «Aprobada por {firmante} · {fecha}» con los datos del servidor.
 // - Ningún estado se inventa (T-17-18): cargando → «Evaluando…»; error → «—» y aviso con
 //   «Reintentar».
 
-import type { CSSProperties } from "react";
+import { useId, useMemo, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import {
   campaignOption,
   campaignStateKind,
   gateDisplay,
+  signAvailability,
   type CampaignOption,
   type CampaignStateKind,
 } from "@/lib/systemsModel";
 import type { CampaignStatus, DiscardedCampaign, Gate, Verdict, VerdictCampaign } from "@/lib/systemsTypes";
-import { FOCUS_RING, StatusGlyph, SysButton, TONES, type Tone } from "./ui";
+import { useAuth } from "@/components/auth/AuthContext";
+import { FOCUS_RING, StatusChip, StatusGlyph, SysButton, TONES, type Tone } from "./ui";
 
 export type VerdictState =
   | { status: "loading" }
@@ -116,6 +121,7 @@ export function GateRail({
   onRetry,
   openGate,
   onOpenGate,
+  onSign,
 }: {
   verdictState: VerdictState;
   campaigns: CampaignStatus[] | null;
@@ -127,8 +133,14 @@ export function GateRail({
   openGate: string | null;
   /** Pulsar un gate: abre (o cierra, si ya estaba abierto) su panel de causas. */
   onOpenGate: (gateId: string, button: HTMLButtonElement) => void;
+  /** «Firmar baseline»: abre el diálogo de firma (sólo se ofrece si `signAvailability` lo permite). */
+  onSign: () => void;
 }) {
   const t = useT();
+  const { locale } = useLocale();
+  const { user } = useAuth();
+  const uid = useId();
+  const dateFmt = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }), [locale]);
   const descartadas = auto?.descartadas ?? [];
   const autoCampaign = auto?.campana ?? null;
   const ctx = {
@@ -171,6 +183,62 @@ export function GateRail({
     !explicit.some((e) => e.option.id === evaluatedCampaignId);
 
   const views = gateViews(t, verdictState);
+
+  // «Firmar baseline» (D-347): habilitado, deshabilitado con su motivo visible o, con la versión
+  // aprobada, sustituido por el chip con la identidad y la fecha que devuelve el servidor.
+  const errorId = `${uid}-verdict-error`;
+  const reasonId = `${uid}-sign-reason`;
+  const sign = signAvailability(verdictState.status === "ready" ? verdictState.verdict : null);
+  const vigente = verdictState.status === "ready" ? (verdictState.verdict.aprobacion?.vigente ?? null) : null;
+  let signArea;
+  if (sign.reason?.kind === "approved" && vigente) {
+    // Identidad (vetable, 17-13): el usuario actual por su nombre; otro, por su id «#{autor}».
+    const autor = vigente.autor;
+    const signer =
+      autor == null
+        ? t("systems.common.none")
+        : user && String(autor) === String(user.id)
+          ? user.username
+          : `#${autor}`;
+    const parsed = vigente.fecha ? new Date(vigente.fecha) : null;
+    const date = parsed && !Number.isNaN(parsed.getTime()) ? dateFmt.format(parsed) : (vigente.fecha ?? t("systems.common.none"));
+    signArea = (
+      <StatusChip
+        tone="success"
+        icon={CircleCheck}
+        label={t("systems.gates.approved", { signer, date })}
+        title={vigente.veredicto_sha256 ? `sha256 ${vigente.veredicto_sha256}` : undefined}
+      />
+    );
+  } else if (sign.canSign) {
+    signArea = (
+      <SysButton variant="primary" onClick={onSign}>
+        {t("systems.gates.sign")}
+      </SysButton>
+    );
+  } else {
+    // El motivo siempre visible y enlazado (§Accesibilidad); con el veredicto fallido, el aviso
+    // de error del rail ya es el motivo.
+    let reason: string | null = null;
+    if (verdictState.status === "loading") reason = t("systems.gates.evaluating");
+    else if (verdictState.status === "ready") {
+      if (sign.reason?.kind === "gate") reason = t("systems.gates.signBlocked", { gate: sign.reason.gate });
+      else if (sign.reason?.kind === "noCampaign") reason = t("systems.gates.signNoCampaign");
+      else reason = t("systems.gates.signNotApprovable");
+    }
+    signArea = (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <SysButton variant="primary" disabled aria-describedby={reason ? reasonId : errorId}>
+          {t("systems.gates.sign")}
+        </SysButton>
+        {reason ? (
+          <span id={reasonId} style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4, color: "var(--ink-muted)", maxWidth: 280 }}>
+            {reason}
+          </span>
+        ) : null}
+      </span>
+    );
+  }
 
   return (
     <div
@@ -231,7 +299,7 @@ export function GateRail({
 
       {verdictState.status === "error" ? (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-          <span role="alert" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4, color: TONES.error.text }}>
+          <span id={errorId} role="alert" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4, color: TONES.error.text }}>
             {t("systems.gates.verdictFailed")}
             {verdictState.message ? ` ${verdictState.message}` : ""}
           </span>
@@ -265,6 +333,8 @@ export function GateRail({
           ))}
         </select>
       </label>
+
+      {signArea}
     </div>
   );
 }

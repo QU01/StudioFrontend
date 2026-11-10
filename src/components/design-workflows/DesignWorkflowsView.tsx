@@ -45,6 +45,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { DesignersView } from "@/components/designers/DesignersView";
 import { useTourStore } from "@/store/tourStore";
+import { useDesignRunNavigation } from "@/stores/designRunNavigation";
 import { WorkflowBuilder, type StageId } from "./builder/WorkflowBuilder";
 import { CampaignRunMonitor } from "./run/CampaignRunMonitor";
 import { DesignTour, DESIGN_TOUR_ID } from "./DesignTour";
@@ -163,6 +164,19 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
   }, [hydrateTours]);
 
   const showTourInvite = !inviteDismissed && !tourCompleted.includes(DESIGN_TOUR_ID);
+
+  // Corrida exacta pedida desde Sistemas (17-07, D-341): `openDesignRun(runId)`
+  // deja el id en el store, `page.tsx` activa esta vista y aquí se consume y se
+  // abre el nivel `run`. El setState va en el callback de la suscripción, no en
+  // el cuerpo del efecto (mismo patrón que la de Phy en page.tsx).
+  useEffect(() => {
+    return useDesignRunNavigation.subscribe((state, prev) => {
+      if (state.pendingRunId && state.pendingRunId !== prev.pendingRunId) {
+        const runId = useDesignRunNavigation.getState().consumePending();
+        if (runId) setLevel({ level: "run", runId, workflowRef: null });
+      }
+    });
+  }, []);
 
   /**
    * Cada tramo del tour vive en una rama distinta de esta vista. El runner

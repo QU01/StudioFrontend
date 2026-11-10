@@ -72,10 +72,12 @@ export function PhyModelsView({ active }: PhyModelsViewProps) {
     const nav = usePhyNavigation.getState();
     if (!nav.pendingModelId || list === null) return;
     const id = nav.consumePending();
+    // Corrida exacta pedida desde Sistemas (17-07, D-341); se consume siempre.
+    const runId = nav.consumePendingRunId();
     const target = id ? list.find((m) => m.id === id) : undefined;
     if (!id || !target || !target.available || !target.api_base) return;
     setSelected(id);
-    setReopen(null);
+    setReopen(runId ? { modelId: id, runId } : null);
     setView("model");
   }, []);
   useEffect(() => {

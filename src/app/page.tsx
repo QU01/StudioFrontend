@@ -22,6 +22,7 @@ import { ExternalApprovalHost } from "@/components/agent/external/ExternalApprov
 import { PhyModelsView } from "@/components/phy/PhyModelsView";
 import { PrimeRadiantView } from "@/components/prime-radiant/PrimeRadiantView";
 import { usePhyNavigation } from "@/stores/phyNavigation";
+import { useDesignRunNavigation } from "@/stores/designRunNavigation";
 import { CadStudioView } from "@/components/cad/CadStudioView";
 import { useCadNavigation } from "@/stores/cadNavigation";
 import { ProfileView } from "@/components/profile/ProfileView";
@@ -110,6 +111,18 @@ export default function Home() {
     return usePhyNavigation.subscribe((state, prev) => {
       if (state.pendingModelId && state.pendingModelId !== prev.pendingModelId) {
         setActiveView("phy-models");
+      }
+    });
+  }, [setActiveView]);
+
+  // Corrida exacta de una hoja de dominio pedida desde Sistemas (17-07, D-341):
+  // `openDesignRun(runId)` deja el id en el store; aquí sólo se activa la vista
+  // Design (suscripción, sin setState en el cuerpo del efecto). Quién abre el
+  // nivel `run` y consume el id es DesignWorkflowsView.
+  useEffect(() => {
+    return useDesignRunNavigation.subscribe((state, prev) => {
+      if (state.pendingRunId && state.pendingRunId !== prev.pendingRunId) {
+        setActiveView("design-workflows");
       }
     });
   }, [setActiveView]);

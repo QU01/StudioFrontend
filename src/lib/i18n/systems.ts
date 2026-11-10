@@ -279,6 +279,7 @@ export const systemsEn = {
       "The running iteration is interrupted and the campaign is cancelled: it cannot be resumed. Closed iterations and their bundle are kept.",
     stopKeep: "Keep the campaign running",
     stopConfirm: "Stop campaign",
+    openRun: "Open run {run}",
   },
   launch: {
     title: "Launch campaign · {system} v{n}",
@@ -665,6 +666,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
       "La iteración en curso se interrumpe y la campaña queda cancelada: no se puede reanudar. Las iteraciones cerradas y su bundle se conservan.",
     stopKeep: "Seguir con la campaña",
     stopConfirm: "Detener campaña",
+    openRun: "Abrir la corrida {run}",
   },
   launch: {
     title: "Lanzar campaña · {system} v{n}",

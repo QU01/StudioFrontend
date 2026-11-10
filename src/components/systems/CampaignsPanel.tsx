@@ -516,8 +516,11 @@ function CampaignMonitorView({
   const stateLabel =
     campaignStateLabel(t, data) + (data.estado === "no_convergió" ? ` · ${t("systems.camp.diagnostic")}` : "");
   const open = data.iteracion_en_curso;
-  const current = running && open ? open.k + 1 : data.iteraciones_total;
   const lastPoint = data.serie.length > 0 ? data.serie[data.serie.length - 1] : null;
+  // Una sola convención (WR-04): la iteración se nombra por su `k` (desde 0), como en el resto de la
+  // vista, el gráfico y `/iterations/{k}`; la cuenta desde 1 sólo aparece junto al tope, explícita.
+  const currentK = running && open ? open.k : (lastPoint?.k ?? null);
+  const iterCount = running && open ? open.k + 1 : data.iteraciones_total;
   // Un `iNNNN.json` ilegible vacía `iteraciones` y `serie` aunque haya cerradas (WR-02, D-282).
   const itersUnreadable = data.iteraciones_ilegibles === true;
   const residualColor = TONES[residualTone(lastPoint?.residual_max)].text;
@@ -556,9 +559,12 @@ function CampaignMonitorView({
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span style={figureLabel}>{t("systems.camp.iteration")}</span>
             <span style={{ ...figureValue, color: "var(--ink-primary)" }}>
-              {formatNumber(current, locale, 0)}
+              {currentK === null ? "—" : formatNumber(currentK, locale, 0)}
               <span style={figureSuffix}>
-                {t("systems.camp.max", { n: formatNumber(data.topes?.iteraciones ?? null, locale, 0) })}
+                {t("systems.camp.iterOfMax", {
+                  n: formatNumber(iterCount, locale, 0),
+                  max: formatNumber(data.topes?.iteraciones ?? null, locale, 0),
+                })}
               </span>
             </span>
           </div>

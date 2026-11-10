@@ -280,6 +280,10 @@ export const systemsEn = {
     stopKeep: "Keep the campaign running",
     stopConfirm: "Stop campaign",
     openRun: "Open run {run}",
+    trendAria: "Max residual from {start} to {end} times the tolerance over {n} iterations",
+    compLabel: "{node} · {ref}",
+    compSkipped: "{node} · no new run",
+    liveFinal: "Campaign {id}: {state}",
   },
   launch: {
     title: "Launch campaign · {system} v{n}",
@@ -667,6 +671,10 @@ export const systemsEs: Widen<typeof systemsEn> = {
     stopKeep: "Seguir con la campaña",
     stopConfirm: "Detener campaña",
     openRun: "Abrir la corrida {run}",
+    trendAria: "Residual máximo de {start} a {end} veces la tolerancia en {n} iteraciones",
+    compLabel: "{node} · {ref}",
+    compSkipped: "{node} · sin corrida nueva",
+    liveFinal: "Campaña {id}: {state}",
   },
   launch: {
     title: "Lanzar campaña · {system} v{n}",

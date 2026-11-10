@@ -294,6 +294,13 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(shapeErrors(form)[fieldDomId("requirements", form.requirements[1].key, "value")], "required");
   form.requirements[1].values.value = "x";
   assert.equal(shapeErrors(form)[fieldDomId("requirements", form.requirements[1].key, "value")], "number");
+
+  // 17-12: una interfaz sin variables es un error de forma (el esquema exige al menos una).
+  assert.ok(form.interfaces.length > 0, "la baseline de prueba trae interfaces");
+  const ifKey = form.interfaces[0].key;
+  assert.equal(shapeErrors(form)[fieldDomId("interfaces", ifKey, "variables")], undefined);
+  form.interfaces[0].values.variables = [];
+  assert.equal(shapeErrors(form)[fieldDomId("interfaces", ifKey, "variables")], "required");
 }
 
 // ── Borrador ─────────────────────────────────────────────────────────────────

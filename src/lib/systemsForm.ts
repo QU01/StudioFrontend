@@ -620,6 +620,8 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     req("interfaces", key, "id", v.id);
     req("interfaces", key, "from_node", v.from_node);
     req("interfaces", key, "to_node", v.to_node);
+    // El esquema exige al menos una variable por interfaz (17-12): se marca en el botón «Añadir variable».
+    if (v.variables.length === 0) errs[fieldDomId("interfaces", key, "variables")] = "required";
     for (const { key: vk, values: x } of v.variables) {
       req("interfaces", vk, "nombre", x.nombre);
       req("interfaces", vk, "from_output", x.from_output);

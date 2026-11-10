@@ -393,6 +393,7 @@ export function RowTable<R extends { key: string }>({
   onRemove,
   nested = false,
   addId,
+  addError,
 }: {
   title: string;
   /** Singular del elemento («requisito»), para «Añadir {item}» y «Eliminar {item} {id}». */
@@ -409,6 +410,8 @@ export function RowTable<R extends { key: string }>({
   nested?: boolean;
   /** Id del botón «Añadir» (para devolver el foco o llegar a él desde un hallazgo). */
   addId?: string;
+  /** Error de forma de la lista entera (p. ej. «al menos una variable»), bajo el botón «Añadir». */
+  addError?: string;
 }) {
   const t = useT();
   return (
@@ -489,9 +492,26 @@ export function RowTable<R extends { key: string }>({
         )}
         <tr>
           <td colSpan={2} style={{ paddingTop: nested ? 4 : 8, borderTop: "1px solid var(--sys-divider)" }}>
-            <SysButton id={addId} variant={nested ? "ghost" : "secondary"} size="compact" icon={Plus} onClick={onAdd}>
+            <SysButton
+              id={addId}
+              variant={nested ? "ghost" : "secondary"}
+              size="compact"
+              icon={Plus}
+              onClick={onAdd}
+              aria-invalid={addError ? true : undefined}
+              aria-describedby={addError && addId ? `${addId}-err` : undefined}
+              style={addError ? { border: `1px solid ${ERROR_TEXT}` } : undefined}
+            >
               {t("systems.form.add", { item: itemLabel })}
             </SysButton>
+            {addError ? (
+              <span
+                id={addId ? `${addId}-err` : undefined}
+                style={{ display: "block", marginTop: 4, fontSize: 12, lineHeight: 1.4, color: ERROR_TEXT }}
+              >
+                {addError}
+              </span>
+            ) : null}
           </td>
         </tr>
       </tbody>

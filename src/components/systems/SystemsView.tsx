@@ -14,6 +14,7 @@
 // Las variables `--sys-*` [C-1] se declaran aquí, una sola vez, para toda la vista.
 
 import { useState } from "react";
+import { CatalogView } from "./CatalogView";
 import { SYS_VARS } from "./ui";
 
 export type SystemsRoute = { screen: "catalog" };
@@ -22,11 +23,8 @@ export function SystemsView({ active }: { active: boolean }) {
   const [route] = useState<SystemsRoute>({ screen: "catalog" });
 
   return (
-    <div
-      style={{ ...SYS_VARS, minHeight: "100%", background: "var(--surface-0)" }}
-      data-screen={route.screen}
-      data-active={active}
-    />
-    // La pantalla «catalog» (CatalogView) se monta en el commit siguiente de 17-04.
+    <div style={{ ...SYS_VARS, minHeight: "100%", background: "var(--surface-0)" }}>
+      {route.screen === "catalog" ? <CatalogView active={active} /> : null}
+    </div>
   );
 }

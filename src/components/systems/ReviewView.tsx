@@ -179,14 +179,12 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
       const res = await publishSystem(request);
       if ("ok" in res) {
         const diff = result?.diff ?? null;
-        try {
-          await mirrorSystemAfterPublish(res.data, {
-            origen: form.origin ? { version: form.origin.version, sha256: form.origin.sha256 } : null,
-            cambios: diff ? diff.resumen.added + diff.resumen.removed + diff.resumen.modified : null,
-          });
-        } catch {
-          // El espejo Django es best-effort (D-235): el registro en disco ya tiene la versión.
-        }
+        // El espejo Django es best-effort (D-235): el registro en disco ya tiene la versión, así que
+        // se lanza sin esperarlo (WR-05); un Django lento o colgado no deja el botón en «publicando».
+        void mirrorSystemAfterPublish(res.data, {
+          origen: form.origin ? { version: form.origin.version, sha256: form.origin.sha256 } : null,
+          cambios: diff ? diff.resumen.added + diff.resumen.removed + diff.resumen.modified : null,
+        }).catch(() => undefined);
         try {
           window.localStorage.removeItem(formDraftKey(form));
         } catch {

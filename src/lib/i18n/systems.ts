@@ -380,6 +380,8 @@ export const systemsEn = {
     interrupted:
       "The campaign was interrupted (the backend restarted or closed). You can resume it from the last closed iteration.",
     offline: "No connection to the backend · retrying",
+    gone: "This campaign no longer exists for this version · monitoring stopped",
+    unreadable: "The campaign state on disk cannot be read · monitoring stopped",
     live: "Iteration {n} closed · max residual {r} times the tolerance",
     emptyTitle: "This version has no campaigns yet",
     emptyBody: "Launch one to converge the interfaces and gather evidence for the VCRM.",
@@ -398,6 +400,7 @@ export const systemsEn = {
     final: "final",
     noRows: "No variables to show with this filter.",
     iterationFailed: "Could not read iteration {k}.",
+    iterationUnreadable: "Iteration {k} is unreadable on disk; it will not be requested again.",
     listFailed: "Could not read the campaigns of this version.",
   },
   launch: {
@@ -917,6 +920,8 @@ export const systemsEs: Widen<typeof systemsEn> = {
     interrupted:
       "La campaña se interrumpió (el backend se reinició o se cerró). Puedes reanudarla desde la última iteración cerrada.",
     offline: "Sin conexión con el backend · reintentando",
+    gone: "Esta campaña ya no existe para esta versión · se ha dejado de sondear",
+    unreadable: "El estado de la campaña en disco no se puede leer · se ha dejado de sondear",
     live: "Iteración {n} cerrada · residual máximo {r} veces la tolerancia",
     emptyTitle: "Esta versión aún no tiene campañas",
     emptyBody: "Lanza una para converger las interfaces y obtener evidencia para la VCRM.",
@@ -935,6 +940,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
     final: "final",
     noRows: "No hay variables que mostrar con este filtro.",
     iterationFailed: "No se pudo leer la iteración {k}.",
+    iterationUnreadable: "La iteración {k} está ilegible en disco; no se volverá a pedir.",
     listFailed: "No se pudieron leer las campañas de esta versión.",
   },
   launch: {

@@ -122,6 +122,40 @@ async function getJson<T>(url: string): Promise<T | null> {
   }
 }
 
+/**
+ * Lectura discriminada para el monitor (WR-01): distingue lo que no va a cambiar reintentando
+ * (`gone`: 404/422, la campaña no existe o es de otra baseline; `unreadable`: 409
+ * `estado_ilegible`) de un fallo transitorio (`offline`: sin token, red, 5xx u otro estado).
+ */
+export type MonitorRead<T> =
+  | { ok: true; data: T }
+  | { gone: true; mensaje: string }
+  | { unreadable: true; mensaje: string }
+  | { offline: true };
+
+async function readJson<T>(url: string): Promise<MonitorRead<T>> {
+  if (!getAccessToken()) return { offline: true };
+  let res: Response;
+  try {
+    res = await fetchWithAuth(url);
+  } catch {
+    return { offline: true };
+  }
+  if (res.ok) {
+    try {
+      return { ok: true, data: (await res.json()) as T };
+    } catch {
+      return { offline: true };
+    }
+  }
+  if (res.status === 404 || res.status === 422 || res.status === 409) {
+    const d = await readDetail(res);
+    const mensaje = d.errors[0]?.mensaje ?? d.text ?? "";
+    return res.status === 409 ? { unreadable: true, mensaje } : { gone: true, mensaje };
+  }
+  return { offline: true };
+}
+
 function postJson(url: string, body: unknown): Promise<Response> {
   return fetchWithAuth(url, {
     method: "POST",
@@ -300,28 +334,42 @@ export async function listCampaigns(name: string, version: string): Promise<Camp
   return Array.isArray(body.campaigns) ? body.campaigns : [];
 }
 
-/** Estado con la ventana de iteraciones y la iteración viva (17-03). */
+function monitorUrl(name: string, version: string, cid: string, opts: { desde?: number; limite?: number }): string {
+  const params = new URLSearchParams();
+  if (opts.desde !== undefined) params.set("desde", String(opts.desde));
+  if (opts.limite !== undefined) params.set("limite", String(opts.limite));
+  const qs = params.toString();
+  return `${campaignUrl(name, version, cid)}${qs ? `?${qs}` : ""}`;
+}
+
+/** Estado con la ventana de iteraciones y la iteración viva (17-03), discriminando el fallo (WR-01). */
+export function readCampaignMonitor(
+  name: string,
+  version: string,
+  cid: string,
+  opts: { desde?: number; limite?: number } = {},
+): Promise<MonitorRead<CampaignMonitor>> {
+  return readJson<CampaignMonitor>(monitorUrl(name, version, cid, opts));
+}
+
+/** Como `readCampaignMonitor`, tolerante: `null` ante cualquier fallo. */
 export async function getCampaignMonitor(
   name: string,
   version: string,
   cid: string,
   opts: { desde?: number; limite?: number } = {},
 ): Promise<CampaignMonitor | null> {
-  const params = new URLSearchParams();
-  if (opts.desde !== undefined) params.set("desde", String(opts.desde));
-  if (opts.limite !== undefined) params.set("limite", String(opts.limite));
-  const qs = params.toString();
-  return getJson<CampaignMonitor>(`${campaignUrl(name, version, cid)}${qs ? `?${qs}` : ""}`);
+  return getJson<CampaignMonitor>(monitorUrl(name, version, cid, opts));
 }
 
-/** Una iteración con TODOS sus residuales (17-03). */
-export function getCampaignIteration(
+/** Una iteración con TODOS sus residuales (17-03), discriminando el fallo (WR-01). */
+export function readCampaignIteration(
   name: string,
   version: string,
   cid: string,
   k: number,
-): Promise<IterationSummary | null> {
-  return getJson<IterationSummary>(`${campaignUrl(name, version, cid)}/iterations/${encodeURIComponent(String(k))}`);
+): Promise<MonitorRead<IterationSummary>> {
+  return readJson<IterationSummary>(`${campaignUrl(name, version, cid)}/iterations/${encodeURIComponent(String(k))}`);
 }
 
 export type CampaignActionResult = { ok: true; data: CampaignStatus } | { conflict: Finding };

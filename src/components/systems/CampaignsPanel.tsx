@@ -6,8 +6,10 @@
 //   `key = campaign_id` para que cambiar de campaña empiece de cero sin efectos que reinicien estado.
 // - Sondeo del contrato acotado de 17-03 (`getCampaignMonitor` con `limite: 10`): `setTimeout`
 //   recursivo cada `POLL_MS`, sólo con la vista activa, la pestaña visible y la campaña no
-//   terminal; la primera lectura se hace también con una campaña terminal (T-17-22). Un fallo no
-//   borra el último dato: avisa «Sin conexión con el backend · reintentando» y reintenta.
+//   terminal; la primera lectura se hace también con una campaña terminal (T-17-22). Un fallo de
+//   red o un 5xx no borra el último dato: avisa «Sin conexión con el backend · reintentando» y
+//   reintenta con retroceso exponencial. Un 404 (campaña desaparecida) o un 409
+//   `estado_ilegible` detienen el sondeo y muestran el motivo (WR-01).
 // - Estado actual primero: iteración en curso sobre su tope, residual máximo de la última cerrada,
 //   corridas sobre su tope y qué hace cada componente de la iteración abierta.
 // - Detener pide confirmación destructiva (T-17-24); una interrumpida ofrece «Reanudar campaña».
@@ -17,7 +19,14 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleX, Contrast, Square } from "lucide-react";
 import { useLocale, useT } from "@/lib/i18n";
-import { cancelCampaign, getCampaignIteration, getCampaignMonitor, resumeCampaign } from "@/lib/systems";
+import {
+  cancelCampaign,
+  getCampaignMonitor,
+  readCampaignIteration,
+  readCampaignMonitor,
+  resumeCampaign,
+  type MonitorRead,
+} from "@/lib/systems";
 import { campaignStateKind, formatNumber, isTerminalCampaign, residualTone } from "@/lib/systemsModel";
 import type {
   CampaignEstado,
@@ -44,6 +53,8 @@ import { FilterChip, FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Ton
 
 /** Cadencia del sondeo (D-343; las iteraciones duran minutos). */
 export const POLL_MS = 2000;
+/** Tope del retroceso exponencial cuando el backend no responde (WR-01). */
+const MAX_BACKOFF_MS = 30000;
 /** Iteraciones por ventana del monitor y por página del historial (D-343). */
 const WINDOW = 10;
 
@@ -243,6 +254,21 @@ const figureSuffix: CSSProperties = { fontSize: 14, fontWeight: 400, color: "var
 const cardTitle: CSSProperties = { margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.4, color: "var(--ink-primary)" };
 const noteStyle: CSSProperties = { fontSize: 12, fontWeight: 400, lineHeight: 1.4, color: "var(--ink-muted)" };
 
+/** Fallo que no se arregla reintentando (WR-01): campaña desaparecida o estado ilegible. */
+type Halted = { kind: "gone" | "unreadable"; mensaje: string };
+
+function haltedOf<T>(r: MonitorRead<T>): Halted | null {
+  if ("gone" in r) return { kind: "gone", mensaje: r.mensaje };
+  if ("unreadable" in r) return { kind: "unreadable", mensaje: r.mensaje };
+  return null;
+}
+
+/** Aviso de un fallo definitivo, con el detalle del servidor si lo trae. */
+function haltedText(t: Translate, h: Halted): string {
+  const base = t(h.kind === "gone" ? "systems.camp.gone" : "systems.camp.unreadable");
+  return h.mensaje ? `${base} (${h.mensaje})` : base;
+}
+
 function CampaignMonitorView({
   name,
   version,
@@ -271,6 +297,7 @@ function CampaignMonitorView({
   const { locale } = useLocale();
   const [data, setData] = useState<CampaignMonitor | null>(null);
   const [offline, setOffline] = useState(false);
+  const [halted, setHalted] = useState<Halted | null>(null);
   const [pollKey, setPollKey] = useState(0);
   const [announce, setAnnounce] = useState<Announcement | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -282,7 +309,7 @@ function CampaignMonitorView({
   // páginas anteriores pedidas bajo demanda; y las completas de `/iterations/{k}`.
   const [iters, setIters] = useState<IterationSummary[]>([]);
   const [full, setFull] = useState<Record<number, IterationSummary>>({});
-  const [fullFailed, setFullFailed] = useState<number | null>(null);
+  const [fullFailed, setFullFailed] = useState<{ k: number; halted: Halted | null } | null>(null);
   const [detailK, setDetailK] = useState<number | null>(null);
   const [showIn, setShowIn] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -293,31 +320,44 @@ function CampaignMonitorView({
     if (!active || !visible) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
 
     const tick = async () => {
-      let m: CampaignMonitor | null = null;
+      let r: MonitorRead<CampaignMonitor>;
       try {
-        m = await getCampaignMonitor(name, version, cid, { limite: WINDOW });
+        r = await readCampaignMonitor(name, version, cid, { limite: WINDOW });
       } catch {
-        m = null;
+        r = { offline: true };
       }
       if (cancelled) return;
       const prev = lastRef.current;
+      const m = "ok" in r ? r.data : null;
       if (m) {
+        failures = 0;
         lastRef.current = m;
         setData(m);
         setOffline(false);
+        setHalted(null);
         const windowIters = m.iteraciones ?? [];
         if (windowIters.length > 0) setIters((cur) => mergeByK(cur, windowIters));
         const a = announcementFor(prev, m);
         if (a) setAnnounce(a);
       } else {
-        // El último dato se conserva; sólo se avisa.
+        const stop = haltedOf(r);
+        if (stop) {
+          // 404 o 409 `estado_ilegible`: reintentar no lo arregla; se detiene el sondeo (WR-01).
+          setOffline(false);
+          setHalted(stop);
+          return;
+        }
+        // Red o 5xx: el último dato se conserva; sólo se avisa y se reintenta con retroceso.
+        failures += 1;
         setOffline(true);
       }
       const estado = m?.estado ?? prev?.estado ?? listedEstado;
       if (isTerminalCampaign(estado)) return; // terminal: se detiene el sondeo.
-      timer = setTimeout(() => void tick(), POLL_MS);
+      const delay = failures === 0 ? POLL_MS : Math.min(POLL_MS * 2 ** failures, MAX_BACKOFF_MS);
+      timer = setTimeout(() => void tick(), delay);
     };
 
     void tick();
@@ -347,19 +387,21 @@ function CampaignMonitorView({
     const k = detailKey;
     requestedRef.current.add(k);
     void (async () => {
-      let it: IterationSummary | null = null;
+      let r: MonitorRead<IterationSummary>;
       try {
-        it = await getCampaignIteration(name, version, cid, k);
+        r = await readCampaignIteration(name, version, cid, k);
       } catch {
-        it = null;
+        r = { offline: true };
       }
-      if (it) {
-        const got = it;
+      if ("ok" in r) {
+        const got = r.data;
         setFull((cur) => ({ ...cur, [k]: got }));
-        setFullFailed((f) => (f === k ? null : f));
+        setFullFailed((f) => (f?.k === k ? null : f));
       } else {
-        requestedRef.current.delete(k);
-        setFullFailed(k);
+        const stop = haltedOf(r);
+        // Una iteración ilegible (409) no se vuelve a pedir; un 404 o un fallo de red, sí.
+        if (stop?.kind !== "unreadable") requestedRef.current.delete(k);
+        setFullFailed({ k, halted: stop });
       }
     })();
   }, [name, version, cid, detailKey, wantFull, hasFull]);
@@ -432,12 +474,19 @@ function CampaignMonitorView({
     </div>
   );
 
+  const haltedNotice = halted ? <Notice tone="err">{haltedText(t, halted)}</Notice> : null;
+
   if (!data) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {haltedNotice}
         {offline ? <Notice tone="warn">{t("systems.camp.offline")}</Notice> : null}
-        <Skeleton style={{ height: 160 }} />
-        <Skeleton style={{ height: 240 }} />
+        {halted ? null : (
+          <>
+            <Skeleton style={{ height: 160 }} />
+            <Skeleton style={{ height: 240 }} />
+          </>
+        )}
         {liveRegion}
       </div>
     );
@@ -457,6 +506,7 @@ function CampaignMonitorView({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {haltedNotice}
       {offline ? <Notice tone="warn">{t("systems.camp.offline")}</Notice> : null}
       {actionError ? <Notice tone="err">{actionError}</Notice> : null}
 
@@ -575,7 +625,8 @@ function CampaignMonitorView({
             const includeOk = showIn || allIn;
             // Mientras llega la completa se ven las no ok de la recortada (no hay filas ok en ella).
             const source = complete ?? trimmed;
-            const pendingFull = wantFull && !hasFull && fullFailed !== detailKey;
+            const failedHere = fullFailed?.k === detailKey ? fullFailed : null;
+            const pendingFull = wantFull && !hasFull && failedHere === null;
             const rows = sortRows(
               (source?.residuales ?? []).filter(
                 (r) => (includeOk || r.estado !== "ok") && (!residualFilter || r.interfaz === residualFilter),
@@ -629,9 +680,13 @@ function CampaignMonitorView({
                     </SysButton>
                   ) : null}
                 </div>
-                {fullFailed === detailKey ? (
+                {failedHere ? (
                   <div style={{ marginBottom: 12 }}>
-                    <Notice tone="err">{t("systems.camp.iterationFailed", { k: detailKey })}</Notice>
+                    <Notice tone="err">
+                      {failedHere.halted?.kind === "unreadable"
+                        ? t("systems.camp.iterationUnreadable", { k: detailKey })
+                        : t("systems.camp.iterationFailed", { k: detailKey })}
+                    </Notice>
                   </div>
                 ) : null}
                 {pendingFull ? (

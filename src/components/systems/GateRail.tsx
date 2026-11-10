@@ -2,9 +2,9 @@
 
 // Rail de gates del espacio de trabajo (fase 17, UI-SPEC §S4, D-344, D-346).
 //
-// - Seis indicadores G1–G6 con el estado del veredicto que pide `WorkspaceView` con la campaña
-//   evaluada. En este plan son sólo indicadores; 17-09 los convierte en botones que abren el
-//   panel de causas.
+// - Seis gates G1–G6 con el estado del veredicto que pide `WorkspaceView` con la campaña
+//   evaluada. Cada gate es un botón (17-09, D-344) con `aria-pressed` y `aria-controls` hacia el
+//   panel de causas, que se abre desde cualquier pestaña con el rail visible.
 // - El selector «Campaña evaluada (G3–G6)» empieza en automático (sin `campaign_id`: elige el
 //   servidor) y lista las campañas de esta versión con la elegibilidad que devuelve el servidor
 //   (`campaignOption`). La campaña del veredicto automático no se repite como opción explícita:
@@ -114,6 +114,8 @@ export function GateRail({
   evaluatedCampaignId,
   onEvaluatedCampaignChange,
   onRetry,
+  openGate,
+  onOpenGate,
 }: {
   verdictState: VerdictState;
   campaigns: CampaignStatus[] | null;
@@ -121,6 +123,10 @@ export function GateRail({
   evaluatedCampaignId: string | null;
   onEvaluatedCampaignChange: (campaignId: string | null) => void;
   onRetry: () => void;
+  /** Gate cuyo panel de causas está abierto (`null` si ninguno). */
+  openGate: string | null;
+  /** Pulsar un gate: abre (o cierra, si ya estaba abierto) su panel de causas. */
+  onOpenGate: (gateId: string, button: HTMLButtonElement) => void;
 }) {
   const t = useT();
   const descartadas = auto?.descartadas ?? [];
@@ -179,29 +185,48 @@ export function GateRail({
       }}
     >
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
-        {views.map((g) => (
-          <li
-            key={g.id}
-            title={g.title}
-            style={{
-              height: 44,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "0 12px",
-              borderRadius: 12,
-              border: `1px solid ${g.blocked ? "rgba(239,68,68,0.55)" : "var(--sys-line)"}`,
-              background: "var(--surface-1)",
-              fontSize: 14,
-              lineHeight: 1.5,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <StatusGlyph tone={g.tone} icon={g.icon} spin={g.spin} size={16} />
-            <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>{g.id}</span>
-            <span style={{ fontWeight: 400, color: TONES[g.tone].text }}>{g.label}</span>
-          </li>
-        ))}
+        {views.map((g) => {
+          const pressed = openGate === g.id;
+          const border = pressed
+            ? g.blocked
+              ? "#F87171"
+              : "#5CB4FF"
+            : g.blocked
+              ? "rgba(239,68,68,0.55)"
+              : "var(--sys-line)";
+          return (
+            <li key={g.id}>
+              <button
+                type="button"
+                title={g.title}
+                aria-pressed={pressed}
+                aria-controls="sys-causes-panel"
+                // El elemento pulsado vuelve a recibir el foco al cerrar el panel (Esc o cerrar).
+                onClick={(e) => onOpenGate(g.id, e.currentTarget)}
+                className={FOCUS_RING}
+                style={{
+                  height: 44,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "0 12px",
+                  borderRadius: 12,
+                  border: `1px solid ${border}`,
+                  background: pressed && g.blocked ? "rgba(239,68,68,0.12)" : "var(--surface-1)",
+                  fontFamily: "var(--quasar-font-sans)",
+                  fontSize: 14,
+                  lineHeight: 1.5,
+                  whiteSpace: "nowrap",
+                  cursor: "pointer",
+                }}
+              >
+                <StatusGlyph tone={g.tone} icon={g.icon} spin={g.spin} size={16} />
+                <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>{g.id}</span>
+                <span style={{ fontWeight: 400, color: TONES[g.tone].text }}>{g.label}</span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
 
       {verdictState.status === "error" ? (

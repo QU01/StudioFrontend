@@ -25,7 +25,7 @@ import {
   listCampaigns,
   rememberVerdictSummary,
 } from "@/lib/systems";
-import { nodeStatuses, summarizeVerdict } from "@/lib/systemsModel";
+import { homeNode, nodeStatuses, requirementTrace, summarizeVerdict } from "@/lib/systemsModel";
 import type {
   CampaignMonitor,
   CampaignStatus,
@@ -37,6 +37,7 @@ import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
 import { CampaignsPanel } from "./CampaignsPanel";
+import { CausesPanel } from "./CausesPanel";
 import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
@@ -114,6 +115,13 @@ export function WorkspaceView({
   const [selected, setSelected] = useState<string | null>(null);
   // Interfaz que llega desde la N2 («Ver residuales»): filtra el detalle de la pestaña Campañas.
   const [residualFilter, setResidualFilter] = useState<string | null>(null);
+  // Panel de causas (D-344): gate abierto y botón del rail que recupera el foco al cerrarlo.
+  const [causesGate, setCausesGate] = useState<string | null>(null);
+  const gateButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Peticiones de navegación desde el panel de causas; el `nonce` repite la misma petición.
+  const nonceRef = useRef(0);
+  const [focusRequest, setFocusRequest] = useState<{ reqId: string; nonce: number } | null>(null);
+  const [highlightRequest, setHighlightRequest] = useState<{ rowId: string; nonce: number } | null>(null);
   // Asistente de lanzamiento (S8b): se remonta en cada apertura para empezar limpio.
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardKey, setWizardKey] = useState(0);
@@ -224,6 +232,47 @@ export function WorkspaceView({
   const selectNode = (nodeId: string | null) => {
     if (nodeId === null || nodeId === rootId) onBackToSystem();
     else setSelected(nodeId);
+  };
+
+  // El panel sólo se ve en Verificación; al volver a esa pestaña reaparece con el mismo gate.
+  const causesOpenGate = currentTab === "vcrm" ? causesGate : null;
+  /** Pulsar un gate: abre su panel (cambiando a Verificación) o lo cierra si ya estaba abierto. */
+  const onOpenGate = (gateId: string, button: HTMLButtonElement) => {
+    gateButtonRef.current = button;
+    if (causesOpenGate === gateId) {
+      setCausesGate(null);
+      return;
+    }
+    setCausesGate(gateId);
+    if (currentTab !== "vcrm") {
+      setHighlightRequest(null);
+      onTabChange("vcrm");
+    }
+  };
+  const closeCauses = () => {
+    setCausesGate(null);
+    gateButtonRef.current?.focus();
+  };
+  /** «Abrir requisito»: Requisitos con el nodo del requisito seleccionado y su fila resaltada. */
+  const onOpenRequirement = (reqId: string) => {
+    if (spec) {
+      const row = requirementTrace(spec, verdict?.vcrm?.filas ?? null).byId.get(reqId);
+      if (row) selectNode(homeNode(row) ?? rootId);
+    }
+    nonceRef.current += 1;
+    setFocusRequest({ reqId, nonce: nonceRef.current });
+    onTabChange("requirements");
+  };
+  /** Cambio de pestaña a mano: descarta peticiones de navegación anteriores para no repetirlas al remontar. */
+  const selectTab = (id: WorkspaceTab) => {
+    setFocusRequest(null);
+    setHighlightRequest(null);
+    onTabChange(id);
+  };
+  /** «Ver fila VCRM»: desplaza la VCRM a la fila y la resalta 2 s. */
+  const onViewVcrmRow = (rowId: string) => {
+    nonceRef.current += 1;
+    setHighlightRequest({ rowId, nonce: nonceRef.current });
   };
 
   const changeCampaign = (campaignId: string | null) => {
@@ -401,6 +450,8 @@ export function WorkspaceView({
         evaluatedCampaignId={evaluatedCampaignId}
         onEvaluatedCampaignChange={changeCampaign}
         onRetry={retryVerdict}
+        openGate={causesOpenGate}
+        onOpenGate={onOpenGate}
       />
 
       <div
@@ -427,7 +478,7 @@ export function WorkspaceView({
               aria-selected={selectedTab}
               aria-controls={panelId(x.id)}
               tabIndex={selectedTab ? 0 : -1}
-              onClick={() => onTabChange(x.id)}
+              onClick={() => selectTab(x.id)}
               onKeyDown={(e) => onTabKeyDown(e, i)}
               className={FOCUS_RING}
               style={{
@@ -496,7 +547,7 @@ export function WorkspaceView({
               selectedNodeId={selectedNodeId}
               rootId={rootId}
               onSelectNode={selectNode}
-              focusRequest={null}
+              focusRequest={focusRequest}
             />
           ) : currentTab === "interfaces" ? (
             <N2Panel
@@ -538,19 +589,39 @@ export function WorkspaceView({
               onLaunch={retired ? undefined : openWizard}
             />
           ) : currentTab === "vcrm" ? (
-            <VcrmPanel
-              spec={spec}
-              name={name}
-              version={version}
-              verdict={verdict}
-              verdictLoading={verdictState.status === "loading"}
-              evaluatedCampaignId={evaluatedCampaignId}
-              autoCampaignId={autoCampaignId}
-              highlightRequest={null}
-              onRecordEvidence={() => {}}
-              onRequestWaiver={() => {}}
-              onUseDefaultCampaign={() => changeCampaign(null)}
-            />
+            // Con el panel abierto se reparten el ancho: VCRM ≥ 620 px y panel 340–380 px (§S9).
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 16 }}>
+              <div style={{ flex: 1, minWidth: causesOpenGate ? 620 : 0 }}>
+                <VcrmPanel
+                  spec={spec}
+                  name={name}
+                  version={version}
+                  verdict={verdict}
+                  verdictLoading={verdictState.status === "loading"}
+                  evaluatedCampaignId={evaluatedCampaignId}
+                  autoCampaignId={autoCampaignId}
+                  highlightRequest={highlightRequest}
+                  onRecordEvidence={() => {}}
+                  onRequestWaiver={() => {}}
+                  onUseDefaultCampaign={() => changeCampaign(null)}
+                />
+              </div>
+              {causesOpenGate ? (
+                // Las campañas de diagnóstico se evalúan igual: sus causas salen aquí (D-346).
+                <CausesPanel
+                  gate={causesOpenGate}
+                  spec={spec}
+                  verdict={verdict}
+                  verdictLoading={verdictState.status === "loading"}
+                  onClose={closeCauses}
+                  onOpenRequirement={onOpenRequirement}
+                  onViewVcrmRow={onViewVcrmRow}
+                  onRecordEvidence={() => {}}
+                  onRequestWaiver={() => {}}
+                  canRecordFor={() => false}
+                />
+              ) : null}
+            </div>
           ) : null}
         </section>
       </div>

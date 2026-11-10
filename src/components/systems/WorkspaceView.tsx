@@ -40,17 +40,20 @@ import { CampaignsPanel } from "./CampaignsPanel";
 import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
+import { VcrmPanel } from "./VcrmPanel";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
 export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
 
-/** Pestañas del espacio de trabajo. 17-09 añade la suya aquí. */
+/** Pestañas del espacio de trabajo. */
 const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "requirements", labelKey: "systems.ws.tabs.requirements", tree: true },
   { id: "interfaces", labelKey: "systems.ws.tabs.interfaces", tree: true },
   { id: "budgets", labelKey: "systems.ws.tabs.budgets", tree: true },
   // Campañas oculta el árbol y da todo el ancho al monitor (UI-SPEC §S4, §S8).
   { id: "campaigns", labelKey: "systems.ws.tabs.campaigns", tree: false },
+  // Verificación (VCRM) también da todo el ancho; el panel de causas se reparte con ella (§S9).
+  { id: "vcrm", labelKey: "systems.ws.tabs.vcrm", tree: false },
 ];
 
 type LoadState =
@@ -208,6 +211,9 @@ export function WorkspaceView({
   const rootId = useMemo(() => spec?.product_tree?.find((n) => !n.parent_id)?.id ?? null, [spec]);
   const selectedNodeId = selected ?? rootId;
   const verdict = verdictState.status === "ready" ? verdictState.verdict : null;
+  // Campaña que eligió el servidor en el veredicto automático (sin `campaign_id`): la única con la
+  // que la evidencia sobre un derivado no queda huérfana (D-313).
+  const autoCampaignId = auto?.campana?.campaign_id ?? null;
   // Sin veredicto no hay estado de nodo (T-17-18): el árbol pinta «—».
   const statuses = useMemo(
     () => (spec && verdict ? nodeStatuses(spec, verdict, liveNow) : null),
@@ -530,6 +536,20 @@ export function WorkspaceView({
               onClearResidualFilter={() => setResidualFilter(null)}
               onCampaignsChanged={() => void refreshCampaigns()}
               onLaunch={retired ? undefined : openWizard}
+            />
+          ) : currentTab === "vcrm" ? (
+            <VcrmPanel
+              spec={spec}
+              name={name}
+              version={version}
+              verdict={verdict}
+              verdictLoading={verdictState.status === "loading"}
+              evaluatedCampaignId={evaluatedCampaignId}
+              autoCampaignId={autoCampaignId}
+              highlightRequest={null}
+              onRecordEvidence={() => {}}
+              onRequestWaiver={() => {}}
+              onUseDefaultCampaign={() => changeCampaign(null)}
             />
           ) : null}
         </section>

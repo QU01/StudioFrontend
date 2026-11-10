@@ -359,6 +359,11 @@ export const systemsEn = {
     humanEvidence: "Human evidence {date}",
     waive: "Request waiver",
     record: "Record evidence",
+    download: "Download attachment",
+    downloadFailed: "The attachment could not be downloaded",
+    author: "Author",
+    derivedDefaultOnly: "Record evidence for a derived requirement with the campaign the server proposes ({cid}).",
+    useDefault: "Use {cid}",
   },
   causes: {
     blocked: "{gate} blocked · {n} causes",
@@ -776,6 +781,11 @@ export const systemsEs: Widen<typeof systemsEn> = {
     humanEvidence: "Evidencia humana {date}",
     waive: "Solicitar dispensa",
     record: "Registrar evidencia",
+    download: "Descargar adjunto",
+    downloadFailed: "No se pudo descargar el adjunto",
+    author: "Autor",
+    derivedDefaultOnly: "Registra la evidencia de un derivado con la campaña que propone el servidor ({cid}).",
+    useDefault: "Usar {cid}",
   },
   causes: {
     blocked: "{gate} bloqueado · {n} causas",

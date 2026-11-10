@@ -30,6 +30,7 @@ import type {
   CampaignMonitor,
   CampaignStatus,
   CatalogVersion,
+  CauseWaiverHint,
   SystemVersionResponse,
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,7 +42,9 @@ import { CausesPanel } from "./CausesPanel";
 import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
-import { VcrmPanel } from "./VcrmPanel";
+import { EvidenceDialog, type EvidenceTarget } from "./EvidenceDialog";
+import { VcrmPanel, evidenceAction, type WaivableCause } from "./VcrmPanel";
+import { WaiverDialog } from "./WaiverDialog";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
 export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
@@ -122,6 +125,10 @@ export function WorkspaceView({
   const nonceRef = useRef(0);
   const [focusRequest, setFocusRequest] = useState<{ reqId: string; nonce: number } | null>(null);
   const [highlightRequest, setHighlightRequest] = useState<{ rowId: string; nonce: number } | null>(null);
+  // Registros humanos (D-345): se remontan en cada apertura para empezar limpios.
+  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceTarget | null>(null);
+  const [waiverAviso, setWaiverAviso] = useState<CauseWaiverHint | null>(null);
+  const [dialogKey, setDialogKey] = useState(0);
   // Asistente de lanzamiento (S8b): se remonta en cada apertura para empezar limpio.
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardKey, setWizardKey] = useState(0);
@@ -273,6 +280,43 @@ export function WorkspaceView({
   const onViewVcrmRow = (rowId: string) => {
     nonceRef.current += 1;
     setHighlightRequest({ rowId, nonce: nonceRef.current });
+  };
+
+  /**
+   * ¿Aceptaría el servidor evidencia humana sobre `id`? (reconciliación 4 de 17-09): filas abiertas
+   * o sin cantidad con método I/T/D, y derivados sólo con la campaña automática (D-313). Un
+   * requisito de la spec sin fila VCRM se juzga con su propia cantidad y método.
+   */
+  const canRecordFor = (id: string): boolean => {
+    const campaigns = { evaluatedCampaignId, autoCampaignId };
+    const row = verdict?.vcrm?.filas?.find((r) => r.id === id) ?? null;
+    if (row) return evidenceAction(row, campaigns) === "record";
+    const req = spec?.requirements?.find((r) => r.id === id) ?? null;
+    if (!req) return false;
+    return (
+      evidenceAction(
+        { estado: "abierto", quantity: req.quantity ?? null, metodo: req.metodo ?? null, origen: "manual" },
+        campaigns,
+      ) === "record"
+    );
+  };
+  /** Abre «Registrar evidencia humana» con el objetivo precargado. */
+  const openEvidence = (id: string) => {
+    const texto =
+      verdict?.vcrm?.filas?.find((r) => r.id === id)?.texto ?? spec?.requirements?.find((r) => r.id === id)?.texto ?? null;
+    setDialogKey((n) => n + 1);
+    setEvidenceTarget({ objetivoId: id, texto });
+  };
+  /** Abre «Solicitar dispensa» con el aviso exacto de la causa (gate, regla, campo, término). */
+  const openWaiver = (cause: WaivableCause) => {
+    setDialogKey((n) => n + 1);
+    setWaiverAviso(cause.aviso);
+  };
+  /** Tras registrar: se cierra el diálogo y se recalcula el veredicto con la misma campaña. */
+  const onHumanRecorded = () => {
+    setEvidenceTarget(null);
+    setWaiverAviso(null);
+    retryVerdict();
   };
 
   const changeCampaign = (campaignId: string | null) => {
@@ -443,6 +487,26 @@ export function WorkspaceView({
         />
       ) : null}
 
+      <EvidenceDialog
+        key={`evidence-${dialogKey}`}
+        open={evidenceTarget !== null}
+        name={name}
+        version={version}
+        systemName={title}
+        target={evidenceTarget}
+        onClose={() => setEvidenceTarget(null)}
+        onRecorded={onHumanRecorded}
+      />
+      <WaiverDialog
+        key={`waiver-${dialogKey}`}
+        open={waiverAviso !== null}
+        name={name}
+        version={version}
+        aviso={waiverAviso}
+        onClose={() => setWaiverAviso(null)}
+        onRecorded={onHumanRecorded}
+      />
+
       <GateRail
         verdictState={verdictState}
         campaigns={load.phase === "ready" ? load.campaigns : null}
@@ -601,8 +665,8 @@ export function WorkspaceView({
                   evaluatedCampaignId={evaluatedCampaignId}
                   autoCampaignId={autoCampaignId}
                   highlightRequest={highlightRequest}
-                  onRecordEvidence={() => {}}
-                  onRequestWaiver={() => {}}
+                  onRecordEvidence={(row) => openEvidence(row.id)}
+                  onRequestWaiver={openWaiver}
                   onUseDefaultCampaign={() => changeCampaign(null)}
                 />
               </div>
@@ -616,9 +680,9 @@ export function WorkspaceView({
                   onClose={closeCauses}
                   onOpenRequirement={onOpenRequirement}
                   onViewVcrmRow={onViewVcrmRow}
-                  onRecordEvidence={() => {}}
-                  onRequestWaiver={() => {}}
-                  canRecordFor={() => false}
+                  onRecordEvidence={openEvidence}
+                  onRequestWaiver={openWaiver}
+                  canRecordFor={canRecordFor}
                 />
               ) : null}
             </div>

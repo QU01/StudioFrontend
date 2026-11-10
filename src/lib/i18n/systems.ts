@@ -76,6 +76,8 @@ export const systemsEn = {
     errRequired: "Required",
     errNumber: "Must be a finite number",
     errVariables: "Add at least one variable",
+    copiedFrom: "Based on v{v} ({sha})",
+    loadFailed: "Could not open version v{n} to copy it.",
     kppHint: "KPPs are defined in Requirements by ticking “KPP”.",
     items: {
       node: "node",
@@ -611,6 +613,8 @@ export const systemsEs: Widen<typeof systemsEn> = {
     errRequired: "Obligatorio",
     errNumber: "Debe ser un número finito",
     errVariables: "Añade al menos una variable",
+    copiedFrom: "Basada en v{v} ({sha})",
+    loadFailed: "No se pudo abrir la versión v{n} para copiarla.",
     kppHint: "Los KPP se definen en Requisitos, marcando «KPP».",
     items: {
       node: "nodo",

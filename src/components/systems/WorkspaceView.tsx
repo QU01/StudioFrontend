@@ -100,6 +100,7 @@ export function WorkspaceView({
   active,
   onBack,
   onSwitchVersion,
+  onPrepareVersion,
 }: {
   name: string;
   version: string;
@@ -108,6 +109,8 @@ export function WorkspaceView({
   active: boolean;
   onBack: () => void;
   onSwitchVersion: (version: string) => void;
+  /** Abre el formulario de autoría precargado con esta versión exacta (D-334, 17-12). */
+  onPrepareVersion: () => void;
 }) {
   const t = useT();
   const uid = useId();
@@ -490,6 +493,9 @@ export function WorkspaceView({
                 {t("systems.ws.retiredNoLaunch")}
               </span>
             ) : null}
+            <SysButton variant="secondary" size="compact" onClick={onPrepareVersion}>
+              {t("systems.ws.prepare")}
+            </SysButton>
             <SysButton
               variant="secondary"
               size="compact"

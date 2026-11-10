@@ -10,11 +10,11 @@
 // - «Bloqueada en Gn» nunca se inventa: sale de un veredicto evaluado en segundo plano, de uno en
 //   uno y sólo con la vista activa (`useVerdictSummaries`, T-17-15), cacheado por sha y campaña.
 // - Todo texto del servidor (nombres, ids) se pinta como nodo de texto de React (T-17-14).
-// - Las acciones «Abrir», «Copiar para versión nueva» y «Nuevo sistema» llegan con sus pantallas
-//   (17-05 y 17-12): este plan no pinta botones sin destino.
+// - Acciones: «Abrir» (espacio de trabajo, 17-05), «Copiar para versión nueva» por versión y
+//   «Nuevo sistema» en la cabecera y en el estado vacío (formulario de autoría, 17-12).
 
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, Plus, Search } from "lucide-react";
 import { useLocale, useT } from "@/lib/i18n";
 import {
   evaluateVerdict,
@@ -157,10 +157,16 @@ type CatalogState =
 export function CatalogView({
   active,
   onOpen,
+  onNew,
+  onCopy,
 }: {
   active: boolean;
   /** Abre el espacio de trabajo de esa versión exacta (D-332). */
   onOpen: (name: string, version: string) => void;
+  /** Abre el formulario de autoría vacío (D-334). */
+  onNew: () => void;
+  /** Abre el formulario precargado con esa versión para preparar la siguiente (D-334). */
+  onCopy: (name: string, version: string) => void;
 }) {
   const t = useT();
   const { locale } = useLocale();
@@ -332,33 +338,38 @@ export function CatalogView({
             {t("systems.catalog.subtitle")}
           </p>
         </div>
-        <label style={{ position: "relative", display: "inline-flex", alignItems: "center", minWidth: 260 }}>
-          <Search
-            size={16}
-            strokeWidth={1.5}
-            aria-hidden
-            style={{ position: "absolute", left: 12, color: "var(--ink-dim)", pointerEvents: "none" }}
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("systems.catalog.search")}
-            aria-label={t("systems.catalog.search")}
-            className={FOCUS_RING}
-            style={{
-              width: "100%",
-              height: 44,
-              padding: "0 12px 0 36px",
-              borderRadius: 8,
-              border: "1px solid var(--sys-control-border)",
-              background: "var(--surface-1)",
-              color: "var(--ink-primary)",
-              fontSize: 14,
-              lineHeight: 1.5,
-            }}
-          />
-        </label>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+          <label style={{ position: "relative", display: "inline-flex", alignItems: "center", minWidth: 260 }}>
+            <Search
+              size={16}
+              strokeWidth={1.5}
+              aria-hidden
+              style={{ position: "absolute", left: 12, color: "var(--ink-dim)", pointerEvents: "none" }}
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("systems.catalog.search")}
+              aria-label={t("systems.catalog.search")}
+              className={FOCUS_RING}
+              style={{
+                width: "100%",
+                height: 44,
+                padding: "0 12px 0 36px",
+                borderRadius: 8,
+                border: "1px solid var(--sys-control-border)",
+                background: "var(--surface-1)",
+                color: "var(--ink-primary)",
+                fontSize: 14,
+                lineHeight: 1.5,
+              }}
+            />
+          </label>
+          <SysButton variant="primary" icon={Plus} onClick={onNew}>
+            {t("systems.catalog.new")}
+          </SysButton>
+        </div>
       </header>
 
       {state.phase === "loading" ? (
@@ -387,6 +398,9 @@ export function CatalogView({
             <p style={{ margin: 0, maxWidth: 520, fontSize: 14, lineHeight: 1.5, color: "var(--ink-muted)" }}>
               {t("systems.catalog.emptyBody")}
             </p>
+            <SysButton variant="primary" icon={Plus} onClick={onNew} style={{ marginTop: 8 }}>
+              {t("systems.catalog.new")}
+            </SysButton>
           </div>
         </SysCard>
       ) : filtered.length === 0 ? (
@@ -498,6 +512,17 @@ export function CatalogView({
                                     }}
                                   >
                                     {t("systems.catalog.open")}
+                                  </SysButton>
+                                  <SysButton
+                                    variant="secondary"
+                                    size="compact"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      writeLastOpened(s.name);
+                                      onCopy(s.name, v.version);
+                                    }}
+                                  >
+                                    {t("systems.catalog.copy")}
                                   </SysButton>
                                 </li>
                               );

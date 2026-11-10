@@ -1,0 +1,441 @@
+"use client";
+
+// AuthoringView (17-12; UI-SPEC §S2; D-333, D-334, D-335) — formulario de autoría por secciones.
+//
+//   · Dos puntos de partida (D-334): `{ kind: "new" }` abre el formulario vacío (versión «1.0.0») y
+//     `{ kind: "copy", name, version }` lo precarga con esa versión publicada y guarda su referencia
+//     exacta (versión, sha256 y fecha) para la revisión. La versión propuesta de una copia es la
+//     patch + 1 de la versión más alta del sistema, retiradas incluidas; se cambia en la revisión.
+//   · Borrador local (T-17-44, T-17-46): se guarda con 500 ms de espera tras el último cambio bajo
+//     `draftKey(null, null)` (sistema nuevo) o `draftKey(name, versiónOrigen)` (copia), igual que
+//     `formDraftKey` de 17-11, que lo borra al publicar. Si al entrar hay un borrador válido se ofrece
+//     continuarlo o empezar de nuevo. Si `localStorage` falla, el formulario sigue en memoria.
+//   · Pasos 1–4: las cuatro secciones; «Guardar y revisar» lleva al primer error de forma (y lo
+//     enfoca) o a la revisión. Paso 5: `ReviewView` de 17-11 con el formulario.
+//   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
+//     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
+//   · Salir con cambios pide confirmar el descarte.
+
+import { useEffect, useMemo, useState } from "react";
+
+import { Notice } from "@/components/phy/ui";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { compareSemver } from "@/lib/domainModels";
+import { useT } from "@/lib/i18n";
+import { getSystemVersion, getSystemsCatalog } from "@/lib/systems";
+import {
+  GENERAL_ROW,
+  SECTION_STEP,
+  draftKey,
+  emptyForm,
+  fieldDomId,
+  formFromSpec,
+  parseDraft,
+  preservedFields,
+  serializeDraft,
+  shapeErrors,
+  type FieldLocation,
+  type FormSection,
+  type FormStep,
+  type SystemForm,
+} from "@/lib/systemsForm";
+import type { PublishSuccess, SystemSpecJson } from "@/lib/systemsTypes";
+import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
+import { FormBudgetsSection } from "./FormBudgetsSection";
+import { FormInterfacesSection } from "./FormInterfacesSection";
+import { FormRequirementsSection } from "./FormRequirementsSection";
+import { FormTreeSection } from "./FormTreeSection";
+import type { FieldErrors } from "./FormFields";
+import { ReviewView } from "./ReviewView";
+import { SysButton, SysCard } from "./ui";
+
+export type AuthoringMode = { kind: "new" } | { kind: "copy"; name: string; version: string };
+
+const DRAFT_SAVE_MS = 500;
+const HIGHLIGHT_MS = 2000;
+const ALL_STEPS: FormStep[] = [1, 2, 3, 4, 5];
+const VERSION_DOM_ID = fieldDomId("general", GENERAL_ROW, "version");
+
+type Ready = {
+  phase: "ready";
+  /** Formulario de partida (vacío o la versión copiada), para saber si hay cambios. */
+  initial: SystemForm;
+  form: SystemForm;
+  baseSpec: SystemSpecJson | null;
+  /** Borrador encontrado al entrar, pendiente de «Continuar» o «Empezar de nuevo». */
+  pendingDraft: SystemForm | null;
+};
+type State = { phase: "loading" } | { phase: "error" } | Ready;
+
+function storageKey(mode: AuthoringMode): string {
+  return mode.kind === "new" ? draftKey(null, null) : draftKey(mode.name, mode.version);
+}
+
+function readDraft(key: string): SystemForm | null {
+  try {
+    const text = window.localStorage.getItem(key);
+    return text ? parseDraft(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function removeDraft(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Sin localStorage (modo privado o cuota): no hay borrador que borrar.
+  }
+}
+
+function bumpPatch(v: string): string | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
+  return m ? `${m[1]}.${m[2]}.${Number(m[3]) + 1}` : null;
+}
+
+/** Patch + 1 de la versión más alta conocida del sistema (retiradas incluidas). */
+function nextVersion(origin: string, known: string[]): string {
+  const semver = [origin, ...known].filter((v) => /^\d+\.\d+\.\d+$/.test(v.trim()));
+  const highest = semver.sort(compareSemver).at(-1) ?? origin;
+  return bumpPatch(highest) ?? bumpPatch(origin) ?? origin;
+}
+
+function stepOfDomId(id: string): FormStep {
+  if (id === VERSION_DOM_ID) return 5;
+  const m = /^sys-f-(general|tree|requirements|interfaces|budgets)-/.exec(id);
+  return m ? SECTION_STEP[m[1] as FormSection] : 1;
+}
+
+function initialState(mode: AuthoringMode): State {
+  if (mode.kind !== "new") return { phase: "loading" };
+  const initial = emptyForm();
+  const pendingDraft = typeof window === "undefined" ? null : readDraft(storageKey(mode));
+  return { phase: "ready", initial, form: initial, baseSpec: null, pendingDraft };
+}
+
+export function AuthoringView({
+  mode,
+  onExit,
+  onPublished,
+}: {
+  mode: AuthoringMode;
+  onExit: () => void;
+  onPublished: (data: PublishSuccess) => void;
+}) {
+  const t = useT();
+  const key = storageKey(mode);
+  const [state, setState] = useState<State>(() => initialState(mode));
+  const [reloadTick, setReloadTick] = useState(0);
+  const [step, setStep] = useState<FormStep>(1);
+  const [showErrors, setShowErrors] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [focusReq, setFocusReq] = useState<{ domId: string; n: number } | null>(null);
+
+  // Copia: versión de origen exacta + catálogo con retiradas (para la versión propuesta).
+  const copyName = mode.kind === "copy" ? mode.name : null;
+  const copyVersion = mode.kind === "copy" ? mode.version : null;
+  useEffect(() => {
+    if (copyName === null || copyVersion === null) return;
+    let alive = true;
+    void Promise.all([getSystemVersion(copyName, copyVersion), getSystemsCatalog(true).catch(() => null)])
+      .then(([doc, catalog]) => {
+        if (!alive) return;
+        if (!doc) {
+          setState({ phase: "error" });
+          return;
+        }
+        const versions = catalog?.find((s) => s.name === copyName)?.versiones ?? [];
+        const publishedAt = versions.find((v) => v.version === copyVersion)?.published_at ?? null;
+        const initial = formFromSpec(
+          doc.spec,
+          { version: copyVersion, sha256: doc.sha256, publishedAt },
+          copyName,
+          nextVersion(copyVersion, versions.map((v) => v.version)),
+        );
+        setState({
+          phase: "ready",
+          initial,
+          form: initial,
+          baseSpec: doc.spec,
+          pendingDraft: readDraft(draftKey(copyName, copyVersion)),
+        });
+      })
+      .catch(() => {
+        if (alive) setState({ phase: "error" });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [copyName, copyVersion, reloadTick]);
+
+  const ready = state.phase === "ready" ? state : null;
+  const form = ready?.form ?? null;
+  const initialForm = ready?.initial ?? null;
+  const initialText = useMemo(() => (initialForm ? serializeDraft(initialForm) : ""), [initialForm]);
+  const formText = useMemo(() => (form ? serializeDraft(form) : ""), [form]);
+  const dirty = form !== null && formText !== initialText;
+  const pending = ready?.pendingDraft != null;
+
+  // Borrador: guardado con espera; sin `setState` (sólo `localStorage`).
+  useEffect(() => {
+    if (!form || pending) return;
+    const id = window.setTimeout(() => {
+      try {
+        if (dirty) window.localStorage.setItem(key, formText);
+        else window.localStorage.removeItem(key);
+      } catch {
+        // Cuota llena o sin almacenamiento: el formulario sigue en memoria (T-17-46).
+      }
+    }, DRAFT_SAVE_MS);
+    return () => window.clearTimeout(id);
+  }, [form, formText, dirty, pending, key]);
+
+  // «Ir al campo» y primer error: foco, desplazamiento y anillo 2 s. Sólo toca el DOM.
+  useEffect(() => {
+    if (!focusReq) return;
+    let timer: number | undefined;
+    let restore: (() => void) | undefined;
+    const raf = window.requestAnimationFrame(() => {
+      const el = document.getElementById(focusReq.domId);
+      if (!el) return;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+      const prevShadow = el.style.boxShadow;
+      const prevTransition = el.style.transition;
+      el.style.transition = reduced ? "none" : "box-shadow 200ms ease-out";
+      el.style.boxShadow = "0 0 0 3px var(--electric)";
+      restore = () => {
+        el.style.boxShadow = prevShadow;
+        el.style.transition = prevTransition;
+      };
+      timer = window.setTimeout(() => {
+        restore?.();
+        restore = undefined;
+      }, HIGHLIGHT_MS);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (timer !== undefined) window.clearTimeout(timer);
+      restore?.();
+    };
+  }, [focusReq]);
+
+  const errors = useMemo<FieldErrors>(() => (form ? shapeErrors(form) : {}), [form]);
+  const preserved = useMemo(() => (form ? preservedFields(form) : null), [form]);
+
+  const update = (fn: (f: SystemForm) => SystemForm) =>
+    setState((s) => (s.phase === "ready" ? { ...s, form: fn(s.form) } : s));
+
+  const focusField = (domId: string) => setFocusReq((prev) => ({ domId, n: (prev?.n ?? 0) + 1 }));
+
+  const goToField = (loc: FieldLocation) => {
+    setStep(loc.step);
+    if (loc.domId) focusField(loc.domId);
+  };
+
+  const saveAndReview = () => {
+    if (!form) return;
+    const first = Object.keys(shapeErrors(form))[0];
+    if (first) {
+      setShowErrors(true);
+      setStep(stepOfDomId(first));
+      focusField(first);
+      return;
+    }
+    setStep(5);
+  };
+
+  const requestExit = () => {
+    if (dirty) setDiscardOpen(true);
+    else onExit();
+  };
+
+  const confirmDiscard = () => {
+    removeDraft(key);
+    setDiscardOpen(false);
+    onExit();
+  };
+
+  const discardDialog = (
+    <Dialog open={discardOpen} onOpenChange={(o) => setDiscardOpen(o)}>
+      <DialogContent
+        className="sm:max-w-[480px]"
+        style={{ background: "var(--surface-2)", color: "var(--ink-primary)", borderRadius: 20, padding: 24 }}
+      >
+        <DialogHeader>
+          <DialogTitle style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.4 }}>{t("systems.form.discardTitle")}</DialogTitle>
+          <DialogDescription style={{ fontSize: 14, lineHeight: 1.5, color: "var(--ink-muted)" }}>
+            {t("systems.form.discardBody")}
+          </DialogDescription>
+        </DialogHeader>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+          <SysButton variant="secondary" onClick={() => setDiscardOpen(false)}>
+            {t("systems.form.discardKeep")}
+          </SysButton>
+          <SysButton variant="danger-outline" onClick={confirmDiscard}>
+            {t("systems.form.discardConfirm")}
+          </SysButton>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
+  if (state.phase === "loading") {
+    return (
+      <div
+        style={{ padding: "32px 40px 48px", maxWidth: 1320, margin: "0 auto", width: "100%" }}
+        aria-busy="true"
+        aria-label={t("systems.common.loading")}
+      >
+        <Skeleton style={{ height: 16, width: 280, marginBottom: 24 }} />
+        <div className="flex items-start" style={{ gap: 24 }}>
+          <div style={{ width: 260, flexShrink: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+            {ALL_STEPS.map((s) => (
+              <Skeleton key={s} style={{ height: 44, borderRadius: 12 }} />
+            ))}
+          </div>
+          <Skeleton style={{ flex: 1, height: 360, borderRadius: 16 }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (state.phase === "error" || !form || !preserved) {
+    return (
+      <div style={{ padding: "32px 40px 48px", maxWidth: 1320, margin: "0 auto", width: "100%" }}>
+        <SysCard borderColor="rgba(239,68,68,0.5)">
+          <div role="alert" className="flex flex-wrap items-center justify-between" style={{ gap: 12 }}>
+            <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "#F87171" }}>
+              {t("systems.form.loadFailed", { n: copyVersion ?? "" })}
+            </p>
+            <div className="flex items-center" style={{ gap: 8 }}>
+              <SysButton variant="ghost" onClick={onExit}>
+                {t("systems.form.back")}
+              </SysButton>
+              <SysButton
+                variant="secondary"
+                onClick={() => {
+                  setState({ phase: "loading" });
+                  setReloadTick((n) => n + 1);
+                }}
+              >
+                {t("systems.common.retry")}
+              </SysButton>
+            </div>
+          </div>
+        </SysCard>
+      </div>
+    );
+  }
+
+  if (step === 5) {
+    return (
+        <ReviewView
+          form={form}
+          baseSpec={ready?.baseSpec ?? null}
+          onVersionChange={(version) => update((f) => ({ ...f, version }))}
+          onSelectStep={setStep}
+          onGoToField={goToField}
+          onPublished={onPublished}
+        />
+    );
+  }
+
+  const errorsByStep: Partial<Record<FormStep, number>> = {};
+  if (showErrors) {
+    for (const id of Object.keys(errors)) {
+      const s = stepOfDomId(id);
+      errorsByStep[s] = (errorsByStep[s] ?? 0) + 1;
+    }
+  }
+  const steps: AuthoringStep[] = ALL_STEPS.map((s) => ({ step: s, errors: errorsByStep[s] }));
+  const visibleErrors = showErrors ? errors : {};
+  const sectionProps = { form, onChange: update, errors: visibleErrors, preserved };
+
+  const header = (
+    <div>
+      <h1 style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.3, color: "var(--ink-primary)", margin: 0 }}>
+        {form.origin ? t("systems.form.crumbNext", { n: form.version }) : t("systems.form.crumbNew")}
+      </h1>
+      {form.origin ? (
+        <p style={{ fontSize: 14, color: "var(--ink-muted)", margin: "4px 0 0" }}>
+          {t("systems.form.copiedFrom", { v: form.origin.version, sha: form.origin.sha256.slice(0, 12) })}
+        </p>
+      ) : null}
+    </div>
+  );
+
+  let section;
+  if (step === 1) section = <FormTreeSection {...sectionProps} isNew={form.origin === null} />;
+  else if (step === 2) section = <FormRequirementsSection {...sectionProps} />;
+  else if (step === 3) section = <FormInterfacesSection {...sectionProps} />;
+  else section = <FormBudgetsSection {...sectionProps} />;
+
+  return (
+    <>
+      <AuthoringFrame
+        crumb={{ system: form.origin ? form.general.nombre || form.registryName : null, version: form.version }}
+        steps={steps}
+        activeStep={step}
+        onSelectStep={pending ? () => undefined : setStep}
+        header={header}
+      >
+        {pending && ready?.pendingDraft ? (
+          <Notice tone="info">
+            <span className="flex flex-wrap items-center" style={{ gap: 12 }}>
+              <span>{t("systems.form.draftFound")}</span>
+              <SysButton variant="ghost" size="compact" onClick={onExit}>
+                {t("systems.form.back")}
+              </SysButton>
+              <SysButton
+                variant="primary"
+                size="compact"
+                onClick={() =>
+                  setState((s) => (s.phase === "ready" && s.pendingDraft ? { ...s, form: s.pendingDraft, pendingDraft: null } : s))
+                }
+              >
+                {t("systems.form.draftContinue")}
+              </SysButton>
+              <SysButton
+                variant="secondary"
+                size="compact"
+                onClick={() => {
+                  removeDraft(key);
+                  setState((s) => (s.phase === "ready" ? { ...s, pendingDraft: null } : s));
+                }}
+              >
+                {t("systems.form.draftRestart")}
+              </SysButton>
+            </span>
+          </Notice>
+        ) : (
+          <>
+            <SysCard>{section}</SysCard>
+            <div
+              className="flex items-center justify-between"
+              style={{
+                position: "sticky",
+                bottom: 0,
+                gap: 8,
+                padding: "12px 0",
+                background: "var(--surface-0)",
+                borderTop: "1px solid var(--sys-divider)",
+              }}
+            >
+              <SysButton variant="secondary" onClick={requestExit}>
+                {t("systems.form.back")}
+              </SysButton>
+              <SysButton variant="primary" onClick={saveAndReview}>
+                {t("systems.form.saveReview")}
+              </SysButton>
+            </div>
+          </>
+        )}
+      </AuthoringFrame>
+      {discardDialog}
+    </>
+  );
+}
+

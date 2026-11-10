@@ -34,6 +34,7 @@ import type {
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
+import { BudgetsPanel } from "./BudgetsPanel";
 import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
@@ -45,6 +46,7 @@ export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaign
 const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "requirements", labelKey: "systems.ws.tabs.requirements", tree: true },
   { id: "interfaces", labelKey: "systems.ws.tabs.interfaces", tree: true },
+  { id: "budgets", labelKey: "systems.ws.tabs.budgets", tree: true },
 ];
 
 type LoadState =
@@ -438,6 +440,15 @@ export function WorkspaceView({
               selectedNodeId={selectedNodeId}
               rootId={rootId}
               hasCampaigns={load.phase === "ready" && (load.campaigns?.length ?? 0) > 0}
+              onBackToSystem={onBackToSystem}
+            />
+          ) : currentTab === "budgets" ? (
+            <BudgetsPanel
+              spec={spec}
+              verdict={verdict}
+              verdictLoading={verdictState.status === "loading"}
+              selectedNodeId={selectedNodeId}
+              rootId={rootId}
               onBackToSystem={onBackToSystem}
             />
           ) : null}

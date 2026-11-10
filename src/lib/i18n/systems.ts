@@ -212,6 +212,11 @@ export const systemsEn = {
     empty: "This version defines no budgets or KPPs.",
     noCampaign: "Launch or choose a campaign to see values and TPM.",
     noSeries: "No per-iteration values yet for {budget}.",
+    chartAria: "{name}: from {start} to {end}",
+    chartAriaCross: "; crosses the limit at iteration {k}",
+    campaignChip: "{id} · iter. {k}",
+    filtered: "Filtered: {node} · {n} budgets and KPPs",
+    emptyNode: "No budget or KPP applies to this component.",
   },
   camp: {
     selector: "Campaign",
@@ -593,6 +598,11 @@ export const systemsEs: Widen<typeof systemsEn> = {
     empty: "Esta versión no define presupuestos ni KPP.",
     noCampaign: "Lanza o elige una campaña para ver valores y TPM.",
     noSeries: "Aún no hay valores por iteración para {budget}.",
+    chartAria: "{name}: de {start} a {end}",
+    chartAriaCross: "; cruza el límite en la iteración {k}",
+    campaignChip: "{id} · iter. {k}",
+    filtered: "Filtrado: {node} · {n} presupuestos y KPP",
+    emptyNode: "A este componente no le aplica ningún presupuesto ni KPP.",
   },
   camp: {
     selector: "Campaña",

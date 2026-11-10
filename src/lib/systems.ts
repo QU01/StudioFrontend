@@ -1,0 +1,556 @@
+// Cliente de `/api/systems` para la vista Sistemas (fase 17, D-235, D-335).
+//
+// Mismo patrón que `lib/domainModels.ts` y `lib/designers.ts`:
+//   - lecturas tolerantes: sin token o con un fallo devuelven `null` (o colección vacía);
+//   - escrituras con uniones discriminadas: 200 → `{ok}`, 422 → `{validationErrors, warnings}`,
+//     409 → `{conflict}`; cualquier otro estado lanza `SystemsApiError`;
+//   - errores y avisos del servidor se devuelven por separado, tal cual (D-335).
+//
+// El esquema de la spec nunca se redefine aquí: se pide a `GET /schema` (D-39). Todo segmento de
+// ruta pasa por `encodeURIComponent` (T-17-06); el backend además valida cada componente. Ningún
+// cuerpo de dispensa, evidencia o aprobación lleva autor: sale del JWT (D-301, T-17-07).
+
+import { DJANGO_API_BASE, fetchWithAuth, getAccessToken } from "./auth";
+import { API_BASE } from "./api";
+import type {
+  AllocationRow,
+  ApprovalEntry,
+  ApprovalStatus,
+  CampaignMonitor,
+  CampaignPlan,
+  CampaignRequest,
+  CampaignStatus,
+  CatalogSystem,
+  EvidenceEntry,
+  Finding,
+  IterationSummary,
+  LaunchRequest,
+  MirrorVersion,
+  N2Response,
+  PublishSuccess,
+  SystemSchemaResponse,
+  SystemSpecJson,
+  SystemVersionResponse,
+  ValidateResponse,
+  Verdict,
+  WaiverEntry,
+} from "./systemsTypes";
+import type { VerdictSummary } from "./systemsModel";
+
+const BASE = `${API_BASE}/api/systems`;
+
+/** `${BASE}/{name}/{version}` con los dos segmentos escapados. */
+function versionUrl(name: string, version: string): string {
+  return `${BASE}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
+}
+
+function campaignUrl(name: string, version: string, cid: string): string {
+  return `${versionUrl(name, version)}/campaigns/${encodeURIComponent(cid)}`;
+}
+
+// ── Errores ──────────────────────────────────────────────────────────────────
+
+/** Fallo no previsto por la unión de la llamada (500, 404 donde no se espera, red...). */
+export class SystemsApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: unknown;
+
+  constructor(status: number, code: string, message: string, detail: unknown = null) {
+    super(message);
+    this.name = "SystemsApiError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+interface DetailRead {
+  errors: Finding[];
+  warnings: Finding[];
+  text: string | null;
+  raw: unknown;
+}
+
+function asFindings(value: unknown): Finding[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (f): f is Finding =>
+      typeof f === "object" && f !== null && typeof (f as Finding).regla === "string",
+  );
+}
+
+/** Lee `detail` de una respuesta de error: objeto `{errors, warnings}` o cadena. */
+async function readDetail(res: Response): Promise<DetailRead> {
+  const body: unknown = await res.json().catch(() => null);
+  const detail =
+    body && typeof body === "object" && "detail" in body
+      ? (body as { detail: unknown }).detail
+      : body;
+  if (typeof detail === "string") {
+    return { errors: [], warnings: [], text: detail, raw: detail };
+  }
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const d = detail as { errors?: unknown; warnings?: unknown };
+    return { errors: asFindings(d.errors), warnings: asFindings(d.warnings), text: null, raw: detail };
+  }
+  return { errors: [], warnings: [], text: null, raw: detail };
+}
+
+/** Primer error como `Finding`; si el detalle era texto, uno sintético con `regla` `conflicto`. */
+function firstFinding(d: DetailRead, status: number): Finding {
+  if (d.errors.length > 0) return d.errors[0];
+  return { campo: "", regla: status === 409 ? "conflicto" : `http_${status}`, mensaje: d.text ?? "" };
+}
+
+async function apiError(res: Response, fallback?: DetailRead): Promise<SystemsApiError> {
+  const d = fallback ?? (await readDetail(res));
+  const code = d.errors[0]?.regla ?? `http_${res.status}`;
+  const message = d.errors[0]?.mensaje ?? d.text ?? `HTTP ${res.status}`;
+  return new SystemsApiError(res.status, code, message, d.raw);
+}
+
+/** GET tolerante: `null` sin token, con un estado no 2xx o con un fallo de red. */
+async function getJson<T>(url: string): Promise<T | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await fetchWithAuth(url);
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function postJson(url: string, body: unknown): Promise<Response> {
+  return fetchWithAuth(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+// ── Lecturas de la baseline ──────────────────────────────────────────────────
+
+/** JSON Schema del SystemSpec. Jamás redefinirlo en el cliente (D-39). */
+export function getSystemSchema(): Promise<SystemSchemaResponse | null> {
+  return getJson<SystemSchemaResponse>(`${BASE}/schema`);
+}
+
+/** Catálogo con aprobación y última campaña por versión (17-01). */
+export async function getSystemsCatalog(includeRetired = false): Promise<CatalogSystem[] | null> {
+  const qs = includeRetired ? "?include_retired=true" : "";
+  const body = await getJson<{ systems?: CatalogSystem[] }>(`${BASE}/catalog${qs}`);
+  if (!body) return null;
+  return Array.isArray(body.systems) ? body.systems : [];
+}
+
+export function getSystemVersion(name: string, version: string): Promise<SystemVersionResponse | null> {
+  return getJson<SystemVersionResponse>(versionUrl(name, version));
+}
+
+export function getSystemN2(name: string, version: string): Promise<N2Response | null> {
+  return getJson<N2Response>(`${versionUrl(name, version)}/n2`);
+}
+
+// ── Validación y publicación ─────────────────────────────────────────────────
+
+/** Validación en seco con los pasos de la publicación (17-01). Lanza si no es 200. */
+export async function validateSystemDraft(input: {
+  name: string;
+  version: string;
+  spec: SystemSpecJson;
+  base_version?: string | null;
+}): Promise<ValidateResponse> {
+  const body: Record<string, unknown> = { name: input.name, version: input.version, spec: input.spec };
+  if (input.base_version) body.base_version = input.base_version;
+  const res = await postJson(`${BASE}/validate`, body);
+  if (!res.ok) throw await apiError(res);
+  return (await res.json()) as ValidateResponse;
+}
+
+export type PublishSystemResult =
+  | { ok: true; data: PublishSuccess }
+  | { validationErrors: Finding[]; warnings: Finding[] }
+  | { conflict: { code: "version_existente" | "conflicto"; detail: string } };
+
+/** Publica `name@version` inmutable. 409 por versión existente o por corrupción del registro. */
+export async function publishSystem(input: {
+  name: string;
+  version: string;
+  spec: SystemSpecJson;
+}): Promise<PublishSystemResult> {
+  const res = await postJson(`${BASE}/publish`, {
+    name: input.name,
+    version: input.version,
+    spec: input.spec,
+  });
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (res.status === 409) {
+    const d = await readDetail(res);
+    const detail = d.text ?? d.errors[0]?.mensaje ?? "";
+    const code = detail.includes("ya está publicado") ? "version_existente" : "conflicto";
+    return { conflict: { code, detail } };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, data: (await res.json()) as PublishSuccess };
+}
+
+// ── Espejo Django (D-235, D-334) ─────────────────────────────────────────────
+
+interface MirrorSystemRow {
+  id: number;
+  name: string;
+  description?: string;
+  versions?: {
+    system: number;
+    version: string;
+    sha256: string;
+    sys_schema_version?: string | null;
+    spec_path?: string | null;
+    metadata?: Record<string, unknown> | null;
+  }[];
+}
+
+async function listMirrorSystems(): Promise<MirrorSystemRow[]> {
+  const res = await fetchWithAuth(`${DJANGO_API_BASE}/systems/`);
+  if (!res.ok) return [];
+  const body: unknown = await res.json();
+  if (Array.isArray(body)) return body as MirrorSystemRow[];
+  const results = (body as { results?: unknown } | null)?.results;
+  return Array.isArray(results) ? (results as MirrorSystemRow[]) : [];
+}
+
+/**
+ * Tras un 200 de publicación, refleja la versión en el índice Django por usuario.
+ *
+ * Best-effort: el registro en disco es la fuente de verdad (D-235), así que nunca lanza y un
+ * fallo aquí jamás revierte la publicación. El espejo sólo aporta lo que el disco no sabe: la
+ * versión de origen del borrador y el número de cambios (D-334). La aprobación no se refleja en
+ * el espejo: se lee siempre del registro de disco.
+ */
+export async function mirrorSystemAfterPublish(
+  result: PublishSuccess,
+  meta: { origen: { version: string; sha256: string } | null; cambios: number | null },
+): Promise<void> {
+  try {
+    if (!getAccessToken()) return;
+    const existing = await listMirrorSystems();
+    let system = existing.find((s) => s.name === result.name);
+    if (!system) {
+      const createRes = await fetchWithAuth(`${DJANGO_API_BASE}/systems/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: result.name, description: "" }),
+      });
+      if (!createRes.ok) return;
+      system = (await createRes.json()) as MirrorSystemRow;
+    }
+    if (!system?.id) return;
+    await fetchWithAuth(`${DJANGO_API_BASE}/system-versions/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system: system.id,
+        version: result.version,
+        sha256: result.sha256,
+        sys_schema_version: result.spec?.sys_schema_version ?? "1.0",
+        spec_path: result.path ?? "",
+        metadata: { origen: meta.origen, cambios: meta.cambios, nombre: result.spec?.nombre ?? null },
+      }),
+    });
+  } catch {
+    // best-effort: el disco es la verdad (D-235).
+  }
+}
+
+/** Filas del espejo por `"name@version"` (sólo para `origen` y `cambios`). Tolerante: vacío. */
+export async function getSystemMirror(): Promise<Map<string, MirrorVersion>> {
+  const out = new Map<string, MirrorVersion>();
+  if (!getAccessToken()) return out;
+  try {
+    for (const s of await listMirrorSystems()) {
+      for (const v of s.versions ?? []) {
+        out.set(`${s.name}@${v.version}`, {
+          system: s.id,
+          name: s.name,
+          version: v.version,
+          sha256: v.sha256,
+          sys_schema_version: v.sys_schema_version ?? null,
+          spec_path: v.spec_path ?? null,
+          metadata: (v.metadata ?? {}) as MirrorVersion["metadata"],
+        });
+      }
+    }
+  } catch {
+    // tolerante
+  }
+  return out;
+}
+
+// ── Campañas ─────────────────────────────────────────────────────────────────
+
+/** Campañas de la baseline, más reciente primero. Tolerante: `null`. */
+export async function listCampaigns(name: string, version: string): Promise<CampaignStatus[] | null> {
+  const body = await getJson<{ campaigns?: CampaignStatus[] }>(`${versionUrl(name, version)}/campaigns`);
+  if (!body) return null;
+  return Array.isArray(body.campaigns) ? body.campaigns : [];
+}
+
+/** Estado con la ventana de iteraciones y la iteración viva (17-03). */
+export async function getCampaignMonitor(
+  name: string,
+  version: string,
+  cid: string,
+  opts: { desde?: number; limite?: number } = {},
+): Promise<CampaignMonitor | null> {
+  const params = new URLSearchParams();
+  if (opts.desde !== undefined) params.set("desde", String(opts.desde));
+  if (opts.limite !== undefined) params.set("limite", String(opts.limite));
+  const qs = params.toString();
+  return getJson<CampaignMonitor>(`${campaignUrl(name, version, cid)}${qs ? `?${qs}` : ""}`);
+}
+
+/** Una iteración con TODOS sus residuales (17-03). */
+export function getCampaignIteration(
+  name: string,
+  version: string,
+  cid: string,
+  k: number,
+): Promise<IterationSummary | null> {
+  return getJson<IterationSummary>(`${campaignUrl(name, version, cid)}/iterations/${encodeURIComponent(String(k))}`);
+}
+
+export type CampaignActionResult = { ok: true; data: CampaignStatus } | { conflict: Finding };
+
+async function campaignAction(url: string): Promise<CampaignActionResult> {
+  const res = await postJson(url, {});
+  if (res.status === 409 || res.status === 422) {
+    return { conflict: firstFinding(await readDetail(res), res.status) };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, data: (await res.json()) as CampaignStatus };
+}
+
+export function cancelCampaign(name: string, version: string, cid: string): Promise<CampaignActionResult> {
+  return campaignAction(`${campaignUrl(name, version, cid)}/cancel`);
+}
+
+export function resumeCampaign(name: string, version: string, cid: string): Promise<CampaignActionResult> {
+  return campaignAction(`${campaignUrl(name, version, cid)}/resume`);
+}
+
+// ── Asignaciones ─────────────────────────────────────────────────────────────
+
+export async function listAllocations(name: string, version: string): Promise<AllocationRow[] | null> {
+  const body = await getJson<{ allocations?: AllocationRow[] }>(`${versionUrl(name, version)}/allocations`);
+  if (!body) return null;
+  return Array.isArray(body.allocations) ? body.allocations : [];
+}
+
+export type GenerateAllocationResult =
+  | { ok: true; sha256: string; warnings: Finding[] }
+  | { validationErrors: Finding[]; warnings: Finding[] };
+
+export async function generateAllocation(name: string, version: string): Promise<GenerateAllocationResult> {
+  const res = await postJson(`${versionUrl(name, version)}/allocate`, {});
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (!res.ok) throw await apiError(res);
+  const body = (await res.json()) as { sha256: string; warnings?: Finding[] };
+  return { ok: true, sha256: body.sha256, warnings: asFindings(body.warnings) };
+}
+
+// ── Plan y lanzamiento ───────────────────────────────────────────────────────
+
+export type PlanCampaignResult =
+  | { ok: true; plan: CampaignPlan }
+  | { validationErrors: Finding[]; warnings: Finding[] }
+  | { conflict: Finding };
+
+export async function planCampaign(
+  name: string,
+  version: string,
+  req: CampaignRequest,
+): Promise<PlanCampaignResult> {
+  const res = await postJson(`${versionUrl(name, version)}/campaigns/plan`, req);
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, plan: (await res.json()) as CampaignPlan };
+}
+
+export type LaunchCampaignResult =
+  | { ok: true; status: CampaignStatus }
+  | { conflict: Finding }
+  | { validationErrors: Finding[]; warnings: Finding[] };
+
+/** Lanza con el hash del plan confirmado y la deriva aceptada hoja por hoja (D-270). */
+export async function launchCampaign(
+  name: string,
+  version: string,
+  req: LaunchRequest,
+): Promise<LaunchCampaignResult> {
+  const res = await postJson(`${versionUrl(name, version)}/campaigns`, req);
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, status: (await res.json()) as CampaignStatus };
+}
+
+// ── Veredicto ────────────────────────────────────────────────────────────────
+
+export type EvaluateVerdictResult =
+  | { ok: true; verdict: Verdict }
+  | { notFound: string }
+  | { conflict: Finding[] };
+
+/** Veredicto de la baseline; sin `campaignId` elige el servidor (D-286). */
+export async function evaluateVerdict(
+  name: string,
+  version: string,
+  campaignId?: string | null,
+): Promise<EvaluateVerdictResult> {
+  const res = await postJson(`${versionUrl(name, version)}/verdict`, campaignId ? { campaign_id: campaignId } : {});
+  if (res.status === 404) {
+    const d = await readDetail(res);
+    return { notFound: d.text ?? d.errors[0]?.mensaje ?? "" };
+  }
+  if (res.status === 409) {
+    const d = await readDetail(res);
+    return { conflict: d.errors.length > 0 ? d.errors : [firstFinding(d, 409)] };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, verdict: (await res.json()) as Verdict };
+}
+
+// ── Actos humanos: dispensas, evidencia, aprobación ──────────────────────────
+
+export type HumanWriteResult<T> =
+  | { ok: true; entry: T }
+  | { validationErrors: Finding[] }
+  | { conflict: Finding };
+
+async function humanWrite<T>(res: Response): Promise<HumanWriteResult<T>> {
+  if (res.status === 422) return { validationErrors: (await readDetail(res)).errors };
+  if (res.status === 409 || res.status === 403) {
+    return { conflict: firstFinding(await readDetail(res), res.status) };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, entry: (await res.json()) as T };
+}
+
+export async function listWaivers(name: string, version: string): Promise<WaiverEntry[] | null> {
+  const body = await getJson<{ waivers?: WaiverEntry[] }>(`${versionUrl(name, version)}/waivers`);
+  if (!body) return null;
+  return Array.isArray(body.waivers) ? body.waivers : [];
+}
+
+/** Dispensa un aviso exacto de G1/G2 (D-290). Sin autor: sale del JWT (D-301). */
+export async function addWaiver(
+  name: string,
+  version: string,
+  body: { gate: string; regla: string; campo: string; termino: string | null; motivo: string },
+): Promise<HumanWriteResult<WaiverEntry>> {
+  return humanWrite<WaiverEntry>(await postJson(`${versionUrl(name, version)}/waivers`, body));
+}
+
+export async function listEvidence(name: string, version: string): Promise<EvidenceEntry[] | null> {
+  const body = await getJson<{ evidence?: EvidenceEntry[] }>(`${versionUrl(name, version)}/evidence`);
+  if (!body) return null;
+  return Array.isArray(body.evidence) ? body.evidence : [];
+}
+
+/** Evidencia humana en multipart; `fetchWithAuth` no fija Content-Type con `FormData`. */
+export async function addEvidence(
+  name: string,
+  version: string,
+  fields: {
+    objetivo_id: string;
+    veredicto: "pasa" | "falla";
+    nota?: string | null;
+    valor?: number | null;
+    unidad?: string | null;
+    fuente?: string | null;
+    fichero?: File | null;
+  },
+): Promise<HumanWriteResult<EvidenceEntry>> {
+  const form = new FormData();
+  form.append("objetivo_id", fields.objetivo_id);
+  form.append("veredicto", fields.veredicto);
+  if (fields.nota) form.append("nota", fields.nota);
+  if (fields.valor !== undefined && fields.valor !== null) form.append("valor", String(fields.valor));
+  if (fields.unidad) form.append("unidad", fields.unidad);
+  if (fields.fuente) form.append("fuente", fields.fuente);
+  if (fields.fichero) form.append("fichero", fields.fichero, fields.fichero.name);
+  const res = await fetchWithAuth(`${versionUrl(name, version)}/evidence`, { method: "POST", body: form });
+  return humanWrite<EvidenceEntry>(res);
+}
+
+/** Descarga el fichero de una evidencia como binario (nunca se interpreta, T-15-45). */
+export async function downloadEvidenceFile(name: string, version: string, sha256: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${versionUrl(name, version)}/evidence/${encodeURIComponent(sha256)}`);
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `evidencia-${sha256.slice(0, 12)}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getApproval(name: string, version: string): Promise<ApprovalStatus | null> {
+  return getJson<ApprovalStatus>(`${versionUrl(name, version)}/approval`);
+}
+
+export type ApproveResult =
+  | { ok: true; entry: ApprovalEntry }
+  | { conflict: Finding }
+  | { validationErrors: Finding[] };
+
+/** Firma sobre el veredicto visto (D-300, D-301): sin autor ni política de márgenes. */
+export async function approveBaseline(
+  name: string,
+  version: string,
+  body: { veredicto_sha256: string; campaign_id: string; nota?: string | null },
+): Promise<ApproveResult> {
+  const payload: Record<string, unknown> = {
+    veredicto_sha256: body.veredicto_sha256,
+    campaign_id: body.campaign_id,
+  };
+  if (body.nota) payload.nota = body.nota;
+  return humanWrite<ApprovalEntry>(await postJson(`${versionUrl(name, version)}/approval`, payload));
+}
+
+// ── Caché de resúmenes de veredicto para el catálogo ─────────────────────────
+
+// Memoria del proceso del navegador, sin persistencia (T-17-09). Clave
+// `"name@version#sha256#campaign_id:estado"`: cambia sola si la baseline o la campaña cambian.
+const verdictSummaries = new Map<string, VerdictSummary>();
+
+export function rememberVerdictSummary(key: string, summary: VerdictSummary): void {
+  verdictSummaries.set(key, summary);
+}
+
+export function getVerdictSummary(key: string): VerdictSummary | undefined {
+  return verdictSummaries.get(key);
+}

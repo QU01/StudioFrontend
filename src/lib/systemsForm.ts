@@ -789,6 +789,14 @@ export function draftKey(registryName: string | null, originVersion: string | nu
   return `${DRAFT_PREFIX}:${registryName || "__new__"}:${originVersion || "scratch"}`;
 }
 
+/**
+ * Clave del borrador de un formulario: un sistema nuevo se guarda como `__new__:scratch` (su nombre
+ * de registro todavía puede cambiar); una copia, por nombre y versión de origen.
+ */
+export function formDraftKey(form: SystemForm): string {
+  return form.origin ? draftKey(form.registryName, form.origin.version) : draftKey(null, null);
+}
+
 export function serializeDraft(form: SystemForm): string {
   return JSON.stringify({ schema: 1, form });
 }

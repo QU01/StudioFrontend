@@ -14,6 +14,7 @@ import {
   emptyForm,
   fieldDomId,
   findingsByStep,
+  formDraftKey,
   formFromSpec,
   locateField,
   parseDraft,
@@ -301,6 +302,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(draftKey(null, null), "quasar.systems.draft.v1:__new__:scratch");
   assert.equal(draftKey("toy", "1.0.0"), "quasar.systems.draft.v1:toy:1.0.0");
   const form = load();
+  assert.equal(formDraftKey(form), "quasar.systems.draft.v1:toy:1.0.0");
+  assert.equal(formDraftKey({ ...emptyForm(), registryName: "nuevo" }), "quasar.systems.draft.v1:__new__:scratch");
   assert.equal(parseDraft(JSON.stringify({ schema: 2, form })), null);
   assert.equal(parseDraft("{no es json"), null);
   assert.equal(parseDraft(JSON.stringify({ schema: 1, form: { nada: true } })), null);

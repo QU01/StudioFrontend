@@ -331,7 +331,8 @@ export interface CampaignMonitor extends CampaignStatus {
   orden: string[];
   hojas_plan: Record<string, { kind: string; ref: string; modo: string | null }>;
   iteracion_en_curso: { k: number; hojas: LiveLeaf[] } | null;
-  iteraciones_ilegibles?: number[];
+  /** Sólo aparece (a `true`) si un `iNNNN.json` no se lee; entonces `iteraciones` y `serie` van vacías. */
+  iteraciones_ilegibles?: boolean;
 }
 
 export interface AllocationRow {

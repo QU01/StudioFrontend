@@ -382,6 +382,9 @@ export const systemsEn = {
     offline: "No connection to the backend · retrying",
     gone: "This campaign no longer exists for this version · monitoring stopped",
     unreadable: "The campaign state on disk cannot be read · monitoring stopped",
+    itersUnreadable:
+      "There are unreadable iterations on disk ({n} closed); the history and the trend cannot be shown.",
+    itersUnreadableShort: "Not available: there are unreadable iterations on disk.",
     live: "Iteration {n} closed · max residual {r} times the tolerance",
     emptyTitle: "This version has no campaigns yet",
     emptyBody: "Launch one to converge the interfaces and gather evidence for the VCRM.",
@@ -922,6 +925,9 @@ export const systemsEs: Widen<typeof systemsEn> = {
     offline: "Sin conexión con el backend · reintentando",
     gone: "Esta campaña ya no existe para esta versión · se ha dejado de sondear",
     unreadable: "El estado de la campaña en disco no se puede leer · se ha dejado de sondear",
+    itersUnreadable:
+      "Hay iteraciones ilegibles en disco ({n} cerradas); el historial y la tendencia no se pueden mostrar.",
+    itersUnreadableShort: "No disponible: hay iteraciones ilegibles en disco.",
     live: "Iteración {n} cerrada · residual máximo {r} veces la tolerancia",
     emptyTitle: "Esta versión aún no tiene campañas",
     emptyBody: "Lanza una para converger las interfaces y obtener evidencia para la VCRM.",

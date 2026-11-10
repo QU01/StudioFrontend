@@ -500,6 +500,8 @@ function CampaignMonitorView({
   const open = data.iteracion_en_curso;
   const current = running && open ? open.k + 1 : data.iteraciones_total;
   const lastPoint = data.serie.length > 0 ? data.serie[data.serie.length - 1] : null;
+  // Un `iNNNN.json` ilegible vacía `iteraciones` y `serie` aunque haya cerradas (WR-02, D-282).
+  const itersUnreadable = data.iteraciones_ilegibles === true;
   const residualColor = TONES[residualTone(lastPoint?.residual_max)].text;
   const firstCause = data.causas?.[0]?.mensaje ?? null;
   const errorText = data.error || firstCause;
@@ -508,6 +510,9 @@ function CampaignMonitorView({
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {haltedNotice}
       {offline ? <Notice tone="warn">{t("systems.camp.offline")}</Notice> : null}
+      {itersUnreadable ? (
+        <Notice tone="err">{t("systems.camp.itersUnreadable", { n: data.iteraciones_total })}</Notice>
+      ) : null}
       {actionError ? <Notice tone="err">{actionError}</Notice> : null}
 
       {/* ── Estado ─────────────────────────────────────────────────────── */}
@@ -548,7 +553,9 @@ function CampaignMonitorView({
               {lastPoint ? formatNumber(lastPoint.residual_max, locale, 3) : "—"}
               {lastPoint ? <span style={figureSuffix}>{t("systems.camp.xTol")}</span> : null}
             </span>
-            {lastPoint ? null : <span style={noteStyle}>{t("systems.camp.noClosed")}</span>}
+            {lastPoint || data.iteraciones_total > 0 ? null : (
+              <span style={noteStyle}>{t("systems.camp.noClosed")}</span>
+            )}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span style={figureLabel}>{t("systems.camp.runs")}</span>
@@ -607,11 +614,15 @@ function CampaignMonitorView({
           <h2 style={cardTitle}>{t("systems.camp.trend")}</h2>
           <span style={noteStyle}>{t("systems.camp.trendNote")}</span>
         </div>
-        <ResidualTrendChart
-          serie={data.serie}
-          openK={open?.k ?? null}
-          labels={{ tol: t("systems.camp.chartTol"), inProgress: t("systems.camp.chartInProgress") }}
-        />
+        {itersUnreadable ? (
+          <p style={{ ...noteStyle, margin: 0 }}>{t("systems.camp.itersUnreadableShort")}</p>
+        ) : (
+          <ResidualTrendChart
+            serie={data.serie}
+            openK={open?.k ?? null}
+            labels={{ tol: t("systems.camp.chartTol"), inProgress: t("systems.camp.chartInProgress") }}
+          />
+        )}
       </SysCard>
 
       {/* ── Detalle de iteración ────────────────────────────────────────── */}

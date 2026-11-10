@@ -36,6 +36,7 @@ import {
   rowsForNode,
   signAvailability,
   summarizeVerdict,
+  tpmMarginIsAbsolute,
   tpmState,
   truncHash,
   vcrmResultKind,
@@ -342,6 +343,13 @@ assert.equal(isWaivedRequirement("REQ-1", [gate({ gate: "G1", dispensas: [{ camp
     tpmState(pres, [vcrmRow({ id: "BUD-MASA@comp_a", budget_id: "BUD-MASA", causa: "margen_insuficiente" })]),
     "margen_bajo",
   );
+  // WR-06: con límite 0 el margen del servidor es absoluto (en la unidad), no relativo.
+  assert.equal(tpmMarginIsAbsolute(base), false);
+  assert.equal(tpmMarginIsAbsolute({ ...base, umbral: 0 }), true);
+  assert.equal(tpmMarginIsAbsolute({ ...base, umbral: null }), false);
+  assert.equal(tpmMarginIsAbsolute({ ...pres, tope: 60 }), false);
+  assert.equal(tpmMarginIsAbsolute({ ...pres, umbral: 0, tope: 0 }), true);
+  assert.equal(tpmMarginIsAbsolute({ ...pres, umbral: 0, tope: 5 }), false);
 }
 
 // ── gates, resumen y firma ───────────────────────────────────────────────────

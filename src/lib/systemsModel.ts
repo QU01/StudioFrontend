@@ -286,6 +286,15 @@ export function isWaivedRequirement(reqId: string, gates: Gate[]): boolean {
 
 export type TpmState = "sin_dato" | "fuera_limite" | "margen_bajo" | "en_margen";
 
+/**
+ * ¿`margen` es absoluto? `adapters.evaluate` lo da relativo al límite salvo cuando el límite vale 0:
+ * entonces es absoluto, en la unidad de la cantidad (WR-06). El límite es `umbral` en un KPP y
+ * `tope` en un presupuesto, ya en la unidad del elemento.
+ */
+export function tpmMarginIsAbsolute(t: Pick<TpmElement, "tipo" | "umbral" | "tope">): boolean {
+  return (t.tipo === "kpp" ? t.umbral : t.tope) === 0;
+}
+
 export function tpmState(t: TpmElement, vcrmRows: VcrmRow[]): TpmState {
   if (t.en_banda === null || t.en_banda === undefined) return "sin_dato";
   if (t.en_banda === false) return "fuera_limite";

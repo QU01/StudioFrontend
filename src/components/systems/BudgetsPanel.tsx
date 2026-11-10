@@ -7,7 +7,8 @@
 // - Un nodo no raíz filtra a los que le aplican: KPP si `allocated_to` de su requisito toca el
 //   nodo o un descendiente; presupuesto si alguna `asignaciones[].node_id` lo toca.
 // - Último valor = `final.valor`; Límite = `op umbral` (KPP) o «≤ tope» (presupuesto); Margen =
-//   `margen × 100` del servidor; TPM = `tpmState`. El cliente no juzga, sólo pinta (T-17-21).
+//   `margen × 100` % del servidor, o `margen` en la unidad si el límite es 0 (margen absoluto,
+//   WR-06); TPM = `tpmState`. El cliente no juzga, sólo pinta (T-17-21).
 // - Fila por defecto: la primera con el peor estado (fuera_limite > margen_bajo > sin_dato >
 //   en_margen). La serie de la fila elegida va en `TpmSeriesChart`.
 // - Textos del servidor como nodos de texto de React (T-17-20).
@@ -15,7 +16,7 @@
 import { useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Circle, CircleAlert, CircleCheck, CircleX, type LucideIcon } from "lucide-react";
 import { useLocale, useT } from "@/lib/i18n";
-import { descendants, formatNumber, tpmState, type TpmState } from "@/lib/systemsModel";
+import { descendants, formatNumber, tpmMarginIsAbsolute, tpmState, type TpmState } from "@/lib/systemsModel";
 import type { SystemSpecJson, TpmElement, Verdict } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TpmSeriesChart } from "./TpmSeriesChart";
@@ -136,6 +137,13 @@ export function BudgetsPanel({
       return `${op ? `${op} ` : ""}${withUnit(el.umbral, el.unidad)}`;
     }
     return el.tope === null ? none : `≤ ${withUnit(el.tope, el.unidad)}`;
+  };
+
+  /** Margen del servidor: relativo (en %) salvo con límite 0, donde es absoluto en la unidad (WR-06). */
+  const marginText = (el: TpmElement, margen: number | null): string => {
+    if (margen === null || !Number.isFinite(margen)) return none;
+    if (tpmMarginIsAbsolute(el)) return withUnit(margen, el.unidad);
+    return `${formatNumber(margen * 100, locale, 1)} %`;
   };
 
   const onRowKeyDown = (e: KeyboardEvent<HTMLTableRowElement>, id: string) => {
@@ -317,7 +325,7 @@ export function BudgetsPanel({
                           color: margen === null || !Number.isFinite(margen) ? "var(--ink-primary)" : TONES[visual.tone].text,
                         }}
                       >
-                        {margen === null || !Number.isFinite(margen) ? none : `${formatNumber(margen * 100, locale, 1)} %`}
+                        {marginText(r.t, margen)}
                       </span>
                     </td>
                     <td style={td}>

@@ -24,6 +24,7 @@ import { designSimEn } from "./designSim";
 import { domainModelsLayoutEn } from "./domainModelsLayout";
 import { designLayoutEn } from "./designLayout";
 import { composerEn } from "./cards/composer";
+import { systemsEn } from "./systems";
 
 export const en = {
   common: {
@@ -4378,6 +4379,8 @@ export const en = {
       },
     },
   },
+  // Vista «Sistemas» (fase 17): fragmento en `systems.ts`.
+  systems: systemsEn,
 } as const;
 
 /**

@@ -20,6 +20,7 @@ import { designSimEs } from "./designSim";
 import { domainModelsLayoutEs } from "./domainModelsLayout";
 import { designLayoutEs } from "./designLayout";
 import { composerEs } from "./cards/composer";
+import { systemsEs } from "./systems";
 
 export const es: Dictionary = {
   common: {
@@ -4336,4 +4337,6 @@ export const es: Dictionary = {
       },
     },
   },
+  // Vista «Sistemas» (fase 17): fragmento en `systems.ts`.
+  systems: systemsEs,
 };

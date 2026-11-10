@@ -365,6 +365,15 @@ export function WorkspaceView({
     if (campaigns === null) return;
     setLoad((cur) => (cur.phase === "ready" ? { ...cur, campaigns } : cur));
   };
+  /**
+   * El monitor vio terminar `cid` (WR-03): relee la lista (selector, `runningCid` y estado vivo del
+   * árbol) y recalcula el veredicto si es la campaña evaluada o si manda el automático, que puede
+   * pasar a elegir la que acaba de terminar.
+   */
+  const onCampaignFinished = (cid: string) => {
+    void refreshCampaigns();
+    if (evaluatedCampaignId === null || evaluatedCampaignId === cid) retryVerdict();
+  };
   const retired = load.phase === "ready" && load.data.retired;
   const openWizard = () => {
     if (retired) return;
@@ -698,6 +707,7 @@ export function WorkspaceView({
               residualFilter={residualFilter}
               onClearResidualFilter={() => setResidualFilter(null)}
               onCampaignsChanged={() => void refreshCampaigns()}
+              onCampaignFinished={onCampaignFinished}
               onLaunch={retired ? undefined : openWizard}
             />
           ) : currentTab === "vcrm" ? (

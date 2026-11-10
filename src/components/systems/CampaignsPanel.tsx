@@ -83,6 +83,11 @@ export interface CampaignsPanelProps {
   onLaunch?: () => void;
   /** Tras detener o reanudar, para que el espacio de trabajo relea la lista de campañas. */
   onCampaignsChanged?: () => void;
+  /**
+   * El monitor vio pasar la campaña a un estado terminal (WR-03): el espacio de trabajo relee la
+   * lista y recalcula el veredicto para que rail, árbol y selector no queden desfasados.
+   */
+  onCampaignFinished?: (cid: string) => void;
 }
 
 function isRunning(estado: CampaignEstado): boolean {
@@ -105,6 +110,7 @@ export function CampaignsPanel({
   residualFilter,
   onClearResidualFilter,
   onCampaignsChanged,
+  onCampaignFinished,
   onLaunch,
 }: CampaignsPanelProps) {
   const t = useT();
@@ -170,6 +176,7 @@ export function CampaignsPanel({
           residualFilter={residualFilter}
           onClearResidualFilter={onClearResidualFilter}
           onCampaignsChanged={onCampaignsChanged}
+          onCampaignFinished={onCampaignFinished}
         />
       ) : null}
     </div>
@@ -280,6 +287,7 @@ function CampaignMonitorView({
   residualFilter,
   onClearResidualFilter,
   onCampaignsChanged,
+  onCampaignFinished,
 }: {
   name: string;
   version: string;
@@ -292,6 +300,7 @@ function CampaignMonitorView({
   residualFilter: string | null;
   onClearResidualFilter: () => void;
   onCampaignsChanged?: () => void;
+  onCampaignFinished?: (cid: string) => void;
 }) {
   const t = useT();
   const { locale } = useLocale();
@@ -314,6 +323,11 @@ function CampaignMonitorView({
   const [showIn, setShowIn] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const requestedRef = useRef<Set<number>>(new Set());
+  // Último callback de fin de campaña, sin meterlo en las dependencias del sondeo (cambia en cada render).
+  const finishedRef = useRef(onCampaignFinished);
+  useEffect(() => {
+    finishedRef.current = onCampaignFinished;
+  });
 
   // Sondeo (T-17-22): `setTimeout` recursivo con bandera de cancelación y limpieza.
   useEffect(() => {
@@ -342,6 +356,10 @@ function CampaignMonitorView({
         if (windowIters.length > 0) setIters((cur) => mergeByK(cur, windowIters));
         const a = announcementFor(prev, m);
         if (a) setAnnounce(a);
+        // Paso a terminal visto aquí (WR-03): avisa al espacio de trabajo una sola vez.
+        if (!isTerminalCampaign(prev?.estado ?? listedEstado) && isTerminalCampaign(m.estado)) {
+          finishedRef.current?.(cid);
+        }
       } else {
         const stop = haltedOf(r);
         if (stop) {

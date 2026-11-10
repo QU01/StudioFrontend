@@ -35,6 +35,7 @@ import type {
 import { Skeleton } from "@/components/ui/skeleton";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
+import { CampaignsPanel } from "./CampaignsPanel";
 import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
@@ -42,11 +43,13 @@ import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
 export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
 
-/** Pestañas del espacio de trabajo. 17-07 y 17-09 añaden las suyas aquí. */
+/** Pestañas del espacio de trabajo. 17-09 añade la suya aquí. */
 const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "requirements", labelKey: "systems.ws.tabs.requirements", tree: true },
   { id: "interfaces", labelKey: "systems.ws.tabs.interfaces", tree: true },
   { id: "budgets", labelKey: "systems.ws.tabs.budgets", tree: true },
+  // Campañas oculta el árbol y da todo el ancho al monitor (UI-SPEC §S4, §S8).
+  { id: "campaigns", labelKey: "systems.ws.tabs.campaigns", tree: false },
 ];
 
 type LoadState =
@@ -105,6 +108,8 @@ export function WorkspaceView({
   const [auto, setAuto] = useState<AutoCampaign | null>(null);
   const [live, setLive] = useState<CampaignMonitor | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Interfaz que llega desde la N2 («Ver residuales»): filtra el detalle de la pestaña Campañas.
+  const [residualFilter, setResidualFilter] = useState<string | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const currentTab: WorkspaceTab = TABS.some((x) => x.id === tab) ? tab : TABS[0].id;
@@ -216,6 +221,12 @@ export function WorkspaceView({
   const retryVerdict = () => {
     setVerdictState({ status: "loading" });
     setVerdictTick((n) => n + 1);
+  };
+  /** Tras detener o reanudar una campaña: relee la lista (selector, rail y estado vivo). */
+  const refreshCampaigns = async () => {
+    const campaigns = await listCampaigns(name, version);
+    if (campaigns === null) return;
+    setLoad((cur) => (cur.phase === "ready" ? { ...cur, campaigns } : cur));
   };
   const retryLoad = () => {
     setLoad({ phase: "loading" });
@@ -441,6 +452,10 @@ export function WorkspaceView({
               rootId={rootId}
               hasCampaigns={load.phase === "ready" && (load.campaigns?.length ?? 0) > 0}
               onBackToSystem={onBackToSystem}
+              onViewResiduals={(ifId) => {
+                setResidualFilter(ifId);
+                onTabChange("campaigns");
+              }}
             />
           ) : currentTab === "budgets" ? (
             <BudgetsPanel
@@ -450,6 +465,19 @@ export function WorkspaceView({
               selectedNodeId={selectedNodeId}
               rootId={rootId}
               onBackToSystem={onBackToSystem}
+            />
+          ) : currentTab === "campaigns" ? (
+            <CampaignsPanel
+              name={name}
+              version={version}
+              spec={spec}
+              active={active}
+              visible={currentTab === "campaigns"}
+              campaigns={load.phase === "ready" ? load.campaigns : null}
+              initialCampaignId={null}
+              residualFilter={residualFilter}
+              onClearResidualFilter={() => setResidualFilter(null)}
+              onCampaignsChanged={() => void refreshCampaigns()}
             />
           ) : null}
         </section>

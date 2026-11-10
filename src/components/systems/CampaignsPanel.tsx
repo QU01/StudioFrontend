@@ -14,16 +14,18 @@
 // - `aria-live` sólo anuncia el cierre de una iteración y el paso a estado terminal.
 // - Mensajes y causas del servidor como nodos de texto de React (T-17-25).
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleX, Contrast, Square } from "lucide-react";
 import { useLocale, useT } from "@/lib/i18n";
-import { cancelCampaign, getCampaignMonitor, resumeCampaign } from "@/lib/systems";
+import { cancelCampaign, getCampaignIteration, getCampaignMonitor, resumeCampaign } from "@/lib/systems";
 import { campaignStateKind, formatNumber, isTerminalCampaign, residualTone } from "@/lib/systemsModel";
 import type {
   CampaignEstado,
   CampaignMonitor,
   CampaignStatus,
+  IterationSummary,
   LiveLeaf,
+  ResidualRow,
   SystemSpecJson,
 } from "@/lib/systemsTypes";
 import { Notice } from "@/components/phy/ui";
@@ -37,7 +39,8 @@ import {
 } from "@/components/ui/dialog";
 import { campaignStateLabel, SYS_SELECT_STYLE } from "./GateRail";
 import { ResidualTrendChart } from "./ResidualTrendChart";
-import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
+import { RunLink, type RunLinkProps } from "./RunLink";
+import { FilterChip, FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
 
 /** Cadencia del sondeo (D-343; las iteraciones duran minutos). */
 export const POLL_MS = 2000;
@@ -86,19 +89,16 @@ export function CampaignsPanel({
   visible,
   campaigns,
   initialCampaignId,
+  residualFilter,
+  onClearResidualFilter,
   onCampaignsChanged,
 }: CampaignsPanelProps) {
   const t = useT();
   const [chosen, setChosen] = useState<string | null>(null);
 
+  // El espacio de trabajo sólo monta el panel con la versión cargada: `null` es un fallo de lectura.
   if (campaigns === null) {
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <Skeleton style={{ height: 36, maxWidth: 360 }} />
-        <Skeleton style={{ height: 160 }} />
-        <Skeleton style={{ height: 240 }} />
-      </div>
-    );
+    return <Notice tone="err">{t("systems.camp.listFailed")}</Notice>;
   }
 
   if (campaigns.length === 0) {
@@ -147,6 +147,8 @@ export function CampaignsPanel({
           active={active}
           visible={visible}
           listedEstado={listed.estado}
+          residualFilter={residualFilter}
+          onClearResidualFilter={onClearResidualFilter}
           onCampaignsChanged={onCampaignsChanged}
         />
       ) : null}
@@ -159,6 +161,24 @@ export function CampaignsPanel({
 type Announcement =
   | { kind: "iteration"; k: number; r: number | null }
   | { kind: "final"; id: string; status: Pick<CampaignStatus, "estado" | "causas"> };
+
+/** Fusiona iteraciones por `k` sin duplicar (las nuevas mandan) y las deja en orden ascendente. */
+function mergeByK(cur: IterationSummary[], add: IterationSummary[]): IterationSummary[] {
+  const byK = new Map(cur.map((it) => [it.k, it]));
+  for (const it of add) byK.set(it.k, it);
+  return [...byK.values()].sort((a, b) => a.k - b.k);
+}
+
+const ROW_RANK: Record<ResidualRow["estado"], number> = { fuera_de_tol: 0, sin_dato: 1, ok: 2 };
+
+/** Fuera de tolerancia por residual descendente, después sin dato, después ok. */
+function sortRows(rows: ResidualRow[]): ResidualRow[] {
+  return [...rows].sort((a, b) => {
+    const byRank = (ROW_RANK[a.estado] ?? 3) - (ROW_RANK[b.estado] ?? 3);
+    if (byRank !== 0) return byRank;
+    return (b.residual ?? -1) - (a.residual ?? -1);
+  });
+}
 
 function lastSerieK(m: CampaignMonitor | null): number | null {
   const serie = m?.serie ?? [];
@@ -222,6 +242,8 @@ function CampaignMonitorView({
   active,
   visible,
   listedEstado,
+  residualFilter,
+  onClearResidualFilter,
   onCampaignsChanged,
 }: {
   name: string;
@@ -232,6 +254,8 @@ function CampaignMonitorView({
   visible: boolean;
   /** Estado de la lista: decide si se sigue sondeando mientras no llega la primera lectura. */
   listedEstado: CampaignEstado;
+  residualFilter: string | null;
+  onClearResidualFilter: () => void;
   onCampaignsChanged?: () => void;
 }) {
   const t = useT();
@@ -245,6 +269,15 @@ function CampaignMonitorView({
   const [resuming, setResuming] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const lastRef = useRef<CampaignMonitor | null>(null);
+  // Iteraciones vistas (recortadas: sólo residuales no ok), de las ventanas del sondeo y de las
+  // páginas anteriores pedidas bajo demanda; y las completas de `/iterations/{k}`.
+  const [iters, setIters] = useState<IterationSummary[]>([]);
+  const [full, setFull] = useState<Record<number, IterationSummary>>({});
+  const [fullFailed, setFullFailed] = useState<number | null>(null);
+  const [detailK, setDetailK] = useState<number | null>(null);
+  const [showIn, setShowIn] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const requestedRef = useRef<Set<number>>(new Set());
 
   // Sondeo (T-17-22): `setTimeout` recursivo con bandera de cancelación y limpieza.
   useEffect(() => {
@@ -265,6 +298,8 @@ function CampaignMonitorView({
         lastRef.current = m;
         setData(m);
         setOffline(false);
+        const windowIters = m.iteraciones ?? [];
+        if (windowIters.length > 0) setIters((cur) => mergeByK(cur, windowIters));
         const a = announcementFor(prev, m);
         if (a) setAnnounce(a);
       } else {
@@ -284,6 +319,74 @@ function CampaignMonitorView({
   }, [name, version, cid, active, visible, pollKey, listedEstado]);
 
   const nodeName = (nid: string) => spec.product_tree.find((n) => n.id === nid)?.nombre || nid;
+
+  // ── Detalle e historial (D-341, D-343) ──────────────────────────────────────
+  const known = useMemo(() => new Map(iters.map((it) => [it.k, it])), [iters]);
+  const knownKs = iters.map((it) => it.k);
+  const lastClosedK = knownKs.length > 0 ? Math.max(...knownKs) : lastSerieK(data);
+  const minK = knownKs.length > 0 ? Math.min(...knownKs) : null;
+  const detailKey = detailK ?? lastClosedK;
+  const trimmed = detailKey !== null ? (known.get(detailKey) ?? null) : null;
+  const complete = detailKey !== null ? (full[detailKey] ?? null) : null;
+  const allIn = trimmed !== null && trimmed.n_fuera_de_tol === 0 && trimmed.n_sin_dato === 0;
+  // La iteración completa hace falta para las filas ok, si todo está dentro o si no está en memoria.
+  const wantFull = detailKey !== null && (showIn || allIn || trimmed === null);
+  const hasFull = complete !== null;
+
+  useEffect(() => {
+    if (detailKey === null || !wantFull || hasFull || requestedRef.current.has(detailKey)) return;
+    const k = detailKey;
+    requestedRef.current.add(k);
+    void (async () => {
+      let it: IterationSummary | null = null;
+      try {
+        it = await getCampaignIteration(name, version, cid, k);
+      } catch {
+        it = null;
+      }
+      if (it) {
+        const got = it;
+        setFull((cur) => ({ ...cur, [k]: got }));
+        setFullFailed((f) => (f === k ? null : f));
+      } else {
+        requestedRef.current.delete(k);
+        setFullFailed(k);
+      }
+    })();
+  }, [name, version, cid, detailKey, wantFull, hasFull]);
+
+  const loadOlder = async () => {
+    if (minK === null || minK <= 0) return;
+    const desde = Math.max(0, minK - WINDOW);
+    setLoadingOlder(true);
+    try {
+      const m = await getCampaignMonitor(name, version, cid, { desde: desde, limite: minK - desde });
+      if (m) setIters((cur) => mergeByK(cur, m.iteraciones ?? []));
+      else setOffline(true);
+    } catch {
+      setOffline(true);
+    }
+    setLoadingOlder(false);
+  };
+
+  const viewDetail = (k: number) => {
+    setDetailK(k);
+    setShowIn(false);
+  };
+
+  /** Props del enlace a la corrida de una hoja en la iteración `it` (D-341). */
+  const runLinkProps = (nid: string | undefined, it: IterationSummary): RunLinkProps | null => {
+    if (!nid) return null;
+    const node = spec.product_tree.find((n) => n.id === nid);
+    const comp = node?.component;
+    const leaf = it.hojas?.[nid];
+    return {
+      nodeName: node?.nombre || nid,
+      modo: leaf?.modo ?? data?.hojas_plan?.[nid]?.modo ?? null,
+      runId: leaf?.run_id ?? null,
+      modelId: comp && comp.kind === "phy_model" ? String(comp.model_id) : null,
+    };
+  };
 
   const stop = async () => {
     setStopping(true);
@@ -451,6 +554,198 @@ function CampaignMonitorView({
           labels={{ tol: t("systems.camp.chartTol"), inProgress: t("systems.camp.chartInProgress") }}
         />
       </SysCard>
+
+      {/* ── Detalle de iteración ────────────────────────────────────────── */}
+      {detailKey !== null ? (
+        <SysCard>
+          {(() => {
+            const base = complete ?? trimmed;
+            const nOut = base?.n_fuera_de_tol ?? 0;
+            const nRes = base?.n_residuales ?? 0;
+            const nIn = Math.max(0, nRes - nOut - (base?.n_sin_dato ?? 0));
+            const includeOk = showIn || allIn;
+            // Mientras llega la completa se ven las no ok de la recortada (no hay filas ok en ella).
+            const source = complete ?? trimmed;
+            const pendingFull = wantFull && !hasFull && fullFailed !== detailKey;
+            const rows = sortRows(
+              (source?.residuales ?? []).filter(
+                (r) => (includeOk || r.estado !== "ok") && (!residualFilter || r.interfaz === residualFilter),
+              ),
+            );
+            const th: CSSProperties = {
+              textAlign: "left",
+              padding: "8px 12px",
+              fontSize: 12,
+              fontWeight: 600,
+              lineHeight: 1.4,
+              color: "var(--ink-muted)",
+              borderBottom: "1px solid var(--sys-line)",
+              whiteSpace: "nowrap",
+            };
+            const td: CSSProperties = {
+              padding: "8px 12px",
+              fontSize: 14,
+              lineHeight: 1.5,
+              color: "var(--ink-primary)",
+              borderBottom: "1px solid var(--sys-divider)",
+              verticalAlign: "top",
+            };
+            const num: CSSProperties = { ...td, fontFamily: MONO, whiteSpace: "nowrap" };
+            return (
+              <>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, marginBottom: 12 }}>
+                  <h2 style={cardTitle}>
+                    {allIn
+                      ? t("systems.camp.detailAllIn", { n: detailKey })
+                      : t("systems.camp.detailOut", { n: detailKey })}
+                  </h2>
+                  {!allIn && base ? (
+                    <StatusChip
+                      tone={nOut > 0 ? "warning" : "neutral"}
+                      icon={nOut > 0 ? CircleX : Circle}
+                      label={t("systems.camp.countOut", { k: nOut, m: nRes })}
+                    />
+                  ) : null}
+                  {residualFilter ? (
+                    <FilterChip
+                      label={t("systems.camp.filtered", { if: residualFilter })}
+                      onClear={onClearResidualFilter}
+                      clearLabel={t("systems.camp.clearFilter")}
+                    />
+                  ) : null}
+                  <span style={{ flex: 1 }} />
+                  {!allIn && nIn > 0 ? (
+                    <SysButton variant="ghost" size="compact" onClick={() => setShowIn((v) => !v)}>
+                      {showIn ? t("systems.camp.hideIn", { n: nIn }) : t("systems.camp.showIn", { n: nIn })}
+                    </SysButton>
+                  ) : null}
+                </div>
+                {fullFailed === detailKey ? (
+                  <div style={{ marginBottom: 12 }}>
+                    <Notice tone="err">{t("systems.camp.iterationFailed", { k: detailKey })}</Notice>
+                  </div>
+                ) : null}
+                {pendingFull ? (
+                  <p style={{ ...noteStyle, margin: "0 0 12px" }} aria-busy="true">
+                    {t("systems.camp.loading")}
+                  </p>
+                ) : null}
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", minWidth: 900, borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr>
+                        <th style={th}>{t("systems.camp.cols.interface")}</th>
+                        <th style={th}>{t("systems.camp.cols.variable")}</th>
+                        <th style={th}>{t("systems.camp.cols.source")}</th>
+                        <th style={th}>{t("systems.camp.cols.destination")}</th>
+                        <th style={th}>{t("systems.camp.cols.unit")}</th>
+                        <th style={th}>{t("systems.camp.cols.tolerance")}</th>
+                        <th style={th}>{t("systems.camp.cols.residual")}</th>
+                        <th style={th}>{t("systems.camp.cols.runs")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => {
+                        const iface = spec.interfaces.find((i) => i.id === r.interfaz);
+                        const it = source;
+                        const fromLink = it ? runLinkProps(iface?.from_node, it) : null;
+                        const toLink = it ? runLinkProps(iface?.to_node, it) : null;
+                        return (
+                          <tr key={r.clave || `${r.interfaz}:${r.variable}`}>
+                            <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>{r.interfaz}</td>
+                            <td style={td}>{r.variable}</td>
+                            <td style={num}>{formatNumber(r.valor_from, locale)}</td>
+                            <td style={num}>{formatNumber(r.valor_to, locale)}</td>
+                            <td style={num}>{r.unidad || "—"}</td>
+                            <td style={num}>{formatNumber(r.tol, locale)}</td>
+                            <td style={{ ...num, fontWeight: 600, color: TONES[residualTone(r.residual)].text }}>
+                              {r.residual === null ? "—" : `${formatNumber(r.residual, locale, 3)} ${t("systems.camp.xTol")}`}
+                            </td>
+                            <td style={td}>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                {fromLink ? <RunLink {...fromLink} /> : null}
+                                {toLink ? <RunLink {...toLink} /> : null}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {rows.length === 0 && !pendingFull ? (
+                  <p style={{ ...noteStyle, margin: "12px 0 0" }}>{t("systems.camp.noRows")}</p>
+                ) : null}
+              </>
+            );
+          })()}
+        </SysCard>
+      ) : null}
+
+      {/* ── Historial ──────────────────────────────────────────────────── */}
+      {iters.length > 0 ? (
+        <SysCard>
+          <h2 style={{ ...cardTitle, marginBottom: 12 }}>{t("systems.camp.history")}</h2>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+            {[...iters].reverse().map((it) => {
+              const selectedRow = it.k === detailKey;
+              const notes = [
+                it.n_fuera_de_tol > 0 ? t("systems.camp.countOut", { k: it.n_fuera_de_tol, m: it.n_residuales }) : null,
+                it.parcial ? t("systems.camp.partial") : null,
+                it.final ? t("systems.camp.final") : null,
+              ].filter((x): x is string => x !== null);
+              return (
+                <li
+                  key={it.k}
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 16,
+                    padding: "8px 12px",
+                    borderRadius: 12,
+                    background: "var(--surface-2)",
+                    border: `1px solid ${selectedRow ? RUNNING_BORDER : "transparent"}`,
+                  }}
+                >
+                  <span style={{ fontFamily: MONO, fontSize: 14, color: "var(--ink-primary)", minWidth: 72 }}>
+                    {t("systems.camp.iterShort", { k: it.k })}
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: MONO,
+                      fontSize: 14,
+                      fontWeight: 600,
+                      color: TONES[residualTone(it.residual_max)].text,
+                      minWidth: 110,
+                    }}
+                  >
+                    {it.residual_max === null
+                      ? "—"
+                      : `${formatNumber(it.residual_max, locale, 3)} ${t("systems.camp.xTol")}`}
+                  </span>
+                  <span style={{ ...noteStyle, flex: 1 }}>{notes.join(" · ")}</span>
+                  <SysButton
+                    variant="ghost"
+                    size="compact"
+                    aria-pressed={selectedRow}
+                    onClick={() => viewDetail(it.k)}
+                  >
+                    {t("systems.camp.viewDetail")}
+                  </SysButton>
+                </li>
+              );
+            })}
+          </ul>
+          {minK !== null && minK > 0 ? (
+            <div style={{ marginTop: 12 }}>
+              <SysButton variant="secondary" size="compact" loading={loadingOlder} onClick={() => void loadOlder()}>
+                {loadingOlder ? t("systems.camp.loading") : t("systems.camp.loadOlder", { n: minK })}
+              </SysButton>
+            </div>
+          ) : null}
+        </SysCard>
+      ) : null}
 
       {liveRegion}
 

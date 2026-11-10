@@ -1,4 +1,313 @@
-// Modelo puro de la vista Sistemas (fase 17). La Tarea 2 de 17-02 añade las funciones.
+// Modelo puro de la vista Sistemas (fase 17; D-288, D-336, D-337, D-339, D-344, D-346, D-347).
+//
+// Sólo `import type` de `./systemsTypes`: nada de `@/`, React ni red, para que
+// `scripts/check-systems-model.sh` lo compile aislado. Aquí vive el mapeo de campos que el
+// UI-SPEC (§Estados y glifos) deja al planner; el vocabulario y la precedencia son contrato.
+
+import type {
+  CampaignEstado,
+  CampaignMonitor,
+  CampaignStatus,
+  Cause,
+  Gate,
+  QuantityJson,
+  SystemSpecJson,
+  TpmElement,
+  VcrmRow,
+  Verdict,
+} from "./systemsTypes";
+
+// ── Formato ──────────────────────────────────────────────────────────────────
+
+/** `9f3a…c21e` (4 + «…» + 4); «—» si no hay huella. */
+export function truncHash(sha: string | null | undefined): string {
+  if (!sha) return "—";
+  if (sha.length <= 9) return sha;
+  return `${sha.slice(0, 4)}…${sha.slice(-4)}`;
+}
+
+/** Número con el formato del idioma de la UI; «—» si es nulo o no finito. */
+export function formatNumber(
+  value: number | null | undefined,
+  locale: "es" | "en",
+  maximumFractionDigits = 4,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat(locale === "es" ? "es-ES" : "en-US", { maximumFractionDigits }).format(value);
+}
+
+// ── Estado de los nodos del árbol (D-336) ────────────────────────────────────
+
+export type NodeStatus = "bloqueado" | "fuera_tol" | "en_curso" | "verificado" | "sin_evidencia";
+
+/** De mayor a menor precedencia: un nodo muestra el primero que tengan él o sus descendientes. */
+export const STATUS_PRECEDENCE: readonly NodeStatus[] = [
+  "bloqueado",
+  "fuera_tol",
+  "en_curso",
+  "verificado",
+  "sin_evidencia",
+];
+
+/** Descendientes de `nodeId` (sin incluirlo), a prueba de ciclos. */
+export function descendants(spec: SystemSpecJson, nodeId: string): Set<string> {
+  const children = new Map<string, string[]>();
+  for (const n of spec.product_tree ?? []) {
+    if (!n.parent_id) continue;
+    const list = children.get(n.parent_id) ?? [];
+    list.push(n.id);
+    children.set(n.parent_id, list);
+  }
+  const out = new Set<string>();
+  const stack = [...(children.get(nodeId) ?? [])];
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (id === nodeId || out.has(id)) continue;
+    out.add(id);
+    stack.push(...(children.get(id) ?? []));
+  }
+  return out;
+}
+
+function rank(s: NodeStatus): number {
+  return STATUS_PRECEDENCE.indexOf(s);
+}
+
+/** Interfaz de un `campo` `residuales[IF.var]`: lo que hay antes del último punto. */
+function residualInterface(campo: string): string | null {
+  const m = /^residuales\[([^\]]+)\]/.exec(campo);
+  if (!m) return null;
+  const inner = m[1];
+  const dot = inner.lastIndexOf(".");
+  return dot > 0 ? inner.slice(0, dot) : inner;
+}
+
+/**
+ * Estado propio y mostrado de cada nodo (UI-SPEC §Estados):
+ * - bloqueado: una fila VCRM con `falla` lo incluye en `nodos`, o una causa de un gate `blocked`
+ *   apunta (vía `causeTargets`) a un requisito o derivado cuyos nodos lo incluyen;
+ * - fuera_tol: una causa `interfaz_no_convergida` nombra una interfaz en la que participa;
+ * - en_curso: la iteración viva lo trae `en_curso`;
+ * - verificado: tiene al menos una fila VCRM y todas dan `pasa`;
+ * - sin_evidencia: lo demás.
+ * `shown` es el de mayor precedencia entre el propio y el de todos sus descendientes.
+ */
+export function nodeStatuses(
+  spec: SystemSpecJson,
+  verdict: Verdict | null,
+  live: CampaignMonitor | null,
+): Record<string, { own: NodeStatus; shown: NodeStatus }> {
+  const rows = verdict?.vcrm?.filas ?? [];
+  const gates = verdict?.gates ?? [];
+  const nodeIds = new Set((spec.product_tree ?? []).map((n) => n.id));
+  const reqNodes = new Map<string, string[]>();
+  for (const r of spec.requirements ?? []) reqNodes.set(r.id, r.allocated_to ?? []);
+  const rowNodes = new Map<string, string[]>();
+  for (const r of rows) rowNodes.set(r.id, r.nodos ?? []);
+  const ctx = {
+    requirementIds: new Set(reqNodes.keys()),
+    vcrmRowIds: new Set(rowNodes.keys()),
+    nodeIds,
+  };
+
+  const blocked = new Set<string>();
+  const outOfTol = new Set<string>();
+  for (const r of rows) {
+    if (r.estado === "falla") for (const n of r.nodos ?? []) blocked.add(n);
+  }
+  const interfaces = new Map((spec.interfaces ?? []).map((i) => [i.id, i]));
+  for (const g of gates) {
+    for (const c of g.causas ?? []) {
+      if (c.regla === "interfaz_no_convergida") {
+        const ifId = residualInterface(c.campo);
+        const itf = ifId ? interfaces.get(ifId) : undefined;
+        if (itf) {
+          outOfTol.add(itf.from_node);
+          outOfTol.add(itf.to_node);
+        }
+      }
+      if (g.estado !== "blocked") continue;
+      const t = causeTargets(c, ctx);
+      for (const n of t.requirementId ? reqNodes.get(t.requirementId) ?? [] : []) blocked.add(n);
+      for (const n of t.vcrmRowId ? rowNodes.get(t.vcrmRowId) ?? [] : []) blocked.add(n);
+      if (t.requirementId && !t.vcrmRowId) {
+        for (const n of rowNodes.get(t.requirementId) ?? []) blocked.add(n);
+      }
+    }
+  }
+  const running = new Set(
+    (live?.iteracion_en_curso?.hojas ?? []).filter((h) => h.estado === "en_curso").map((h) => h.node_id),
+  );
+
+  const own: Record<string, NodeStatus> = {};
+  for (const id of nodeIds) {
+    if (blocked.has(id)) own[id] = "bloqueado";
+    else if (outOfTol.has(id)) own[id] = "fuera_tol";
+    else if (running.has(id)) own[id] = "en_curso";
+    else {
+      const mine = rows.filter((r) => (r.nodos ?? []).includes(id));
+      own[id] = mine.length > 0 && mine.every((r) => r.estado === "pasa") ? "verificado" : "sin_evidencia";
+    }
+  }
+
+  const out: Record<string, { own: NodeStatus; shown: NodeStatus }> = {};
+  for (const id of nodeIds) {
+    let shown = own[id];
+    for (const d of descendants(spec, id)) {
+      const s = own[d];
+      if (s && rank(s) < rank(shown)) shown = s;
+    }
+    out[id] = { own: own[id], shown };
+  }
+  return out;
+}
+
+// ── Trazabilidad padre→hijo (D-337) ──────────────────────────────────────────
+
+export interface TraceRow {
+  id: string;
+  texto: string;
+  metodo: string | null;
+  origen: "manual" | "derivado";
+  nodos: string[];
+  parentId: string | null;
+  childIds: string[];
+  vcrm: VcrmRow | null;
+}
+
+/** Requisitos de la spec más los derivados de la VCRM (`origen !== "manual"`), con sus hijos. */
+export function requirementTrace(
+  spec: SystemSpecJson,
+  vcrmRows: VcrmRow[] | null,
+): { rows: TraceRow[]; byId: Map<string, TraceRow> } {
+  const vcrmById = new Map((vcrmRows ?? []).map((r) => [r.id, r]));
+  const rows: TraceRow[] = [];
+  const byId = new Map<string, TraceRow>();
+  for (const r of spec.requirements ?? []) {
+    if (byId.has(r.id)) continue;
+    const row: TraceRow = {
+      id: r.id,
+      texto: r.texto,
+      metodo: r.metodo ?? null,
+      origen: "manual",
+      nodos: [...(r.allocated_to ?? [])],
+      parentId: r.parent_id ?? null,
+      childIds: [],
+      vcrm: vcrmById.get(r.id) ?? null,
+    };
+    rows.push(row);
+    byId.set(row.id, row);
+  }
+  for (const v of vcrmRows ?? []) {
+    if (v.origen === "manual" || byId.has(v.id)) continue;
+    const row: TraceRow = {
+      id: v.id,
+      texto: v.texto,
+      metodo: v.metodo ?? null,
+      origen: "derivado",
+      nodos: [...(v.nodos ?? [])],
+      parentId: v.parent_id ?? null,
+      childIds: [],
+      vcrm: v,
+    };
+    rows.push(row);
+    byId.set(row.id, row);
+  }
+  for (const row of rows) {
+    if (row.parentId) byId.get(row.parentId)?.childIds.push(row.id);
+  }
+  return { rows, byId };
+}
+
+/** Filas de un nodo: todas en la raíz; si no, las que lo incluyen en `nodos`. */
+export function rowsForNode(
+  trace: { rows: TraceRow[] },
+  nodeId: string,
+  rootId: string | null,
+): TraceRow[] {
+  if (nodeId === rootId) return trace.rows;
+  return trace.rows.filter((r) => r.nodos.includes(nodeId));
+}
+
+/** Nodo al que navegar desde una fila: el primero de `nodos`. */
+export function homeNode(row: TraceRow): string | null {
+  return row.nodos[0] ?? null;
+}
+
+// ── Destinos de las causas de un gate (D-344) ────────────────────────────────
+
+/** Destinos de una causa; sólo los que existen en la spec o en la VCRM. */
+export function causeTargets(
+  cause: Pick<Cause, "campo"> & Partial<Cause>,
+  ctx: { requirementIds: Set<string>; vcrmRowIds: Set<string>; nodeIds: Set<string> },
+): { requirementId?: string; vcrmRowId?: string; nodeId?: string } {
+  const m = /^(requirements|derivados|product_tree|hojas|tpm)\[([^\]]+)\]/.exec(cause.campo ?? "");
+  if (!m) return {};
+  const [, kind, id] = m;
+  const out: { requirementId?: string; vcrmRowId?: string; nodeId?: string } = {};
+  if (kind === "product_tree" || kind === "hojas") {
+    if (ctx.nodeIds.has(id)) out.nodeId = id;
+    return out;
+  }
+  if (kind === "derivados") {
+    if (ctx.vcrmRowIds.has(id)) out.vcrmRowId = id;
+    return out;
+  }
+  if (ctx.requirementIds.has(id)) out.requirementId = id;
+  // tpm[..]: un KPP es un requisito, pero un presupuesto sólo existe como fila de la VCRM.
+  if (kind === "tpm" && ctx.vcrmRowIds.has(id)) out.vcrmRowId = id;
+  return out;
+}
+
+// ── VCRM ─────────────────────────────────────────────────────────────────────
+
+export type VcrmResultKind = "cumple" | "no_cumple" | "sin_evidencia" | "no_evaluable";
+
+export function vcrmResultKind(row: Pick<VcrmRow, "estado">): VcrmResultKind {
+  switch (row.estado) {
+    case "pasa":
+      return "cumple";
+    case "falla":
+      return "no_cumple";
+    case "no_evaluable":
+      return "no_evaluable";
+    default:
+      return "sin_evidencia";
+  }
+}
+
+/** ¿Alguna dispensa de los gates cita `[reqId]` en su `campo`? */
+export function isWaivedRequirement(reqId: string, gates: Gate[]): boolean {
+  const needle = `[${reqId}]`;
+  return gates.some((g) => (g.dispensas ?? []).some((d) => typeof d.campo === "string" && d.campo.includes(needle)));
+}
+
+// ── TPM (D-288, D-339) ───────────────────────────────────────────────────────
+
+export type TpmState = "sin_dato" | "fuera_limite" | "margen_bajo" | "en_margen";
+
+export function tpmState(t: TpmElement, vcrmRows: VcrmRow[]): TpmState {
+  if (t.en_banda === null || t.en_banda === undefined) return "sin_dato";
+  if (t.en_banda === false) return "fuera_limite";
+  const low = vcrmRows.some(
+    (r) =>
+      r.causa === "margen_insuficiente" &&
+      (t.tipo === "presupuesto" ? r.budget_id === t.id || r.id === t.id : r.id === t.id),
+  );
+  return low ? "margen_bajo" : "en_margen";
+}
+
+// ── Gates ────────────────────────────────────────────────────────────────────
+
+export function gateDisplay(g: Pick<Gate, "estado">): "pasa" | "bloqueado" | "pendiente" {
+  if (g.estado === "pasa") return "pasa";
+  if (g.estado === "blocked") return "bloqueado";
+  return "pendiente";
+}
+
+export function firstNotGreen(gates: Gate[]): string | null {
+  return gates.find((g) => g.estado !== "pasa")?.gate ?? null;
+}
 
 /** Resumen de un veredicto que el catálogo cachea por versión y campaña. */
 export type VerdictSummary = {
@@ -6,3 +315,126 @@ export type VerdictSummary = {
   hasCampaign: boolean;
   aprobable: boolean;
 };
+
+export function summarizeVerdict(v: Verdict): VerdictSummary {
+  return { firstNotGreen: firstNotGreen(v.gates ?? []), hasCampaign: v.campana != null, aprobable: v.aprobable === true };
+}
+
+// ── Firma (D-347) ────────────────────────────────────────────────────────────
+
+export type SignReason =
+  | null
+  | { kind: "approved" }
+  | { kind: "noCampaign" }
+  | { kind: "gate"; gate: string }
+  | { kind: "loading" };
+
+/**
+ * ¿Se puede firmar? Aprobada si hay una vigente; un gate no verde manda sobre la falta de campaña
+ * que cierra; firmable sólo con `aprobable === true`. Un veredicto no aprobable con todos los gates
+ * verdes y campaña que cierra (p. ej. uno simulado) sale con `canSign` falso y `reason` nulo.
+ */
+export function signAvailability(v: Verdict | null): { canSign: boolean; reason: SignReason } {
+  if (!v) return { canSign: false, reason: { kind: "loading" } };
+  if (v.aprobacion?.vigente) return { canSign: false, reason: { kind: "approved" } };
+  const gate = firstNotGreen(v.gates ?? []);
+  if (gate) return { canSign: false, reason: { kind: "gate", gate } };
+  if (!v.campana || v.campana.rol !== "cierra") return { canSign: false, reason: { kind: "noCampaign" } };
+  if (v.aprobable === true) return { canSign: true, reason: null };
+  return { canSign: false, reason: null };
+}
+
+// ── Selector de campañas (D-346) ─────────────────────────────────────────────
+
+export type CampaignEligibility = "valida" | "diagnostico" | "no_elegible";
+
+export interface CampaignOption {
+  id: string;
+  estado: CampaignEstado;
+  eligibility: CampaignEligibility;
+  latestValid: boolean;
+  disabled: boolean;
+  reason: string | null;
+}
+
+/** Una campaña de diagnóstico se puede elegir para ver su veredicto, pero no firma. */
+export function campaignOption(
+  row: CampaignStatus,
+  ctx: {
+    autoCampaignId: string | null;
+    autoRole: string | null;
+    descartadas: { campaign_id: string; regla: string; mensaje: string }[];
+  },
+): CampaignOption {
+  const base = {
+    id: row.campaign_id,
+    estado: row.estado,
+    latestValid: row.campaign_id === ctx.autoCampaignId && ctx.autoRole === "cierra",
+  };
+  const discarded = ctx.descartadas.find((d) => d.campaign_id === row.campaign_id);
+  if (discarded) {
+    return { ...base, latestValid: false, eligibility: "no_elegible", disabled: true, reason: discarded.mensaje };
+  }
+  if (row.estado === "convergió") return { ...base, eligibility: "valida", disabled: false, reason: null };
+  if (row.estado === "no_convergió") return { ...base, eligibility: "diagnostico", disabled: false, reason: null };
+  return { ...base, latestValid: false, eligibility: "no_elegible", disabled: true, reason: null };
+}
+
+// ── Estado de una campaña ────────────────────────────────────────────────────
+
+export type CampaignStateKind =
+  | "en_curso"
+  | "convergida"
+  | "tope_iteraciones"
+  | "tope_corridas"
+  | "estancada"
+  | "sin_candidato"
+  | "no_convergida"
+  | "interrumpida"
+  | "cancelada"
+  | "error";
+
+const STOP_RULES = new Set(["tope_iteraciones", "tope_corridas", "estancada", "sin_candidato"]);
+
+export function campaignStateKind(status: Pick<CampaignStatus, "estado" | "causas">): CampaignStateKind {
+  switch (status.estado) {
+    case "en_cola":
+    case "en_marcha":
+      return "en_curso";
+    case "convergió":
+      return "convergida";
+    case "no_convergió": {
+      const stop = (status.causas ?? []).find((c) => STOP_RULES.has(c.regla));
+      return stop ? (stop.regla as CampaignStateKind) : "no_convergida";
+    }
+    case "interrumpida":
+      return "interrumpida";
+    case "cancelada":
+      return "cancelada";
+    default:
+      return "error";
+  }
+}
+
+export function isTerminalCampaign(estado: CampaignEstado): boolean {
+  return estado !== "en_cola" && estado !== "en_marcha";
+}
+
+// ── Textos y tonos ───────────────────────────────────────────────────────────
+
+/** «{qoi u output_path} {op} {valor} {unidad}» y «± {tol}» si hay tolerancia. */
+export function quantityText(q: QuantityJson | null | undefined, locale: "es" | "en"): string {
+  if (!q) return "—";
+  const parts = [q.qoi || q.output_path || "", q.op, formatNumber(q.value, locale), q.unit ?? ""];
+  let text = parts.filter((p) => p !== "").join(" ");
+  if (q.tol !== null && q.tol !== undefined && Number.isFinite(q.tol)) {
+    text += ` ± ${formatNumber(q.tol, locale)}`;
+  }
+  return text;
+}
+
+/** Residual normalizado (× tol): > 1 aviso, ≤ 1 bien, nulo neutro. */
+export function residualTone(r: number | null | undefined): "warning" | "success" | "neutral" {
+  if (r === null || r === undefined || !Number.isFinite(r)) return "neutral";
+  return r > 1 ? "warning" : "success";
+}

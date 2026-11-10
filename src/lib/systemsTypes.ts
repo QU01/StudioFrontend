@@ -372,9 +372,17 @@ export interface DriftRow {
   [key: string]: unknown;
 }
 
+/** Coste orientativo de una hoja (`_leaf_cost`): `segundos` nulo si no hay estimación. */
+export interface LeafCost {
+  segundos: number | null;
+  base?: string;
+  [key: string]: unknown;
+}
+
 export interface CampaignPlan {
   lanzable: boolean;
-  plan_hash: string;
+  /** `null` cuando el plan no es lanzable (el servidor sólo sella planes sin errores). */
+  plan_hash: string | null;
   errores: Finding[];
   avisos: Finding[];
   orden: string[];
@@ -385,7 +393,7 @@ export interface CampaignPlan {
   relajacion: number;
   k_estancada: number;
   semilla: number;
-  coste: { corridas_max: number; hojas: number };
+  coste: { corridas_max: number; hojas: Record<string, LeafCost> };
   deriva: DriftRow[];
 }
 

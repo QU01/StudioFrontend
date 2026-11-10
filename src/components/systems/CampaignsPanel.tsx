@@ -68,6 +68,8 @@ export interface CampaignsPanelProps {
   /** Id de interfaz que llega desde la N2: filtra el detalle de la iteración. */
   residualFilter: string | null;
   onClearResidualFilter: () => void;
+  /** Abre el asistente de lanzamiento (CTA del estado vacío). */
+  onLaunch?: () => void;
   /** Tras detener o reanudar, para que el espacio de trabajo relea la lista de campañas. */
   onCampaignsChanged?: () => void;
 }
@@ -92,6 +94,7 @@ export function CampaignsPanel({
   residualFilter,
   onClearResidualFilter,
   onCampaignsChanged,
+  onLaunch,
 }: CampaignsPanelProps) {
   const t = useT();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -110,6 +113,12 @@ export function CampaignsPanel({
         <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "var(--ink-muted)" }}>
           {t("systems.camp.emptyBody")}
         </p>
+        {/* Primario: sin campaña no hay firma posible, así que es el único electric visible (UI-SPEC l. 388). */}
+        {onLaunch ? (
+          <SysButton variant="primary" onClick={onLaunch} style={{ marginTop: 16 }}>
+            {t("systems.ws.launch")}
+          </SysButton>
+        ) : null}
       </SysCard>
     );
   }

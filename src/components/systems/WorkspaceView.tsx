@@ -35,6 +35,7 @@ import type {
 import { Skeleton } from "@/components/ui/skeleton";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
+import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
 import { CampaignsPanel } from "./CampaignsPanel";
 import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
@@ -110,6 +111,11 @@ export function WorkspaceView({
   const [selected, setSelected] = useState<string | null>(null);
   // Interfaz que llega desde la N2 («Ver residuales»): filtra el detalle de la pestaña Campañas.
   const [residualFilter, setResidualFilter] = useState<string | null>(null);
+  // Asistente de lanzamiento (S8b): se remonta en cada apertura para empezar limpio.
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardKey, setWizardKey] = useState(0);
+  // Campaña recién lanzada: la pestaña Campañas la abre por defecto.
+  const [launchedCid, setLaunchedCid] = useState<string | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const currentTab: WorkspaceTab = TABS.some((x) => x.id === tab) ? tab : TABS[0].id;
@@ -228,6 +234,18 @@ export function WorkspaceView({
     if (campaigns === null) return;
     setLoad((cur) => (cur.phase === "ready" ? { ...cur, campaigns } : cur));
   };
+  const retired = load.phase === "ready" && load.data.retired;
+  const openWizard = () => {
+    if (retired) return;
+    setWizardKey((n) => n + 1);
+    setWizardOpen(true);
+  };
+  /** Tras un 202: relee la lista y abre Campañas con la campaña nueva. */
+  const onLaunched = async (cid: string) => {
+    await refreshCampaigns();
+    setLaunchedCid(cid);
+    onTabChange("campaigns");
+  };
   const retryLoad = () => {
     setLoad({ phase: "loading" });
     setReloadTick((n) => n + 1);
@@ -337,7 +355,38 @@ export function WorkspaceView({
             ))}
           </select>
         </label>
+        {load.phase === "ready" ? (
+          <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
+            {retired ? (
+              <span id={`${uid}-retired-reason`} style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+                {t("systems.ws.retiredNoLaunch")}
+              </span>
+            ) : null}
+            <SysButton
+              variant="secondary"
+              size="compact"
+              disabled={retired}
+              aria-describedby={retired ? `${uid}-retired-reason` : undefined}
+              onClick={openWizard}
+            >
+              {t("systems.ws.launch")}
+            </SysButton>
+          </div>
+        ) : null}
       </header>
+
+      {load.phase === "ready" ? (
+        <CampaignLaunchWizard
+          key={wizardKey}
+          open={wizardOpen}
+          name={name}
+          version={version}
+          systemName={title}
+          spec={load.data.spec}
+          onClose={() => setWizardOpen(false)}
+          onLaunched={(cid) => void onLaunched(cid)}
+        />
+      ) : null}
 
       <GateRail
         verdictState={verdictState}
@@ -468,16 +517,19 @@ export function WorkspaceView({
             />
           ) : currentTab === "campaigns" ? (
             <CampaignsPanel
+              // Remontar con la campaña recién lanzada descarta una elección anterior del selector.
+              key={launchedCid ?? "auto"}
               name={name}
               version={version}
               spec={spec}
               active={active}
               visible={currentTab === "campaigns"}
               campaigns={load.phase === "ready" ? load.campaigns : null}
-              initialCampaignId={null}
+              initialCampaignId={launchedCid}
               residualFilter={residualFilter}
               onClearResidualFilter={() => setResidualFilter(null)}
               onCampaignsChanged={() => void refreshCampaigns()}
+              onLaunch={retired ? undefined : openWizard}
             />
           ) : null}
         </section>

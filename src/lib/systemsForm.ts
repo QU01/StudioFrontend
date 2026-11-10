@@ -383,15 +383,26 @@ export function formFromSpec(
 
 // ── Formulario → spec ────────────────────────────────────────────────────────
 
-/** Hoja según el tipo elegido; mismo tipo que el original → conserva sus otros campos. */
+/**
+ * ¿La hoja original sigue siendo la misma que la del formulario (mismo tipo y misma referencia)?
+ * Los campos que dependen del modelo (`base_cfg`, `huella`…) sólo valen para esa referencia: si
+ * cambia `ref` o `model_id`, conservarlos haría correr el modelo nuevo con la configuración del
+ * anterior (CR-01).
+ */
+function sameLeaf(prev: Obj, kind: string, leafRef: string): boolean {
+  if (prev.kind !== kind) return false;
+  if (kind === "domain_model") return prev.ref === leafRef;
+  if (kind === "phy_model") return prev.model_id === leafRef;
+  return true; // `kind` opaco: el formulario no edita su referencia.
+}
+
+/** Hoja según el tipo elegido; misma hoja que la original (tipo y referencia) → conserva sus otros campos. */
 function leafOut(v: TreeValues, o: Obj | null): unknown {
   const kind = v.leafKind.trim();
   if (kind === "") return null;
   const prev = o && isObj(o.component) ? o.component : null;
-  if (prev && prev.kind === kind) {
-    if (kind === "domain_model") return { ...prev, ref: v.leafRef };
-    if (kind === "phy_model") return { ...prev, model_id: v.leafRef };
-    return prev; // `kind` opaco que este formulario no sabe editar: intacto.
+  if (prev && sameLeaf(prev, kind, v.leafRef)) {
+    return prev; // misma referencia (o `kind` opaco que este formulario no sabe editar): intacta.
   }
   if (kind === "domain_model") return { kind, ref: v.leafRef };
   if (kind === "phy_model") return { kind, model_id: v.leafRef };
@@ -530,7 +541,7 @@ export function preservedFields(form: SystemForm): PreservedFields {
     const o = row.original;
     const list = extraKeys(o, EDITED_TREE);
     const leaf = o && isObj(o.component) ? o.component : null;
-    if (leaf && leaf.kind === row.values.leafKind.trim()) {
+    if (leaf && sameLeaf(leaf, row.values.leafKind.trim(), row.values.leafRef)) {
       list.push(...extraKeys(leaf, EDITED_LEAF).map((k) => `component.${k}`));
     }
     setRow(res.tree, row.key, list);

@@ -172,12 +172,32 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   form.tree[1].values.leafKind = "";
   assert.equal(specFromForm(form).product_tree[1].component, null);
 
-  // Mismo tipo, otro model_id: conserva base_cfg y huella.
-  const same = load();
-  same.tree[1].values.leafRef = "phy-ct";
-  const leaf = specFromForm(same).product_tree[1].component as Record<string, unknown>;
-  assert.equal(leaf.model_id, "phy-ct");
-  assert.deepEqual(leaf.base_cfg, { p_c: 70 });
+  // Mismo tipo y mismo model_id: conserva base_cfg y huella.
+  const keep = load();
+  const kept = specFromForm(keep).product_tree[1].component as Record<string, unknown>;
+  assert.equal(kept.model_id, "phy-rp");
+  assert.deepEqual(kept.base_cfg, { p_c: 70 });
+  assert.deepEqual(kept.huella, { manifest_sha256: "a".repeat(64) });
+
+  // Mismo tipo, otro model_id (CR-01): base_cfg y huella eran del modelo anterior → se descartan.
+  const other = load();
+  other.tree[1].values.leafRef = "phy-ct";
+  assert.deepEqual(specFromForm(other).product_tree[1].component, { kind: "phy_model", model_id: "phy-ct" });
+  // Ni siquiera pasando por otro tipo y volviendo a phy_model se recuperan.
+  other.tree[1].values.leafKind = "domain_model";
+  other.tree[1].values.leafKind = "phy_model";
+  assert.deepEqual(specFromForm(other).product_tree[1].component, { kind: "phy_model", model_id: "phy-ct" });
+  // Volver al model_id original sí recupera la hoja original intacta.
+  other.tree[1].values.leafRef = "phy-rp";
+  assert.deepEqual(specFromForm(other).product_tree[1].component, toySpec().product_tree[1].component);
+
+  // domain_model: otro ref descarta los campos que dependían del anterior.
+  const dmSpec = toySpec();
+  dmSpec.product_tree[2] = { ...dmSpec.product_tree[2], component: { kind: "domain_model", ref: "dm@1.0.0", extra: 1 } };
+  const dm = load(dmSpec);
+  assert.deepEqual(specFromForm(dm).product_tree[2].component, { kind: "domain_model", ref: "dm@1.0.0", extra: 1 });
+  dm.tree[2].values.leafRef = "dm@2.0.0";
+  assert.deepEqual(specFromForm(dm).product_tree[2].component, { kind: "domain_model", ref: "dm@2.0.0" });
 }
 
 // ── Editar el id conserva el resto de la fila ────────────────────────────────
@@ -222,6 +242,12 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   }
   assert.ok(!p.spec.includes("integration_src"), "un hook nulo no se lista");
   assert.ok(!p.spec.includes("nombre"), "lo que edita el formulario no se lista");
+  // Al cambiar el model_id (mismo tipo), base_cfg y huella dejan de conservarse (CR-01).
+  form.tree[1].values.leafRef = "phy-ct";
+  assert.ok(!(preservedFields(form).tree[t1] ?? []).includes("component.base_cfg"));
+  assert.ok(!(preservedFields(form).tree[t1] ?? []).includes("component.huella"));
+  form.tree[1].values.leafRef = "phy-rp";
+  assert.ok(preservedFields(form).tree[t1].includes("component.base_cfg"));
   // Al cambiar el tipo de hoja, base_cfg deja de conservarse.
   form.tree[1].values.leafKind = "domain_model";
   assert.ok(!(preservedFields(form).tree[t1] ?? []).includes("component.base_cfg"));

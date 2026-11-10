@@ -87,6 +87,15 @@ export function useVerdictSummaries(targets: VerdictTarget[], active: boolean): 
   const [revision, setRevision] = useState(0);
   const inflight = useRef<Promise<void>>(Promise.resolve());
   const failed = useRef(new Set<string>());
+  // Montado: un resumen que llega tras cancelar la ejecución (cambiaron los objetivos) también
+  // re-renderiza, porque la ejecución nueva lo encuentra en la caché y no lo haría (WR-07).
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -108,7 +117,7 @@ export function useVerdictSummaries(targets: VerdictTarget[], active: boolean): 
         // Una cola nueva (p. ej. al desplegar otra fila) espera a esta petición antes de empezar.
         inflight.current = request;
         await request;
-        if (!cancelled) setRevision((n) => n + 1);
+        if (mounted.current) setRevision((n) => n + 1);
       }
     };
     void inflight.current.then(run);

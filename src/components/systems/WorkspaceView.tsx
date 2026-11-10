@@ -25,7 +25,7 @@ import {
   listCampaigns,
   rememberVerdictSummary,
 } from "@/lib/systems";
-import { summarizeVerdict } from "@/lib/systemsModel";
+import { nodeStatuses, summarizeVerdict } from "@/lib/systemsModel";
 import type {
   CampaignMonitor,
   CampaignStatus,
@@ -34,6 +34,8 @@ import type {
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
+import { ProductTree } from "./ProductTree";
+import { RequirementsPanel } from "./RequirementsPanel";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
 export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
@@ -190,6 +192,18 @@ export function WorkspaceView({
   const spec = load.phase === "ready" ? load.data.spec : null;
   const rootId = useMemo(() => spec?.product_tree?.find((n) => !n.parent_id)?.id ?? null, [spec]);
   const selectedNodeId = selected ?? rootId;
+  const verdict = verdictState.status === "ready" ? verdictState.verdict : null;
+  // Sin veredicto no hay estado de nodo (T-17-18): el árbol pinta «—».
+  const statuses = useMemo(
+    () => (spec && verdict ? nodeStatuses(spec, verdict, liveNow) : null),
+    [spec, verdict, liveNow],
+  );
+  /** «Volver al sistema completo»: la raíz en Requisitos, Interfaces y Presupuestos. */
+  const onBackToSystem = () => setSelected(null);
+  const selectNode = (nodeId: string | null) => {
+    if (nodeId === null || nodeId === rootId) onBackToSystem();
+    else setSelected(nodeId);
+  };
 
   const changeCampaign = (campaignId: string | null) => {
     setVerdictState({ status: "loading" });
@@ -387,7 +401,9 @@ export function WorkspaceView({
                   <Skeleton key={k} style={{ height: 36 }} />
                 ))}
               </div>
-            ) : null}
+            ) : (
+              <ProductTree spec={spec} statuses={statuses} selectedNodeId={selectedNodeId} onSelect={selectNode} />
+            )}
           </aside>
         ) : null}
         <section
@@ -402,9 +418,17 @@ export function WorkspaceView({
                 <Skeleton key={k} style={{ height: 44 }} />
               ))}
             </div>
-          ) : (
-            <span hidden data-selected-node={selectedNodeId ?? ""} data-live={liveNow ? "1" : "0"} />
-          )}
+          ) : currentTab === "requirements" ? (
+            <RequirementsPanel
+              spec={spec}
+              verdict={verdict}
+              verdictLoading={verdictState.status === "loading"}
+              selectedNodeId={selectedNodeId}
+              rootId={rootId}
+              onSelectNode={selectNode}
+              focusRequest={null}
+            />
+          ) : null}
         </section>
       </div>
     </div>

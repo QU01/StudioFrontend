@@ -34,15 +34,17 @@ import type {
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
+import { N2Panel } from "./N2Panel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
 export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
 
-/** Pestañas del espacio de trabajo. 17-06, 17-07 y 17-09 añaden las suyas aquí. */
+/** Pestañas del espacio de trabajo. 17-07 y 17-09 añaden las suyas aquí. */
 const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "requirements", labelKey: "systems.ws.tabs.requirements", tree: true },
+  { id: "interfaces", labelKey: "systems.ws.tabs.interfaces", tree: true },
 ];
 
 type LoadState =
@@ -427,6 +429,16 @@ export function WorkspaceView({
               rootId={rootId}
               onSelectNode={selectNode}
               focusRequest={null}
+            />
+          ) : currentTab === "interfaces" ? (
+            <N2Panel
+              name={name}
+              version={version}
+              spec={spec}
+              selectedNodeId={selectedNodeId}
+              rootId={rootId}
+              hasCampaigns={load.phase === "ready" && (load.campaigns?.length ?? 0) > 0}
+              onBackToSystem={onBackToSystem}
             />
           ) : null}
         </section>

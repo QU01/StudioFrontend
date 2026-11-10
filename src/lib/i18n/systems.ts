@@ -178,6 +178,11 @@ export const systemsEn = {
     noCampaign: "No campaigns in this version",
     close: "Close detail",
     empty: "This version defines no interfaces.",
+    description: "Description",
+    cellLabel: "{if}: {from} → {to}",
+    detailTitle: "{if} · {from} → {to}",
+    more: "+{n}",
+    loadFailed: "Could not load the N2 matrix.",
   },
   budgets: {
     source: "Values from campaign",
@@ -554,6 +559,11 @@ export const systemsEs: Widen<typeof systemsEn> = {
     noCampaign: "Sin campañas en esta versión",
     close: "Cerrar detalle",
     empty: "Esta versión no define interfaces.",
+    description: "Descripción",
+    cellLabel: "{if}: {from} → {to}",
+    detailTitle: "{if} · {from} → {to}",
+    more: "+{n}",
+    loadFailed: "No se pudo cargar la matriz N2.",
   },
   budgets: {
     source: "Valores de la campaña",

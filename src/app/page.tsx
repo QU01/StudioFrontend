@@ -11,6 +11,7 @@ import { createLeaveGate, leaveSnapshot, watchCloseRequests, watchPipelineOpen, 
 import { usePipelineStore } from "@/stores/pipeline";
 import { DashboardBuilderView } from "@/components/dashboard-builder/DashboardBuilderView";
 import { DomainModelsView } from "@/components/domain-models/DomainModelsView";
+import { SystemsView } from "@/components/systems/SystemsView";
 import {
   DesignWorkflowsView,
   requestDesignTab,
@@ -200,6 +201,9 @@ export default function Home() {
         <div style={{ display: activeView === "dashboard-builder" ? "flex" : "none", height: "100%", flexDirection: "column" }}><DashboardBuilderView /></div>
         <div style={{ display: activeView === "domain-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <DomainModelsView onNavigate={navigateTo} active={activeView === "domain-models"} />
+        </div>
+        <div style={{ display: activeView === "systems" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <SystemsView active={activeView === "systems"} />
         </div>
         <div style={{ display: activeView === "design-workflows" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <DesignWorkflowsView onNavigate={navigateTo} active={activeView === "design-workflows"} />

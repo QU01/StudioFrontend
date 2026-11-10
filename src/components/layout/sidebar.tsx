@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Database, GitBranch, Brain, LayoutPanelTop, Atom, Fan, Workflow, Cuboid, PenLine,
+  Database, GitBranch, Brain, LayoutPanelTop, Atom, Fan, Workflow, Cuboid, PenLine, Network,
   Plus, Search, MoreHorizontal, Pencil, Trash2, ChevronDown,
   ExternalLink, LogOut, Settings2, X,
   type LucideIcon,
@@ -56,6 +56,7 @@ const TOOLS: NavItem[] = [
   // Entrada unificada "Design": campañas + corridas + catálogo de artefactos.
   { icon: Workflow,       label: "Design",            id: "design-workflows", labelKey: "designWorkflows.nav.label" },
   { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    labelKey: "domainModels.nav.label" },
+  { icon: Network,        label: "Sistemas",          id: "systems",          labelKey: "systems.nav.label" },
   { icon: Fan,            label: "Phy Models",        id: "phy-models" },
   { icon: Cuboid,         label: "CAD",               id: "cad",              labelKey: "cad.nav.label" },
   { icon: PenLine,        label: "Blog",              id: "blog",             labelKey: "blog.nav.label" },

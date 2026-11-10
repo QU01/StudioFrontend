@@ -29,12 +29,14 @@ import {
   type SelectOption,
 } from "./FormFields";
 
+type VariableRows = FormRow<VariableValues>[];
+
 export function FormInterfacesSection({ form, onChange, errors, preserved }: SectionProps) {
   const t = useT();
   const f = (k: string) => t(`systems.form.fields.${k}`);
   const setRow = (key: string, patch: Partial<InterfaceValues>) =>
     onChange((prev) => ({ ...prev, interfaces: patchRow(prev.interfaces, key, patch) }));
-  const setVariables = (key: string, update: (rows: FormRow<VariableValues>[]) => FormRow<VariableValues>[]) =>
+  const setVariables = (key: string, update: (rows: VariableRows) => VariableRows) =>
     onChange((prev) => ({
       ...prev,
       interfaces: prev.interfaces.map((r) =>

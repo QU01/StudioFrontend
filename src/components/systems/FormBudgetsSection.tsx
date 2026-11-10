@@ -28,12 +28,14 @@ import {
   type SelectOption,
 } from "./FormFields";
 
+type AllocationRows = FormRow<AllocationValues>[];
+
 export function FormBudgetsSection({ form, onChange, errors, preserved }: SectionProps) {
   const t = useT();
   const f = (k: string) => t(`systems.form.fields.${k}`);
   const setRow = (key: string, patch: Partial<BudgetValues>) =>
     onChange((prev) => ({ ...prev, budgets: patchRow(prev.budgets, key, patch) }));
-  const setAllocations = (key: string, update: (rows: FormRow<AllocationValues>[]) => FormRow<AllocationValues>[]) =>
+  const setAllocations = (key: string, update: (rows: AllocationRows) => AllocationRows) =>
     onChange((prev) => ({
       ...prev,
       budgets: prev.budgets.map((r) =>

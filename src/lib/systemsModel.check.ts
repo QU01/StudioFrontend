@@ -1,0 +1,471 @@
+// Arnés ejecutable de `lib/systemsModel.ts` (17-02 Tarea 2; D-336, D-337, D-339, D-344, D-346,
+// D-347).
+//
+// Sin framework de tests (no hay vitest/jest en `frontend/`): aserciones con `node:assert/strict`
+// sobre una spec de juguete inline (raíz `sis`, subsistema `sub`, componentes `comp_a` y `comp_b`,
+// interfaz `IF-1` de `comp_a` a `comp_b`, requisito `REQ-SYS` en `sis` con el derivado `REQ-A` en
+// `comp_a`). Lo compila `scripts/check-systems-model.sh` con `tsc` a un directorio temporal y lo
+// corre con `node`; NO se importa desde la app. Imprime `systems-model: OK` al final.
+
+import assert from "node:assert/strict";
+import type {
+  CampaignMonitor,
+  CampaignStatus,
+  Gate,
+  SystemSpecJson,
+  TpmElement,
+  VcrmRow,
+  Verdict,
+} from "./systemsTypes";
+import {
+  STATUS_PRECEDENCE,
+  campaignOption,
+  campaignStateKind,
+  causeTargets,
+  descendants,
+  firstNotGreen,
+  formatNumber,
+  gateDisplay,
+  homeNode,
+  isTerminalCampaign,
+  isWaivedRequirement,
+  nodeStatuses,
+  quantityText,
+  requirementTrace,
+  residualTone,
+  rowsForNode,
+  signAvailability,
+  summarizeVerdict,
+  tpmState,
+  truncHash,
+  vcrmResultKind,
+} from "./systemsModel";
+
+// ── Fixtures ─────────────────────────────────────────────────────────────────
+
+const spec: SystemSpecJson = {
+  sys_schema_version: "1.0",
+  nombre: "Juguete",
+  product_tree: [
+    { id: "sis", nombre: "Sistema", nivel: "sistema", parent_id: null },
+    { id: "sub", nombre: "Subsistema", nivel: "subsistema", parent_id: "sis" },
+    { id: "comp_a", nombre: "A", nivel: "componente", parent_id: "sub" },
+    { id: "comp_b", nombre: "B", nivel: "componente", parent_id: "sub" },
+  ],
+  requirements: [
+    {
+      id: "REQ-SYS",
+      texto: "Masa total ≤ 10 kg",
+      parent_id: null,
+      allocated_to: ["sis"],
+      metodo: "A",
+      quantity: { qoi: "masa", op: "<=", value: 10, unit: "kg" },
+      kpp: true,
+    },
+  ],
+  interfaces: [
+    {
+      id: "IF-1",
+      nombre: "A→B",
+      from_node: "comp_a",
+      to_node: "comp_b",
+      variables: [{ nombre: "p", from_output: "p_out", to_input: "p_in", unit: "Pa", tol: 0.01 }],
+    },
+  ],
+  budgets: [],
+};
+
+function vcrmRow(over: Partial<VcrmRow> & { id: string }): VcrmRow {
+  return {
+    origen: "manual",
+    parent_id: null,
+    budget_id: null,
+    texto: "",
+    metodo: "A",
+    nodos: [],
+    kpp: false,
+    quantity: null,
+    motivo: null,
+    estado: "abierto",
+    causa: null,
+    margen: null,
+    margen_exigido_pct: null,
+    valor: null,
+    limite: null,
+    unidad: null,
+    actividad: [],
+    evidencia: null,
+    origen_evidencia: null,
+    ...over,
+  };
+}
+
+function gate(over: Partial<Gate> & { gate: string }): Gate {
+  return { nombre: over.gate, estado: "pasa", causas: [], avisos: [], dispensas: [], ...over };
+}
+
+function verdict(over: Partial<Verdict> = {}): Verdict {
+  return {
+    simulado: false,
+    aprobable: false,
+    baseline: { name: "juguete", version: "1.0.0", sha256: "a".repeat(64) },
+    campana: null,
+    campanas_descartadas: [],
+    politica_margenes: null,
+    vcrm: { filas: [], huerfanas: [], avisos: [], resumen: {} },
+    tpm: [],
+    gates: [],
+    riesgos: null,
+    dispensas: null,
+    evidencia: null,
+    avisos: [],
+    veredicto_sha256: "b".repeat(64),
+    aprobacion: { estado: "pendiente", vigente: null, historial: [], avisos: [] },
+    ...over,
+  };
+}
+
+function status(over: Partial<CampaignStatus> & { campaign_id: string }): CampaignStatus {
+  return {
+    baseline: { name: "juguete", version: "1.0.0", sha256: "a".repeat(64) },
+    estado: "convergió",
+    causas: [],
+    iteracion_cerrada: 2,
+    corridas_usadas: 6,
+    creada_en: null,
+    terminada_en: null,
+    lanzada_por: "ana",
+    plan_hash: "c".repeat(64),
+    bundle_sha256: null,
+    ...over,
+  };
+}
+
+const cierra = {
+  campaign_id: "cmp1",
+  rol: "cierra" as const,
+  estado: "convergió" as const,
+  bundle_sha256: null,
+  baseline: { name: "juguete", version: "1.0.0", sha256: "a".repeat(64) },
+  heredada: false,
+  cambios_herencia: null,
+  lanzada_por: "ana",
+  terminada_en: null,
+};
+
+// ── truncHash / formatNumber ─────────────────────────────────────────────────
+
+const sha = "9f3a" + "0".repeat(56) + "c21e";
+assert.equal(truncHash(sha), "9f3a…c21e");
+assert.equal(truncHash(null), "—");
+assert.equal(truncHash(""), "—");
+assert.equal(formatNumber(null, "es"), "—");
+assert.equal(formatNumber(Number.NaN, "en"), "—");
+assert.equal(formatNumber(1234.5, "en"), "1,234.5");
+assert.equal(formatNumber(0.5, "es"), "0,5");
+
+// ── descendants / precedencia ────────────────────────────────────────────────
+
+assert.deepEqual([...descendants(spec, "sis")].sort(), ["comp_a", "comp_b", "sub"]);
+assert.deepEqual([...descendants(spec, "comp_a")], []);
+assert.deepEqual(STATUS_PRECEDENCE, ["bloqueado", "fuera_tol", "en_curso", "verificado", "sin_evidencia"]);
+
+// ── nodeStatuses ─────────────────────────────────────────────────────────────
+
+{
+  // comp_a con una fila que falla → bloqueado, y la raíz lo muestra; comp_b fuera de tolerancia.
+  const v = verdict({
+    vcrm: {
+      filas: [vcrmRow({ id: "REQ-A", origen: "presupuesto", parent_id: "REQ-SYS", nodos: ["comp_a"], estado: "falla" })],
+      huerfanas: [],
+      avisos: [],
+      resumen: {},
+    },
+    gates: [
+      gate({
+        gate: "G4",
+        estado: "blocked",
+        causas: [{ campo: "residuales[IF-1.p]", regla: "interfaz_no_convergida", mensaje: "IF-1.p fuera de tol" }],
+      }),
+    ],
+  });
+  const st = nodeStatuses(spec, v, null);
+  assert.equal(st.comp_a.own, "bloqueado");
+  assert.equal(st.comp_b.own, "fuera_tol");
+  assert.equal(st.sis.own, "sin_evidencia");
+  assert.equal(st.sis.shown, "bloqueado");
+  assert.equal(st.sub.shown, "bloqueado");
+}
+{
+  // Una causa de gate bloqueado que apunta a un requisito bloquea los nodos de ese requisito.
+  const v = verdict({
+    gates: [gate({ gate: "G1", estado: "blocked", causas: [{ campo: "requirements[REQ-SYS]", regla: "x", mensaje: "" }] })],
+  });
+  assert.equal(nodeStatuses(spec, v, null).sis.own, "bloqueado");
+  // Un gate pendiente (no_evaluable) no bloquea a nadie.
+  const pend = verdict({
+    gates: [gate({ gate: "G1", estado: "no_evaluable", causas: [{ campo: "requirements[REQ-SYS]", regla: "x", mensaje: "" }] })],
+  });
+  assert.equal(nodeStatuses(spec, pend, null).sis.own, "sin_evidencia");
+}
+{
+  // En curso en la iteración viva; verificado con todas sus filas en pasa; sin filas, sin evidencia.
+  const live = {
+    iteracion_en_curso: {
+      k: 3,
+      hojas: [
+        { node_id: "comp_b", estado: "en_curso", run_id: null },
+        { node_id: "comp_a", estado: "terminada", run_id: "r1" },
+      ],
+    },
+  } as unknown as CampaignMonitor;
+  const v = verdict({
+    vcrm: {
+      filas: [
+        vcrmRow({ id: "REQ-A", origen: "presupuesto", nodos: ["comp_a"], estado: "pasa" }),
+        vcrmRow({ id: "REQ-A2", origen: "presupuesto", nodos: ["comp_a"], estado: "pasa" }),
+      ],
+      huerfanas: [],
+      avisos: [],
+      resumen: {},
+    },
+  });
+  const st = nodeStatuses(spec, v, live);
+  assert.equal(st.comp_b.own, "en_curso");
+  assert.equal(st.comp_a.own, "verificado");
+  assert.equal(st.sub.own, "sin_evidencia");
+  assert.equal(st.sub.shown, "en_curso");
+  assert.equal(nodeStatuses(spec, null, null).comp_b.own, "sin_evidencia");
+  // Una fila abierta junto a una que pasa no da verificado.
+  const mixed = verdict({
+    vcrm: {
+      filas: [
+        vcrmRow({ id: "R1", nodos: ["comp_a"], estado: "pasa" }),
+        vcrmRow({ id: "R2", nodos: ["comp_a"], estado: "abierto" }),
+      ],
+      huerfanas: [],
+      avisos: [],
+      resumen: {},
+    },
+  });
+  assert.equal(nodeStatuses(spec, mixed, null).comp_a.own, "sin_evidencia");
+}
+
+// ── requirementTrace / rowsForNode / homeNode ────────────────────────────────
+
+{
+  const rows = [
+    vcrmRow({ id: "REQ-SYS", origen: "manual", nodos: ["sis"], estado: "pasa" }),
+    vcrmRow({ id: "REQ-A", origen: "presupuesto", parent_id: "REQ-SYS", nodos: ["comp_a"], texto: "Masa A ≤ 4 kg" }),
+  ];
+  const trace = requirementTrace(spec, rows);
+  assert.equal(trace.rows.length, 2);
+  const sys = trace.byId.get("REQ-SYS");
+  const der = trace.byId.get("REQ-A");
+  assert.ok(sys && der);
+  assert.equal(sys.origen, "manual");
+  assert.deepEqual(sys.childIds, ["REQ-A"]);
+  assert.equal(sys.vcrm?.estado, "pasa");
+  const child = trace.byId.get(sys.childIds[0]);
+  assert.ok(child);
+  assert.equal(homeNode(child), "comp_a");
+  assert.equal(der.origen, "derivado");
+  assert.equal(der.parentId, "REQ-SYS");
+  const parent = trace.byId.get(der.parentId ?? "");
+  assert.ok(parent);
+  assert.equal(homeNode(parent), "sis");
+  assert.equal(rowsForNode(trace, "sis", "sis").length, 2);
+  assert.deepEqual(rowsForNode(trace, "comp_a", "sis").map((r) => r.id), ["REQ-A"]);
+  assert.deepEqual(rowsForNode(trace, "comp_b", "sis"), []);
+  assert.equal(requirementTrace(spec, null).rows.length, 1);
+}
+
+// ── causeTargets ─────────────────────────────────────────────────────────────
+
+{
+  const ctx = {
+    requirementIds: new Set(["REQ-1"]),
+    vcrmRowIds: new Set(["REQ-1", "BUD-MASA@comp_a"]),
+    nodeIds: new Set(["sis", "comp_a"]),
+  };
+  assert.equal(causeTargets({ campo: "requirements[REQ-1]", regla: "r", mensaje: "" }, ctx).requirementId, "REQ-1");
+  assert.deepEqual(causeTargets({ campo: "requirements[REQ-9]", regla: "r", mensaje: "" }, ctx), {});
+  assert.deepEqual(causeTargets({ campo: "hojas[comp_a]", regla: "r", mensaje: "" }, ctx), { nodeId: "comp_a" });
+  assert.deepEqual(causeTargets({ campo: "hojas[comp_z]", regla: "r", mensaje: "" }, ctx), {});
+  assert.deepEqual(causeTargets({ campo: "product_tree[sis].trl", regla: "r", mensaje: "" }, ctx), { nodeId: "sis" });
+  assert.equal(
+    causeTargets({ campo: "derivados[BUD-MASA@comp_a]", regla: "r", mensaje: "" }, ctx).vcrmRowId,
+    "BUD-MASA@comp_a",
+  );
+  assert.equal(causeTargets({ campo: "tpm[REQ-1]", regla: "r", mensaje: "" }, ctx).requirementId, "REQ-1");
+  assert.deepEqual(causeTargets({ campo: "campaign_id", regla: "r", mensaje: "" }, ctx), {});
+  assert.deepEqual(causeTargets({ campo: "residuales[IF-1.p]", regla: "r", mensaje: "" }, ctx), {});
+}
+
+// ── VCRM ─────────────────────────────────────────────────────────────────────
+
+assert.equal(vcrmResultKind(vcrmRow({ id: "x", estado: "pasa" })), "cumple");
+assert.equal(vcrmResultKind(vcrmRow({ id: "x", estado: "falla" })), "no_cumple");
+assert.equal(vcrmResultKind(vcrmRow({ id: "x", estado: "abierto" })), "sin_evidencia");
+assert.equal(vcrmResultKind(vcrmRow({ id: "x", estado: "no_evaluable" })), "no_evaluable");
+assert.equal(
+  isWaivedRequirement("REQ-1", [gate({ gate: "G1", dispensas: [{ campo: "requirements[REQ-1].source" }] })]),
+  true,
+);
+assert.equal(isWaivedRequirement("REQ-1", [gate({ gate: "G1", dispensas: [{ campo: "requirements[REQ-10]" }] })]), false);
+
+// ── tpmState ─────────────────────────────────────────────────────────────────
+
+{
+  const base: TpmElement = {
+    id: "REQ-SYS",
+    tipo: "kpp",
+    unidad: "kg",
+    op: "<=",
+    umbral: 10,
+    objetivo: 8,
+    tope: null,
+    serie: [],
+    final: null,
+    en_banda: null,
+    objetivo_cumplido: null,
+    margen: null,
+    avisos: [],
+  };
+  const bajo = [vcrmRow({ id: "REQ-SYS", causa: "margen_insuficiente", estado: "falla" })];
+  assert.equal(tpmState(base, []), "sin_dato");
+  assert.equal(tpmState({ ...base, en_banda: false }, bajo), "fuera_limite");
+  assert.equal(tpmState({ ...base, en_banda: true }, bajo), "margen_bajo");
+  assert.equal(tpmState({ ...base, en_banda: true }, []), "en_margen");
+  const pres: TpmElement = { ...base, id: "BUD-MASA", tipo: "presupuesto", en_banda: true };
+  assert.equal(
+    tpmState(pres, [vcrmRow({ id: "BUD-MASA@comp_a", budget_id: "BUD-MASA", causa: "margen_insuficiente" })]),
+    "margen_bajo",
+  );
+}
+
+// ── gates, resumen y firma ───────────────────────────────────────────────────
+
+{
+  const verdes = ["G1", "G2", "G3", "G4", "G5", "G6"].map((g) => gate({ gate: g }));
+  assert.equal(gateDisplay(gate({ gate: "G1", estado: "blocked" })), "bloqueado");
+  assert.equal(gateDisplay(gate({ gate: "G1", estado: "no_evaluable" })), "pendiente");
+  assert.equal(gateDisplay(gate({ gate: "G1" })), "pasa");
+  assert.equal(firstNotGreen(verdes), null);
+
+  const ok = verdict({ aprobable: true, campana: cierra, gates: verdes });
+  assert.deepEqual(signAvailability(ok), { canSign: true, reason: null });
+  assert.deepEqual(summarizeVerdict(ok), { firstNotGreen: null, hasCampaign: true, aprobable: true });
+
+  const g3 = verdes.map((g) => (g.gate === "G3" ? { ...g, estado: "blocked" as const } : g));
+  const bloq = verdict({ aprobable: false, campana: cierra, gates: g3 });
+  assert.equal(firstNotGreen(g3), "G3");
+  assert.deepEqual(signAvailability(bloq), { canSign: false, reason: { kind: "gate", gate: "G3" } });
+
+  const sinCamp = verdict({ aprobable: false, campana: null, gates: verdes });
+  assert.deepEqual(signAvailability(sinCamp), { canSign: false, reason: { kind: "noCampaign" } });
+  const diag = verdict({ aprobable: false, campana: { ...cierra, rol: "diagnostico" }, gates: verdes });
+  assert.deepEqual(signAvailability(diag), { canSign: false, reason: { kind: "noCampaign" } });
+  // Sin campaña pero con un gate no verde: manda el gate.
+  assert.deepEqual(signAvailability(verdict({ campana: null, gates: g3 })).reason, { kind: "gate", gate: "G3" });
+
+  const aprobada = verdict({
+    aprobable: false,
+    campana: cierra,
+    gates: verdes,
+    aprobacion: {
+      estado: "aprobado",
+      vigente: {
+        seq: 1,
+        sha256: "d".repeat(64),
+        autor: "ana",
+        fecha: null,
+        veredicto_sha256: "b".repeat(64),
+        campana: "cmp1",
+        nota: null,
+        lanzada_por: "ana",
+        misma_persona: true,
+      },
+      historial: [],
+      avisos: [],
+    },
+  });
+  assert.deepEqual(signAvailability(aprobada), { canSign: false, reason: { kind: "approved" } });
+  assert.deepEqual(signAvailability(null), { canSign: false, reason: { kind: "loading" } });
+}
+
+// ── selector de campañas ─────────────────────────────────────────────────────
+
+{
+  const ctx = { autoCampaignId: "cmp1", autoRole: "cierra", descartadas: [] };
+  const valida = campaignOption(status({ campaign_id: "cmp1", estado: "convergió" }), ctx);
+  assert.equal(valida.eligibility, "valida");
+  assert.equal(valida.latestValid, true);
+  assert.equal(valida.disabled, false);
+
+  const diag = campaignOption(status({ campaign_id: "cmp2", estado: "no_convergió" }), ctx);
+  assert.equal(diag.eligibility, "diagnostico");
+  assert.equal(diag.disabled, false);
+  assert.equal(diag.latestValid, false);
+
+  const canc = campaignOption(status({ campaign_id: "cmp3", estado: "cancelada" }), ctx);
+  assert.equal(canc.eligibility, "no_elegible");
+  assert.equal(canc.disabled, true);
+
+  const desc = campaignOption(status({ campaign_id: "cmp4", estado: "convergió" }), {
+    ...ctx,
+    descartadas: [{ campaign_id: "cmp4", regla: "campana_no_heredable", mensaje: "cambió la hoja comp_a" }],
+  });
+  assert.equal(desc.eligibility, "no_elegible");
+  assert.equal(desc.disabled, true);
+  assert.equal(desc.reason, "cambió la hoja comp_a");
+
+  // La elegida por defecto como diagnóstico no es «última válida».
+  const autoDiag = campaignOption(status({ campaign_id: "cmp2", estado: "no_convergió" }), {
+    ...ctx,
+    autoCampaignId: "cmp2",
+    autoRole: "diagnostico",
+  });
+  assert.equal(autoDiag.latestValid, false);
+}
+
+// ── estado de campaña ────────────────────────────────────────────────────────
+
+assert.equal(
+  campaignStateKind(
+    status({
+      campaign_id: "x",
+      estado: "no_convergió",
+      causas: [
+        { campo: "residuales", regla: "otra_cosa", mensaje: "" },
+        { campo: "iteraciones", regla: "estancada", mensaje: "" },
+      ],
+    }),
+  ),
+  "estancada",
+);
+assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "no_convergió", causas: [] })), "no_convergida");
+assert.equal(
+  campaignStateKind(
+    status({ campaign_id: "x", estado: "no_convergió", causas: [{ campo: "", regla: "tope_corridas", mensaje: "" }] }),
+  ),
+  "tope_corridas",
+);
+assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "en_marcha" })), "en_curso");
+assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "en_cola" })), "en_curso");
+assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "convergió" })), "convergida");
+assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "error" })), "error");
+assert.equal(isTerminalCampaign("en_marcha"), false);
+assert.equal(isTerminalCampaign("en_cola"), false);
+assert.equal(isTerminalCampaign("interrumpida"), true);
+
+// ── textos y tonos ───────────────────────────────────────────────────────────
+
+assert.equal(quantityText({ qoi: "masa", op: "<=", value: 10, unit: "kg" }, "es"), "masa <= 10 kg");
+assert.equal(quantityText({ output_path: "out.p", op: "==", value: 1.5, unit: "Pa", tol: 0.1 }, "es"), "out.p == 1,5 Pa ± 0,1");
+assert.equal(quantityText(null, "en"), "—");
+assert.equal(residualTone(1.2), "warning");
+assert.equal(residualTone(1), "success");
+assert.equal(residualTone(null), "neutral");
+
+console.log("systems-model: OK");

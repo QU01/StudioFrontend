@@ -1,0 +1,245 @@
+"use client";
+
+// Rail de gates del espacio de trabajo (fase 17, UI-SPEC §S4, D-344, D-346).
+//
+// - Seis indicadores G1–G6 con el estado del veredicto que pide `WorkspaceView` con la campaña
+//   evaluada. En este plan son sólo indicadores; 17-09 los convierte en botones que abren el
+//   panel de causas.
+// - El selector «Campaña evaluada (G3–G6)» empieza en automático (sin `campaign_id`: elige el
+//   servidor) y lista las campañas de esta versión con la elegibilidad que devuelve el servidor
+//   (`campaignOption`). La campaña del veredicto automático no se repite como opción explícita:
+//   elegirla equivale a la opción automática, y así una campaña heredada de otra versión también
+//   aparece (en la propia opción automática).
+// - Ningún estado se inventa (T-17-18): cargando → «Evaluando…»; error → «—» y aviso con
+//   «Reintentar».
+
+import type { CSSProperties } from "react";
+import { Circle, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
+import { useT } from "@/lib/i18n";
+import {
+  campaignOption,
+  campaignStateKind,
+  gateDisplay,
+  type CampaignOption,
+  type CampaignStateKind,
+} from "@/lib/systemsModel";
+import type { CampaignStatus, DiscardedCampaign, Gate, Verdict, VerdictCampaign } from "@/lib/systemsTypes";
+import { FOCUS_RING, StatusGlyph, SysButton, TONES, type Tone } from "./ui";
+
+export type VerdictState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; verdict: Verdict };
+
+/** Lo que eligió el servidor en el último veredicto automático (`null` mientras no lo hay). */
+export type AutoCampaign = { campana: VerdictCampaign | null; descartadas: DiscardedCampaign[] };
+
+const GATE_IDS = ["G1", "G2", "G3", "G4", "G5", "G6"] as const;
+
+const MONO = "var(--quasar-font-mono)";
+
+/** Selector nativo de 36 px en mono (versión y campaña evaluada). */
+export const SYS_SELECT_STYLE: CSSProperties = {
+  height: 36,
+  padding: "0 8px",
+  borderRadius: 8,
+  border: "1px solid var(--sys-control-border)",
+  background: "var(--surface-2)",
+  color: "var(--ink-primary)",
+  fontFamily: MONO,
+  fontSize: 14,
+  lineHeight: 1.5,
+  maxWidth: 360,
+};
+
+const STATE_LABEL_KEY: Record<CampaignStateKind, string> = {
+  en_curso: "inProgress",
+  convergida: "converged",
+  tope_iteraciones: "iterationCap",
+  tope_corridas: "runCap",
+  estancada: "stalled",
+  sin_candidato: "noCandidate",
+  no_convergida: "notConverged",
+  interrumpida: "interrupted",
+  cancelada: "cancelled",
+  error: "error",
+};
+
+type Translate = ReturnType<typeof useT>;
+
+/** Etiqueta del estado de una campaña con el vocabulario de Campañas. */
+export function campaignStateLabel(t: Translate, status: Pick<CampaignStatus, "estado" | "causas">): string {
+  return t(`systems.camp.states.${STATE_LABEL_KEY[campaignStateKind(status)]}`);
+}
+
+function optionLabel(t: Translate, o: CampaignOption, stateText: string): string {
+  const parts = [o.id, stateText];
+  if (o.latestValid) parts.push(t("systems.gates.latestValid"));
+  else if (o.eligibility === "diagnostico") parts.push(t("systems.gates.diagnostic"), t("systems.gates.notEligible"));
+  else if (o.eligibility === "no_elegible") parts.push(t("systems.gates.notEligible"));
+  return parts.join(" · ");
+}
+
+type GateView = { id: string; title: string; tone: Tone; icon: typeof Circle; spin: boolean; label: string; blocked: boolean };
+
+function gateViews(t: Translate, state: VerdictState): GateView[] {
+  if (state.status !== "ready") {
+    const loading = state.status === "loading";
+    return GATE_IDS.map((id) => ({
+      id,
+      title: id,
+      tone: "neutral",
+      icon: loading ? LoaderCircle : Circle,
+      spin: loading,
+      label: loading ? t("systems.gates.evaluating") : t("systems.common.none"),
+      blocked: false,
+    }));
+  }
+  return (state.verdict.gates ?? []).map((g: Gate) => {
+    const d = gateDisplay(g);
+    if (d === "pasa") {
+      return { id: g.gate, title: g.nombre, tone: "success", icon: CircleCheck, spin: false, label: t("systems.gates.pass"), blocked: false };
+    }
+    if (d === "bloqueado") {
+      return { id: g.gate, title: g.nombre, tone: "error", icon: CircleX, spin: false, label: t("systems.gates.blocked"), blocked: true };
+    }
+    return { id: g.gate, title: g.nombre, tone: "neutral", icon: Circle, spin: false, label: t("systems.gates.pending"), blocked: false };
+  });
+}
+
+export function GateRail({
+  verdictState,
+  campaigns,
+  auto,
+  evaluatedCampaignId,
+  onEvaluatedCampaignChange,
+  onRetry,
+}: {
+  verdictState: VerdictState;
+  campaigns: CampaignStatus[] | null;
+  auto: AutoCampaign | null;
+  evaluatedCampaignId: string | null;
+  onEvaluatedCampaignChange: (campaignId: string | null) => void;
+  onRetry: () => void;
+}) {
+  const t = useT();
+  const descartadas = auto?.descartadas ?? [];
+  const autoCampaign = auto?.campana ?? null;
+  const ctx = {
+    autoCampaignId: autoCampaign?.campaign_id ?? null,
+    autoRole: autoCampaign?.rol ?? null,
+    descartadas,
+  };
+
+  // Opción automática: la campaña que eligió el servidor, «sin campaña elegible» o «Cargando…».
+  let autoLabel: string;
+  if (auto === null) autoLabel = t("systems.common.loading");
+  else if (!autoCampaign) autoLabel = t("systems.gates.noneEligible");
+  else {
+    // Una campaña heredada de otra versión no está en `campaigns`: se compone su fila con lo que
+    // trae el veredicto (sin causas de parada).
+    const row: CampaignStatus = campaigns?.find((c) => c.campaign_id === autoCampaign.campaign_id) ?? {
+      campaign_id: autoCampaign.campaign_id,
+      baseline: autoCampaign.baseline,
+      estado: autoCampaign.estado,
+      causas: [],
+      iteracion_cerrada: null,
+      corridas_usadas: 0,
+      creada_en: null,
+      terminada_en: autoCampaign.terminada_en,
+      lanzada_por: autoCampaign.lanzada_por,
+      plan_hash: null,
+      bundle_sha256: autoCampaign.bundle_sha256,
+    };
+    autoLabel = optionLabel(t, campaignOption(row, ctx), campaignStateLabel(t, row));
+  }
+
+  const explicit = (campaigns ?? [])
+    .filter((c) => c.campaign_id !== autoCampaign?.campaign_id)
+    .map((c) => ({ option: campaignOption(c, ctx), stateText: campaignStateLabel(t, c) }));
+
+  // Si la elegida ya no está en la lista (p. ej. tras recargar campañas), se mantiene visible.
+  const missingSelected =
+    evaluatedCampaignId !== null &&
+    evaluatedCampaignId !== autoCampaign?.campaign_id &&
+    !explicit.some((e) => e.option.id === evaluatedCampaignId);
+
+  const views = gateViews(t, verdictState);
+
+  return (
+    <div
+      style={{
+        background: "var(--sys-rail)",
+        padding: "12px 24px",
+        borderBottom: "1px solid var(--sys-divider)",
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 12,
+      }}
+    >
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {views.map((g) => (
+          <li
+            key={g.id}
+            title={g.title}
+            style={{
+              height: 44,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "0 12px",
+              borderRadius: 12,
+              border: `1px solid ${g.blocked ? "rgba(239,68,68,0.55)" : "var(--sys-line)"}`,
+              background: "var(--surface-1)",
+              fontSize: 14,
+              lineHeight: 1.5,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <StatusGlyph tone={g.tone} icon={g.icon} spin={g.spin} size={16} />
+            <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>{g.id}</span>
+            <span style={{ fontWeight: 400, color: TONES[g.tone].text }}>{g.label}</span>
+          </li>
+        ))}
+      </ul>
+
+      {verdictState.status === "error" ? (
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span role="alert" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4, color: TONES.error.text }}>
+            {t("systems.gates.verdictFailed")}
+            {verdictState.message ? ` ${verdictState.message}` : ""}
+          </span>
+          <SysButton variant="secondary" size="compact" onClick={onRetry}>
+            {t("systems.common.retry")}
+          </SysButton>
+        </span>
+      ) : null}
+
+      <label style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+          {t("systems.gates.campaign")}
+        </span>
+        <select
+          className={FOCUS_RING}
+          style={SYS_SELECT_STYLE}
+          value={evaluatedCampaignId ?? ""}
+          onChange={(e) => onEvaluatedCampaignChange(e.target.value === "" ? null : e.target.value)}
+        >
+          <option value="">{autoLabel}</option>
+          {missingSelected ? <option value={evaluatedCampaignId ?? ""}>{evaluatedCampaignId}</option> : null}
+          {explicit.map(({ option, stateText }) => (
+            <option
+              key={option.id}
+              value={option.id}
+              disabled={option.disabled}
+              title={option.reason ?? undefined}
+            >
+              {optionLabel(t, option, stateText)}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}

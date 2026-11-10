@@ -139,6 +139,14 @@ function readLastOpened(): string | null {
   }
 }
 
+function writeLastOpened(name: string): void {
+  try {
+    window.localStorage.setItem(LAST_OPENED_KEY, name);
+  } catch {
+    // Sin almacenamiento (modo privado o cuota): sólo se pierde el despliegue al volver.
+  }
+}
+
 // ── Vista ────────────────────────────────────────────────────────────────────
 
 type CatalogState =
@@ -146,7 +154,14 @@ type CatalogState =
   | { phase: "error" }
   | { phase: "ready"; systems: CatalogSystem[]; mirror: Map<string, MirrorVersion> };
 
-export function CatalogView({ active }: { active: boolean }) {
+export function CatalogView({
+  active,
+  onOpen,
+}: {
+  active: boolean;
+  /** Abre el espacio de trabajo de esa versión exacta (D-332). */
+  onOpen: (name: string, version: string) => void;
+}) {
   const t = useT();
   const { locale } = useLocale();
   const [state, setState] = useState<CatalogState>({ phase: "loading" });
@@ -472,6 +487,18 @@ export function CatalogView({ active }: { active: boolean }) {
                                     <span style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>{origin}</span>
                                   ) : null}
                                   {renderChip(s.name, v)}
+                                  <SysButton
+                                    variant="secondary"
+                                    size="compact"
+                                    style={{ marginLeft: "auto" }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      writeLastOpened(s.name);
+                                      onOpen(s.name, v.version);
+                                    }}
+                                  >
+                                    {t("systems.catalog.open")}
+                                  </SysButton>
                                 </li>
                               );
                             })}

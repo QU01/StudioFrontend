@@ -104,6 +104,8 @@ export const systemsEn = {
     prepare: "Prepare new version",
     launch: "Launch campaign",
     openFailed: "Could not open version {v}.",
+    versionOption: "{v} · {date}",
+    versionOptionApproved: "{v} · approved",
     tabs: {
       requirements: "Requirements",
       interfaces: "Interfaces (N2)",
@@ -249,6 +251,7 @@ export const systemsEn = {
       runCap: "Stopped at run cap",
       stalled: "Stalled",
       noCandidate: "No candidate",
+      notConverged: "Not converged",
       interrupted: "Interrupted",
       cancelled: "Cancelled",
       error: "Error",
@@ -477,6 +480,8 @@ export const systemsEs: Widen<typeof systemsEn> = {
     prepare: "Preparar versión nueva",
     launch: "Lanzar campaña",
     openFailed: "No se pudo abrir la versión {v}.",
+    versionOption: "{v} · {date}",
+    versionOptionApproved: "{v} · aprobada",
     tabs: {
       requirements: "Requisitos",
       interfaces: "Interfaces (N2)",
@@ -622,6 +627,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
       runCap: "Parada por tope de corridas",
       stalled: "Estancada",
       noCandidate: "Sin candidato",
+      notConverged: "No convergida",
       interrupted: "Interrumpida",
       cancelled: "Cancelada",
       error: "Error",

@@ -1,0 +1,412 @@
+"use client";
+
+// Espacio de trabajo de una baseline (fase 17, UI-SPEC §S4, D-336, D-346).
+//
+// Una versión exacta `name@version`: cabecera con «← Catálogo» y selector de versión, rail de
+// gates con la campaña evaluada, pestañas y, debajo, árbol de producto + panel de la pestaña.
+//
+// - Carga en paralelo la versión, el catálogo (para el selector de versión) y las campañas.
+// - Veredicto: `evaluateVerdict(name, version, evaluatedCampaignId)` cada vez que cambia la
+//   campaña evaluada (`null` = automático, elige el servidor). La misma respuesta gobierna los
+//   gates G3–G6, el estado de los nodos y el de los requisitos (D-346); G1 y G2 no dependen de ella.
+// - Campaña viva: si hay una `en_cola`/`en_marcha` de esta versión, una lectura del monitor con
+//   `limite: 1` al montar y en cada cambio de pestaña, sin intervalo (T-17-19).
+// - Selección de nodo compartida entre Requisitos, Interfaces y Presupuestos; por defecto la raíz.
+// - Tras cada veredicto automático listo, se guarda su resumen con la misma clave que usa el
+//   catálogo, para que su chip de aprobación salga ya resuelto al volver.
+
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useT } from "@/lib/i18n";
+import {
+  evaluateVerdict,
+  getCampaignMonitor,
+  getSystemVersion,
+  getSystemsCatalog,
+  listCampaigns,
+  rememberVerdictSummary,
+} from "@/lib/systems";
+import { summarizeVerdict } from "@/lib/systemsModel";
+import type {
+  CampaignMonitor,
+  CampaignStatus,
+  CatalogVersion,
+  SystemVersionResponse,
+} from "@/lib/systemsTypes";
+import { Skeleton } from "@/components/ui/skeleton";
+import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
+import { FOCUS_RING, SysButton, SysCard } from "./ui";
+
+export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
+
+/** Pestañas del espacio de trabajo. 17-06, 17-07 y 17-09 añaden las suyas aquí. */
+const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
+  { id: "requirements", labelKey: "systems.ws.tabs.requirements", tree: true },
+];
+
+type LoadState =
+  | { phase: "loading" }
+  | { phase: "error" }
+  | {
+      phase: "ready";
+      data: SystemVersionResponse;
+      systemNombre: string | null;
+      versions: CatalogVersion[] | null;
+      campaigns: CampaignStatus[] | null;
+    };
+
+function isRunning(c: CampaignStatus): boolean {
+  return c.estado === "en_cola" || c.estado === "en_marcha";
+}
+
+/** De la más nueva a la más antigua por fecha de publicación (estable si falta la fecha). */
+function sortVersions(versions: CatalogVersion[]): CatalogVersion[] {
+  return versions
+    .map((v, i) => ({ v, i }))
+    .sort((a, b) => {
+      const ta = a.v.published_at ? Date.parse(a.v.published_at) : Number.NaN;
+      const tb = b.v.published_at ? Date.parse(b.v.published_at) : Number.NaN;
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+      return a.i - b.i;
+    })
+    .map((x) => x.v);
+}
+
+export function WorkspaceView({
+  name,
+  version,
+  tab,
+  onTabChange,
+  active,
+  onBack,
+  onSwitchVersion,
+}: {
+  name: string;
+  version: string;
+  tab: WorkspaceTab;
+  onTabChange: (tab: WorkspaceTab) => void;
+  active: boolean;
+  onBack: () => void;
+  onSwitchVersion: (version: string) => void;
+}) {
+  const t = useT();
+  const uid = useId();
+  const [load, setLoad] = useState<LoadState>({ phase: "loading" });
+  const [reloadTick, setReloadTick] = useState(0);
+  const loadedTick = useRef(-1);
+  const [evaluatedCampaignId, setEvaluatedCampaignId] = useState<string | null>(null);
+  const [verdictState, setVerdictState] = useState<VerdictState>({ status: "loading" });
+  const [verdictTick, setVerdictTick] = useState(0);
+  const [auto, setAuto] = useState<AutoCampaign | null>(null);
+  const [live, setLive] = useState<CampaignMonitor | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const currentTab: WorkspaceTab = TABS.some((x) => x.id === tab) ? tab : TABS[0].id;
+  const showTree = TABS.find((x) => x.id === currentTab)?.tree ?? true;
+
+  // Versión, catálogo y campañas: una vez por montaje (y con «Reintentar»), sólo con la vista activa.
+  useEffect(() => {
+    if (!active || loadedTick.current === reloadTick) return;
+    let cancelled = false;
+    (async () => {
+      let next: LoadState;
+      try {
+        const [data, catalog, campaigns] = await Promise.all([
+          getSystemVersion(name, version),
+          getSystemsCatalog(),
+          listCampaigns(name, version),
+        ]);
+        const entry = catalog?.find((s) => s.name === name) ?? null;
+        next = data
+          ? {
+              phase: "ready",
+              data,
+              systemNombre: entry?.nombre ?? null,
+              versions: entry ? entry.versiones : null,
+              campaigns,
+            }
+          : { phase: "error" };
+      } catch {
+        next = { phase: "error" };
+      }
+      if (cancelled) return;
+      loadedTick.current = reloadTick;
+      setLoad(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, name, version, reloadTick]);
+
+  // Veredicto con la campaña evaluada (D-346). El estado «loading» lo ponen los manejadores.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let next: VerdictState;
+      try {
+        const res = await evaluateVerdict(name, version, evaluatedCampaignId);
+        if ("ok" in res) next = { status: "ready", verdict: res.verdict };
+        else if ("notFound" in res) next = { status: "error", message: res.notFound };
+        else next = { status: "error", message: res.conflict.map((f) => f.mensaje).filter(Boolean).join(" ") };
+      } catch (e) {
+        next = { status: "error", message: e instanceof Error ? e.message : "" };
+      }
+      if (cancelled) return;
+      setVerdictState(next);
+      if (next.status === "ready" && evaluatedCampaignId === null) {
+        setAuto({ campana: next.verdict.campana, descartadas: next.verdict.campanas_descartadas ?? [] });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [name, version, evaluatedCampaignId, verdictTick]);
+
+  // Resumen para el chip del catálogo: sólo el veredicto automático, que es el que pinta el catálogo.
+  useEffect(() => {
+    if (load.phase !== "ready" || load.campaigns === null) return;
+    if (verdictState.status !== "ready" || evaluatedCampaignId !== null) return;
+    const latest = load.campaigns[0];
+    const campaignKey = latest ? `${latest.campaign_id}:${latest.estado}` : "none";
+    rememberVerdictSummary(`${name}@${version}#${load.data.sha256}#${campaignKey}`, summarizeVerdict(verdictState.verdict));
+  }, [load, verdictState, evaluatedCampaignId, name, version]);
+
+  // Campaña viva: una lectura al montar y en cada cambio de pestaña; nunca en intervalo (T-17-19).
+  const runningCid =
+    load.phase === "ready" ? (load.campaigns?.find(isRunning)?.campaign_id ?? null) : null;
+  useEffect(() => {
+    if (!active || !runningCid) return;
+    let cancelled = false;
+    (async () => {
+      const monitor = await getCampaignMonitor(name, version, runningCid, { limite: 1 });
+      if (!cancelled) setLive(monitor);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, name, version, runningCid, currentTab]);
+  const liveNow = runningCid && live?.campaign_id === runningCid ? live : null;
+
+  const spec = load.phase === "ready" ? load.data.spec : null;
+  const rootId = useMemo(() => spec?.product_tree?.find((n) => !n.parent_id)?.id ?? null, [spec]);
+  const selectedNodeId = selected ?? rootId;
+
+  const changeCampaign = (campaignId: string | null) => {
+    setVerdictState({ status: "loading" });
+    setEvaluatedCampaignId(campaignId);
+  };
+  const retryVerdict = () => {
+    setVerdictState({ status: "loading" });
+    setVerdictTick((n) => n + 1);
+  };
+  const retryLoad = () => {
+    setLoad({ phase: "loading" });
+    setReloadTick((n) => n + 1);
+    retryVerdict();
+  };
+
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = (i + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = TABS.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    tabRefs.current[next]?.focus();
+  };
+
+  // ── Fallo de la versión ────────────────────────────────────────────────────
+  if (load.phase === "error") {
+    return (
+      <div style={{ padding: 24 }}>
+        <SysCard>
+          <p style={{ margin: "0 0 16px", fontSize: 14, lineHeight: 1.5, color: "var(--ink-primary)" }}>
+            {t("systems.ws.openFailed", { v: version })}
+          </p>
+          <div style={{ display: "flex", gap: 8 }}>
+            <SysButton variant="secondary" onClick={retryLoad}>
+              {t("systems.common.retry")}
+            </SysButton>
+            <SysButton variant="ghost" onClick={onBack}>
+              {t("systems.ws.back")}
+            </SysButton>
+          </div>
+        </SysCard>
+      </div>
+    );
+  }
+
+  // ── Cabecera ───────────────────────────────────────────────────────────────
+  const title =
+    (load.phase === "ready" ? load.data.spec.nombre || load.systemNombre : null) || name;
+  const versionOptions = (() => {
+    const list = load.phase === "ready" && load.versions ? sortVersions(load.versions) : [];
+    const opts = list.map((v) => ({
+      value: v.version,
+      label:
+        v.aprobacion.estado === "aprobado"
+          ? t("systems.ws.versionOptionApproved", { v: v.version })
+          : v.published_at
+            ? t("systems.ws.versionOption", { v: v.version, date: v.published_at.slice(0, 10) })
+            : v.version,
+    }));
+    if (!opts.some((o) => o.value === version)) opts.unshift({ value: version, label: version });
+    return opts;
+  })();
+
+  const tabId = (id: WorkspaceTab) => `${uid}-tab-${id}`;
+  const panelId = (id: WorkspaceTab) => `${uid}-panel-${id}`;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      <header
+        style={{
+          padding: "12px 24px",
+          borderBottom: "1px solid var(--sys-divider)",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 16,
+        }}
+      >
+        <SysButton variant="ghost" size="compact" onClick={onBack} style={{ padding: "0 4px" }}>
+          {t("systems.ws.back")}
+        </SysButton>
+        <h2
+          title={title}
+          style={{
+            margin: 0,
+            fontSize: 16,
+            fontWeight: 600,
+            lineHeight: 1.4,
+            color: "var(--ink-primary)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            maxWidth: 420,
+          }}
+        >
+          {title}
+        </h2>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+            {t("systems.ws.version")}
+          </span>
+          <select
+            className={FOCUS_RING}
+            style={SYS_SELECT_STYLE}
+            value={version}
+            onChange={(e) => {
+              if (e.target.value !== version) onSwitchVersion(e.target.value);
+            }}
+          >
+            {versionOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </header>
+
+      <GateRail
+        verdictState={verdictState}
+        campaigns={load.phase === "ready" ? load.campaigns : null}
+        auto={auto}
+        evaluatedCampaignId={evaluatedCampaignId}
+        onEvaluatedCampaignChange={changeCampaign}
+        onRetry={retryVerdict}
+      />
+
+      <div
+        role="tablist"
+        aria-label={title}
+        style={{
+          display: "flex",
+          gap: 24,
+          padding: "0 24px",
+          borderBottom: "1px solid var(--sys-divider)",
+        }}
+      >
+        {TABS.map((x, i) => {
+          const selectedTab = x.id === currentTab;
+          return (
+            <button
+              key={x.id}
+              ref={(el) => {
+                tabRefs.current[i] = el;
+              }}
+              type="button"
+              role="tab"
+              id={tabId(x.id)}
+              aria-selected={selectedTab}
+              aria-controls={panelId(x.id)}
+              tabIndex={selectedTab ? 0 : -1}
+              onClick={() => onTabChange(x.id)}
+              onKeyDown={(e) => onTabKeyDown(e, i)}
+              className={FOCUS_RING}
+              style={{
+                height: 44,
+                padding: 0,
+                background: "transparent",
+                border: "none",
+                borderBottom: `2px solid ${selectedTab ? "var(--electric)" : "transparent"}`,
+                color: selectedTab ? "var(--ink-primary)" : "var(--ink-muted)",
+                fontSize: 14,
+                fontWeight: 600,
+                lineHeight: 1.5,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {t(x.labelKey)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        {showTree ? (
+          <aside
+            style={{
+              width: 300,
+              minWidth: 280,
+              maxWidth: 340,
+              flexShrink: 0,
+              background: "var(--sys-rail)",
+              borderRight: "1px solid var(--sys-divider)",
+              display: "flex",
+              flexDirection: "column",
+              minHeight: 0,
+            }}
+          >
+            {spec === null ? (
+              <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
+                {[0, 1, 2, 3, 4].map((k) => (
+                  <Skeleton key={k} style={{ height: 36 }} />
+                ))}
+              </div>
+            ) : null}
+          </aside>
+        ) : null}
+        <section
+          role="tabpanel"
+          id={panelId(currentTab)}
+          aria-labelledby={tabId(currentTab)}
+          style={{ flex: 1, minWidth: 0, overflow: "auto", padding: 24 }}
+        >
+          {spec === null ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {[0, 1, 2, 3, 4].map((k) => (
+                <Skeleton key={k} style={{ height: 44 }} />
+              ))}
+            </div>
+          ) : (
+            <span hidden data-selected-node={selectedNodeId ?? ""} data-live={liveNow ? "1" : "0"} />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

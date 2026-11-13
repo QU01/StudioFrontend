@@ -6,12 +6,16 @@ import {
   fetchProvidersCatalog,
   fetchProviderStatus,
   getQuasarBridge,
+  REASONING_EFFORTS,
   setProvider,
+  setReasoningEffort,
   type ProviderCatalogGroup,
   type ProviderId,
   type ProviderStatus,
+  type ReasoningEffort,
 } from "@/lib/agent-api";
 import { useAgentStream } from "@/stores/agentStream";
+import { onAgentEvent } from "@/lib/agent-events";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { GroupedModelPicker } from "./GroupedModelPicker";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -154,6 +158,24 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
     [estado, t],
   );
 
+  const esfuerzo: ReasoningEffort | null = estado?.reasoning_effort ?? null;
+  const niveles = estado?.reasoning_efforts?.length ? estado.reasoning_efforts : REASONING_EFFORTS;
+  const nombreNivel = (n: ReasoningEffort | null) =>
+    n ? t(`cards.composer.provider.effortLevels.${n}`) : t("cards.composer.provider.effortDefault");
+
+  const aplicarEsfuerzo = useCallback(
+    async (nivel: ReasoningEffort | null) => {
+      try {
+        const aplicado = await setReasoningEffort(nivel);
+        setEstado((e) => (e ? { ...e, reasoning_effort: aplicado } : e));
+        setAviso(null);
+      } catch (error) {
+        setAviso(error instanceof Error ? error.message : t("cards.composer.provider.effortFailed"));
+      }
+    },
+    [t],
+  );
+
   return (
     <div style={{ position: "relative", display: "flex", alignItems: "center", gap: "8px" }}>
       {/* ── Indicador: dot de conexión + provider · model ── */}
@@ -204,6 +226,14 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
         >
           {idCompleto}
         </span>
+        {esfuerzo && (
+          <span
+            title={t("cards.composer.provider.effortAria", { level: nombreNivel(esfuerzo) })}
+            style={{ ...MONO_12, fontSize: "11px", color: "var(--ink-dim)", flexShrink: 0 }}
+          >
+            · {nombreNivel(esfuerzo)}
+          </span>
+        )}
         {compacto && <ChevronDown size={12} style={{ color: "#9AA6B4", flexShrink: 0 }} />}
       </button>
 
@@ -243,6 +273,53 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
               : { width: "320px", marginTop: "4px", left: "auto", right: 0 }
           }
         >
+          {/* ── Esfuerzo de razonamiento de la sesión (QUO y subagentes sin nivel propio) ── */}
+          <div
+            style={{ padding: "8px", borderBottom: "1px solid rgba(255,255,255,0.06)" }}
+            title={t("cards.composer.provider.effortHint")}
+          >
+            <div
+              style={{
+                fontFamily: "var(--quasar-font-sans)",
+                fontSize: "11px",
+                lineHeight: 1.5,
+                color: "var(--ink-muted)",
+                marginBottom: "4px",
+              }}
+            >
+              {t("cards.composer.provider.effortLabel")}
+            </div>
+            <div role="radiogroup" aria-label={t("cards.composer.provider.effortLabel")}
+              style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+              {[null, ...niveles].map((n) => {
+                const activo = n === esfuerzo;
+                return (
+                  <button
+                    key={n ?? "default"}
+                    type="button"
+                    role="radio"
+                    aria-checked={activo}
+                    onClick={() => { if (!activo) void aplicarEsfuerzo(n); }}
+                    className="hitl-focusable"
+                    style={{
+                      fontFamily: "var(--quasar-font-sans)",
+                      fontSize: "11.5px",
+                      lineHeight: 1.4,
+                      padding: "2px 8px",
+                      borderRadius: "var(--radius-sm)",
+                      cursor: activo ? "default" : "pointer",
+                      border: activo ? "1px solid var(--accent, #3AA0FF)" : "1px solid rgba(255,255,255,0.08)",
+                      background: activo ? "var(--surface-3)" : "transparent",
+                      color: activo ? "var(--ink-primary)" : "var(--ink-muted)",
+                    }}
+                  >
+                    {nombreNivel(n)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div style={{ padding: "8px", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
             <input
               value={busqueda}

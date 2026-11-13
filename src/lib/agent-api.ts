@@ -99,6 +99,32 @@ export interface ProviderStatus {
   model_id: string | null;
   api_base: string | null;
   configured: boolean;
+  /** Nivel de esfuerzo de razonamiento de la sesión; `null` = el del modelo. */
+  reasoning_effort?: ReasoningEffort | null;
+  /** Niveles que acepta el backend, en orden creciente. */
+  reasoning_efforts?: ReasoningEffort[];
+}
+
+/** Niveles de esfuerzo de razonamiento (mismo vocabulario en todos los runtimes). */
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
+export const REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * POST /api/system/provider/effort — fija el nivel de esfuerzo de razonamiento de la sesión
+ * (`null` = el del modelo). Vale para QUO y para los subagentes a los que QUO no pida otro.
+ */
+export async function setReasoningEffort(level: ReasoningEffort | null): Promise<ReasoningEffort | null> {
+  const res = await fetchWithAuth(`${API_BASE}/api/system/provider/effort`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reasoning_effort: level }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "setReasoningEffort failed" }));
+    throw new Error(err.detail ?? "setReasoningEffort failed");
+  }
+  const data = (await res.json()) as { reasoning_effort?: ReasoningEffort | null };
+  return data.reasoning_effort ?? null;
 }
 
 /**

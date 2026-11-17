@@ -590,6 +590,8 @@ export interface AgentSession {
   id: string;
   title: string;
   last_update_time: number;
+  /** Proyecto del chat (ADR 0018); `null`/ausente = chat suelto. */
+  project_id?: string | null;
 }
 
 export interface SessionHistory {
@@ -642,10 +644,19 @@ export async function getAgentSession(id: string): Promise<SessionHistory | null
   }
 }
 
-/** POST /api/agent/sessions — crea un chat nuevo. Degrada a null. */
-export async function createAgentSession(): Promise<AgentSession | null> {
+/**
+ * POST /api/agent/sessions — crea un chat nuevo. Degrada a null.
+ *
+ * Con `projectId` (ADR 0018) el chat nace dentro de ese proyecto y comparte su workspace.
+ */
+export async function createAgentSession(projectId?: string): Promise<AgentSession | null> {
   try {
-    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions`, { method: "POST" });
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions`,
+      projectId
+        ? { method: "POST", body: JSON.stringify({ project_id: projectId }) }
+        : { method: "POST" },
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as AgentSession;
     if (!data || typeof data.id !== "string") return null;
@@ -677,6 +688,142 @@ export async function deleteAgentSession(id: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+// ── Proyectos del agente (ADR 0018) ─────────────────────────────────────────────
+// Un proyecto agrupa chats que comparten workspace. Mismo patrón tolerante que las
+// sesiones: nunca lanza, degrada a null/[]/false.
+
+export interface AgentProject {
+  id: string;
+  name: string;
+  description: string;
+  created: string | null;
+  /** Chats vinculados (ids). */
+  sessions: string[];
+}
+
+function esProyecto(x: unknown): x is AgentProject {
+  return !!x && typeof (x as AgentProject).id === "string" && typeof (x as AgentProject).name === "string";
+}
+
+/** GET /api/agent/projects — degrada a []. */
+export async function listAgentProjects(): Promise<AgentProject[]> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { projects?: unknown[] };
+    return Array.isArray(data?.projects) ? data.projects.filter(esProyecto) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** POST /api/agent/projects — proyecto vacío. Degrada a null. */
+export async function createAgentProject(name: string): Promise<AgentProject | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as unknown;
+    return esProyecto(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * POST /api/agent/projects con `from_session` — convierte un chat en proyecto moviendo su
+ * material (ADR 0018 §6). Devuelve el proyecto o un error legible (409: el chat ya tiene
+ * proyecto o tareas en curso).
+ */
+export async function convertSessionToProject(
+  sessionId: string,
+  name?: string,
+): Promise<{ project: AgentProject | null; error: string | null }> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects`, {
+      method: "POST",
+      body: JSON.stringify(name ? { from_session: sessionId, name } : { from_session: sessionId }),
+    });
+    const data = (await res.json().catch(() => null)) as unknown;
+    if (!res.ok) {
+      const detalle = (data as { detail?: unknown } | null)?.detail;
+      return { project: null, error: typeof detalle === "string" ? detalle : `HTTP ${res.status}` };
+    }
+    return { project: esProyecto(data) ? data : null, error: null };
+  } catch (e) {
+    return { project: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** PATCH /api/agent/projects/{id} — renombra. Degrada a false. */
+export async function renameAgentProject(id: string, name: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** DELETE /api/agent/projects/{id} — sólo sin chats (409 si le queda alguno). Degrada a false. */
+export async function deleteAgentProject(id: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ── Abrir el workspace fuera de Quasar ──────────────────────────────────────────
+// El backend lanza el programa en la máquina del ingeniero sobre la carpeta del workspace
+// del chat (la del proyecto si tiene uno). Sólo funciona en la app de escritorio.
+
+export type WorkspaceOpener = "explorer" | "vscode" | "devin" | "terminal";
+
+export const WORKSPACE_OPENERS: readonly WorkspaceOpener[] = ["explorer", "vscode", "devin", "terminal"];
+
+/** GET /api/agent/workspace-openers — qué destinos hay instalados. Degrada a todo `false`. */
+export async function getWorkspaceOpeners(): Promise<Record<WorkspaceOpener, boolean>> {
+  const ninguno = { explorer: false, vscode: false, devin: false, terminal: false };
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/workspace-openers`);
+    if (!res.ok) return ninguno;
+    const data = (await res.json()) as { openers?: Partial<Record<WorkspaceOpener, unknown>> };
+    const o = data?.openers ?? {};
+    return {
+      explorer: o.explorer === true,
+      vscode: o.vscode === true,
+      devin: o.devin === true,
+      terminal: o.terminal === true,
+    };
+  } catch {
+    return ninguno;
+  }
+}
+
+/** POST /api/agent/sessions/{id}/workspace/open — `null` si se abrió, o el error legible. */
+export async function openSessionWorkspace(sessionId: string, target: WorkspaceOpener): Promise<string | null> {
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/workspace/open`,
+      { method: "POST", body: JSON.stringify({ target }) },
+    );
+    if (res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+    return typeof data?.detail === "string" ? data.detail : `HTTP ${res.status}`;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
   }
 }
 

@@ -1,14 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronDown, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Folder, FolderInput, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import {
+  convertSessionToProject,
   createAgentSession,
   deleteAgentSession,
   listAgentSessions,
   renameAgentSession,
   type AgentSession,
 } from "@/lib/agent-api";
+import { groupSessionsByProject } from "@/lib/agentProjects";
+import { useAgentProjects } from "@/stores/agentProjects";
 import { useAgentStream } from "@/stores/agentStream";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -31,6 +34,12 @@ const TITULO_POR_DEFECTO = "Chat nuevo";
 // copy contra el UI-SPEC es un grep literal. La frase vive entera en un sitio.
 const COPY_BORRADO = (titulo: string) =>
   `Eliminar «${titulo}»: se borrará su historial y los archivos de su workspace. Los adjuntos citados en corridas se conservan en la procedencia. Esta acción no se puede deshacer.`;
+// ADR 0018: en un chat de proyecto los archivos son del proyecto y se conservan.
+const COPY_BORRADO_PROYECTO = (titulo: string) =>
+  `Eliminar «${titulo}»: se borrará su historial. Sus archivos son del proyecto y se conservan. Esta acción no se puede deshacer.`;
+const COPY_SIN_PROYECTO = "Sin proyecto";
+const COPY_PROYECTO_VACIO = "Sin chats todavía.";
+const COPY_CONVERTIR = "Convertir en proyecto";
 const COPY_VACIO_HEADING = "Sin chats todavía";
 const COPY_VACIO_CUERPO =
   "Crea un chat nuevo para empezar. Cada chat guarda su historial y su workspace de archivos.";
@@ -108,16 +117,20 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
   // debe mostrar ese título sin abrirlo. Nunca se parchea en memoria: el UI no
   // guarda copia (D-123) — mismo patrón de fetch con cancelación que la topología
   // en AgentPage.
+  const proyectos = useAgentProjects((s) => s.projects);
+  const refrescarProyectos = useAgentProjects((s) => s.refresh);
   useEffect(() => {
     let cancelado = false;
     void listAgentSessions().then((lista) => {
       // listAgentSessions degrada a [] por contrato — nunca lanza.
       if (!cancelado) setSesiones(lista);
     });
+    // ADR 0018: los proyectos agrupan la lista; se piden con el mismo disparador.
+    void refrescarProyectos();
     return () => {
       cancelado = true;
     };
-  }, [abierto, refresco, sessionId, isStreaming]);
+  }, [abierto, refresco, sessionId, isStreaming, refrescarProyectos]);
 
   // Cerrar al hacer click fuera o con Escape.
   useEffect(() => {
@@ -146,14 +159,53 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
   // mensaje): el fallback del UI-SPEC es el título por defecto, no una fila en blanco.
   const tituloActivo = activa?.title ?? TITULO_POR_DEFECTO;
 
-  const nuevoChat = useCallback(async () => {
-    const creada = await createAgentSession();
+  const nuevoChat = useCallback(async (projectId?: string) => {
+    const creada = await createAgentSession(projectId);
     if (!creada) return; // el backend no respondió: no se finge un chat que no existe
     clear();
     setSessionId(creada.id); // sin historial que re-proyectar → no se pide el GET
     recargar();
     setAbierto(false);
   }, [clear, setSessionId, recargar]);
+
+  const convertir = useCallback(
+    async (s: AgentSession) => {
+      setMenuDe(null);
+      await convertSessionToProject(s.id);
+      recargar();
+    },
+    [recargar],
+  );
+
+  /** Chats agrupados por proyecto (ADR 0018); sin proyectos, la lista plana de siempre. */
+  const pintarAgrupado = (lista: AgentSession[], fila: (s: AgentSession) => React.ReactNode) => {
+    const { projects: grupos, loose } = groupSessionsByProject(lista, proyectos ?? []);
+    if (grupos.length === 0) return loose.map(fila);
+    return (
+      <>
+        {grupos.map((g) => (
+          <div key={g.project.id}>
+            <CabeceraGrupo
+              titulo={g.project.name}
+              icono
+              onNuevo={() => void nuevoChat(g.project.id)}
+            />
+            {g.sessions.length ? (
+              g.sessions.map(fila)
+            ) : (
+              <div style={{ ...FILA_MONO, padding: "4px 12px 8px 32px" }}>{COPY_PROYECTO_VACIO}</div>
+            )}
+          </div>
+        ))}
+        {loose.length > 0 && (
+          <div>
+            <CabeceraGrupo titulo={COPY_SIN_PROYECTO} />
+            {loose.map(fila)}
+          </div>
+        )}
+      </>
+    );
+  };
 
   const alternar = useCallback(
     async (id: string) => {
@@ -269,7 +321,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
           <button
             type="button"
             role="menuitem"
-            onClick={nuevoChat}
+            onClick={() => void nuevoChat()}
             className="hitl-focusable"
             style={{
               display: "flex",
@@ -312,7 +364,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
                   <Skeleton key={i} style={{ height: "20px", width: i === 1 ? "70%" : "90%" }} />
                 ))}
               </div>
-            ) : sesiones.length === 0 ? (
+            ) : sesiones.length === 0 && !proyectos?.length ? (
               // Empty state: heading + cuerpo + siguiente paso (E4).
               <div style={{ padding: "24px 12px", textAlign: "center" }}>
                 <div
@@ -339,7 +391,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
                 </div>
               </div>
             ) : (
-              sesiones.map((s) => {
+              pintarAgrupado(sesiones, (s) => {
                 const esActiva = s.id === sessionId;
                 const editando = renombrando === s.id;
                 return (
@@ -519,6 +571,33 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
                           <Pencil size={14} style={{ color: "var(--ink-dim)" }} />
                           Renombrar
                         </button>
+                        {!s.project_id && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={esActiva && isStreaming}
+                            onClick={() => void convertir(s)}
+                            className="hitl-focusable"
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                              width: "100%",
+                              padding: "8px 12px",
+                              background: "transparent",
+                              border: "none",
+                              cursor: esActiva && isStreaming ? "not-allowed" : "pointer",
+                              opacity: esActiva && isStreaming ? 0.45 : 1,
+                              textAlign: "left",
+                              fontFamily: "var(--quasar-font-sans)",
+                              fontSize: "14px",
+                              color: "var(--ink-primary)",
+                            }}
+                          >
+                            <FolderInput size={14} style={{ color: "var(--ink-dim)" }} />
+                            {COPY_CONVERTIR}
+                          </button>
+                        )}
                         <button
                           type="button"
                           role="menuitem"
@@ -596,7 +675,7 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
                 color: "var(--ink-primary)",
               }}
             >
-              {COPY_BORRADO(porBorrar.title)}
+              {porBorrar.project_id ? COPY_BORRADO_PROYECTO(porBorrar.title) : COPY_BORRADO(porBorrar.title)}
             </p>
             <div
               style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "24px" }}
@@ -639,6 +718,53 @@ export function SessionPicker({ align = "left" }: SessionPickerProps = {}) {
             </div>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Cabecera de un grupo de la lista: un proyecto (con «+» para abrir un chat en él) o los
+ * chats sin proyecto (ADR 0018). */
+function CabeceraGrupo({ titulo, icono = false, onNuevo }: { titulo: string; icono?: boolean; onNuevo?: () => void }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        padding: "8px 8px 2px 12px",
+        fontFamily: "var(--quasar-font-mono)",
+        fontSize: "10.5px",
+        letterSpacing: "0.04em",
+        color: "var(--ink-dim)",
+      }}
+    >
+      {icono && <Folder size={12} style={{ flexShrink: 0 }} />}
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={titulo}>
+        {titulo}
+      </span>
+      {onNuevo && (
+        <button
+          type="button"
+          onClick={onNuevo}
+          aria-label={`Nuevo chat en «${titulo}»`}
+          title={`Nuevo chat en «${titulo}»`}
+          className="hitl-focusable"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "22px",
+            height: "22px",
+            borderRadius: "var(--radius-sm)",
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+            color: "var(--ink-dim)",
+          }}
+        >
+          <Plus size={13} />
+        </button>
       )}
     </div>
   );

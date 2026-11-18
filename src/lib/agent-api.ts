@@ -255,6 +255,39 @@ export async function restoreProviderFromBridge(): Promise<boolean> {
 }
 
 /**
+ * Checks whether at least one chat AI service (Codex, Claude Code, or ADK provider)
+ * is currently activated and ready to handle turns.
+ */
+export async function hasActiveChatService(): Promise<boolean> {
+  let status = await fetchProviderStatus();
+  if (!status?.provider && getQuasarBridge()) {
+    await restoreProviderFromBridge();
+    status = await fetchProviderStatus();
+  }
+  if (!status || !status.provider) return false;
+  const provider = status.provider;
+  if (provider === "codex") {
+    const codex = await fetchCodexStatus();
+    return codex.available === true;
+  }
+  if (provider === "claude_code") {
+    const claude = await fetchClaudeCodeStatus();
+    return claude.available === true;
+  }
+  if (provider === "devin") {
+    const devin = await fetchDevinStatus();
+    return devin.available === true;
+  }
+  if (provider === "ollama") {
+    return Boolean(status.model_id);
+  }
+  if (provider === "openai_compatible") {
+    return Boolean(status.configured || (status.api_base && status.model_id));
+  }
+  return status.configured === true;
+}
+
+/**
  * Structured verdict emitted by the independent verification_agent (D-79/D-87).
  * It is *typed data* — the UI and the trust-spine gate read the fields; the LLM
  * only narrates them. Exported for reuse by the Agente cockpit (04-06/04-09).

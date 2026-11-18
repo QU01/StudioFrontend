@@ -49,6 +49,7 @@ import { readStoredLocale, translate } from "@/lib/i18n";
 import { getAccessToken, getAuthGeneration, subscribeAuthGeneration } from "@/lib/auth";
 import type { PipelineTurnTarget } from "@/lib/pipeline/contracts";
 import { getAgentTarget } from "@/stores/pipeline";
+import { useAgentSessions } from "@/stores/agentSessions";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 import { applySubagentEvent } from "@/lib/subagentEvents";
@@ -85,6 +86,20 @@ let creandoSesion: Promise<string | null> | null = null;
  * usuario eligió otro chat y el mensaje no debe aterrizar en él.
  */
 let seleccionChat = 0;
+
+/**
+ * Volver a un chat con un turno en curso. Los eventos en vivo de ese chat que llegan mientras
+ * `switchSession` lee su historial se guardan aquí (pintarlos antes del historial los dejaría
+ * encima y luego duplicados); al terminar se aplican los que no venían ya en `live_turn`.
+ */
+let eventosDuranteCarga: AgentEvent[] = [];
+
+/**
+ * `turn_seq` desde el que un evento en vivo del turno reabierto es nuevo: los anteriores ya se
+ * pintaron desde `live_turn` (o desde el historial, con ADK). Vale sólo para ese turno: se
+ * olvida con su `done`, al enviar otro mensaje y al cambiar de chat.
+ */
+let umbralTurno: { sessionId: string; seq: number } | null = null;
 
 /** Generación de login con la que se abrió el socket vigente (null = sin socket). */
 let generacionSocket: string | null = null;
@@ -430,7 +445,14 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     generacionSocket = getAuthGeneration();
     let cayo = false;
     socket = createAgentWebSocket(
-      (event) => reduce(set, get, event),
+      (event) => {
+        // El título generado puede llegar a mitad de turno: la barra lateral lo pinta ya.
+        if (event.type === "session_title") {
+          void useAgentSessions.getState().refresh();
+          return;
+        }
+        reduce(set, get, event);
+      },
       // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
       // `isStreaming` bloquea el compositor, así que un turno que se cortó (el backend se
       // reinició, la red parpadeó) dejaba el chat mudo para siempre esperando un `done`
@@ -625,10 +647,35 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       }
     }
     if (descartados > 0) avisarEnvioCancelado(set, "chat");
+
+    // Turno en curso: Claude Code, Codex y Devin sólo escriben el turno en el historial al
+    // cerrarlo, así que lo emitido hasta ahora (y el mensaje del usuario) viene en `live_turn`.
+    // Sin esto, volver a un chat a mitad de turno lo mostraba vacío, con el compositor libre y
+    // sin botón de parar, y el backend rechazaba el siguiente mensaje por el turno vivo.
+    const vivo = history?.turn_active ? history.live_turn : null;
+    let turnoVivo = Boolean(history?.turn_active);
+    if (vivo) {
+      if (vivo.user_message) {
+        reduce(set, get, { type: "text_chunk", agent: USER_AUTHOR, content: vivo.user_message }, true);
+      }
+      for (const raw of vivo.events) {
+        if (!isAgentEvent(raw)) continue;
+        reduce(set, get, raw, true);
+        if (raw.type === "done") turnoVivo = false; // terminó mientras volaba el fetch
+      }
+      umbralTurno = turnoVivo ? { sessionId: id, seq: vivo.next_seq } : null;
+    }
+
     // El historial no tiene por qué cerrar con `done` (`_adapt_event` no lo emite: lo
     // añade `stream_events` al cerrar el turno). Sin sellar aquí, el input quedaría
-    // bloqueado en "enviando" por un turno que terminó hace días.
-    set({ loadingSession: false, isStreaming: false, activeTool: null });
+    // bloqueado en "enviando" por un turno que terminó hace días. Con un turno vivo, al revés:
+    // el compositor se bloquea y el botón de parar aparece hasta su `done`.
+    set({ loadingSession: false, isStreaming: turnoVivo, activeTool: null });
+    // Desde aquí el backend reenvía a esta conexión los eventos del chat que no nacen de ella.
+    socket?.sendWatch(id);
+    const pendientes = eventosDuranteCarga.filter((e) => e.session_id === id);
+    eventosDuranteCarga = [];
+    for (const ev of pendientes) reduce(set, get, ev);
 
     // Tarjetas de tarea (D-184): se reconstruyen desde el REGISTRO de tareas del backend, no
     // desde el replay del WS — el historial de ADK no las contiene y una tarea sigue viva
@@ -681,6 +728,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
 
   clear: () => {
     seleccionChat++;
+    eventosDuranteCarga = [];
+    umbralTurno = null;
     set({
       entries: [],
       messages: [],
@@ -856,6 +905,8 @@ function alCambiarCuenta(set: SetState, get: () => AgentStreamState): void {
  * diferido de la cola—, sin recapturar documento ni revisión. `false` = cancelado con aviso.
  */
 function dispatchMessage(set: SetState, get: () => AgentStreamState, envio: Envio): boolean {
+  // Un turno nuevo vuelve a numerar desde 0: el umbral del turno reabierto ya no vale.
+  if (umbralTurno?.sessionId === envio.sessionId) umbralTurno = null;
   if (getAuthGeneration() !== envio.generation || (generacionSocket !== null && generacionSocket !== envio.generation)) {
     avisarEnvioCancelado(set, "cuenta");
     return false;
@@ -1059,6 +1110,26 @@ function reduce(
       dispatchAgentEvent("activity", { kind: "idle" });
     }
     return;
+  }
+
+  // Turno de ESTE chat mientras `switchSession` lee su historial: se aplica al terminar.
+  if (!replay && EVENTOS_DEL_TURNO.has(event.type) && event.session_id && get().loadingSession) {
+    eventosDuranteCarga.push(event);
+    return;
+  }
+
+  // Turno reabierto: lo anterior a `umbralTurno.seq` ya se pintó desde `live_turn`.
+  if (
+    !replay &&
+    umbralTurno &&
+    event.session_id === umbralTurno.sessionId &&
+    EVENTOS_DEL_TURNO.has(event.type)
+  ) {
+    // El `done` nunca se descarta: es lo que libera el compositor.
+    const yaVisto =
+      event.type !== "done" && typeof event.turn_seq === "number" && event.turn_seq < umbralTurno.seq;
+    if (event.type === "done" || event.type === "cancelled") umbralTurno = null;
+    if (yaVisto) return;
   }
 
   const agent = event.agent ?? AGENT_FALLBACK;

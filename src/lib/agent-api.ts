@@ -273,6 +273,7 @@ export interface AgentEvent {
     | "thinking" // {content} ← Part(thought=True): reasoning_content/thinking_blocks
     // ── ADR 0005 (aditivos) ────────────────────────────────────────────────────
     | "session_created" // {id} ← el servidor materializó el chat al primer mensaje (D-163)
+    | "session_title" // {session_id, title} ← Claude Code tituló el chat (refrescar la lista)
     | "cancelled" // el turno se cortó a petición del usuario (D-167)
     // ── ADR 0008 · tareas asíncronas (11-07/11-15, aditivos) ───────────────────
     | "task_update" // {session_id, task} ← cambio de una tarea (snapshot completo)
@@ -313,6 +314,7 @@ export interface AgentEvent {
   task?: TaskSnapshot; // task_update: snapshot completo (se valida antes de reducir)
   task_id?: string | null; // task_notice · tool_confirmation (11-13): tarea de origen, si la hay
   auto_resume?: boolean; // task_notice: `auto_resume_on_task_done` del chat (D-210)
+  turn_seq?: number; // posición del evento en su turno (descarta lo ya visto en `live_turn`)
   // ── Additive 11-13/11-22 (tool_confirmation; opcionales — consumidores viejos los ignoran) ──
   created_at?: string; // ISO-8601 UTC: cuándo se pidió la confirmación
   expires_at?: string; // ISO-8601 UTC: cuándo caduca sin respuesta (D-187)
@@ -382,6 +384,8 @@ export interface AgentWebSocket {
   ) => void;
   /** D-167: pide al backend cortar el turno en curso del chat. */
   sendCancel: (sessionId: string) => void;
+  /** Avisa de que el chat está abierto: el backend le reenvía sus eventos de tareas y turnos. */
+  sendWatch: (sessionId: string) => void;
   close: () => void;
 }
 
@@ -514,6 +518,12 @@ export function createAgentWebSocket(
         ws.send(JSON.stringify({ type: "cancel", session_id: sessionId }));
       }
     },
+    sendWatch(sessionId: string) {
+      // Sin socket abierto no hace falta: el siguiente mensaje del chat ya lo da por visto.
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "watch", session_id: sessionId }));
+      }
+    },
     close() {
       closed = true;
       ws?.close();
@@ -603,6 +613,20 @@ export interface SessionHistory {
    * valida elemento a elemento antes de reducirlo.
    */
   entries: unknown[];
+  /** El chat tiene un turno en curso ahora mismo (aditivo; ausente = no). */
+  turn_active?: boolean;
+  /**
+   * Lo que el turno en curso lleva emitido y aún no está en `entries`: los runtimes externos
+   * (Claude Code, Codex, Devin) sólo persisten el turno al cerrarlo. `next_seq` es el
+   * `turn_seq` del primer evento en vivo que falta por ver.
+   */
+  live_turn?: SessionLiveTurn | null;
+}
+
+export interface SessionLiveTurn {
+  user_message: string | null;
+  events: unknown[];
+  next_seq: number;
 }
 
 /** GET /api/agent/sessions — lista de chats. Degrada a [] (empty state del UI-SPEC). */

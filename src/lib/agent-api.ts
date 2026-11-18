@@ -30,6 +30,7 @@ export type ProviderId =
   | "opencode_go" // ADR 0005 (D-168): suscripción OpenCode Go, gateway OpenAI-compatible
   | "codex"
   | "claude_code" // ADR 0007: suscripción Claude del usuario, vía el binario oficial de Claude Code
+  | "devin" // Devin CLI local vía ACP sobre stdio
   | "anthropic"; // ADR 0007 (F5): API de Anthropic con API key propia
 
 /**
@@ -37,7 +38,7 @@ export type ProviderId =
  * usuario a través del CLI de Codex (`~/.codex/auth.json`, creado por `codex login`):
  * pedirle una clave sería pedirle algo que en ese proveedor no existe.
  */
-export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex", "claude_code"];
+export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex", "claude_code", "devin"];
 
 export interface ProviderConfig {
   provider: ProviderId;
@@ -197,6 +198,29 @@ export async function fetchClaudeCodeStatus(): Promise<ClaudeCodeStatus> {
     const res = await fetchWithAuth(`${API_BASE}/api/system/provider/claude-code-status`);
     if (!res.ok) return { available: false, error: `HTTP ${res.status}` };
     const data = (await res.json()) as ClaudeCodeStatus;
+    if (!data || typeof data.available !== "boolean") {
+      return { available: false, error: "Respuesta inesperada del backend" };
+    }
+    return data;
+  } catch {
+    return { available: false, error: "Sin conexión con el backend" };
+  }
+}
+
+export interface DevinStatus {
+  available: boolean;
+  installed?: boolean;
+  version?: string | null;
+  account?: string | null;
+  plan?: string | null;
+  error?: string | null;
+}
+
+export async function fetchDevinStatus(): Promise<DevinStatus> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider/devin-status`);
+    if (!res.ok) return { available: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as DevinStatus;
     if (!data || typeof data.available !== "boolean") {
       return { available: false, error: "Respuesta inesperada del backend" };
     }

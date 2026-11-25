@@ -18,21 +18,47 @@
 // `campo` del servidor es texto opaco (docstring de `routers/systems.py`): `locateField` lo lleva a
 // un control cuando encaja con los formatos conocidos (índices `requirements.1.source` o ids
 // `requirements[REQ-A].parent_id`) y si no devuelve `null`.
+//
+// Esquema 1.1 (fase 19, SYS-40): necesidades, casos de verificación, decisiones y los campos de gestión
+// de un requisito. Un formulario conserva la versión de la spec que carga; los campos y secciones 1.1
+// sólo se escriben si no es 1.0. Toda publicación nueva sale en 1.1 (D-394), así que un sistema nuevo
+// nace en 1.1 y un borrador guardado se lee siempre como 1.1.
 
-import type { Finding, SystemDiff, SystemSpecJson } from "./systemsTypes";
+import type { DecisionJson, Finding, NeedJson, SystemDiff, SystemSpecJson, VerificationJson } from "./systemsTypes";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
-export type FormStep = 1 | 2 | 3 | 4 | 5;
-export type FormSection = "general" | "tree" | "requirements" | "interfaces" | "budgets";
+/** Paso de la revisión: el último. */
+export const REVIEW_STEP = 8 as const;
 
-/** Paso del stepper de cada sección: General va con el árbol en el paso 1; la revisión es el 5. */
-export const SECTION_STEP: Record<FormSection, FormStep> = {
+export type FormStep11 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export const FORM_STEPS: readonly FormStep11[] = [1, 2, 3, 4, 5, 6, 7, 8];
+export type FormSection11 =
+  | "general"
+  | "tree"
+  | "needs"
+  | "requirements"
+  | "interfaces"
+  | "budgets"
+  | "verifications"
+  | "decisions";
+
+// Alias puente (19-05): AuthoringFrame, AuthoringView y ReviewView todavía declaran los cinco pasos y
+// las secciones 1.0. 19-07 (tarea 2) los estrecha a `FormStep11`, `FormSection11` y
+// `DiffRowSection11`, y `SECTION_STEP` a `Record<FormSection, FormStep>`, al actualizar esas vistas.
+export type FormStep = number;
+export type FormSection = string;
+
+/** Paso del stepper de cada sección: General va con el árbol en el paso 1. Se estrecha en 19-07. */
+export const SECTION_STEP: Record<string, FormStep11> = {
   general: 1,
   tree: 1,
-  requirements: 2,
-  interfaces: 3,
-  budgets: 4,
+  needs: 2,
+  requirements: 3,
+  interfaces: 4,
+  budgets: 5,
+  verifications: 6,
+  decisions: 7,
 };
 
 export interface FormRow<T> {
@@ -55,12 +81,24 @@ export interface TreeValues {
   leafRef: string;
 }
 
+export interface NeedValues {
+  id: string;
+  texto: string;
+  stakeholder: string;
+  rationale: string;
+  /** `""` sin estado (cuenta como propuesto). */
+  estado: string;
+  prioridad: string;
+  cita: string;
+}
+
 export interface RequirementValues {
   id: string;
   texto: string;
   parent_id: string;
   allocated_to: string[];
   tipo: string;
+  /** `""` sin método (sólo en 1.1). */
   metodo: string;
   hasQuantity: boolean;
   qoi: string;
@@ -73,6 +111,11 @@ export interface RequirementValues {
   kpp: boolean;
   threshold: string;
   objective: string;
+  need_ids: string[];
+  estado: string;
+  prioridad: string;
+  estabilidad: string;
+  owner: string;
 }
 
 export interface VariableValues {
@@ -106,6 +149,26 @@ export interface BudgetValues {
   asignaciones: FormRow<AllocationValues>[];
 }
 
+export interface VerificationValues {
+  id: string;
+  requirement_ids: string[];
+  metodo: string;
+  descripcion: string;
+  estado: string;
+  owner: string;
+}
+
+export interface DecisionValues {
+  id: string;
+  titulo: string;
+  texto: string;
+  rationale: string;
+  estado: string;
+  /** `AAAA-MM-DD` o `""`. */
+  fecha: string;
+  ref_ids: string[];
+}
+
 export interface FormOrigin {
   version: string;
   sha256: string;
@@ -119,11 +182,16 @@ export interface SystemForm {
   version: string;
   /** Versión exacta copiada (D-334); `null` en un sistema nuevo. */
   origin: FormOrigin | null;
+  /** `sys_schema_version` de la spec; `""` si no la declara (es 1.0). */
+  sysSchemaVersion: string;
   general: { nombre: string; descripcion: string };
   tree: FormRow<TreeValues>[];
+  needs: FormRow<NeedValues>[];
   requirements: FormRow<RequirementValues>[];
   interfaces: FormRow<InterfaceValues>[];
   budgets: FormRow<BudgetValues>[];
+  verifications: FormRow<VerificationValues>[];
+  decisions: FormRow<DecisionValues>[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -154,6 +222,17 @@ function refOrNull(s: string): string | null {
   return s.trim() === "" ? null : s;
 }
 
+/** Versión en la que se publica desde la vista (D-394). */
+const PUBLISH_VERSION = "1.1";
+
+function is11(version: string | null | undefined): boolean {
+  return (version || "1.0") !== "1.0";
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(str) : [];
+}
+
 function isEmptyValue(v: unknown): boolean {
   return v === null || v === undefined || v === "" || v === false || (Array.isArray(v) && v.length === 0);
 }
@@ -164,6 +243,15 @@ function isEmptyValue(v: unknown): boolean {
  */
 function put(out: Obj, key: string, value: unknown, original: Obj | null): void {
   if (original && !(key in original) && isEmptyValue(value)) {
+    delete out[key];
+    return;
+  }
+  out[key] = value;
+}
+
+/** Como `put`, para un campo con valor por defecto: si el original no lo traía y vale ese, no aparece. */
+function putDefault(out: Obj, key: string, value: string, original: Obj | null, byDefault: string): void {
+  if (original && !(key in original) && value === byDefault) {
     delete out[key];
     return;
   }
@@ -190,7 +278,21 @@ export function newRowKey(prefix: string): string {
   return `${prefix}n${Date.now().toString(36)}${rowCounter}`;
 }
 
-const EDITED_SPEC = ["nombre", "descripcion", "product_tree", "requirements", "interfaces", "budgets"] as const;
+const EDITED_SPEC = [
+  "sys_schema_version",
+  "nombre",
+  "descripcion",
+  "product_tree",
+  "needs",
+  "requirements",
+  "interfaces",
+  "budgets",
+  "verifications",
+  "decisions",
+] as const;
+const EDITED_NEED = ["id", "texto", "stakeholder", "rationale", "estado", "prioridad", "source"] as const;
+const EDITED_VERIFICATION = ["id", "requirement_ids", "metodo", "descripcion", "estado", "owner"] as const;
+const EDITED_DECISION = ["id", "titulo", "texto", "rationale", "estado", "fecha", "ref_ids"] as const;
 const EDITED_TREE = ["id", "nombre", "nivel", "parent_id", "trl", "component"] as const;
 const EDITED_LEAF = ["kind", "ref", "model_id"] as const;
 const EDITED_REQ = [
@@ -205,6 +307,11 @@ const EDITED_REQ = [
   "kpp",
   "threshold",
   "objective",
+  "need_ids",
+  "estado",
+  "prioridad",
+  "estabilidad",
+  "owner",
 ] as const;
 const EDITED_QTY = ["qoi", "output_path", "op", "value", "unit", "tol"] as const;
 const EDITED_IF = ["id", "nombre", "descripcion", "from_node", "to_node", "variables"] as const;
@@ -216,6 +323,10 @@ const EDITED_ALLOC = ["node_id", "valor"] as const;
 
 export function blankTreeValues(): TreeValues {
   return { id: "", nombre: "", nivel: "componente", parent_id: "", trl: "", leafKind: "", leafRef: "" };
+}
+
+export function blankNeedValues(): NeedValues {
+  return { id: "", texto: "", stakeholder: "", rationale: "", estado: "propuesto", prioridad: "", cita: "" };
 }
 
 export function blankRequirementValues(): RequirementValues {
@@ -237,6 +348,11 @@ export function blankRequirementValues(): RequirementValues {
     kpp: false,
     threshold: "",
     objective: "",
+    need_ids: [],
+    estado: "",
+    prioridad: "",
+    estabilidad: "",
+    owner: "",
   };
 }
 
@@ -256,6 +372,14 @@ export function blankBudgetValues(): BudgetValues {
   return { id: "", parametro: "", unit: "", total: "", contingencia_pct: "", asignaciones: [] };
 }
 
+export function blankVerificationValues(): VerificationValues {
+  return { id: "", requirement_ids: [], metodo: "A", descripcion: "", estado: "planificada", owner: "" };
+}
+
+export function blankDecisionValues(): DecisionValues {
+  return { id: "", titulo: "", texto: "", rationale: "", estado: "propuesta", fecha: "", ref_ids: [] };
+}
+
 // ── Spec → formulario ────────────────────────────────────────────────────────
 
 export function emptyForm(): SystemForm {
@@ -263,11 +387,15 @@ export function emptyForm(): SystemForm {
     registryName: "",
     version: "1.0.0",
     origin: null,
+    sysSchemaVersion: PUBLISH_VERSION,
     general: { nombre: "", descripcion: "" },
     tree: [],
+    needs: [],
     requirements: [],
     interfaces: [],
     budgets: [],
+    verifications: [],
+    decisions: [],
     specExtras: {},
     specKeys: [],
   };
@@ -295,7 +423,7 @@ function requirementValues(o: Obj): RequirementValues {
     id: str(o.id),
     texto: str(o.texto),
     parent_id: str(o.parent_id),
-    allocated_to: Array.isArray(o.allocated_to) ? o.allocated_to.map(str) : [],
+    allocated_to: strings(o.allocated_to),
     tipo: str(o.tipo),
     metodo: str(o.metodo),
     hasQuantity: q !== null,
@@ -309,7 +437,62 @@ function requirementValues(o: Obj): RequirementValues {
     kpp: o.kpp === true,
     threshold: str(o.threshold),
     objective: str(o.objective),
+    need_ids: strings(o.need_ids),
+    estado: str(o.estado),
+    prioridad: str(o.prioridad),
+    estabilidad: str(o.estabilidad),
+    owner: str(o.owner),
   };
+}
+
+function needValues(o: Obj): NeedValues {
+  const n = o as Partial<NeedJson>;
+  return {
+    id: str(n.id),
+    texto: str(n.texto),
+    stakeholder: str(n.stakeholder),
+    rationale: str(n.rationale),
+    estado: str(n.estado),
+    prioridad: str(n.prioridad),
+    cita: isObj(n.source) ? str(n.source.cita) : "",
+  };
+}
+
+function verificationValues(o: Obj): VerificationValues {
+  const v = o as Partial<VerificationJson>;
+  return {
+    id: str(v.id),
+    requirement_ids: strings(v.requirement_ids),
+    metodo: str(v.metodo),
+    descripcion: str(v.descripcion),
+    estado: "estado" in o ? str(v.estado) : "planificada",
+    owner: str(v.owner),
+  };
+}
+
+function decisionValues(o: Obj): DecisionValues {
+  const d = o as Partial<DecisionJson>;
+  return {
+    id: str(d.id),
+    titulo: str(d.titulo),
+    texto: str(d.texto),
+    rationale: str(d.rationale),
+    estado: "estado" in o ? str(d.estado) : "propuesta",
+    fecha: str(d.fecha),
+    ref_ids: strings(d.ref_ids),
+  };
+}
+
+function needRows(list: unknown): FormRow<NeedValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `n${i}`, original: o, values: needValues(o) }));
+}
+
+function verificationRows(list: unknown): FormRow<VerificationValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `v${i}`, original: o, values: verificationValues(o) }));
+}
+
+function decisionRows(list: unknown): FormRow<DecisionValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `d${i}`, original: o, values: decisionValues(o) }));
 }
 
 function rowsOf(list: unknown): Obj[] {
@@ -335,8 +518,10 @@ export function formFromSpec(
     registryName,
     version,
     origin,
+    sysSchemaVersion: str(s.sys_schema_version),
     general: { nombre: str(s.nombre), descripcion: str(s.descripcion) },
     tree: rowsOf(s.product_tree).map((o, i) => ({ key: `t${i}`, original: o, values: treeValues(o) })),
+    needs: needRows(s.needs),
     requirements: rowsOf(s.requirements).map((o, i) => ({ key: `r${i}`, original: o, values: requirementValues(o) })),
     interfaces: rowsOf(s.interfaces).map((o, i) => ({
       key: `i${i}`,
@@ -376,6 +561,8 @@ export function formFromSpec(
         })),
       },
     })),
+    verifications: verificationRows(s.verifications),
+    decisions: decisionRows(s.decisions),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -422,7 +609,26 @@ function treeOut(row: FormRow<TreeValues>): Obj {
   return out;
 }
 
-function requirementOut(row: FormRow<RequirementValues>): Obj {
+function needOut(row: FormRow<NeedValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "texto", v.texto, o);
+  put(out, "stakeholder", v.stakeholder, o);
+  put(out, "rationale", v.rationale, o);
+  put(out, "estado", refOrNull(v.estado), o);
+  put(out, "prioridad", refOrNull(v.prioridad), o);
+  // `source` es opcional, pero si existe tiene que decir algo: una cita borrada sin nada más la quita.
+  const srcBase = o && isObj(o.source) ? o.source : null;
+  const s: Obj = { ...(srcBase ?? {}) };
+  put(s, "cita", v.cita, srcBase);
+  const keep = srcBase !== null && v.cita === str(srcBase.cita);
+  put(out, "source", keep ? srcBase : Object.values(s).some(meaningful) ? s : null, o);
+  return out;
+}
+
+function requirementOut(row: FormRow<RequirementValues>, schema11: boolean): Obj {
   const o = row.original;
   const v = row.values;
   const out: Obj = { ...(o ?? {}) };
@@ -431,7 +637,7 @@ function requirementOut(row: FormRow<RequirementValues>): Obj {
   put(out, "parent_id", refOrNull(v.parent_id), o);
   put(out, "allocated_to", [...v.allocated_to], o);
   put(out, "tipo", v.tipo, o);
-  put(out, "metodo", v.metodo, o);
+  put(out, "metodo", schema11 ? refOrNull(v.metodo) : v.metodo, o);
   if (v.hasQuantity) {
     const base = o && isObj(o.quantity) ? o.quantity : null;
     const q: Obj = { ...(base ?? {}) };
@@ -456,6 +662,40 @@ function requirementOut(row: FormRow<RequirementValues>): Obj {
   put(out, "kpp", v.kpp, o);
   put(out, "threshold", num(v.threshold), o);
   put(out, "objective", num(v.objective), o);
+  if (schema11) {
+    put(out, "need_ids", [...v.need_ids], o);
+    put(out, "estado", refOrNull(v.estado), o);
+    put(out, "prioridad", refOrNull(v.prioridad), o);
+    put(out, "estabilidad", refOrNull(v.estabilidad), o);
+    put(out, "owner", v.owner === "" ? null : v.owner, o);
+  }
+  return out;
+}
+
+function verificationOut(row: FormRow<VerificationValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "requirement_ids", [...v.requirement_ids], o);
+  put(out, "metodo", v.metodo, o);
+  put(out, "descripcion", v.descripcion, o);
+  putDefault(out, "estado", v.estado, o, "planificada");
+  put(out, "owner", v.owner === "" ? null : v.owner, o);
+  return out;
+}
+
+function decisionOut(row: FormRow<DecisionValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "titulo", v.titulo, o);
+  put(out, "texto", v.texto, o);
+  put(out, "rationale", v.rationale, o);
+  putDefault(out, "estado", v.estado, o, "propuesta");
+  put(out, "fecha", refOrNull(v.fecha), o);
+  put(out, "ref_ids", [...v.ref_ids], o);
   return out;
 }
 
@@ -505,13 +745,18 @@ function budgetOut(row: FormRow<BudgetValues>): Obj {
 /** Spec para `/validate` y `/publish`: filas originales + campos editados (regla de preservación). */
 export function specFromForm(form: SystemForm): SystemSpecJson {
   const keys: Obj | null = form.specKeys.length > 0 ? Object.fromEntries(form.specKeys.map((k) => [k, true])) : null;
+  const schema11 = is11(form.sysSchemaVersion);
   const out: Obj = { ...form.specExtras };
+  put(out, "sys_schema_version", form.sysSchemaVersion, keys);
   put(out, "nombre", form.general.nombre, keys);
   put(out, "descripcion", form.general.descripcion, keys);
   put(out, "product_tree", form.tree.map(treeOut), keys);
-  put(out, "requirements", form.requirements.map(requirementOut), keys);
+  put(out, "needs", form.needs.map(needOut), keys);
+  put(out, "requirements", form.requirements.map((r) => requirementOut(r, schema11)), keys);
   put(out, "interfaces", form.interfaces.map(interfaceOut), keys);
   put(out, "budgets", form.budgets.map(budgetOut), keys);
+  put(out, "verifications", form.verifications.map(verificationOut), keys);
+  put(out, "decisions", form.decisions.map(decisionOut), keys);
   return out as SystemSpecJson;
 }
 
@@ -520,9 +765,12 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
 export interface PreservedFields {
   spec: string[];
   tree: Record<string, string[]>;
+  needs: Record<string, string[]>;
   requirements: Record<string, string[]>;
   interfaces: Record<string, string[]>;
   budgets: Record<string, string[]>;
+  verifications: Record<string, string[]>;
+  decisions: Record<string, string[]>;
 }
 
 /**
@@ -530,7 +778,16 @@ export interface PreservedFields {
  * plegado «Campos que se conservan sin editar (N)». Sólo filas con lista no vacía.
  */
 export function preservedFields(form: SystemForm): PreservedFields {
-  const res: PreservedFields = { spec: [], tree: {}, requirements: {}, interfaces: {}, budgets: {} };
+  const res: PreservedFields = {
+    spec: [],
+    tree: {},
+    needs: {},
+    requirements: {},
+    interfaces: {},
+    budgets: {},
+    verifications: {},
+    decisions: {},
+  };
   const setRow = (bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
   };
@@ -545,6 +802,12 @@ export function preservedFields(form: SystemForm): PreservedFields {
       list.push(...extraKeys(leaf, EDITED_LEAF).map((k) => `component.${k}`));
     }
     setRow(res.tree, row.key, list);
+  }
+  for (const row of form.needs) {
+    const o = row.original;
+    const list = extraKeys(o, EDITED_NEED);
+    if (o && isObj(o.source)) list.push(...extraKeys(o.source, ["cita"]).map((k) => `source.${k}`));
+    setRow(res.needs, row.key, list);
   }
   for (const row of form.requirements) {
     const o = row.original;
@@ -569,12 +832,17 @@ export function preservedFields(form: SystemForm): PreservedFields {
     }
     setRow(res.budgets, row.key, list);
   }
+  for (const row of form.verifications) setRow(res.verifications, row.key, extraKeys(row.original, EDITED_VERIFICATION));
+  for (const row of form.decisions) setRow(res.decisions, row.key, extraKeys(row.original, EDITED_DECISION));
   return res;
 }
 
 // ── Errores de forma en el cliente ───────────────────────────────────────────
 
-export type ShapeError = "required" | "number";
+export type ShapeError = "required" | "number" | "date";
+
+/** Fecha de una decisión, como la pide el esquema (`fecha` de `Decision`). */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Id del DOM de un control del formulario: `sys-f-{section}-{rowKey}-{field}`. */
 export function fieldDomId(section: FormSection, rowKey: string, field: string): string {
@@ -585,8 +853,8 @@ export function fieldDomId(section: FormSection, rowKey: string, field: string):
 export const GENERAL_ROW = "main";
 
 /**
- * Obligatorios vacíos y números no finitos (§S2: la validación del cliente se limita a la forma).
- * Indexado por `fieldDomId`. La cantidad de un requisito sólo se mira si `hasQuantity`.
+ * Obligatorios vacíos, números no finitos y fechas sin formato (§S2: la validación del cliente se
+ * limita a la forma). Indexado por `fieldDomId`, en el orden de los pasos. La cantidad de un requisito sólo se mira si `hasQuantity`.
  */
 export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
   const errs: Record<string, ShapeError> = {};
@@ -611,11 +879,15 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     numeric("tree", key, "trl", v.trl, false);
     if (v.leafKind === "domain_model" || v.leafKind === "phy_model") req("tree", key, "leafRef", v.leafRef);
   }
+  for (const { key, values: v } of form.needs) {
+    req("needs", key, "id", v.id);
+    req("needs", key, "texto", v.texto);
+    req("needs", key, "stakeholder", v.stakeholder);
+  }
   for (const { key, values: v } of form.requirements) {
     req("requirements", key, "id", v.id);
     req("requirements", key, "texto", v.texto);
     req("requirements", key, "tipo", v.tipo);
-    req("requirements", key, "metodo", v.metodo);
     req("requirements", key, "cita", v.cita);
     numeric("requirements", key, "threshold", v.threshold, false);
     numeric("requirements", key, "objective", v.objective, false);
@@ -652,6 +924,16 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
       numeric("budgets", ak, "valor", a.valor, true);
     }
   }
+  for (const { key, values: v } of form.verifications) {
+    req("verifications", key, "id", v.id);
+    req("verifications", key, "metodo", v.metodo);
+  }
+  for (const { key, values: v } of form.decisions) {
+    req("decisions", key, "id", v.id);
+    req("decisions", key, "titulo", v.titulo);
+    req("decisions", key, "texto", v.texto);
+    if (v.fecha.trim() !== "" && !DATE_RE.test(v.fecha)) errs[fieldDomId("decisions", key, "fecha")] = "date";
+  }
   return errs;
 }
 
@@ -672,11 +954,14 @@ export interface FieldLocation {
   label: string;
 }
 
-const SECTION_OF: Record<string, Exclude<FormSection, "general">> = {
+const SECTION_OF: Record<string, Exclude<FormSection11, "general">> = {
   product_tree: "tree",
+  needs: "needs",
   requirements: "requirements",
   interfaces: "interfaces",
   budgets: "budgets",
+  verifications: "verifications",
+  decisions: "decisions",
 };
 
 /** `.N` o `[ID]` al principio de `rest`, y lo que queda detrás. */
@@ -710,12 +995,18 @@ function mapRequirementField(tail: string): string | null {
     if (sub && (EDITED_QTY as readonly string[]).includes(sub)) return sub;
     return "hasQuantity";
   }
-  return ["id", "texto", "parent_id", "tipo", "metodo", "kpp", "threshold", "objective"].includes(head) ? head : null;
+  return (EDITED_REQ as readonly string[]).includes(head) ? head : null;
+}
+
+function mapNeedField(tail: string): string | null {
+  const head = tail.split(".")[0];
+  if (head === "source") return "cita";
+  return (EDITED_NEED as readonly string[]).includes(head) ? head : null;
 }
 
 /**
  * Lleva un `campo` del servidor a su control (D-335): `name`/`nombre`/`descripcion` → paso 1,
- * `version` → paso 5, filas por índice (orden del formulario) o por id actual, y variables o
+ * `version` → revisión, filas por índice (orden del formulario) o por id actual, y variables o
  * asignaciones por índice o por nombre/nodo. Lo que no encaja devuelve `null`.
  */
 export function locateField(campo: string, form: SystemForm): FieldLocation | null {
@@ -733,9 +1024,9 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   if (c === "name") return general("registryName");
   if (c === "nombre") return general("nombre");
   if (c === "descripcion") return general("descripcion");
-  if (c === "version") return general("version", 5);
+  if (c === "version") return general("version", REVIEW_STEP);
 
-  const m = /^(product_tree|requirements|interfaces|budgets)(.*)$/.exec(c);
+  const m = /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions)(.*)$/.exec(c);
   if (!m) return null;
   const section = SECTION_OF[m[1]];
   const sel = takeSelector(m[2]);
@@ -759,9 +1050,22 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
     const row = pick(form.tree, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapTreeField(sel.tail)) : null;
   }
+  if (section === "needs") {
+    const row = pick(form.needs, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapNeedField(sel.tail)) : null;
+  }
   if (section === "requirements") {
     const row = pick(form.requirements, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapRequirementField(sel.tail)) : null;
+  }
+  if (section === "verifications" || section === "decisions") {
+    const [rows, edited] =
+      section === "verifications"
+        ? [form.verifications as FormRow<{ id: string }>[], EDITED_VERIFICATION as readonly string[]]
+        : [form.decisions as FormRow<{ id: string }>[], EDITED_DECISION as readonly string[]];
+    const row = pick(rows, sel, (r) => r.values.id);
+    const head = sel.tail.split(".")[0];
+    return row ? loc(row.key, row.values.id, edited.includes(head) ? head : null) : null;
   }
   if (section === "interfaces") {
     const row = pick(form.interfaces, sel, (r) => r.values.id);
@@ -811,10 +1115,69 @@ export function formDraftKey(form: SystemForm): string {
 }
 
 export function serializeDraft(form: SystemForm): string {
-  return JSON.stringify({ schema: 1, form });
+  return JSON.stringify({ schema: 2, form });
 }
 
-/** Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario. */
+/**
+ * Formulario de un borrador `schema: 1` (anterior a la 1.1) con la forma del 2. Nada se pierde: en una
+ * copia de una baseline 1.1 las tres secciones y la versión iban en `specExtras`, y de ahí salen las
+ * filas; los campos 1.1 de un requisito los pone `draftRows` desde su fila original.
+ */
+function draftV1toV2(f: Obj): Obj {
+  if (!isObj(f.specExtras)) return f;
+  const { sys_schema_version, needs, verifications, decisions, ...specExtras } = f.specExtras;
+  return {
+    ...f,
+    specExtras,
+    sysSchemaVersion: str(sys_schema_version),
+    needs: needRows(needs),
+    verifications: verificationRows(verifications),
+    decisions: decisionRows(decisions),
+  };
+}
+
+function isStrings(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+/**
+ * Filas de una lista del borrador, o `null` si alguna no tiene forma de fila. Los valores que falten
+ * salen de la fila original (o en blanco si es nueva); uno de otro tipo descarta el borrador.
+ * `nested` lee las subfilas de los campos que las tienen.
+ */
+function draftRows<T extends object>(
+  list: unknown,
+  blank: () => T,
+  fromOriginal?: (o: Obj) => T,
+  nested: Record<string, (list: unknown) => unknown[] | null> = {},
+): FormRow<T>[] | null {
+  if (!Array.isArray(list)) return null;
+  const out: FormRow<T>[] = [];
+  for (const row of list) {
+    if (!isObj(row) || typeof row.key !== "string" || !isObj(row.values)) return null;
+    const original = row.original;
+    if (original !== null && !isObj(original)) return null;
+    const base = (original && fromOriginal ? fromOriginal(original) : blank()) as Obj;
+    const values: Obj = { ...base, ...row.values };
+    for (const k of Object.keys(base)) {
+      if (k in nested) {
+        const sub = nested[k](values[k]);
+        if (!sub) return null;
+        values[k] = sub;
+      } else if (Array.isArray(base[k]) ? !isStrings(values[k]) : typeof values[k] !== typeof base[k]) {
+        return null;
+      }
+    }
+    out.push({ key: row.key, original, values: values as T });
+  }
+  return out;
+}
+
+/**
+ * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
+ * (T-19-16). Un `schema: 1` se migra al leerlo. Un borrador es siempre de una versión por publicar, así
+ * que uno 1.0 sale en 1.1: la conversión no inventa contenido (D-394).
+ */
 export function parseDraft(text: string): SystemForm | null {
   let data: unknown;
   try {
@@ -822,36 +1185,63 @@ export function parseDraft(text: string): SystemForm | null {
   } catch {
     return null;
   }
-  if (!isObj(data) || data.schema !== 1 || !isObj(data.form)) return null;
-  const f = data.form;
-  const lists = ["tree", "requirements", "interfaces", "budgets", "specKeys"];
-  if (typeof f.registryName !== "string" || typeof f.version !== "string") return null;
-  if (!isObj(f.general) || !isObj(f.specExtras) || lists.some((k) => !Array.isArray(f[k]))) return null;
-  if (f.origin !== null && !isObj(f.origin)) return null;
-  return f as unknown as SystemForm;
+  if (!isObj(data) || (data.schema !== 1 && data.schema !== 2) || !isObj(data.form)) return null;
+  const f = data.schema === 1 ? draftV1toV2(data.form) : data.form;
+  const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
+  if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
+  if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
+  if (!isObj(specExtras) || !isStrings(specKeys)) return null;
+  if (origin !== null) {
+    if (!isObj(origin) || typeof origin.version !== "string" || typeof origin.sha256 !== "string") return null;
+    if (origin.publishedAt !== null && typeof origin.publishedAt !== "string") return null;
+  }
+  const tree = draftRows(f.tree, blankTreeValues);
+  const needs = draftRows(f.needs, blankNeedValues, needValues);
+  const requirements = draftRows(f.requirements, blankRequirementValues, requirementValues);
+  const interfaces = draftRows(f.interfaces, blankInterfaceValues, undefined, {
+    variables: (l) => draftRows(l, blankVariableValues),
+  });
+  const budgets = draftRows(f.budgets, blankBudgetValues, undefined, {
+    asignaciones: (l) => draftRows(l, blankAllocationValues),
+  });
+  const verifications = draftRows(f.verifications, blankVerificationValues, verificationValues);
+  const decisions = draftRows(f.decisions, blankDecisionValues, decisionValues);
+  if (!tree || !needs || !requirements || !interfaces || !budgets || !verifications || !decisions) return null;
+  return {
+    registryName,
+    version,
+    origin: origin as FormOrigin | null,
+    sysSchemaVersion: is11(sysSchemaVersion) ? sysSchemaVersion : PUBLISH_VERSION,
+    general: { nombre: general.nombre, descripcion: general.descripcion },
+    tree,
+    needs,
+    requirements,
+    interfaces,
+    budgets,
+    verifications,
+    decisions,
+    specExtras,
+    specKeys,
+  };
 }
 
 // ── Hallazgos por paso ───────────────────────────────────────────────────────
 
 export type StepCounts = Record<FormStep, { errors: number; warnings: number }>;
 
-/** Recuento de errores y avisos por paso; lo que no se localiza cuenta en la revisión (paso 5). */
+/** Recuento de errores y avisos por paso; lo que no se localiza cuenta en la revisión. */
 export function findingsByStep(findings: { errors: Finding[]; warnings: Finding[] }, form: SystemForm): StepCounts {
-  const res: StepCounts = {
-    1: { errors: 0, warnings: 0 },
-    2: { errors: 0, warnings: 0 },
-    3: { errors: 0, warnings: 0 },
-    4: { errors: 0, warnings: 0 },
-    5: { errors: 0, warnings: 0 },
-  };
-  for (const f of findings.errors) res[locateField(f.campo, form)?.step ?? 5].errors += 1;
-  for (const f of findings.warnings) res[locateField(f.campo, form)?.step ?? 5].warnings += 1;
+  const res = Object.fromEntries(FORM_STEPS.map((s) => [s, { errors: 0, warnings: 0 }])) as StepCounts;
+  for (const f of findings.errors) res[locateField(f.campo, form)?.step ?? REVIEW_STEP].errors += 1;
+  for (const f of findings.warnings) res[locateField(f.campo, form)?.step ?? REVIEW_STEP].warnings += 1;
   return res;
 }
 
 // ── Diff por sección ─────────────────────────────────────────────────────────
 
-export type DiffRowSection = FormSection | "risks" | "qois_sistema";
+export type DiffRowSection11 = FormSection11 | "risks" | "qois_sistema";
+/** Alias puente hasta que 19-07 (tarea 2) lo estreche a `DiffRowSection11`. */
+export type DiffRowSection = string;
 
 export interface DiffChangeRow {
   campo: string;
@@ -867,11 +1257,17 @@ export interface DiffSectionRows {
   removed: { id: string; text: string }[];
 }
 
-const DIFF_SECTIONS: { section: DiffRowSection; key: string }[] = [
+/** Secciones que sólo existen en 1.1: con las dos specs en 1.0 salen si traen cambios. */
+const SECTIONS_11: readonly string[] = ["needs", "verifications", "decisions"];
+
+const DIFF_SECTIONS: { section: DiffRowSection11; key: string }[] = [
   { section: "tree", key: "product_tree" },
+  { section: "needs", key: "needs" },
   { section: "requirements", key: "requirements" },
   { section: "interfaces", key: "interfaces" },
   { section: "budgets", key: "budgets" },
+  { section: "verifications", key: "verifications" },
+  { section: "decisions", key: "decisions" },
   { section: "risks", key: "risks" },
   { section: "qois_sistema", key: "qois_sistema" },
 ];
@@ -880,17 +1276,19 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   const rows = rowsOf(spec ? (spec as Obj)[key] : null);
   const row = rows.find((r) => r.id === id) ?? rows.find((r) => r.nombre === id);
   if (!row) return "";
-  for (const k of ["nombre", "texto", "parametro", "descripcion"]) {
+  // `titulo` va antes que `texto`: una decisión tiene los dos.
+  for (const k of ["nombre", "titulo", "texto", "parametro", "descripcion"]) {
     if (typeof row[k] === "string" && row[k] !== "") return row[k] as string;
   }
   return "";
 }
 
 /**
- * Filas del diff del servidor por sección con el texto de cada fila (`nombre`, `texto` o
- * `parametro`): añadidas y modificadas desde el borrador, eliminadas desde la base. Siempre las cinco
- * secciones editables en orden (General con los cambios de nombre/descripción); riesgos y QoIs de
- * sistema sólo si el servidor trae cambios en ellos.
+ * Filas del diff del servidor por sección con el texto de cada fila (`nombre`, `titulo`, `texto` o
+ * `parametro`): añadidas y modificadas desde el borrador, eliminadas desde la base. Siempre las
+ * secciones editables en el orden de los pasos (General con los cambios de nombre, descripción o
+ * versión de esquema), las de la 1.1 si alguna de las dos specs lo es; riesgos y QoIs de sistema sólo
+ * si el servidor trae cambios en ellos.
  */
 export function diffRowsBySection(
   diff: SystemDiff,
@@ -909,6 +1307,7 @@ export function diffRowsBySection(
       })),
     },
   ];
+  const schema11 = is11(draftSpec.sys_schema_version) || is11(baseSpec?.sys_schema_version);
   for (const { section, key } of DIFF_SECTIONS) {
     const sec = diff.secciones[key as keyof SystemDiff["secciones"]];
     const rows: DiffSectionRows = {
@@ -921,7 +1320,7 @@ export function diffRowsBySection(
         changes: m.cambios.map((ch) => ({ campo: ch.campo, antes: ch.antes, despues: ch.despues, unidad: ch.unidad ?? null })),
       })),
     };
-    const editable = section !== "risks" && section !== "qois_sistema";
+    const editable = section !== "risks" && section !== "qois_sistema" && (schema11 || !SECTIONS_11.includes(section));
     if (editable || rows.added.length + rows.removed.length + rows.modified.length > 0) out.push(rows);
   }
   return out;
@@ -931,7 +1330,7 @@ export function diffRowsBySection(
 export function changesByStep(rows: DiffSectionRows[]): Partial<Record<FormStep, number>> {
   const res: Partial<Record<FormStep, number>> = {};
   for (const r of rows) {
-    const step: FormStep = r.section === "risks" || r.section === "qois_sistema" ? 5 : SECTION_STEP[r.section];
+    const step: FormStep = SECTION_STEP[r.section] ?? REVIEW_STEP;
     const n = r.added.length + r.modified.length + r.removed.length;
     if (n > 0) res[step] = (res[step] ?? 0) + n;
   }

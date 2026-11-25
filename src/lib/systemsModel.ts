@@ -143,6 +143,8 @@ export const SYSTEM_RULES = [
   "migracion_origen_no_1_0",
   "destino_incompleto",
   "spec_demasiado_grande",
+  "spec_demasiado_anidado",
+  "texto_no_codificable",
   "objetivo_retirado",
   "evidencia_en_caso_de_verificacion",
   "evidencia_objetivo_inexistente",

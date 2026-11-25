@@ -53,6 +53,9 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   requirements: "systems.form.steps.requirements",
   interfaces: "systems.form.steps.interfaces",
   budgets: "systems.form.steps.budgets",
+  needs: "systems.form.steps.needs",
+  verifications: "systems.form.steps.verifications",
+  decisions: "systems.form.steps.decisions",
   risks: "systems.review.sectionRisks",
   qois_sistema: "systems.review.sectionSystemQois",
 };

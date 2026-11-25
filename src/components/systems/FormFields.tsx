@@ -21,7 +21,7 @@ import { ChevronRight, Plus, Trash2 } from "lucide-react";
 
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useT } from "@/lib/i18n";
+import { useT, type Translate } from "@/lib/i18n";
 import {
   fieldDomId,
   type FormRow,
@@ -37,7 +37,7 @@ const ERROR_TEXT = "#F87171";
 
 export type FieldErrors = Record<string, ShapeError>;
 
-/** Props comunes de las cuatro secciones del formulario. */
+/** Props comunes de las secciones del formulario. */
 export interface SectionProps {
   form: SystemForm;
   /** Actualización funcional del formulario (siempre a partir del último estado). */
@@ -108,6 +108,12 @@ function useFieldState(p: FieldBase) {
   };
 }
 
+/** Texto de un error de forma. */
+function shapeErrorText(error: ShapeError, t: Translate): string {
+  if (error === "date") return t("systems.form.errDate");
+  return error === "number" ? t("systems.form.errNumber") : t("systems.form.errRequired");
+}
+
 function FieldShell({
   base,
   id,
@@ -148,7 +154,7 @@ function FieldShell({
       {children}
       {error ? (
         <span id={errId} style={{ fontSize: 12, lineHeight: 1.4, color: ERROR_TEXT }}>
-          {error === "number" ? t("systems.form.errNumber") : t("systems.form.errRequired")}
+          {shapeErrorText(error, t)}
         </span>
       ) : null}
     </div>
@@ -291,7 +297,7 @@ export function CheckboxField(props: FieldBase & { checked: boolean; onChange: (
       </label>
       {s.error ? (
         <span id={s.errId} style={{ fontSize: 12, lineHeight: 1.4, color: ERROR_TEXT }}>
-          {s.error === "number" ? t("systems.form.errNumber") : t("systems.form.errRequired")}
+          {shapeErrorText(s.error, t)}
         </span>
       ) : null}
     </div>
@@ -303,19 +309,29 @@ export interface NodeOption {
   nombre: string;
 }
 
-/** Varios nodos: botón que abre un `Popover` con una casilla por nodo «{id} · {nombre}». */
+/**
+ * Varios elementos por id (nodos del árbol; también necesidades, requisitos o referencias): botón que
+ * abre un `Popover` con una casilla «{id} · {nombre}» por elemento. `emptyLabel` y `emptyHint`
+ * sustituyen los textos de «ninguno elegido» y «no hay nada que elegir» (por defecto, los de nodos).
+ */
 export function MultiNodeField(
-  props: FieldBase & { value: string[]; onChange: (v: string[]) => void; nodes: NodeOption[] },
+  props: FieldBase & {
+    value: string[];
+    onChange: (v: string[]) => void;
+    nodes: NodeOption[];
+    emptyLabel?: string;
+    emptyHint?: string;
+  },
 ) {
   const t = useT();
   const s = useFieldState(props);
   const known = new Set(props.nodes.map((n) => n.id));
-  // Asignaciones a nodos que ya no existen: se enseñan para poder quitarlas.
+  // Enlaces a elementos que ya no existen: se enseñan para poder quitarlos.
   const orphan = props.value.filter((v) => !known.has(v)).map((id) => ({ id, nombre: "" }));
   const all = [...props.nodes.filter((n) => n.id.trim() !== ""), ...orphan];
   const toggle = (id: string) =>
     props.onChange(props.value.includes(id) ? props.value.filter((v) => v !== id) : [...props.value, id]);
-  const summary = props.value.length === 0 ? t("systems.form.fields.noNodes") : props.value.join(", ");
+  const summary = props.value.length === 0 ? (props.emptyLabel ?? t("systems.form.fields.noNodes")) : props.value.join(", ");
   return (
     <FieldShell base={props} id={s.id} error={s.error} errId={s.errId} labelFor={false}>
       <Popover>
@@ -335,9 +351,20 @@ export function MultiNodeField(
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summary}</span>
           <ChevronRight size={14} strokeWidth={1.5} aria-hidden style={{ transform: "rotate(90deg)", flexShrink: 0 }} />
         </PopoverTrigger>
-        <PopoverContent align="start" style={{ background: "var(--surface-2)", color: "var(--ink-primary)", padding: 12 }}>
+        <PopoverContent
+          align="start"
+          style={{
+            background: "var(--surface-2)",
+            color: "var(--ink-primary)",
+            padding: 12,
+            maxHeight: 320,
+            overflowY: "auto",
+          }}
+        >
           {all.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 12, color: "var(--ink-muted)" }}>{t("systems.form.fields.noNodesYet")}</p>
+            <p style={{ margin: 0, fontSize: 12, color: "var(--ink-muted)" }}>
+              {props.emptyHint ?? t("systems.form.fields.noNodesYet")}
+            </p>
           ) : (
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
               {all.map((n) => {
@@ -358,7 +385,20 @@ export function MultiNodeField(
                         style={{ width: 16, height: 16, accentColor: "var(--electric)" }}
                       />
                       <span style={{ fontFamily: MONO }}>{n.id}</span>
-                      {n.nombre ? <span style={{ color: "var(--ink-muted)" }}>· {n.nombre}</span> : null}
+                      {n.nombre ? (
+                        <span
+                          title={n.nombre}
+                          style={{
+                            color: "var(--ink-muted)",
+                            minWidth: 0,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          · {n.nombre}
+                        </span>
+                      ) : null}
                     </label>
                   </li>
                 );
@@ -369,6 +409,11 @@ export function MultiNodeField(
       </Popover>
     </FieldShell>
   );
+}
+
+/** Nota breve al principio de una sección. */
+export function FormHint({ children }: { children: ReactNode }) {
+  return <p style={{ margin: 0, fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>{children}</p>;
 }
 
 /** Rejilla de campos de una fila (se adapta al ancho). */

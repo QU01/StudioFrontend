@@ -1,15 +1,19 @@
 "use client";
 
-// Paso 2 del formulario de autoría (17-12; UI-SPEC §S2; D-333): requisitos por filas. Cada requisito
-// lleva texto, padre, nodos asignados, tipo, método de verificación y la cita de su fuente
+// Paso 3 del formulario de autoría (17-12; UI-SPEC §S2; D-333): requisitos por filas. Cada requisito
+// lleva texto, padre, nodos asignados, tipo, método previsto (opcional en 1.1) y la cita de su fuente
 // (obligatoria); «Tiene criterio cuantitativo» despliega la cantidad (QoI o ruta de salida,
 // operador, valor, unidad y tolerancia) y «KPP» despliega umbral y objetivo.
+//
+// Campos 1.1 (fase 19): necesidades que cubre, estado, prioridad, estabilidad y responsable. El estado
+// admite `acordado`: aquí acuerda una persona (D-399).
 
 import { useT } from "@/lib/i18n";
 import { blankRequirementValues, newRowKey, type FormRow, type RequirementValues } from "@/lib/systemsForm";
 import {
   CheckboxField,
   FieldGrid,
+  FormHint,
   MultiNodeField,
   NumberField,
   PreservedBlock,
@@ -22,8 +26,10 @@ import {
   type SectionProps,
   type SelectOption,
 } from "./FormFields";
+import { estadoOptions, prioridadOptions } from "./FormNeedsSection";
 
-const TYPES = ["rendimiento", "interfaz", "restriccion"] as const;
+const TYPES = ["funcional", "rendimiento", "interfaz", "restriccion", "calidad"] as const;
+const STABILITIES = ["estable", "inestable"] as const;
 const METHODS = ["T", "A", "I", "D"] as const;
 const OPS = ["<=", ">=", "=="] as const;
 
@@ -34,8 +40,16 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
     onChange((prev) => ({ ...prev, requirements: patchRow(prev.requirements, key, patch) }));
 
   const nodes = form.tree.map((r) => ({ id: r.values.id, nombre: r.values.nombre }));
+  const needs = form.needs.map((r) => ({ id: r.values.id, nombre: r.values.texto }));
   const typeOptions: SelectOption[] = TYPES.map((x) => ({ value: x, label: t(`systems.form.fields.types.${x}`) }));
-  const methodOptions: SelectOption[] = METHODS.map((x) => ({ value: x, label: t(`systems.form.fields.methods.${x}`) }));
+  const methodOptions: SelectOption[] = [
+    { value: "", label: t("systems.req.noMethod") },
+    ...METHODS.map((x) => ({ value: x, label: t(`systems.form.fields.methods.${x}`) })),
+  ];
+  const stabilityOptions: SelectOption[] = [
+    { value: "", label: f("unset") },
+    ...STABILITIES.map((x) => ({ value: x, label: t(`systems.stability.${x}`) })),
+  ];
   const opOptions: SelectOption[] = OPS.map((x) => ({ value: x, label: x }));
 
   const renderRow = (row: FormRow<RequirementValues>) => {
@@ -75,8 +89,32 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
           value={v.metodo}
           options={methodOptions}
           onChange={(x) => setRow(row.key, { metodo: x })}
-          required
         />
+        <SelectField
+          {...base}
+          field="estado"
+          label={f("estado")}
+          value={v.estado}
+          options={estadoOptions(t)}
+          onChange={(x) => setRow(row.key, { estado: x })}
+        />
+        <SelectField
+          {...base}
+          field="prioridad"
+          label={f("prioridad")}
+          value={v.prioridad}
+          options={prioridadOptions(t)}
+          onChange={(x) => setRow(row.key, { prioridad: x })}
+        />
+        <SelectField
+          {...base}
+          field="estabilidad"
+          label={f("estabilidad")}
+          value={v.estabilidad}
+          options={stabilityOptions}
+          onChange={(x) => setRow(row.key, { estabilidad: x })}
+        />
+        <TextField {...base} field="owner" label={f("owner")} value={v.owner} onChange={(x) => setRow(row.key, { owner: x })} />
         <TextField
           {...base}
           field="texto"
@@ -86,6 +124,16 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
           multiline
           wide
           required
+        />
+        <MultiNodeField
+          {...base}
+          field="need_ids"
+          label={f("needIds")}
+          value={v.need_ids}
+          nodes={needs}
+          emptyLabel={f("noNeeds")}
+          emptyHint={f("noNeedsYet")}
+          onChange={(x) => setRow(row.key, { need_ids: x })}
         />
         <MultiNodeField
           {...base}
@@ -181,6 +229,8 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
 
   return (
     <div style={SECTION_STACK}>
+      <FormHint>{t("systems.form.agreedHint")}</FormHint>
+      <FormHint>{t("systems.form.caseHint")}</FormHint>
       <RowTable
         title={t("systems.form.steps.requirements")}
         itemLabel={t("systems.form.items.requirement")}

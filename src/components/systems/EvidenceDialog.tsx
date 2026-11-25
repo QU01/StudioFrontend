@@ -10,6 +10,8 @@
 //   adjunto obligatorio (`evidencia_vacia`), un valor exige unidad y fuente
 //   (`valor_humano_incompleto`) y el adjunto no pasa de 5 MB (`evidencia_demasiado_grande`, A9,
 //   T-17-33). El servidor vuelve a validarlo todo.
+// - Un caso con varios requisitos con cantidad no pide valor, unidad ni fuente: el servidor lo
+//   rechaza (`valor_ambiguo_en_caso`) y decide el resultado que declara la persona (CR-02).
 // - No hay campo de autor: el servidor lo toma del JWT (D-301, T-17-30).
 // - Los mensajes del servidor se muestran como texto (T-17-34).
 
@@ -28,8 +30,18 @@ const MONO = "var(--quasar-font-mono)";
 /** Tope del adjunto (`human_records.MAX_EVIDENCE_BYTES`, 5 000 000 bytes). */
 const MAX_FILE_BYTES = 5_000_000;
 
-/** Objetivo de la evidencia; `isVerificationCase` si es un caso `VER-…` y no un requisito. */
-export type EvidenceTarget = { objetivoId: string; texto?: string | null; isVerificationCase?: boolean };
+/**
+ * Objetivo de la evidencia; `isVerificationCase` si es un caso `VER-…` y no un requisito, y `medibles`,
+ * los requisitos vivos con cantidad del caso (`measurableRequirements`).
+ */
+export type EvidenceTarget = {
+  objetivoId: string;
+  texto?: string | null;
+  isVerificationCase?: boolean;
+  medibles?: string[];
+};
+/** Cuántos requisitos nombra el aviso de que el caso no lleva valor. */
+const MAX_MEDIBLES = 5;
 
 const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, lineHeight: 1.4, color: "var(--ink-muted)" };
 const inputStyle: CSSProperties = {
@@ -78,6 +90,8 @@ export function EvidenceDialog({
 
   const objetivo = target?.objetivoId ?? "";
   const isCase = target?.isVerificationCase === true;
+  const medibles = target?.medibles ?? [];
+  const sinValor = medibles.length > 1;
 
   const onFile = (file: File | null) => {
     setServerErrors([]);
@@ -101,7 +115,7 @@ export function EvidenceDialog({
       return;
     }
     let valorNum: number | null = null;
-    if (valor.trim() !== "") {
+    if (!sinValor && valor.trim() !== "") {
       valorNum = Number(valor.trim().replace(",", "."));
       if (!Number.isFinite(valorNum)) {
         setFormError(t("systems.evidence.valueInvalid"));
@@ -124,8 +138,8 @@ export function EvidenceDialog({
         veredicto,
         nota: notaLimpia || null,
         valor: valorNum,
-        unidad: unidad.trim() || null,
-        fuente: fuente.trim() || null,
+        unidad: sinValor ? null : unidad.trim() || null,
+        fuente: sinValor ? null : fuente.trim() || null,
         fichero,
       });
       if ("ok" in res) {
@@ -222,46 +236,56 @@ export function EvidenceDialog({
             </div>
           </fieldset>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            {field(
-              `${uid}-valor`,
-              t("systems.evidence.value"),
-              <input
-                id={`${uid}-valor`}
-                type="text"
-                inputMode="decimal"
-                value={valor}
-                onChange={(e) => setValor(e.target.value)}
-                className={FOCUS_RING}
-                style={{ ...inputStyle, fontFamily: MONO }}
-              />,
-            )}
-            {field(
-              `${uid}-unidad`,
-              t("systems.evidence.unit"),
-              <input
-                id={`${uid}-unidad`}
-                type="text"
-                value={unidad}
-                onChange={(e) => setUnidad(e.target.value)}
-                className={FOCUS_RING}
-                style={{ ...inputStyle, fontFamily: MONO }}
-              />,
-            )}
-          </div>
+          {sinValor ? (
+            <Notice tone="info">
+              {t("systems.evidence.noValueNotice", {
+                reqs: medibles.slice(0, MAX_MEDIBLES).join(", ") + (medibles.length > MAX_MEDIBLES ? "…" : ""),
+              })}
+            </Notice>
+          ) : (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                {field(
+                  `${uid}-valor`,
+                  t("systems.evidence.value"),
+                  <input
+                    id={`${uid}-valor`}
+                    type="text"
+                    inputMode="decimal"
+                    value={valor}
+                    onChange={(e) => setValor(e.target.value)}
+                    className={FOCUS_RING}
+                    style={{ ...inputStyle, fontFamily: MONO }}
+                  />,
+                )}
+                {field(
+                  `${uid}-unidad`,
+                  t("systems.evidence.unit"),
+                  <input
+                    id={`${uid}-unidad`}
+                    type="text"
+                    value={unidad}
+                    onChange={(e) => setUnidad(e.target.value)}
+                    className={FOCUS_RING}
+                    style={{ ...inputStyle, fontFamily: MONO }}
+                  />,
+                )}
+              </div>
 
-          {field(
-            `${uid}-fuente`,
-            t("systems.evidence.source"),
-            <input
-              id={`${uid}-fuente`}
-              type="text"
-              value={fuente}
-              placeholder={t("systems.evidence.sourcePh")}
-              onChange={(e) => setFuente(e.target.value)}
-              className={FOCUS_RING}
-              style={inputStyle}
-            />,
+              {field(
+                `${uid}-fuente`,
+                t("systems.evidence.source"),
+                <input
+                  id={`${uid}-fuente`}
+                  type="text"
+                  value={fuente}
+                  placeholder={t("systems.evidence.sourcePh")}
+                  onChange={(e) => setFuente(e.target.value)}
+                  className={FOCUS_RING}
+                  style={inputStyle}
+                />,
+              )}
+            </>
           )}
 
           {field(

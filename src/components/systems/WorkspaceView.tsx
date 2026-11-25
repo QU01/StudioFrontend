@@ -32,6 +32,7 @@ import {
 import {
   homeNode,
   isSpec11,
+  measurableRequirements,
   nodeStatuses,
   requirementTrace,
   summarizeVerdict,
@@ -393,7 +394,9 @@ export function WorkspaceView({
   /** Abre «Registrar evidencia humana» con el objetivo precargado. */
   const openEvidence = (target: string | EvidenceTarget) => {
     setDialogKey((n) => n + 1);
-    setEvidenceTarget(typeof target === "string" ? evidenceTargetFor(target) : target);
+    const base = typeof target === "string" ? evidenceTargetFor(target) : target;
+    // Se calcula aquí, y no en cada botón, para que valga también para los de la VCRM.
+    setEvidenceTarget({ ...base, medibles: measurableRequirements(spec, base.objetivoId) });
   };
   /** Abre «Solicitar dispensa» con el aviso exacto de la causa (gate, regla, campo, término). */
   const openWaiver = (cause: WaivableCause) => {

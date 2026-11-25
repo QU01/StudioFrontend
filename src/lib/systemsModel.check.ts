@@ -31,6 +31,7 @@ import {
   isSpec11,
   isTerminalCampaign,
   isWaivedRequirement,
+  measurableRequirements,
   needCoverage,
   nodeStatuses,
   quantityText,
@@ -394,6 +395,35 @@ assert.equal(isSpec11({ sys_schema_version: "2.0" }), true);
     ],
   );
   assert.deepEqual(needCoverage(spec), [], "una 1.0 no tiene necesidades");
+}
+
+// ── Un valor no mide varias cantidades (CR-02) ───────────────────────────────
+
+{
+  const q = { qoi: "p", op: ">=" as const, value: 1, unit: "1" };
+  const s11: SystemSpecJson = {
+    sys_schema_version: "1.1",
+    product_tree: [],
+    interfaces: [],
+    requirements: [
+      { id: "R1", texto: "", quantity: q },
+      { id: "R2", texto: "", quantity: q, estado: "acordado" },
+      { id: "R3", texto: "", quantity: q, estado: "retirado" },
+      { id: "R4", texto: "", quantity: null },
+    ],
+    verifications: [
+      { id: "V-VARIAS", metodo: "T", requirement_ids: ["R2", "R1", "R4"] },
+      { id: "V-UNA", metodo: "T", requirement_ids: ["R1", "R1", "R3", "R4"] },
+      { id: "V-SIN", metodo: "T" },
+    ],
+  };
+  assert.deepEqual(measurableRequirements(s11, "V-VARIAS"), ["R1", "R2"]);
+  assert.deepEqual(measurableRequirements(s11, "V-UNA"), ["R1"], "ni retirados, ni repetidos, ni sin cantidad");
+  assert.deepEqual(measurableRequirements(s11, "V-SIN"), []);
+  assert.deepEqual(measurableRequirements(s11, "R1"), [], "un requisito no es un caso");
+  assert.deepEqual(measurableRequirements(null, "V-VARIAS"), []);
+  assert.deepEqual(measurableRequirements(spec, "REQ-A"), [], "una 1.0 no tiene casos");
+  assert.equal(ruleCopyKey("valor_ambiguo_en_caso"), "systems.rules.valor_ambiguo_en_caso");
 }
 
 // ── Reglas con texto propio ──────────────────────────────────────────────────

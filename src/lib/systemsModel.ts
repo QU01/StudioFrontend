@@ -81,6 +81,17 @@ export function needCoverage(spec: SystemSpecJson): NeedCoverageRow[] {
 }
 
 /**
+ * Requisitos vivos con cantidad del caso `caseId`, en el orden de la spec. Con más de uno, un valor
+ * medido no dice de cuál es: el servidor lo rechaza (`valor_ambiguo_en_caso`) y decide el veredicto.
+ */
+export function measurableRequirements(spec: SystemSpecJson | null | undefined, caseId: string): string[] {
+  const ids = new Set(spec?.verifications?.find((v) => v.id === caseId)?.requirement_ids ?? []);
+  return (spec?.requirements ?? [])
+    .filter((r) => ids.has(r.id) && r.estado !== "retirado" && r.quantity != null)
+    .map((r) => r.id);
+}
+
+/**
  * Reglas y causas de la 1.1 que la vista puede recibir (gates, VCRM, avisos y 422), todas con texto en
  * `systems.rules`: `i18n/systems.ts` las exige por tipo en los dos idiomas.
  */
@@ -103,8 +114,11 @@ export const SYSTEM_RULES = [
   "evidencia_de_caso_cambiado",
   "evidencia_sin_valor",
   "veredicto_humano_contradicho",
+  "valor_ambiguo_en_caso",
   "margen_no_aplica_igualdad",
   "sin_qoi_propia",
+  // Herencia de campaña.
+  "asignacion_distinta",
   // Causas de una fila o de un caso.
   "sin_actividad",
   "sin_evidencia_humana",

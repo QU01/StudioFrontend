@@ -10,26 +10,41 @@
 // - `focusRequest` hace lo mismo desde fuera (panel de causas de 17-09).
 // - Estado del requisito sólo desde el veredicto con la campaña evaluada (T-17-18); sin
 //   veredicto, «—». Textos del servidor como nodos de texto de React (T-17-17).
+// - En una baseline 1.1 (fase 19, SYS-40) se añaden las necesidades que cubre cada requisito, su
+//   estado declarado y, bajo el texto, tipo, prioridad, estabilidad y responsable. La tabla de una 1.0
+//   no cambia.
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleMinus, CircleX, ShieldCheck } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import {
   homeNode,
+  isSpec11,
   isWaivedRequirement,
   requirementTrace,
   rowsForNode,
   vcrmResultKind,
   type TraceRow,
 } from "@/lib/systemsModel";
-import type { SystemSpecJson, Verdict } from "@/lib/systemsTypes";
+import type { Estabilidad, SystemSpecJson, TipoRequisito11, Verdict } from "@/lib/systemsTypes";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EstadoChip, prioridadText } from "./NeedsPanel";
 import { FilterChip, FOCUS_RING, StatusChip, SysButton, SysCard } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
 const HIGHLIGHT_BG = "rgba(58,160,255,0.16)";
 const HIGHLIGHT_MS = 2000;
+
+/** Tipos y estabilidades con texto propio; otro valor se enseña tal cual. */
+const TIPOS: ReadonlySet<string> = new Set<TipoRequisito11>([
+  "funcional",
+  "rendimiento",
+  "interfaz",
+  "restriccion",
+  "calidad",
+]);
+const ESTABILIDADES: ReadonlySet<string> = new Set<Estabilidad>(["estable", "inestable"]);
 
 type Highlight = { reqId: string; nonce: number; reduced: boolean; on: boolean };
 type BackTarget = { reqId: string; nodeId: string | null };
@@ -46,6 +61,7 @@ export function RequirementsPanel({
   rootId,
   onSelectNode,
   focusRequest,
+  onOpenNeed,
 }: {
   spec: SystemSpecJson;
   /** Veredicto con la campaña evaluada; `null` si carga o falló. */
@@ -55,6 +71,8 @@ export function RequirementsPanel({
   rootId: string | null;
   onSelectNode: (nodeId: string | null) => void;
   focusRequest: { reqId: string; nonce: number } | null;
+  /** Abre una necesidad en su pestaña (sólo 1.1); sin él, los ids salen como texto. */
+  onOpenNeed?: (needId: string) => void;
 }) {
   const t = useT();
   const trace = useMemo(() => requirementTrace(spec, verdict?.vcrm?.filas ?? null), [spec, verdict]);
@@ -62,6 +80,9 @@ export function RequirementsPanel({
     () => new Map((spec.product_tree ?? []).map((n) => [n.id, n.nombre || n.id])),
     [spec],
   );
+  const is11 = isSpec11(spec);
+  const reqById = useMemo(() => new Map((spec.requirements ?? []).map((r) => [r.id, r])), [spec]);
+  const needIds = useMemo(() => new Set((spec.needs ?? []).map((n) => n.id)), [spec]);
   const nodeName = (id: string | null): string => (id ? (nodeNames.get(id) ?? id) : t("systems.common.none"));
 
   // «Ver todos» sólo vale para el nodo en el que se pulsó: al cambiar de nodo vuelve el filtro.
@@ -151,11 +172,28 @@ export function RequirementsPanel({
   );
 
   const statusCell = (row: TraceRow) => {
+    // Un requisito retirado no tiene fila en la VCRM: no se juzga.
+    if (reqById.get(row.id)?.estado === "retirado") {
+      return <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
+    }
     if (verdictLoading) return <Skeleton style={{ height: 20, width: 96 }} />;
     if (!verdict) return <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
     if (isWaivedRequirement(row.id, verdict.gates ?? [])) {
-      return <StatusChip tone="neutral" icon={ShieldCheck} label={t("systems.vcrm.waived")} />;
+      const waived = <StatusChip tone="neutral" icon={ShieldCheck} label={t("systems.vcrm.waived")} />;
+      // En 1.1 se dispensan avisos de traza de casi cualquier requisito: el resultado se ve igual.
+      return is11 ? (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+          {resultChip(row)}
+          {waived}
+        </div>
+      ) : (
+        waived
+      );
     }
+    return resultChip(row);
+  };
+
+  const resultChip = (row: TraceRow) => {
     switch (row.vcrm ? vcrmResultKind(row.vcrm) : "sin_evidencia") {
       case "cumple":
         return <StatusChip tone="success" icon={CircleCheck} label={t("systems.vcrm.meets")} />;
@@ -195,6 +233,59 @@ export function RequirementsPanel({
         <span style={homeStyle}>{nodeName(homeNode(target))}</span>
       </div>
     );
+  };
+
+  /** Necesidades que cubre el requisito (1.1). */
+  const needsCell = (row: TraceRow) => {
+    const req = reqById.get(row.id);
+    if (!req) return <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
+    const ids = [...new Set(req.need_ids ?? [])];
+    if (ids.length === 0) return <span style={homeStyle}>{t("systems.req.noNeeds")}</span>;
+    return (
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        {ids.map((id) => (
+          <li key={id}>
+            {onOpenNeed && needIds.has(id) ? (
+              <button
+                type="button"
+                className={`hover:underline ${FOCUS_RING}`}
+                style={linkStyle}
+                aria-label={t("systems.req.openNeed", { need: id })}
+                onClick={() => onOpenNeed(id)}
+              >
+                {id}
+              </button>
+            ) : (
+              <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-muted)" }}>{id}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  };
+
+  /** Tipo, prioridad, estabilidad y responsable declarados (1.1); lo que falta no se enseña. */
+  const metaLine = (row: TraceRow): string | null => {
+    const req = reqById.get(row.id);
+    if (!req) return null;
+    const parts: [string, string | null][] = [
+      [
+        "systems.req.cols.type",
+        req.tipo ? (TIPOS.has(req.tipo) ? t(`systems.form.fields.types.${req.tipo}`) : req.tipo) : null,
+      ],
+      ["systems.req.cols.priority", prioridadText(req.prioridad, t)],
+      [
+        "systems.req.cols.stability",
+        req.estabilidad
+          ? ESTABILIDADES.has(req.estabilidad)
+            ? t(`systems.stability.${req.estabilidad}`)
+            : req.estabilidad
+          : null,
+      ],
+      ["systems.req.cols.owner", req.owner || null],
+    ];
+    const text = parts.flatMap(([key, value]) => (value ? [`${t(key)}: ${value}`] : [])).join(" · ");
+    return text || null;
   };
 
   const childrenCell = (row: TraceRow) => {
@@ -272,11 +363,17 @@ export function RequirementsPanel({
         </SysCard>
       ) : (
         <SysCard padding={0} style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", minWidth: 820, borderCollapse: "collapse" }}>
+          <table style={{ width: "100%", minWidth: is11 ? 1080 : 820, borderCollapse: "collapse" }}>
             <thead>
               <tr>
                 <th style={th}>{t("systems.req.cols.id")}</th>
                 <th style={th}>{t("systems.req.cols.requirement")}</th>
+                {is11 ? (
+                  <>
+                    <th style={th}>{t("systems.req.cols.needs")}</th>
+                    <th style={th}>{t("systems.req.cols.state")}</th>
+                  </>
+                ) : null}
                 <th style={th}>{t("systems.req.cols.method")}</th>
                 <th style={th}>{t("systems.req.cols.status")}</th>
                 <th style={th}>{t("systems.req.cols.parent")}</th>
@@ -286,6 +383,8 @@ export function RequirementsPanel({
             <tbody>
               {rows.map((row) => {
                 const lit = highlight?.on === true && highlight.reqId === row.id;
+                const req = reqById.get(row.id) ?? null;
+                const meta = is11 ? metaLine(row) : null;
                 return (
                   <tr
                     key={row.id}
@@ -293,13 +392,31 @@ export function RequirementsPanel({
                       if (el) rowRefs.current.set(row.id, el);
                       else rowRefs.current.delete(row.id);
                     }}
+                    className={req?.estado === "retirado" ? "opacity-60" : undefined}
                     style={{
                       background: lit ? HIGHLIGHT_BG : "transparent",
                       transition: highlight?.reduced ? "none" : "background-color 400ms ease",
                     }}
                   >
                     <td style={{ ...td, fontFamily: MONO, color: "var(--ink-primary)", whiteSpace: "nowrap" }}>{row.id}</td>
-                    <td style={{ ...td, color: "var(--ink-primary)" }}>{row.texto}</td>
+                    <td style={{ ...td, color: "var(--ink-primary)" }}>
+                      {row.texto}
+                      {meta ? (
+                        <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>{meta}</div>
+                      ) : null}
+                    </td>
+                    {is11 ? (
+                      <>
+                        <td style={td}>{needsCell(row)}</td>
+                        <td style={td}>
+                          {req ? (
+                            <EstadoChip estado={req.estado} />
+                          ) : (
+                            <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>
+                          )}
+                        </td>
+                      </>
+                    ) : null}
                     <td style={{ ...td, fontFamily: MONO, color: "var(--ink-muted)" }}>
                       {row.metodo ?? t("systems.common.none")}
                     </td>

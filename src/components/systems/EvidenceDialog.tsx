@@ -3,7 +3,8 @@
 // Registrar evidencia humana (fase 17, UI-SPEC §S9, D-345, D-293, D-294, D-301).
 //
 // - Se abre precargado desde la fila VCRM o desde la causa de un gate con el objetivo (requisito o
-//   derivado). La evidencia se liga al objetivo y a la versión de la baseline, no a una campaña
+//   derivado) o, en 1.1, con un caso de verificación `VER-…` (D-401). La evidencia se liga al objetivo y
+//   a la versión de la baseline, no a una campaña
 //   (reconciliación 3 de 17-09): por eso el diálogo muestra «Baseline» y no «Campaña».
 // - Reglas de forma del servidor comprobadas antes de enviar: resultado obligatorio, nota o
 //   adjunto obligatorio (`evidencia_vacia`), un valor exige unidad y fuente
@@ -27,7 +28,8 @@ const MONO = "var(--quasar-font-mono)";
 /** Tope del adjunto (`human_records.MAX_EVIDENCE_BYTES`, 5 000 000 bytes). */
 const MAX_FILE_BYTES = 5_000_000;
 
-export type EvidenceTarget = { objetivoId: string; texto?: string | null };
+/** Objetivo de la evidencia; `isVerificationCase` si es un caso `VER-…` y no un requisito. */
+export type EvidenceTarget = { objetivoId: string; texto?: string | null; isVerificationCase?: boolean };
 
 const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, lineHeight: 1.4, color: "var(--ink-muted)" };
 const inputStyle: CSSProperties = {
@@ -75,6 +77,7 @@ export function EvidenceDialog({
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const objetivo = target?.objetivoId ?? "";
+  const isCase = target?.isVerificationCase === true;
 
   const onFile = (file: File | null) => {
     setServerErrors([]);
@@ -185,7 +188,9 @@ export function EvidenceDialog({
         <form onSubmit={(e) => void submit(e)} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-              <span style={labelStyle}>{t("systems.evidence.requirement")}</span>
+              <span style={labelStyle}>
+                {t(isCase ? "systems.evidence.verificationCase" : "systems.evidence.requirement")}
+              </span>
               <span style={{ fontFamily: MONO, fontSize: 14, lineHeight: 1.5, overflowWrap: "anywhere" }}>{objetivo}</span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
@@ -278,7 +283,7 @@ export function EvidenceDialog({
             <Textarea id={`${uid}-nota`} value={nota} rows={3} onChange={(e) => setNota(e.target.value)} />,
           )}
 
-          <Notice tone="info">{t("systems.evidence.notice")}</Notice>
+          <Notice tone="info">{t(isCase ? "systems.evidence.caseNotice" : "systems.evidence.notice")}</Notice>
 
           {formError ? (
             <div role="alert">

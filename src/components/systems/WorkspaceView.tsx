@@ -14,6 +14,8 @@
 // - Selección de nodo compartida entre Requisitos, Interfaces y Presupuestos; por defecto la raíz.
 // - Tras cada veredicto automático listo, se guarda su resumen con la misma clave que usa el
 //   catálogo, para que su chip de aprobación salga ya resuelto al volver.
+// - Esquema 1.1 (fase 19, SYS-40, SYS-41): una baseline 1.1 tiene además Necesidades y Decisiones; una
+//   1.0 conserva sus cinco pestañas (D-396). Con esas pestañas pedidas en una 1.0 se ve Requisitos.
 // - Firma (17-10, D-347): el rail abre `SignBaselineDialog` con el veredicto listo; tras aprobar
 //   se reevalúa con la misma campaña y el rail pinta la aprobación que devuelve el servidor.
 
@@ -27,7 +29,14 @@ import {
   listCampaigns,
   rememberVerdictSummary,
 } from "@/lib/systems";
-import { homeNode, nodeStatuses, requirementTrace, summarizeVerdict } from "@/lib/systemsModel";
+import {
+  homeNode,
+  isSpec11,
+  nodeStatuses,
+  requirementTrace,
+  summarizeVerdict,
+  vcrmCaseEvidenceTarget,
+} from "@/lib/systemsModel";
 import type {
   CampaignMonitor,
   CampaignStatus,
@@ -42,7 +51,9 @@ import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
 import { CampaignsPanel } from "./CampaignsPanel";
 import { CausesPanel } from "./CausesPanel";
+import { DecisionsPanel } from "./DecisionsPanel";
 import { N2Panel } from "./N2Panel";
+import { NeedsPanel, type FocusRequest } from "./NeedsPanel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
 import { EvidenceDialog, type EvidenceTarget } from "./EvidenceDialog";
@@ -51,10 +62,18 @@ import { SignBaselineDialog } from "./SignBaselineDialog";
 import { WaiverDialog } from "./WaiverDialog";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
-export type WorkspaceTab = "requirements" | "interfaces" | "budgets" | "campaigns" | "vcrm";
+export type WorkspaceTab =
+  | "needs"
+  | "requirements"
+  | "interfaces"
+  | "budgets"
+  | "campaigns"
+  | "vcrm"
+  | "decisions";
 
-/** Pestañas del espacio de trabajo. */
+/** Pestañas del espacio de trabajo; Necesidades y Decisiones, sólo en una baseline 1.1. */
 const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
+  { id: "needs", labelKey: "systems.ws.tabs.needs", tree: false },
   { id: "requirements", labelKey: "systems.ws.tabs.requirements", tree: true },
   { id: "interfaces", labelKey: "systems.ws.tabs.interfaces", tree: true },
   { id: "budgets", labelKey: "systems.ws.tabs.budgets", tree: true },
@@ -62,7 +81,9 @@ const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "campaigns", labelKey: "systems.ws.tabs.campaigns", tree: false },
   // Verificación (VCRM) también da todo el ancho; el panel de causas se reparte con ella (§S9).
   { id: "vcrm", labelKey: "systems.ws.tabs.vcrm", tree: false },
+  { id: "decisions", labelKey: "systems.ws.tabs.decisions", tree: false },
 ];
+const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
 
 type LoadState =
   | { phase: "loading" }
@@ -128,10 +149,12 @@ export function WorkspaceView({
   // Panel de causas (D-344): gate abierto y botón del rail que recupera el foco al cerrarlo.
   const [causesGate, setCausesGate] = useState<string | null>(null);
   const gateButtonRef = useRef<HTMLButtonElement | null>(null);
-  // Peticiones de navegación desde el panel de causas; el `nonce` repite la misma petición.
+  // Peticiones de navegación entre pestañas y desde el panel de causas; el `nonce` repite la misma petición.
   const nonceRef = useRef(0);
   const [focusRequest, setFocusRequest] = useState<{ reqId: string; nonce: number } | null>(null);
   const [highlightRequest, setHighlightRequest] = useState<{ rowId: string; nonce: number } | null>(null);
+  const [needRequest, setNeedRequest] = useState<FocusRequest | null>(null);
+  const [decisionRequest, setDecisionRequest] = useState<FocusRequest | null>(null);
   // Registros humanos (D-345): se remontan en cada apertura para empezar limpios.
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceTarget | null>(null);
   const [waiverAviso, setWaiverAviso] = useState<CauseWaiverHint | null>(null);
@@ -146,8 +169,11 @@ export function WorkspaceView({
   const [launchedCid, setLaunchedCid] = useState<string | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  const currentTab: WorkspaceTab = TABS.some((x) => x.id === tab) ? tab : TABS[0].id;
-  const showTree = TABS.find((x) => x.id === currentTab)?.tree ?? true;
+  const spec = load.phase === "ready" ? load.data.spec : null;
+  const visibleTabs = useMemo(() => (isSpec11(spec) ? TABS : TABS_1_0), [spec]);
+  // Se deriva, no se guarda: al volver a una 1.1 reaparece la pestaña pedida.
+  const currentTab: WorkspaceTab = visibleTabs.some((x) => x.id === tab) ? tab : "requirements";
+  const showTree = visibleTabs.find((x) => x.id === currentTab)?.tree ?? true;
 
   // Versión, catálogo y campañas: una vez por montaje (y con «Reintentar»), sólo con la vista activa.
   useEffect(() => {
@@ -232,7 +258,6 @@ export function WorkspaceView({
   }, [active, name, version, runningCid, currentTab]);
   const liveNow = runningCid && live?.campaign_id === runningCid ? live : null;
 
-  const spec = load.phase === "ready" ? load.data.spec : null;
   const rootId = useMemo(() => spec?.product_tree?.find((n) => !n.parent_id)?.id ?? null, [spec]);
   const selectedNodeId = selected ?? rootId;
   const verdict = verdictState.status === "ready" ? verdictState.verdict : null;
@@ -270,20 +295,60 @@ export function WorkspaceView({
     setCausesGate(null);
     gateButtonRef.current?.focus();
   };
+  /** Descarta las peticiones de navegación anteriores para no repetirlas al remontar un panel. */
+  const clearRequests = () => {
+    setFocusRequest(null);
+    setHighlightRequest(null);
+    setNeedRequest(null);
+    setDecisionRequest(null);
+  };
   /** «Abrir requisito»: Requisitos con el nodo del requisito seleccionado y su fila resaltada. */
   const onOpenRequirement = (reqId: string) => {
     if (spec) {
       const row = requirementTrace(spec, verdict?.vcrm?.filas ?? null).byId.get(reqId);
       if (row) selectNode(homeNode(row) ?? rootId);
     }
+    clearRequests();
     nonceRef.current += 1;
     setFocusRequest({ reqId, nonce: nonceRef.current });
     onTabChange("requirements");
   };
-  /** Cambio de pestaña a mano: descarta peticiones de navegación anteriores para no repetirlas al remontar. */
+  /** «Abrir necesidad»: su fila de Necesidades, resaltada. */
+  const onOpenNeed = (id: string) => {
+    clearRequests();
+    nonceRef.current += 1;
+    setNeedRequest({ id, nonce: nonceRef.current });
+    onTabChange("needs");
+  };
+  /** «Abrir decisión»: su fila de Decisiones, resaltada. */
+  const onOpenDecision = (id: string) => {
+    clearRequests();
+    nonceRef.current += 1;
+    setDecisionRequest({ id, nonce: nonceRef.current });
+    onTabChange("decisions");
+  };
+  /** «Abrir caso de verificación»: su subfila de la VCRM, resaltada. */
+  const onOpenVerification = (id: string) => {
+    clearRequests();
+    nonceRef.current += 1;
+    setHighlightRequest({ rowId: id, nonce: nonceRef.current });
+    onTabChange("vcrm");
+  };
+  /** Referencia de una decisión: abre el elemento con ese id; un nodo, en Requisitos. */
+  const onOpenRef = (id: string) => {
+    if (spec?.requirements?.some((r) => r.id === id)) onOpenRequirement(id);
+    else if (spec?.needs?.some((n) => n.id === id)) onOpenNeed(id);
+    else if (spec?.verifications?.some((v) => v.id === id)) onOpenVerification(id);
+    else if (spec?.decisions?.some((d) => d.id === id)) onOpenDecision(id);
+    else if (spec?.product_tree?.some((n) => n.id === id)) {
+      clearRequests();
+      selectNode(id);
+      onTabChange("requirements");
+    }
+  };
+  /** Cambio de pestaña a mano. */
   const selectTab = (id: WorkspaceTab) => {
-    setFocusRequest(null);
-    setHighlightRequest(null);
+    clearRequests();
     onTabChange(id);
   };
   /** «Ver fila VCRM»: desplaza la VCRM a la fila y la resalta 2 s. */
@@ -295,14 +360,21 @@ export function WorkspaceView({
   /**
    * ¿Aceptaría el servidor evidencia humana sobre `id`? (reconciliación 4 de 17-09): filas abiertas
    * o sin cantidad con método I/T/D, y derivados sólo con la campaña automática (D-313). Un
-   * requisito de la spec sin fila VCRM se juzga con su propia cantidad y método.
+   * requisito de la spec sin fila VCRM se juzga con su propia cantidad y método. En 1.1, un requisito
+   * con casos no la admite: va al caso, si alguna de sus filas no lo deja en manos de la campaña
+   * (D-401). Lo retirado tampoco.
    */
   const canRecordFor = (id: string): boolean => {
     const campaigns = { evaluatedCampaignId, autoCampaignId };
-    const row = verdict?.vcrm?.filas?.find((r) => r.id === id) ?? null;
+    const rows = verdict?.vcrm?.filas ?? [];
+    const row = rows.find((r) => r.id === id) ?? null;
     if (row) return evidenceAction(row, campaigns) === "record";
+    if (spec?.verifications?.some((v) => v.id === id)) {
+      return rows.some((r) => (r.casos ?? []).some((c) => c.id === id && vcrmCaseEvidenceTarget(r, c) !== null));
+    }
     const req = spec?.requirements?.find((r) => r.id === id) ?? null;
-    if (!req) return false;
+    if (!req || req.estado === "retirado") return false;
+    if (spec?.verifications?.some((v) => v.estado !== "retirada" && (v.requirement_ids ?? []).includes(id))) return false;
     return (
       evidenceAction(
         { estado: "abierto", quantity: req.quantity ?? null, metodo: req.metodo ?? null, origen: "manual" },
@@ -310,12 +382,18 @@ export function WorkspaceView({
       ) === "record"
     );
   };
-  /** Abre «Registrar evidencia humana» con el objetivo precargado. */
-  const openEvidence = (id: string) => {
+  /** Objetivo de la evidencia a partir de un id: un caso de verificación o, si no, un requisito. */
+  const evidenceTargetFor = (id: string): EvidenceTarget => {
+    const caso = spec?.verifications?.find((v) => v.id === id);
+    if (caso) return { objetivoId: id, texto: caso.descripcion || null, isVerificationCase: true };
     const texto =
       verdict?.vcrm?.filas?.find((r) => r.id === id)?.texto ?? spec?.requirements?.find((r) => r.id === id)?.texto ?? null;
+    return { objetivoId: id, texto, isVerificationCase: false };
+  };
+  /** Abre «Registrar evidencia humana» con el objetivo precargado. */
+  const openEvidence = (target: string | EvidenceTarget) => {
     setDialogKey((n) => n + 1);
-    setEvidenceTarget({ objetivoId: id, texto });
+    setEvidenceTarget(typeof target === "string" ? evidenceTargetFor(target) : target);
   };
   /** Abre «Solicitar dispensa» con el aviso exacto de la causa (gate, regla, campo, término). */
   const openWaiver = (cause: WaivableCause) => {
@@ -394,10 +472,10 @@ export function WorkspaceView({
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     let next: number | null = null;
-    if (e.key === "ArrowRight") next = (i + 1) % TABS.length;
-    else if (e.key === "ArrowLeft") next = (i - 1 + TABS.length) % TABS.length;
+    if (e.key === "ArrowRight") next = (i + 1) % visibleTabs.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + visibleTabs.length) % visibleTabs.length;
     else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = TABS.length - 1;
+    else if (e.key === "End") next = visibleTabs.length - 1;
     if (next === null) return;
     e.preventDefault();
     tabRefs.current[next]?.focus();
@@ -585,7 +663,7 @@ export function WorkspaceView({
           borderBottom: "1px solid var(--sys-divider)",
         }}
       >
-        {TABS.map((x, i) => {
+        {visibleTabs.map((x, i) => {
           const selectedTab = x.id === currentTab;
           return (
             <button
@@ -660,6 +738,10 @@ export function WorkspaceView({
                 <Skeleton key={k} style={{ height: 44 }} />
               ))}
             </div>
+          ) : currentTab === "needs" ? (
+            <NeedsPanel spec={spec} focusRequest={needRequest} onOpenRequirement={onOpenRequirement} />
+          ) : currentTab === "decisions" ? (
+            <DecisionsPanel spec={spec} focusRequest={decisionRequest} onOpenRef={onOpenRef} />
           ) : currentTab === "requirements" ? (
             <RequirementsPanel
               spec={spec}
@@ -669,6 +751,7 @@ export function WorkspaceView({
               rootId={rootId}
               onSelectNode={selectNode}
               focusRequest={focusRequest}
+              onOpenNeed={onOpenNeed}
             />
           ) : currentTab === "interfaces" ? (
             <N2Panel
@@ -723,7 +806,7 @@ export function WorkspaceView({
                   evaluatedCampaignId={evaluatedCampaignId}
                   autoCampaignId={autoCampaignId}
                   highlightRequest={highlightRequest}
-                  onRecordEvidence={(row) => openEvidence(row.id)}
+                  onRecordEvidence={openEvidence}
                   onRequestWaiver={openWaiver}
                   onUseDefaultCampaign={() => changeCampaign(null)}
                 />
@@ -738,6 +821,9 @@ export function WorkspaceView({
                   onClose={closeCauses}
                   onOpenRequirement={onOpenRequirement}
                   onViewVcrmRow={onViewVcrmRow}
+                  onOpenNeed={onOpenNeed}
+                  onOpenVerification={onOpenVerification}
+                  onOpenDecision={onOpenDecision}
                   onRecordEvidence={openEvidence}
                   onRequestWaiver={openWaiver}
                   canRecordFor={canRecordFor}

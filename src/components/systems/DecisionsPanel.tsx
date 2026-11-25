@@ -4,8 +4,8 @@
 //
 // - Todas las decisiones de la spec: las acordadas y retiradas son sólo registro; una propuesta con
 //   referencias da un aviso de G1.
-// - Una referencia es un enlace si nombra un requisito, una necesidad o un caso de verificación; las
-//   demás (nodos, interfaces, presupuestos…) salen como texto.
+// - Una referencia es un enlace si nombra un requisito, una necesidad, un caso de verificación, un nodo
+//   o una decisión; las demás (interfaces, presupuestos…) salen como texto.
 // - Textos del servidor como nodos de texto de React (T-19-18).
 
 import { useMemo, type CSSProperties } from "react";
@@ -31,7 +31,7 @@ export function DecisionsPanel({
   spec: SystemSpecJson;
   /** Decisión que se abre desde una causa de G1. */
   focusRequest: FocusRequest | null;
-  /** Abre el requisito, la necesidad o el caso de verificación con ese id. */
+  /** Abre el elemento de la spec con ese id. */
   onOpenRef: (id: string) => void;
 }) {
   const t = useT();
@@ -39,7 +39,15 @@ export function DecisionsPanel({
   const { setRowRef, rowStyle } = useRowHighlight(focusRequest);
   const openable = useMemo(
     () =>
-      new Set([...(spec.requirements ?? []), ...(spec.needs ?? []), ...(spec.verifications ?? [])].map((x) => x.id)),
+      new Set(
+        [
+          ...(spec.requirements ?? []),
+          ...(spec.needs ?? []),
+          ...(spec.verifications ?? []),
+          ...(spec.decisions ?? []),
+          ...(spec.product_tree ?? []),
+        ].map((x) => x.id),
+      ),
     [spec],
   );
   const none = <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;

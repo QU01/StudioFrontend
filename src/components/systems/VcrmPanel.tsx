@@ -11,28 +11,54 @@
 //   y nunca en una fila «No cumple» (G3–G6 no se dispensan, D-290/D-291); «Registrar evidencia»
 //   en filas abiertas o sin cantidad con método I/T/D, y en derivados sólo con la campaña que
 //   elige el servidor por defecto (D-313), para que la evidencia nunca quede huérfana.
+// - Casos de verificación (1.1, fase 19, D-401 a D-403): una fila con casos enseña el método previsto
+//   y, debajo, una subfila por caso con su método, su resultado y su evidencia, que se registra sobre
+//   el caso y no sobre el requisito. Sin casos, la fila es la de siempre. Los casos que no tienen fila
+//   (retirados o sin requisito vivo) salen al final, sin acción.
 // - Textos del servidor como nodos de texto (T-17-34).
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Circle, CircleCheck, CircleMinus, CircleX, Download, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale, useT } from "@/lib/i18n";
 import { downloadEvidenceFile as fetchEvidenceFile } from "@/lib/systems";
-import { isWaivedRequirement, quantityText, vcrmResultKind, type VcrmResultKind } from "@/lib/systemsModel";
+import {
+  formatNumber,
+  isWaivedRequirement,
+  quantityText,
+  ruleCopyKey,
+  vcrmCaseEvidenceTarget,
+  vcrmResultKind,
+  vcrmRowHasQuantity,
+  type VcrmResultKind,
+} from "@/lib/systemsModel";
 import type {
   Cause,
   CauseWaiverHint,
   EvidenceEntry,
+  Finding,
   Gate,
+  OrigenEvidencia,
   SystemSpecJson,
   VcrmActivity,
+  VcrmCaseRow,
   VcrmRow,
   Verdict,
 } from "@/lib/systemsTypes";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { EvidenceTarget } from "./EvidenceDialog";
 import { RunLink } from "./RunLink";
-import { FOCUS_RING, StatusChip, SysButton, SysCard } from "./ui";
+import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
 const HIGHLIGHT_BG = "rgba(58,160,255,0.16)";
@@ -44,6 +70,8 @@ const OPEN_TINT = "rgba(245,158,11,0.05)";
 const WAIVABLE_GATES = new Set(["G1", "G2"]);
 /** Métodos sin cantidad que se cierran con evidencia humana (inspección, ensayo, demostración). */
 const HUMAN_METHODS = new Set(["I", "T", "D"]);
+/** Orígenes de la evidencia con texto propio. */
+const ORIGINS: ReadonlySet<string> = new Set<OrigenEvidencia>(["corrida", "humana", "hijos", "mixta"]);
 
 /** Causa dispensable: trae la clave exacta del aviso (gate, regla, campo, término). */
 export type WaivableCause = Cause & { aviso: CauseWaiverHint };
@@ -67,16 +95,18 @@ export type EvidenceAction = "record" | "defaultOnly" | null;
 
 /**
  * ¿Se puede registrar evidencia humana sobre esta fila? (reconciliación 4 de 17-09).
- * Sí si está abierta o si no tiene cantidad y su método es I, T o D. Un derivado sólo es objetivo
+ * Sí si está abierta o si no tiene cantidad y su método es I, T o D; nunca si tiene casos de
+ * verificación, porque entonces va a uno de ellos (D-401) y el servidor da 422. Un derivado sólo es objetivo
  * válido con la asignación del veredicto sin `campaign_id` (D-313): con otra campaña elegida se
  * explica y se ofrece volver a la automática.
  */
 export function evidenceAction(
-  row: Pick<VcrmRow, "estado" | "quantity" | "metodo" | "origen">,
+  row: Pick<VcrmRow, "estado" | "quantity" | "op" | "metodo" | "origen" | "casos">,
   campaigns: { evaluatedCampaignId: string | null; autoCampaignId: string | null },
 ): EvidenceAction {
+  if (row.casos && row.casos.length > 0) return null;
   const method = (row.metodo ?? "").toUpperCase();
-  const needs = row.estado === "abierto" || (!row.quantity && HUMAN_METHODS.has(method));
+  const needs = row.estado === "abierto" || (!vcrmRowHasQuantity(row) && HUMAN_METHODS.has(method));
   if (!needs) return null;
   if (row.origen === "manual") return "record";
   const isDefault =
@@ -95,6 +125,20 @@ export function evidenceEntries(verdict: Verdict | null): EvidenceEntry[] {
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+}
+
+/** Avisos del veredicto sobre un caso: `campo` es su id a secas o `verifications[id]…`. */
+function caseWarnings(verdict: Verdict | null, caseId: string): Finding[] {
+  const raw = Array.isArray(verdict?.avisos) ? verdict.avisos : [];
+  return (raw as Partial<Finding>[]).filter(
+    (a): a is Finding =>
+      typeof a?.campo === "string" && (a.campo === caseId || a.campo.startsWith(`verifications[${caseId}]`)),
+  );
+}
+
+/** Clave de la subfila de un caso: el mismo caso puede estar en varios requisitos. */
+function caseKey(rowId: string, caseId: string): string {
+  return `${rowId}::${caseId}`;
 }
 
 type Highlight = { rowId: string; reduced: boolean; on: boolean };
@@ -121,8 +165,9 @@ export function VcrmPanel({
   evaluatedCampaignId: string | null;
   /** Campaña que eligió el servidor en el veredicto automático. */
   autoCampaignId: string | null;
+  /** `rowId` es el id de una fila o el de un caso de verificación. */
   highlightRequest: { rowId: string; nonce: number } | null;
-  onRecordEvidence: (row: VcrmRow) => void;
+  onRecordEvidence: (target: EvidenceTarget) => void;
   onRequestWaiver: (cause: WaivableCause) => void;
   onUseDefaultCampaign: () => void;
 }) {
@@ -131,16 +176,35 @@ export function VcrmPanel({
   const rows = useMemo(() => verdict?.vcrm?.filas ?? [], [verdict]);
   const gates = useMemo(() => verdict?.gates ?? [], [verdict]);
   const entries = useMemo(() => evidenceEntries(verdict), [verdict]);
+  const reqById = useMemo(() => new Map((spec.requirements ?? []).map((r) => [r.id, r])), [spec]);
+  // Casos de la spec sin subfila: retirados o sin ningún requisito vivo.
+  const looseCases = useMemo(() => {
+    const withRow = new Set(rows.flatMap((r) => (r.casos ?? []).map((c) => c.id)));
+    return (spec.verifications ?? []).filter((v) => !withRow.has(v.id));
+  }, [rows, spec]);
   const nodesById = useMemo(() => new Map((spec.product_tree ?? []).map((n) => [n.id, n])), [spec]);
   const noCampaign = verdict !== null && verdict.campana === null;
 
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const timerRef = useRef<number | null>(null);
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
+  const appliedNonceRef = useRef<number | null>(null);
 
-  // Resalta una fila 2 s; el temporizador se arma desde el manejador de la petición.
-  const applyHighlight = useEffectEvent((rowId: string) => {
-    if (!rows.some((r) => r.id === rowId)) return;
+  /** Fila o primera subfila con ese id; `null` si la VCRM no lo tiene. */
+  const findRowKey = (id: string): string | null => {
+    if (rows.some((r) => r.id === id)) return id;
+    const owner = rows.find((r) => (r.casos ?? []).some((c) => c.id === id));
+    if (owner) return caseKey(owner.id, id);
+    return looseCases.some((v) => v.id === id) ? caseKey("", id) : null;
+  };
+
+  // Resalta una fila 2 s; el temporizador se arma desde el manejador de la petición. Una petición que
+  // llega con el veredicto cargando espera a que esté, y se atiende una sola vez.
+  const applyHighlight = useEffectEvent((id: string, nonce: number) => {
+    if (!verdict || appliedNonceRef.current === nonce) return;
+    appliedNonceRef.current = nonce;
+    const rowId = findRowKey(id);
+    if (rowId === null) return;
     setHighlight({ rowId, reduced: prefersReducedMotion(), on: true });
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
@@ -152,9 +216,9 @@ export function VcrmPanel({
   const highlightRowId = highlightRequest?.rowId ?? null;
   useEffect(() => {
     if (highlightNonce === null || highlightRowId === null) return;
-    const id = window.setTimeout(() => applyHighlight(highlightRowId), 0);
+    const id = window.setTimeout(() => applyHighlight(highlightRowId, highlightNonce), 0);
     return () => window.clearTimeout(id);
-  }, [highlightNonce, highlightRowId]);
+  }, [highlightNonce, highlightRowId, verdict]);
 
   // Desplazamiento a la fila resaltada, una vez pintada.
   useEffect(() => {
@@ -238,7 +302,7 @@ export function VcrmPanel({
     );
   };
 
-  const evidenceCell = (row: VcrmRow) => {
+  const evidenceCell = (row: Pick<VcrmRow, "actividad">) => {
     const acts = (row.actividad ?? []).filter((a) => !noCampaign || a.tipo === "humana");
     if (acts.length === 0) return none;
     return (
@@ -263,28 +327,47 @@ export function VcrmPanel({
     );
   };
 
-  const resultCell = (row: VcrmRow) => {
+  const resultChip = (row: Pick<VcrmRow, "actividad" | "estado">) => {
     const hasHuman = (row.actividad ?? []).some((a) => a.tipo === "humana");
     // Sin campaña sólo cuenta la evidencia humana; el resto de filas sale «Sin evidencia».
     const kind: VcrmResultKind = noCampaign && !hasHuman ? "sin_evidencia" : vcrmResultKind(row);
-    const chip =
-      kind === "cumple" ? (
-        <StatusChip tone="success" icon={CircleCheck} label={t("systems.vcrm.meets")} />
-      ) : kind === "no_cumple" ? (
-        <StatusChip tone="error" icon={CircleX} label={t("systems.vcrm.fails")} />
-      ) : kind === "no_evaluable" ? (
-        <StatusChip tone="neutral" icon={CircleMinus} label={t("systems.vcrm.notEvaluable")} />
-      ) : (
-        <StatusChip tone="neutral" icon={Circle} label={t("systems.vcrm.noEvidence")} />
-      );
-    return (
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-        {chip}
-        {isWaivedRequirement(row.id, gates) ? (
-          <StatusChip tone="neutral" icon={ShieldCheck} label={t("systems.vcrm.waived")} />
-        ) : null}
-      </div>
+    return kind === "cumple" ? (
+      <StatusChip tone="success" icon={CircleCheck} label={t("systems.vcrm.meets")} />
+    ) : kind === "no_cumple" ? (
+      <StatusChip tone="error" icon={CircleX} label={t("systems.vcrm.fails")} />
+    ) : kind === "no_evaluable" ? (
+      <StatusChip tone="neutral" icon={CircleMinus} label={t("systems.vcrm.notEvaluable")} />
+    ) : (
+      <StatusChip tone="neutral" icon={Circle} label={t("systems.vcrm.noEvidence")} />
     );
+  };
+
+  const resultCell = (row: VcrmRow) => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+      {resultChip(row)}
+      {isWaivedRequirement(row.id, gates) ? (
+        <StatusChip tone="neutral" icon={ShieldCheck} label={t("systems.vcrm.waived")} />
+      ) : null}
+    </div>
+  );
+
+  const originCell = (row: VcrmRow) => {
+    const origin = row.origen_evidencia;
+    return origin && ORIGINS.has(origin) ? (
+      <span style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+        {`${t("systems.vcrm.origin")}: ${t(`systems.vcrm.origins.${origin}`)}`}
+      </span>
+    ) : (
+      none
+    );
+  };
+
+  /** Criterio: el de la spec o, en un derivado, el que trae la fila (`quantity` no llega nunca). */
+  const criterionText = (row: VcrmRow): string => {
+    const derived =
+      row.op != null && row.limite != null ? { op: row.op, value: row.limite, unit: row.unidad } : null;
+    const quantity = row.quantity ?? reqById.get(row.id)?.quantity ?? derived;
+    return quantity ? quantityText(quantity, locale) : t("systems.common.none");
   };
 
   const actionCell = (row: VcrmRow) => {
@@ -295,7 +378,11 @@ export function VcrmPanel({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
         {action === "record" ? (
-          <SysButton variant="secondary" size="compact" onClick={() => onRecordEvidence(row)}>
+          <SysButton
+            variant="secondary"
+            size="compact"
+            onClick={() => onRecordEvidence({ objetivoId: row.id, texto: row.texto, isVerificationCase: false })}
+          >
             {t("systems.vcrm.record")}
           </SysButton>
         ) : null}
@@ -336,6 +423,127 @@ export function VcrmPanel({
     verticalAlign: "top",
   };
 
+  const small: CSSProperties = { fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)", overflowWrap: "anywhere" };
+  /** Texto de una causa o de un aviso; sin él, el código del servidor. */
+  const ruleText = (rule: string): ReactNode => {
+    const key = ruleCopyKey(rule);
+    return key ? <span title={rule}>{t(key)}</span> : <span style={{ fontFamily: MONO }}>{rule}</span>;
+  };
+  const warningsOf = (caseId: string) =>
+    caseWarnings(verdict, caseId).map((a, i) => (
+      <div key={`${a.regla}-${i}`} style={{ ...small, color: TONES.warning.text }} title={a.mensaje}>
+        {ruleText(a.regla)}
+      </div>
+    ));
+  const litStyle = (key: string): CSSProperties => ({
+    background: highlight?.on === true && highlight.rowId === key ? HIGHLIGHT_BG : "var(--surface-2)",
+    transition: highlight?.reduced ? "none" : "background-color 400ms ease",
+  });
+  const setRowRef = (key: string, el: HTMLTableRowElement | null) => {
+    if (el) rowRefs.current.set(key, el);
+    else rowRefs.current.delete(key);
+  };
+
+  /** Subfila de un caso de verificación bajo su requisito (D-401). */
+  const caseRow = (row: VcrmRow, caso: VcrmCaseRow) => {
+    const key = caseKey(row.id, caso.id);
+    const target = vcrmCaseEvidenceTarget(row, caso);
+    const cell = { ...td, ...litStyle(key) };
+    return (
+      <tr key={key} ref={(el) => setRowRef(key, el)}>
+        <td style={{ ...cell, paddingLeft: 32, minWidth: 220 }}>
+          <span className="sr-only">{t("systems.vcrm.casesOf", { req: row.id })} </span>
+          <span style={{ fontFamily: MONO, color: "var(--ink-primary)" }}>{caso.id}</span>
+          {caso.descripcion ? <div style={{ ...small, marginTop: 4 }}>{caso.descripcion}</div> : null}
+        </td>
+        <td style={cell}>
+          <span style={{ fontFamily: MONO, color: "var(--ink-muted)" }}>{caso.metodo}</span>
+          {caso.owner ? <div style={small}>{t("systems.vcrm.caseOwner", { owner: caso.owner })}</div> : null}
+        </td>
+        <td style={cell}>{none}</td>
+        <td style={cell}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+            {resultChip(caso)}
+            {caso.valor !== null ? (
+              <span style={{ ...small, fontFamily: MONO, color: "var(--ink-primary)" }}>
+                {`${formatNumber(caso.valor, locale)}${caso.unidad ? ` ${caso.unidad}` : ""}`}
+              </span>
+            ) : null}
+            {caso.causa ? <div style={small}>{ruleText(caso.causa)}</div> : null}
+            {warningsOf(caso.id)}
+          </div>
+        </td>
+        <td style={cell}>{evidenceCell(caso)}</td>
+        <td style={cell}>
+          {target !== null ? (
+            <SysButton
+              variant="secondary"
+              size="compact"
+              aria-label={`${t("systems.vcrm.record")} · ${caso.id}`}
+              onClick={() =>
+                onRecordEvidence({
+                  objetivoId: target,
+                  texto: caso.descripcion || row.texto,
+                  isVerificationCase: true,
+                })
+              }
+            >
+              {t("systems.vcrm.record")}
+            </SysButton>
+          ) : (
+            <span style={small}>{t("systems.vcrm.caseByCampaign")}</span>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
+  /** Casos sin fila: sólo lectura, para que se vean y las causas de G1 tengan destino. */
+  const looseCaseRows =
+    looseCases.length > 0 ? (
+      <>
+        <tr>
+          <th scope="rowgroup" colSpan={6} style={{ ...th, background: "var(--surface-2)" }}>
+            {t("systems.vcrm.looseCases")}
+          </th>
+        </tr>
+        {looseCases.map((v) => {
+          const key = caseKey("", v.id);
+          const estado = v.estado ?? "planificada";
+          const cell = { ...td, ...litStyle(key) };
+          return (
+            <tr
+              key={key}
+              ref={(el) => setRowRef(key, el)}
+              className={estado === "retirada" ? "opacity-60" : undefined}
+            >
+              <td style={{ ...cell, paddingLeft: 32, minWidth: 220 }}>
+                <span style={{ fontFamily: MONO, color: "var(--ink-primary)" }}>{v.id}</span>
+                {v.descripcion ? <div style={{ ...small, marginTop: 4 }}>{v.descripcion}</div> : null}
+              </td>
+              <td style={cell}>
+                <span style={{ fontFamily: MONO, color: "var(--ink-muted)" }}>{v.metodo}</span>
+                {v.owner ? <div style={small}>{t("systems.vcrm.caseOwner", { owner: v.owner })}</div> : null}
+              </td>
+              <td style={cell}>{none}</td>
+              <td style={cell}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                  <StatusChip
+                    tone="neutral"
+                    icon={estado === "retirada" ? CircleMinus : Circle}
+                    label={t(`systems.states.${estado}`)}
+                  />
+                  {warningsOf(v.id)}
+                </div>
+              </td>
+              <td style={cell}>{none}</td>
+              <td style={cell}>{none}</td>
+            </tr>
+          );
+        })}
+      </>
+    ) : null;
+
   const campaignLabel = verdict?.campana?.campaign_id ?? t("systems.common.none");
 
   let body: ReactNode;
@@ -371,35 +579,44 @@ export function VcrmPanel({
             {rows.map((row) => {
               const lit = highlight?.on === true && highlight.rowId === row.id;
               const tint = row.estado === "falla" ? FAIL_TINT : row.estado === "abierto" ? OPEN_TINT : "transparent";
+              const casos = row.casos ?? [];
               return (
-                <tr
-                  key={row.id}
-                  ref={(el) => {
-                    if (el) rowRefs.current.set(row.id, el);
-                    else rowRefs.current.delete(row.id);
-                  }}
-                  style={{
-                    background: lit ? HIGHLIGHT_BG : tint,
-                    transition: highlight?.reduced ? "none" : "background-color 400ms ease",
-                  }}
-                >
-                  <td style={{ ...td, whiteSpace: "nowrap" }}>
-                    <div style={{ fontFamily: MONO, color: "var(--ink-primary)" }} title={row.texto}>
-                      {row.id}
-                    </div>
-                  </td>
-                  <td style={{ ...td, fontFamily: MONO, color: "var(--ink-muted)" }}>
-                    {row.metodo ?? t("systems.common.none")}
-                  </td>
-                  <td style={{ ...td, fontFamily: MONO, fontSize: 12, lineHeight: 1.4, color: "var(--ink-primary)" }}>
-                    {row.quantity ? quantityText(row.quantity, locale) : t("systems.common.none")}
-                  </td>
-                  <td style={td}>{resultCell(row)}</td>
-                  <td style={td}>{evidenceCell(row)}</td>
-                  <td style={td}>{actionCell(row)}</td>
-                </tr>
+                <Fragment key={row.id}>
+                  <tr
+                    ref={(el) => setRowRef(row.id, el)}
+                    style={{
+                      background: lit ? HIGHLIGHT_BG : tint,
+                      transition: highlight?.reduced ? "none" : "background-color 400ms ease",
+                    }}
+                  >
+                    <td style={{ ...td, whiteSpace: "nowrap" }}>
+                      <div style={{ fontFamily: MONO, color: "var(--ink-primary)" }} title={row.texto}>
+                        {row.id}
+                      </div>
+                    </td>
+                    <td style={{ ...td, fontFamily: MONO, color: "var(--ink-muted)" }}>
+                      {row.metodo ?? t("systems.common.none")}
+                      {casos.length > 0 ? (
+                        <div style={{ ...small, fontFamily: "var(--quasar-font-sans)" }}>
+                          {t("systems.vcrm.plannedMethod", { m: row.metodo_previsto ?? t("systems.common.none") })}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td style={{ ...td, fontFamily: MONO, fontSize: 12, lineHeight: 1.4, color: "var(--ink-primary)" }}>
+                      {criterionText(row)}
+                    </td>
+                    <td style={td}>{resultCell(row)}</td>
+                    <td style={td}>
+                      {/* Con casos, cada evidencia sale en su subfila y aquí sólo su origen. */}
+                      {casos.length === 0 ? evidenceCell(row) : originCell(row)}
+                    </td>
+                    <td style={td}>{actionCell(row)}</td>
+                  </tr>
+                  {casos.map((caso) => caseRow(row, caso))}
+                </Fragment>
               );
             })}
+            {looseCaseRows}
           </tbody>
         </table>
       </div>

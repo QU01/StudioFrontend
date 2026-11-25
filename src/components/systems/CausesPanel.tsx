@@ -10,14 +10,15 @@
 // - Cada causa enlaza al requisito o a la fila VCRM sólo si existe un destino concreto
 //   (`causeTargets`); sin destino, el enlace se omite. «Registrar evidencia humana» sólo si el
 //   servidor la aceptaría (`canRecordFor`) y «Solicitar dispensa» sólo si la causa trae `aviso`
-//   en G1/G2 (D-290, D-291).
+//   en G1/G2 (D-290, D-291): una necesidad acordada sin requisito no lo trae y no se dispensa (D-398).
+// - En 1.1 una causa enlaza también a la necesidad, al caso de verificación o a la decisión que nombra.
 // - Esc cierra el panel y el espacio de trabajo devuelve el foco al gate.
 // - Reglas y mensajes del servidor como nodos de texto (T-17-34).
 
 import { useEffect, useEffectEvent, useMemo, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleX, LoaderCircle, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { causeTargets, gateDisplay } from "@/lib/systemsModel";
+import { causeTargets, gateDisplay, ruleCopyKey } from "@/lib/systemsModel";
 import type { SystemSpecJson, Verdict } from "@/lib/systemsTypes";
 import { isWaivableCause, type WaivableCause } from "./VcrmPanel";
 import { FOCUS_RING, StatusGlyph, SysButton, TONES } from "./ui";
@@ -32,6 +33,9 @@ export function CausesPanel({
   onClose,
   onOpenRequirement,
   onViewVcrmRow,
+  onOpenNeed,
+  onOpenVerification,
+  onOpenDecision,
   onRecordEvidence,
   onRequestWaiver,
   canRecordFor,
@@ -45,6 +49,9 @@ export function CausesPanel({
   onClose: () => void;
   onOpenRequirement: (id: string) => void;
   onViewVcrmRow: (id: string) => void;
+  onOpenNeed?: (id: string) => void;
+  onOpenVerification?: (id: string) => void;
+  onOpenDecision?: (id: string) => void;
   onRecordEvidence: (id: string) => void;
   onRequestWaiver: (cause: WaivableCause) => void;
   canRecordFor: (id: string) => boolean;
@@ -59,6 +66,9 @@ export function CausesPanel({
       requirementIds: new Set((spec.requirements ?? []).map((r) => r.id)),
       vcrmRowIds: new Set((verdict?.vcrm?.filas ?? []).map((r) => r.id)),
       nodeIds: new Set((spec.product_tree ?? []).map((n) => n.id)),
+      needIds: new Set((spec.needs ?? []).map((n) => n.id)),
+      verificationIds: new Set((spec.verifications ?? []).map((v) => v.id)),
+      decisionIds: new Set((spec.decisions ?? []).map((d) => d.id)),
     }),
     [spec, verdict],
   );
@@ -178,7 +188,29 @@ export function CausesPanel({
             const target = causeTargets(cause, ctx);
             const reqTarget = target.requirementId ?? target.vcrmRowId ?? null;
             const rowTarget = target.vcrmRowId ?? target.requirementId ?? null;
-            const recordId = reqTarget;
+            const links: { key: string; label: string; open: () => void }[] = [];
+            if (reqTarget) {
+              links.push({ key: "req", label: t("systems.causes.openReq"), open: () => onOpenRequirement(reqTarget) });
+            }
+            if (rowTarget && ctx.vcrmRowIds.has(rowTarget)) {
+              links.push({ key: "row", label: t("systems.causes.viewVcrm"), open: () => onViewVcrmRow(rowTarget) });
+            }
+            const { needId, verificationId, decisionId } = target;
+            if (needId && onOpenNeed) {
+              links.push({ key: "need", label: t("systems.causes.openNeed"), open: () => onOpenNeed(needId) });
+            }
+            if (verificationId && onOpenVerification) {
+              links.push({
+                key: "verification",
+                label: t("systems.causes.openVerification"),
+                open: () => onOpenVerification(verificationId),
+              });
+            }
+            if (decisionId && onOpenDecision) {
+              links.push({ key: "decision", label: t("systems.causes.openDecision"), open: () => onOpenDecision(decisionId) });
+            }
+            const ruleKey = ruleCopyKey(cause.regla);
+            const recordId = reqTarget ?? verificationId ?? null;
             const canRecord = recordId !== null && canRecordFor(recordId);
             const waivable = isWaivableCause(g.gate, cause) ? cause : null;
             return (
@@ -193,34 +225,28 @@ export function CausesPanel({
                   gap: 8,
                 }}
               >
+                {ruleKey ? (
+                  <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.5, color: "var(--ink-primary)" }}>{t(ruleKey)}</span>
+                ) : null}
                 <span style={{ fontFamily: MONO, fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)", overflowWrap: "anywhere" }}>
                   {cause.regla}
                 </span>
                 <span style={{ fontSize: 14, lineHeight: 1.5, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>
                   {cause.mensaje}
                 </span>
-                {reqTarget || rowTarget ? (
+                {links.length > 0 ? (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
-                    {reqTarget ? (
+                    {links.map((link) => (
                       <button
+                        key={link.key}
                         type="button"
                         className={`hover:underline ${FOCUS_RING}`}
                         style={linkStyle}
-                        onClick={() => onOpenRequirement(reqTarget)}
+                        onClick={link.open}
                       >
-                        {t("systems.causes.openReq")}
+                        {link.label}
                       </button>
-                    ) : null}
-                    {rowTarget && ctx.vcrmRowIds.has(rowTarget) ? (
-                      <button
-                        type="button"
-                        className={`hover:underline ${FOCUS_RING}`}
-                        style={linkStyle}
-                        onClick={() => onViewVcrmRow(rowTarget)}
-                      >
-                        {t("systems.causes.viewVcrm")}
-                      </button>
-                    ) : null}
+                    ))}
                   </div>
                 ) : null}
                 {canRecord || waivable ? (

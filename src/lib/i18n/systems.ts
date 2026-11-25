@@ -662,6 +662,7 @@ export const systemsEn = {
     casesOf: "Verification cases of {req}",
     caseOwner: "Owner: {owner}",
     caseByCampaign: "The campaign judges this case",
+    looseCases: "Cases that verify no current requirement or are retired",
     origin: "Evidence origin",
     origins: {
       corrida: "Run",
@@ -1396,6 +1397,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
     casesOf: "Casos de verificación de {req}",
     caseOwner: "Responsable: {owner}",
     caseByCampaign: "Este caso lo juzga la campaña",
+    looseCases: "Casos retirados o que no verifican ningún requisito vigente",
     origin: "Origen de la evidencia",
     origins: {
       corrida: "Corrida",

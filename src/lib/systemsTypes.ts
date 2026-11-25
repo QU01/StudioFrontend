@@ -8,7 +8,10 @@
 // Ningún cuerpo de acto humano (dispensa, evidencia, aprobación) lleva autor: sale del JWT (D-301,
 // T-17-07). Los campos `autor` que aparecen abajo son de respuestas, nunca de peticiones.
 
-// ── Spec (espejo de forma de qse_core/spec.py) ───────────────────────────────
+// ── Spec (espejo de forma de qse_core/spec.py y qse_core/spec11.py) ──────────
+//
+// Las secciones y campos 1.1 (fase 19, SYS-40) son opcionales: una baseline 1.0 se sigue leyendo con
+// los mismos tipos y sin ellos (D-394, D-396).
 
 export type NodeLevel = "sistema" | "subsistema" | "componente";
 
@@ -44,19 +47,73 @@ export interface RequirementSourceJson {
   [key: string]: unknown;
 }
 
+/** Estado de una necesidad o de un requisito 1.1; nulo cuenta como `propuesto`. */
+export type EstadoRequisito = "propuesto" | "por_confirmar" | "acordado" | "retirado";
+export type Prioridad = "alta" | "media" | "baja";
+export type Estabilidad = "estable" | "inestable";
+export type TipoRequisito11 = "funcional" | "rendimiento" | "interfaz" | "restriccion" | "calidad";
+export type MetodoVerificacion = "T" | "A" | "I" | "D";
+export type EstadoVerificacion = "planificada" | "retirada";
+export type EstadoDecision = "propuesta" | "acordada" | "retirada";
+
 export interface RequirementJson {
   id: string;
   texto: string;
   parent_id?: string | null;
   allocated_to?: string[];
-  tipo?: string | null;
+  tipo?: TipoRequisito11 | string | null;
   quantity?: QuantityJson | null;
-  metodo?: "T" | "A" | "I" | "D" | string;
+  /** Obligatorio en 1.0; en 1.1 puede faltar (lo avisa G1 si tampoco hay caso de verificación). */
+  metodo?: MetodoVerificacion | string | null;
   rationale?: string | null;
   source?: RequirementSourceJson | null;
   kpp?: boolean;
   threshold?: number | null;
   objective?: number | null;
+  // 1.1
+  need_ids?: string[];
+  estado?: EstadoRequisito | null;
+  prioridad?: Prioridad | null;
+  estabilidad?: Estabilidad | null;
+  owner?: string | null;
+  [key: string]: unknown;
+}
+
+/** Necesidad de una parte interesada (1.1). */
+export interface NeedJson {
+  id: string;
+  texto: string;
+  stakeholder: string;
+  rationale?: string;
+  estado?: EstadoRequisito | null;
+  prioridad?: Prioridad | null;
+  source?: RequirementSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Caso de verificación `VER-…` de uno o varios requisitos (1.1). */
+export interface VerificationJson {
+  id: string;
+  requirement_ids?: string[];
+  metodo: MetodoVerificacion;
+  descripcion?: string;
+  /** Sin él, `planificada`. */
+  estado?: EstadoVerificacion;
+  owner?: string | null;
+  [key: string]: unknown;
+}
+
+/** Decisión registrada con los elementos a los que afecta (1.1). */
+export interface DecisionJson {
+  id: string;
+  titulo: string;
+  texto: string;
+  rationale?: string;
+  /** `AAAA-MM-DD`. */
+  fecha?: string | null;
+  /** Sin él, `propuesta`. */
+  estado?: EstadoDecision;
+  ref_ids?: string[];
   [key: string]: unknown;
 }
 
@@ -111,6 +168,10 @@ export interface SystemSpecJson {
   integration_src?: string | null;
   margins_policy?: unknown;
   risks?: unknown[];
+  // 1.1
+  needs?: NeedJson[];
+  verifications?: VerificationJson[];
+  decisions?: DecisionJson[];
   [key: string]: unknown;
 }
 
@@ -144,7 +205,10 @@ export type DiffSectionName =
   | "interfaces"
   | "budgets"
   | "risks"
-  | "qois_sistema";
+  | "qois_sistema"
+  | "needs"
+  | "verifications"
+  | "decisions";
 
 export interface SystemDiff {
   secciones: Partial<Record<DiffSectionName, DiffSection>>;
@@ -219,6 +283,7 @@ export interface ValidateResponse {
   warnings: Finding[];
   diff: SystemDiff | null;
   base_version: string | null;
+  /** El servidor lo da nulo si se valida sin destino; esta vista siempre manda `name` y `version`. */
   next_version: string;
   sys_schema_version: string;
 }
@@ -231,6 +296,13 @@ export interface PublishSuccess {
   path: string | null;
   spec: SystemSpecJson;
   warnings: Finding[];
+}
+
+/** `POST /migrate`: spec 1.0 convertida a 1.1 con las secciones nuevas vacías (D-394). */
+export interface MigrateSpecResponse {
+  from_version: string;
+  to_version: string;
+  spec: SystemSpecJson;
 }
 
 // ── Campañas ─────────────────────────────────────────────────────────────────
@@ -448,16 +520,41 @@ export type VcrmActivity =
 
 export type VcrmEstado = "pasa" | "falla" | "no_evaluable" | "abierto";
 
+/** De dónde sale el juicio; `mixta` sólo en una fila con casos de orígenes distintos. */
+export type OrigenEvidencia = "corrida" | "humana" | "hijos" | "mixta";
+
+/** Juicio de un caso de verificación sobre el requisito de su fila (1.1, D-401 a D-403). */
+export interface VcrmCaseRow {
+  id: string;
+  metodo: MetodoVerificacion;
+  descripcion: string;
+  owner: string | null;
+  estado: VcrmEstado;
+  causa: string | null;
+  valor: number | null;
+  limite: number | null;
+  unidad: string | null;
+  margen: number | null;
+  margen_exigido_pct: number | null;
+  actividad: VcrmActivity[];
+  evidencia: unknown;
+  origen_evidencia: OrigenEvidencia | null;
+}
+
 export interface VcrmRow {
   id: string;
   origen: string;
   parent_id: string | null;
   budget_id: string | null;
   texto: string;
+  /** Con casos, los métodos de los casos unidos por `+` (`A+T`); el del requisito va en `metodo_previsto`. */
   metodo: string | null;
   nodos: string[];
   kpp: boolean;
+  /** `vcrm.build` no la emite: `op` dice si el requisito tiene cantidad. */
   quantity: QuantityJson | null;
+  /** Operador de la cantidad; nulo si el requisito no la tiene. */
+  op?: string | null;
   motivo: string | null;
   estado: VcrmEstado;
   causa: string | null;
@@ -468,7 +565,10 @@ export interface VcrmRow {
   unidad: string | null;
   actividad: VcrmActivity[];
   evidencia: unknown;
-  origen_evidencia: string | null;
+  origen_evidencia: OrigenEvidencia | null;
+  // Sólo en una baseline 1.1 (la fila de una 1.0 no lleva estas claves, D-396).
+  metodo_previsto?: string | null;
+  casos?: VcrmCaseRow[];
 }
 
 export interface TpmElement {

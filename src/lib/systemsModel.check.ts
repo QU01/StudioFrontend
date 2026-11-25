@@ -22,24 +22,30 @@ import {
   campaignOption,
   campaignStateKind,
   causeTargets,
+  SYSTEM_RULES,
   descendants,
   firstNotGreen,
   formatNumber,
   gateDisplay,
   homeNode,
+  isSpec11,
   isTerminalCampaign,
   isWaivedRequirement,
+  needCoverage,
   nodeStatuses,
   quantityText,
   requirementTrace,
   residualTone,
   rowsForNode,
+  ruleCopyKey,
   signAvailability,
   summarizeVerdict,
   tpmMarginIsAbsolute,
   tpmState,
   truncHash,
+  vcrmCaseEvidenceTarget,
   vcrmResultKind,
+  vcrmRowHasQuantity,
 } from "./systemsModel";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -303,7 +309,118 @@ assert.deepEqual(STATUS_PRECEDENCE, ["bloqueado", "fuera_tol", "en_curso", "veri
   assert.deepEqual(causeTargets({ campo: "residuales[IF-1.p]", regla: "r", mensaje: "" }, ctx), {});
 }
 
+// Esquema 1.1 (19-05): necesidades, casos y decisiones, sólo si existen en la spec.
+{
+  const base = {
+    requirementIds: new Set(["REQ-1"]),
+    vcrmRowIds: new Set(["REQ-1"]),
+    nodeIds: new Set(["sis"]),
+  };
+  const ctx = {
+    ...base,
+    needIds: new Set(["NEED-1"]),
+    verificationIds: new Set(["VER-1"]),
+    decisionIds: new Set(["DEC-1"]),
+  };
+  const of = (campo: string) => causeTargets({ campo, regla: "r", mensaje: "" }, ctx);
+  assert.deepEqual(of("needs[NEED-1]"), { needId: "NEED-1" });
+  assert.deepEqual(of("needs[NEED-1].texto"), { needId: "NEED-1" });
+  assert.deepEqual(of("verifications[VER-1].requirement_ids"), { verificationId: "VER-1" });
+  assert.deepEqual(of("decisions[DEC-1].ref_ids"), { decisionId: "DEC-1" });
+  assert.deepEqual(of("requirements[REQ-1].need_ids"), { requirementId: "REQ-1" });
+  // Ids que no existen, o que existen en otra sección.
+  assert.deepEqual(of("needs[NEED-9]"), {});
+  assert.deepEqual(of("needs[VER-1]"), {});
+  assert.deepEqual(of("verifications[VER-9]"), {});
+  assert.deepEqual(of("verifications[REQ-1]"), {});
+  assert.deepEqual(of("decisions[DEC-9].ref_ids"), {});
+  // `sin_necesidades` no nombra ninguna.
+  assert.deepEqual(of("needs"), {});
+  // Un llamador que no pasa los conjuntos 1.1 sigue valiendo: sin destino.
+  for (const campo of ["needs[NEED-1]", "verifications[VER-1]", "decisions[DEC-1]"]) {
+    assert.deepEqual(causeTargets({ campo, regla: "r", mensaje: "" }, base), {});
+  }
+}
+
+// ── Esquema 1.1: isSpec11 y needCoverage (D-396, D-398) ──────────────────────
+
+assert.equal(isSpec11(spec), false);
+assert.equal(isSpec11(null), false);
+assert.equal(isSpec11(undefined), false);
+assert.equal(isSpec11({}), false, "sin versión declarada es 1.0");
+assert.equal(isSpec11({ sys_schema_version: "" }), false);
+assert.equal(isSpec11({ sys_schema_version: "1.1" }), true);
+assert.equal(isSpec11({ sys_schema_version: "2.0" }), true);
+
+{
+  const need = (id: string, estado: "propuesto" | "por_confirmar" | "acordado" | "retirado" | null | undefined) => ({
+    id,
+    texto: id,
+    stakeholder: "Operador",
+    ...(estado === undefined ? {} : { estado }),
+  });
+  const s11: SystemSpecJson = {
+    sys_schema_version: "1.1",
+    product_tree: [],
+    interfaces: [],
+    requirements: [
+      { id: "R1", texto: "", need_ids: ["N-OK", "N-OK", "N-RET"], estado: "acordado" },
+      { id: "R2", texto: "", need_ids: ["N-OK", "N-HUERFANA"], estado: "retirado" },
+      { id: "R3", texto: "", need_ids: ["N-OK"] },
+      { id: "R4", texto: "" },
+    ],
+    needs: [
+      need("N-OK", "acordado"),
+      need("N-HUERFANA", "acordado"),
+      need("N-PROP", "propuesto"),
+      need("N-CONF", "por_confirmar"),
+      need("N-NULA", null),
+      need("N-SIN", undefined),
+      need("N-RET", "retirado"),
+    ],
+  };
+  const rows = needCoverage(s11);
+  assert.deepEqual(
+    rows.map((r) => [r.need.id, r.coverage, r.requirementIds]),
+    [
+      ["N-OK", "covered", ["R1", "R3"]],
+      // Sólo la enlaza un requisito retirado: no la cubre.
+      ["N-HUERFANA", "blocking", []],
+      ["N-PROP", "warning", []],
+      ["N-CONF", "warning", []],
+      ["N-NULA", "warning", []],
+      ["N-SIN", "warning", []],
+      ["N-RET", "retired", ["R1"]],
+    ],
+  );
+  assert.deepEqual(needCoverage(spec), [], "una 1.0 no tiene necesidades");
+}
+
+// ── Reglas con texto propio ──────────────────────────────────────────────────
+
+assert.equal(new Set(SYSTEM_RULES).size, SYSTEM_RULES.length, "sin reglas repetidas");
+assert.equal(ruleCopyKey("traza_necesidad_huerfana"), "systems.rules.traza_necesidad_huerfana");
+assert.equal(ruleCopyKey("regla_que_no_existe"), null);
+assert.equal(ruleCopyKey("constructor"), null);
+assert.equal(ruleCopyKey(null), null);
+assert.equal(ruleCopyKey(""), null);
+
 // ── VCRM ─────────────────────────────────────────────────────────────────────
+
+// Casos de verificación (D-401): la fila del servidor trae `op`, no `quantity`.
+{
+  const conCantidad = vcrmRow({ id: "R", op: "<=" });
+  const sinCantidad = vcrmRow({ id: "R", op: null });
+  assert.equal(vcrmRowHasQuantity(conCantidad), true);
+  assert.equal(vcrmRowHasQuantity(sinCantidad), false);
+  assert.equal(vcrmRowHasQuantity({ quantity: { op: "<=", value: 1 } }), true);
+  for (const metodo of ["T", "I", "D"] as const) {
+    assert.equal(vcrmCaseEvidenceTarget(conCantidad, { id: "VER-1", metodo }), "VER-1");
+    assert.equal(vcrmCaseEvidenceTarget(sinCantidad, { id: "VER-1", metodo }), "VER-1");
+  }
+  assert.equal(vcrmCaseEvidenceTarget(conCantidad, { id: "VER-1", metodo: "A" }), null);
+  assert.equal(vcrmCaseEvidenceTarget(sinCantidad, { id: "VER-1", metodo: "A" }), "VER-1");
+}
 
 assert.equal(vcrmResultKind(vcrmRow({ id: "x", estado: "pasa" })), "cumple");
 assert.equal(vcrmResultKind(vcrmRow({ id: "x", estado: "falla" })), "no_cumple");

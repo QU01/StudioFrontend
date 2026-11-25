@@ -25,6 +25,7 @@ import type {
   Finding,
   IterationSummary,
   LaunchRequest,
+  MigrateSpecResponse,
   MirrorVersion,
   N2Response,
   PublishSuccess,
@@ -166,9 +167,13 @@ function postJson(url: string, body: unknown): Promise<Response> {
 
 // ── Lecturas de la baseline ──────────────────────────────────────────────────
 
-/** JSON Schema del SystemSpec. Jamás redefinirlo en el cliente (D-39). */
-export function getSystemSchema(): Promise<SystemSchemaResponse | null> {
-  return getJson<SystemSchemaResponse>(`${BASE}/schema`);
+/**
+ * JSON Schema del SystemSpec. Jamás redefinirlo en el cliente (D-39). Sin `version`, el servidor da
+ * el de la versión de publicación.
+ */
+export function getSystemSchema(version?: string): Promise<SystemSchemaResponse | null> {
+  const qs = version ? `?version=${encodeURIComponent(version)}` : "";
+  return getJson<SystemSchemaResponse>(`${BASE}/schema${qs}`);
 }
 
 /** Catálogo con aprobación y última campaña por versión (17-01). */
@@ -201,6 +206,13 @@ export async function validateSystemDraft(input: {
   const res = await postJson(`${BASE}/validate`, body);
   if (!res.ok) throw await apiError(res);
   return (await res.json()) as ValidateResponse;
+}
+
+/** Spec 1.0 convertida a 1.1 sin inventar contenido ni escribir nada (D-394). Lanza si no es 200. */
+export async function migrateSpec10To11(spec: SystemSpecJson): Promise<MigrateSpecResponse> {
+  const res = await postJson(`${BASE}/migrate`, { spec });
+  if (!res.ok) throw await apiError(res);
+  return (await res.json()) as MigrateSpecResponse;
 }
 
 export type PublishSystemResult =

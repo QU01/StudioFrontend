@@ -10,9 +10,11 @@ import type {
   CampaignStatus,
   Cause,
   Gate,
+  NeedJson,
   QuantityJson,
   SystemSpecJson,
   TpmElement,
+  VcrmCaseRow,
   VcrmRow,
   Verdict,
 } from "./systemsTypes";
@@ -34,6 +36,114 @@ export function formatNumber(
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return new Intl.NumberFormat(locale === "es" ? "es-ES" : "en-US", { maximumFractionDigits }).format(value);
+}
+
+// ── Esquema 1.1 (fase 19) ────────────────────────────────────────────────────
+
+/** ¿La spec tiene necesidades, casos y decisiones? Sin versión declarada es 1.0. */
+export function isSpec11(spec: Pick<SystemSpecJson, "sys_schema_version"> | null | undefined): boolean {
+  return (spec?.sys_schema_version || "1.0") !== "1.0";
+}
+
+/**
+ * Cobertura de una necesidad (D-398): cubierta si la enlaza algún requisito no retirado; sin cubrir
+ * bloquea G1 si está acordada y avisa en los demás estados (nulo cuenta como `propuesto`). Las
+ * retiradas no cuentan.
+ */
+export type NeedCoverageKind = "covered" | "blocking" | "warning" | "retired";
+
+export interface NeedCoverageRow {
+  need: NeedJson;
+  /** Requisitos no retirados que la listan en `need_ids`, en el orden de la spec. */
+  requirementIds: string[];
+  coverage: NeedCoverageKind;
+}
+
+/** Cada necesidad con los requisitos que la cubren, en el orden de la spec. */
+export function needCoverage(spec: SystemSpecJson): NeedCoverageRow[] {
+  const byNeed = new Map<string, string[]>();
+  for (const r of spec.requirements ?? []) {
+    if (r.estado === "retirado") continue;
+    for (const id of new Set(r.need_ids ?? [])) {
+      const list = byNeed.get(id) ?? [];
+      list.push(r.id);
+      byNeed.set(id, list);
+    }
+  }
+  return (spec.needs ?? []).map((need) => {
+    const requirementIds = [...(byNeed.get(need.id) ?? [])];
+    let coverage: NeedCoverageKind;
+    if (need.estado === "retirado") coverage = "retired";
+    else if (requirementIds.length > 0) coverage = "covered";
+    else coverage = need.estado === "acordado" ? "blocking" : "warning";
+    return { need, requirementIds, coverage };
+  });
+}
+
+/**
+ * Reglas y causas de la 1.1 que la vista puede recibir (gates, VCRM, avisos y 422), todas con texto en
+ * `systems.rules`: `i18n/systems.ts` las exige por tipo en los dos idiomas.
+ */
+export const SYSTEM_RULES = [
+  // G1 y validación.
+  "sin_necesidades",
+  "traza_necesidad_huerfana",
+  "traza_requisito_huerfano",
+  "traza_requisito_sin_metodo",
+  "traza_requisito_sin_verificacion",
+  "traza_verificacion_sin_requisito",
+  "traza_enlace_a_retirado",
+  "traza_enlace_roto",
+  "decision_propuesta_con_referencias",
+  "id_duplicado",
+  // G3 de un incumplimiento que no recoge otro gate.
+  "requisito_incumplido",
+  // Avisos de la VCRM.
+  "evidencia_no_aplica",
+  "evidencia_de_caso_cambiado",
+  "evidencia_sin_valor",
+  "veredicto_humano_contradicho",
+  "margen_no_aplica_igualdad",
+  "sin_qoi_propia",
+  // Causas de una fila o de un caso.
+  "sin_actividad",
+  "sin_evidencia_humana",
+  "sin_hash_de_evidencia",
+  "incumplido",
+  "margen_insuficiente",
+  "margen_limite_cero",
+  "hijo_incumplido",
+  "hijo_abierto",
+  "qoi_provisional",
+  "qoi_ausente",
+  "presupuesto_no_verificable",
+  "sin_contrato",
+  "sin_candidato",
+  "ruta_no_declarada",
+  "ruta_ausente",
+  "valor_no_numerico",
+  "unidad_no_convertible",
+  // 422 de migrar, validar, publicar, evidencia y dispensa.
+  "version_no_publicable",
+  "version_esquema_desconocida",
+  "migracion_origen_no_1_0",
+  "destino_incompleto",
+  "spec_demasiado_grande",
+  "objetivo_retirado",
+  "evidencia_en_caso_de_verificacion",
+  "evidencia_objetivo_inexistente",
+  "dispensa_sin_aviso",
+  // Guarda de autoridad sobre lo que propone un agente (D-399).
+  "autoridad_humana",
+] as const;
+
+export type SystemRule = (typeof SYSTEM_RULES)[number];
+
+const RULE_SET: ReadonlySet<string> = new Set(SYSTEM_RULES);
+
+/** Clave i18n del texto de una regla; `null` si no tiene (se enseña el código del servidor). */
+export function ruleCopyKey(regla: string | null | undefined): string | null {
+  return regla && RULE_SET.has(regla) ? `systems.rules.${regla}` : null;
 }
 
 // ── Estado de los nodos del árbol (D-336) ────────────────────────────────────
@@ -236,17 +346,46 @@ export function homeNode(row: TraceRow): string | null {
 
 // ── Destinos de las causas de un gate (D-344) ────────────────────────────────
 
+/** Ids que existen; los de 1.1 son opcionales (sin ellos esas causas no tienen destino). */
+export interface CauseContext {
+  requirementIds: Set<string>;
+  vcrmRowIds: Set<string>;
+  nodeIds: Set<string>;
+  needIds?: Set<string>;
+  verificationIds?: Set<string>;
+  decisionIds?: Set<string>;
+}
+
+export interface CauseTargets {
+  requirementId?: string;
+  vcrmRowId?: string;
+  nodeId?: string;
+  needId?: string;
+  verificationId?: string;
+  decisionId?: string;
+}
+
 /** Destinos de una causa; sólo los que existen en la spec o en la VCRM. */
-export function causeTargets(
-  cause: Pick<Cause, "campo"> & Partial<Cause>,
-  ctx: { requirementIds: Set<string>; vcrmRowIds: Set<string>; nodeIds: Set<string> },
-): { requirementId?: string; vcrmRowId?: string; nodeId?: string } {
-  const m = /^(requirements|derivados|product_tree|hojas|tpm)\[([^\]]+)\]/.exec(cause.campo ?? "");
+export function causeTargets(cause: Pick<Cause, "campo"> & Partial<Cause>, ctx: CauseContext): CauseTargets {
+  const m =
+    /^(requirements|derivados|product_tree|hojas|tpm|needs|verifications|decisions)\[([^\]]+)\]/.exec(cause.campo ?? "");
   if (!m) return {};
   const [, kind, id] = m;
-  const out: { requirementId?: string; vcrmRowId?: string; nodeId?: string } = {};
+  const out: CauseTargets = {};
   if (kind === "product_tree" || kind === "hojas") {
     if (ctx.nodeIds.has(id)) out.nodeId = id;
+    return out;
+  }
+  if (kind === "needs") {
+    if (ctx.needIds?.has(id)) out.needId = id;
+    return out;
+  }
+  if (kind === "verifications") {
+    if (ctx.verificationIds?.has(id)) out.verificationId = id;
+    return out;
+  }
+  if (kind === "decisions") {
+    if (ctx.decisionIds?.has(id)) out.decisionId = id;
     return out;
   }
   if (kind === "derivados") {
@@ -274,6 +413,22 @@ export function vcrmResultKind(row: Pick<VcrmRow, "estado">): VcrmResultKind {
     default:
       return "sin_evidencia";
   }
+}
+
+/** ¿El requisito de la fila tiene cantidad? Lo dice `op`, porque la fila no trae `quantity`. */
+export function vcrmRowHasQuantity(row: Pick<VcrmRow, "quantity" | "op">): boolean {
+  return row.quantity != null || row.op != null;
+}
+
+/**
+ * Objetivo de la evidencia humana de un caso (D-401): el propio caso si es `T`, `I` o `D`, o `A` sin
+ * cantidad. Un caso `A` con cantidad lo juzgan los checks de la campaña: `null`.
+ */
+export function vcrmCaseEvidenceTarget(
+  row: Pick<VcrmRow, "quantity" | "op">,
+  caso: Pick<VcrmCaseRow, "id" | "metodo">,
+): string | null {
+  return caso.metodo === "A" && vcrmRowHasQuantity(row) ? null : caso.id;
 }
 
 /** ¿Alguna dispensa de los gates cita `[reqId]` en su `campo`? */

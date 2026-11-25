@@ -2,7 +2,7 @@
 
 // AuthoringFrame (17-11; UI-SPEC §S2 y §S3; D-333, D-335) — esqueleto común del formulario de
 // autoría (S2) y de la revisión antes de publicar (S3): ruta «Sistemas / {sistema} / Preparar v{n}»
-// (o «Sistemas / Nuevo sistema»), stepper izquierdo con los cinco pasos y sus chips de cambios,
+// (o «Sistemas / Nuevo sistema»), stepper izquierdo con los ocho pasos y sus chips de cambios,
 // errores y avisos, el contenido a la derecha y un pie opcional. Sin copy propio salvo las claves
 // `systems.form.*` y `systems.review.*`; el contenido lo pone quien lo monta (17-12).
 
@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { CircleAlert, CircleX, Dot, MapPin } from "lucide-react";
 
 import { useT } from "@/lib/i18n";
-import type { FormStep } from "@/lib/systemsForm";
+import { REVIEW_STEP, type FormStep } from "@/lib/systemsForm";
 import { FOCUS_RING, StatusChip } from "./ui";
 
 export interface AuthoringStep {
@@ -23,10 +23,13 @@ export interface AuthoringStep {
 
 const STEP_LABEL: Record<FormStep, string> = {
   1: "systems.form.steps.tree",
-  2: "systems.form.steps.requirements",
-  3: "systems.form.steps.interfaces",
-  4: "systems.form.steps.budgets",
-  5: "systems.form.steps.review",
+  2: "systems.form.steps.needs",
+  3: "systems.form.steps.requirements",
+  4: "systems.form.steps.interfaces",
+  5: "systems.form.steps.budgets",
+  6: "systems.form.steps.verifications",
+  7: "systems.form.steps.decisions",
+  [REVIEW_STEP]: "systems.form.steps.review",
 };
 
 export interface AuthoringFrameProps {

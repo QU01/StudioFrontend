@@ -211,9 +211,11 @@ export type DiffSectionName =
   | "decisions";
 
 export interface SystemDiff {
-  secciones: Partial<Record<DiffSectionName, DiffSection>>;
-  hooks?: { allocation_src?: unknown; integration_src?: unknown };
-  general?: { cambios: DiffFieldChange[] };
+  /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */
+  secciones: Partial<Record<DiffSectionName, DiffSection>> & {
+    general?: { cambios: DiffFieldChange[] };
+    hooks?: { allocation_src?: unknown; integration_src?: unknown };
+  };
   resumen: { added: number; removed: number; modified: number };
   sin_cambios: boolean;
 }

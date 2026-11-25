@@ -1,6 +1,6 @@
 "use client";
 
-// Paso 3 del formulario de autoría (17-12; UI-SPEC §S2; D-333): interfaces por filas (emisor y
+// Paso 4 del formulario de autoría (17-12; UI-SPEC §S2; D-333): interfaces por filas (emisor y
 // receptor entre los nodos del árbol) y, bajo cada una, la subtabla de variables que viajan de una
 // salida del emisor a una entrada del receptor. El esquema exige al menos una variable por interfaz:
 // `shapeErrors` lo marca en el botón «Añadir variable».

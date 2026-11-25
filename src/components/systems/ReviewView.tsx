@@ -1,7 +1,7 @@
 "use client";
 
-// ReviewView (17-11; UI-SPEC §S3; D-335, D-334, D-235) — revisión antes de publicar, paso 5 del
-// formulario de autoría (lo monta 17-12).
+// ReviewView (17-11; UI-SPEC §S3; D-335, D-334, D-235) — revisión antes de publicar, último paso
+// (`REVIEW_STEP`) del formulario de autoría (lo monta 17-12).
 //
 //   · Pide al servidor la validación completa del borrador (`POST /validate`, 17-01) cada vez que
 //     cambia el formulario, con el diff contra la versión EXACTA copiada (`base_version`), aunque
@@ -24,7 +24,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useLocale, useT } from "@/lib/i18n";
 import { mirrorSystemAfterPublish, publishSystem, validateSystemDraft } from "@/lib/systems";
 import {
+  FORM_STEPS,
   GENERAL_ROW,
+  REVIEW_STEP,
   changesByStep,
   diffRowsBySection,
   fieldDomId,
@@ -43,7 +45,7 @@ import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
-const STEPS: FormStep[] = [1, 2, 3, 4, 5];
+const STEPS: FormStep[] = [...FORM_STEPS];
 /** Espera tras el último cambio antes de volver a validar (p. ej. al teclear la versión). */
 const VALIDATE_DEBOUNCE_MS = 350;
 
@@ -170,7 +172,7 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
 
   const sectionLabel = (loc: FieldLocation): string =>
     loc.section === "general"
-      ? t(loc.step === 5 ? "systems.form.steps.review" : "systems.review.sectionGeneral")
+      ? t(loc.step === REVIEW_STEP ? "systems.form.steps.review" : "systems.review.sectionGeneral")
       : t(SECTION_LABEL[loc.section]);
 
   async function publish() {
@@ -346,9 +348,12 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
             </h2>
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
               <li style={{ fontSize: 14 }}>{t("systems.review.countTree", { n: form.tree.length })}</li>
+              <li style={{ fontSize: 14 }}>{t("systems.review.countNeeds", { n: form.needs.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countRequirements", { n: form.requirements.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countInterfaces", { n: form.interfaces.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countBudgets", { n: form.budgets.length })}</li>
+              <li style={{ fontSize: 14 }}>{t("systems.review.countVerifications", { n: form.verifications.length })}</li>
+              <li style={{ fontSize: 14 }}>{t("systems.review.countDecisions", { n: form.decisions.length })}</li>
             </ul>
           </SysCard>
         )}
@@ -360,7 +365,7 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
     <AuthoringFrame
       crumb={{ system: form.origin ? form.general.nombre || form.registryName : null, version: form.version }}
       steps={steps}
-      activeStep={5}
+      activeStep={REVIEW_STEP}
       onSelectStep={onSelectStep}
       header={header}
       footer={footer}

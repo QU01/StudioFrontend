@@ -24,7 +24,15 @@
 // sólo se escriben si no es 1.0. Toda publicación nueva sale en 1.1 (D-394), así que un sistema nuevo
 // nace en 1.1 y un borrador guardado se lee siempre como 1.1.
 
-import type { DecisionJson, Finding, NeedJson, SystemDiff, SystemSpecJson, VerificationJson } from "./systemsTypes";
+import type {
+  DecisionJson,
+  DiffSectionName,
+  Finding,
+  NeedJson,
+  SystemDiff,
+  SystemSpecJson,
+  VerificationJson,
+} from "./systemsTypes";
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -43,14 +51,11 @@ export type FormSection11 =
   | "verifications"
   | "decisions";
 
-// Alias puente (19-05): AuthoringFrame, AuthoringView y ReviewView todavía declaran los cinco pasos y
-// las secciones 1.0. 19-07 (tarea 2) los estrecha a `FormStep11`, `FormSection11` y
-// `DiffRowSection11`, y `SECTION_STEP` a `Record<FormSection, FormStep>`, al actualizar esas vistas.
-export type FormStep = number;
-export type FormSection = string;
+export type FormStep = FormStep11;
+export type FormSection = FormSection11;
 
-/** Paso del stepper de cada sección: General va con el árbol en el paso 1. Se estrecha en 19-07. */
-export const SECTION_STEP: Record<string, FormStep11> = {
+/** Paso del stepper de cada sección: General va con el árbol en el paso 1. */
+export const SECTION_STEP: Record<FormSection, FormStep> = {
   general: 1,
   tree: 1,
   needs: 2,
@@ -1240,8 +1245,7 @@ export function findingsByStep(findings: { errors: Finding[]; warnings: Finding[
 // ── Diff por sección ─────────────────────────────────────────────────────────
 
 export type DiffRowSection11 = FormSection11 | "risks" | "qois_sistema";
-/** Alias puente hasta que 19-07 (tarea 2) lo estreche a `DiffRowSection11`. */
-export type DiffRowSection = string;
+export type DiffRowSection = DiffRowSection11;
 
 export interface DiffChangeRow {
   campo: string;
@@ -1260,7 +1264,7 @@ export interface DiffSectionRows {
 /** Secciones que sólo existen en 1.1: con las dos specs en 1.0 salen si traen cambios. */
 const SECTIONS_11: readonly string[] = ["needs", "verifications", "decisions"];
 
-const DIFF_SECTIONS: { section: DiffRowSection11; key: string }[] = [
+const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "tree", key: "product_tree" },
   { section: "needs", key: "needs" },
   { section: "requirements", key: "requirements" },
@@ -1300,7 +1304,7 @@ export function diffRowsBySection(
       section: "general",
       added: [],
       removed: [],
-      modified: (diff.general?.cambios ?? []).map((ch) => ({
+      modified: (diff.secciones.general?.cambios ?? []).map((ch) => ({
         id: ch.campo,
         text: "",
         changes: [{ campo: ch.campo, antes: ch.antes, despues: ch.despues, unidad: ch.unidad ?? null }],
@@ -1309,7 +1313,7 @@ export function diffRowsBySection(
   ];
   const schema11 = is11(draftSpec.sys_schema_version) || is11(baseSpec?.sys_schema_version);
   for (const { section, key } of DIFF_SECTIONS) {
-    const sec = diff.secciones[key as keyof SystemDiff["secciones"]];
+    const sec = diff.secciones[key];
     const rows: DiffSectionRows = {
       section,
       added: (sec?.added ?? []).map((id) => ({ id, text: rowText(draftSpec, key, id) })),
@@ -1330,7 +1334,8 @@ export function diffRowsBySection(
 export function changesByStep(rows: DiffSectionRows[]): Partial<Record<FormStep, number>> {
   const res: Partial<Record<FormStep, number>> = {};
   for (const r of rows) {
-    const step: FormStep = SECTION_STEP[r.section] ?? REVIEW_STEP;
+    // Riesgos y QoIs de sistema no tienen paso propio: cuentan en la revisión.
+    const step = r.section === "risks" || r.section === "qois_sistema" ? REVIEW_STEP : SECTION_STEP[r.section];
     const n = r.added.length + r.modified.length + r.removed.length;
     if (n > 0) res[step] = (res[step] ?? 0) + n;
   }

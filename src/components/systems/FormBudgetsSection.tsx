@@ -1,6 +1,6 @@
 "use client";
 
-// Paso 4 del formulario de autoría (17-12; UI-SPEC §S2; D-333): presupuestos técnicos por filas
+// Paso 5 del formulario de autoría (17-12; UI-SPEC §S2; D-333): presupuestos técnicos por filas
 // (parámetro, unidad, total > 0 y contingencia en %) y, bajo cada uno, la subtabla de asignaciones a
 // nodos. La regla (`suma`) y la unidad propia de cada asignación no se editan: viajan intactas y se
 // ven en «Campos que se conservan sin editar». Los KPP se definen en Requisitos.

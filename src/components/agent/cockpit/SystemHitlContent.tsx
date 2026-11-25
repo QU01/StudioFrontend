@@ -7,7 +7,7 @@
 //   · `system_propose_edit`: intro `{base} → {next}` (o sistema nuevo), registro de cambios íntegro,
 //     rastro «Preparado por: QUO → SE 01 … → SE 05 …», resumen por sección, cambios semánticos,
 //     avisos del validador y del linter, el aviso fijo «publicar no es aprobar» y el `DiffView` por
-//     sección (reutiliza `readEditSections`).
+//     sección (reutiliza `readEditSections`), con el nombre de cada sección en el idioma de la vista.
 //   · `system_risk_propose`: riesgo, acción (alta o repuntuación), P, I, P×I frente al umbral,
 //     motivo, rastro y el aviso fijo de que aceptar, mitigar o cerrar es del dueño del riesgo.
 //
@@ -30,6 +30,25 @@ import { readEditSections } from "./EditHitlContent";
 export const SYSTEM_HITL_TOOLS = new Set(["system_propose_edit", "system_risk_propose"]);
 
 const RISK_ACTIONS = new Set(["crear", "puntuar"]);
+
+/** Secciones de la spec con nombre en `systems.sections`; las demás salen con su id. */
+const NAMED_SECTIONS = new Set([
+  "general",
+  "product_tree",
+  "needs",
+  "requirements",
+  "interfaces",
+  "budgets",
+  "verifications",
+  "decisions",
+  "risks",
+  "qois_sistema",
+  "hooks",
+]);
+
+function sectionName(id: string, t: Translate): string {
+  return NAMED_SECTIONS.has(id) ? t(`systems.sections.${id}`) : id;
+}
 
 // ── Lectura DEFENSIVA del payload (llega como `unknown` del WS) ─────────────────────────
 
@@ -226,7 +245,7 @@ function SemanticChanges({ raw, t }: { raw: unknown; t: Translate }) {
       <ul data-semantic-changes="" style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
         {rows.map((r, i) => (
           <li key={i} style={{ ...monoStyle, color: "var(--ink-primary)" }}>
-            <span style={{ color: "var(--ink-dim)" }}>{r.section}</span> {r.text}
+            <span style={{ color: "var(--ink-dim)" }}>{sectionName(r.section, t)}</span> {r.text}
           </li>
         ))}
       </ul>
@@ -304,7 +323,10 @@ function SystemEditBody({ p, payload, t, onUnreadable }: { p: Record<string, unk
       {p.blocking === true ? <Notice tone="err">{t("agent.systemEdit.blocked")}</Notice> : null}
       {sections ? (
         <DiffView
-          sections={sections}
+          sections={sections.map((s) =>
+            // El id técnico sigue a la vista: es el de las cabeceras del diff.
+            NAMED_SECTIONS.has(s.id) ? { ...s, id: `${sectionName(s.id, t)} · ${s.id}` } : s,
+          )}
           mode="versions"
           baseLabel={baseRef || undefined}
           nextLabel={nextRef}

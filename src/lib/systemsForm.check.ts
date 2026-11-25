@@ -30,6 +30,7 @@ import {
   serializeDraft,
   shapeErrors,
   specFromForm,
+  type FormSection,
   type SystemForm,
 } from "./systemsForm";
 
@@ -578,7 +579,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
 {
   const form = load(toySpec11());
   assert.deepEqual(shapeErrors(form), {}, "la 1.1 copiada, con un requisito sin método, no tiene errores de forma");
-  const e = (section: string, key: string, field: string) => shapeErrors(form)[fieldDomId(section, key, field)];
+  const e = (section: FormSection, key: string, field: string) => shapeErrors(form)[fieldDomId(section, key, field)];
   const n = form.needs[0];
   const v = form.verifications[0];
   const d = form.decisions[0];
@@ -801,8 +802,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
       verifications: { added: ["VER-1"], removed: [], modified: [] },
       decisions: { added: [], removed: ["DEC-9"], modified: [{ id: "DEC-1", cambios: [cambio] }] },
       risks: { added: ["RSK-2"], removed: [], modified: [] },
+      general: { cambios: [{ campo: "/sys_schema_version", antes: "1.0", despues: "1.1", unidad: null }] },
     },
-    general: { cambios: [{ campo: "/sys_schema_version", antes: "1.0", despues: "1.1", unidad: null }] },
     resumen: { added: 3, removed: 1, modified: 2 },
     sin_cambios: false,
   };

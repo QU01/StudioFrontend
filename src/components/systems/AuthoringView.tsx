@@ -6,12 +6,16 @@
 //     `{ kind: "copy", name, version }` lo precarga con esa versión publicada y guarda su referencia
 //     exacta (versión, sha256 y fecha) para la revisión. La versión propuesta de una copia es la
 //     patch + 1 de la versión más alta del sistema, retiradas incluidas; se cambia en la revisión.
+//   · Toda publicación sale en 1.1 (D-394): la copia de una baseline 1.0 la convierte el servidor
+//     (`POST /migrate`, que no inventa contenido) y un aviso lo dice; la referencia de origen sigue
+//     siendo la 1.0. Si la conversión falla no hay formulario: error con «Reintentar», y el borrador
+//     que hubiera guardado no se toca.
 //   · Borrador local (T-17-44, T-17-46): se guarda con 500 ms de espera tras el último cambio bajo
 //     `draftKey(null, null)` (sistema nuevo) o `draftKey(name, versiónOrigen)` (copia), igual que
 //     `formDraftKey` de 17-11, que lo borra al publicar. Si al entrar hay un borrador válido se ofrece
 //     continuarlo o empezar de nuevo. Si `localStorage` falla, el formulario sigue en memoria.
-//   · Pasos 1–4: las cuatro secciones; «Guardar y revisar» lleva al primer error de forma (y lo
-//     enfoca) o a la revisión. Paso 5: `ReviewView` de 17-11 con el formulario.
+//   · Pasos 1–7: las siete secciones; «Guardar y revisar» lleva al primer error de forma (y lo
+//     enfoca) o a la revisión. Paso 8 (`REVIEW_STEP`): `ReviewView` de 17-11 con el formulario.
 //   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
 //     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
 //   · Salir con cambios pide confirmar el descarte.
@@ -23,9 +27,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Skeleton } from "@/components/ui/skeleton";
 import { compareSemver } from "@/lib/domainModels";
 import { useT } from "@/lib/i18n";
-import { getSystemVersion, getSystemsCatalog } from "@/lib/systems";
+import { getSystemVersion, getSystemsCatalog, migrateSpec10To11 } from "@/lib/systems";
 import {
+  FORM_STEPS,
   GENERAL_ROW,
+  REVIEW_STEP,
   SECTION_STEP,
   draftKey,
   emptyForm,
@@ -40,12 +46,16 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
+import { isSpec11 } from "@/lib/systemsModel";
 import type { PublishSuccess, SystemSpecJson } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FormBudgetsSection } from "./FormBudgetsSection";
+import { FormDecisionsSection } from "./FormDecisionsSection";
 import { FormInterfacesSection } from "./FormInterfacesSection";
+import { FormNeedsSection } from "./FormNeedsSection";
 import { FormRequirementsSection } from "./FormRequirementsSection";
 import { FormTreeSection } from "./FormTreeSection";
+import { FormVerificationsSection } from "./FormVerificationsSection";
 import type { FieldErrors } from "./FormFields";
 import { ReviewView } from "./ReviewView";
 import { SysButton, SysCard } from "./ui";
@@ -54,7 +64,7 @@ export type AuthoringMode = { kind: "new" } | { kind: "copy"; name: string; vers
 
 const DRAFT_SAVE_MS = 500;
 const HIGHLIGHT_MS = 2000;
-const ALL_STEPS: FormStep[] = [1, 2, 3, 4, 5];
+const ALL_STEPS: FormStep[] = [...FORM_STEPS];
 const VERSION_DOM_ID = fieldDomId("general", GENERAL_ROW, "version");
 
 type Ready = {
@@ -63,10 +73,16 @@ type Ready = {
   initial: SystemForm;
   form: SystemForm;
   baseSpec: SystemSpecJson | null;
+  /** Versión 1.0 copiada que el servidor ha convertido a 1.1; `null` si no hizo falta. */
+  migratedFrom: string | null;
   /** Borrador encontrado al entrar, pendiente de «Continuar» o «Empezar de nuevo». */
   pendingDraft: SystemForm | null;
 };
-type State = { phase: "loading" } | { phase: "error" } | Ready;
+type State =
+  | { phase: "loading" }
+  /** `migrateError`: el motivo de que no se pudiera convertir a 1.1; `null` si no se pudo abrir. */
+  | { phase: "error"; migrateError: string | null }
+  | Ready;
 
 function storageKey(mode: AuthoringMode): string {
   return mode.kind === "new" ? draftKey(null, null) : draftKey(mode.name, mode.version);
@@ -102,8 +118,8 @@ function nextVersion(origin: string, known: string[]): string {
 }
 
 function stepOfDomId(id: string): FormStep {
-  if (id === VERSION_DOM_ID) return 5;
-  const m = /^sys-f-(general|tree|requirements|interfaces|budgets)-/.exec(id);
+  if (id === VERSION_DOM_ID) return REVIEW_STEP;
+  const m = /^sys-f-(general|tree|needs|requirements|interfaces|budgets|verifications|decisions)-/.exec(id);
   return m ? SECTION_STEP[m[1] as FormSection] : 1;
 }
 
@@ -111,7 +127,47 @@ function initialState(mode: AuthoringMode): State {
   if (mode.kind !== "new") return { phase: "loading" };
   const initial = emptyForm();
   const pendingDraft = typeof window === "undefined" ? null : readDraft(storageKey(mode));
-  return { phase: "ready", initial, form: initial, baseSpec: null, pendingDraft };
+  return { phase: "ready", initial, form: initial, baseSpec: null, migratedFrom: null, pendingDraft };
+}
+
+/**
+ * Formulario precargado con la versión copiada, siempre en 1.1 (D-394). Una 1.0 la convierte el
+ * servidor; si no puede, el resultado es un error y nunca un formulario 1.0.
+ */
+async function loadCopy(name: string, version: string): Promise<State> {
+  const [doc, catalog] = await Promise.all([
+    getSystemVersion(name, version),
+    getSystemsCatalog(true).catch(() => null),
+  ]);
+  if (!doc) return { phase: "error", migrateError: null };
+  const migrate = !isSpec11(doc.spec);
+  let spec = doc.spec;
+  if (migrate) {
+    try {
+      spec = (await migrateSpec10To11(doc.spec)).spec;
+    } catch (e) {
+      return { phase: "error", migrateError: e instanceof Error ? e.message : String(e) };
+    }
+    if (!isSpec11(spec)) {
+      return { phase: "error", migrateError: `sys_schema_version = ${spec?.sys_schema_version ?? "null"}` };
+    }
+  }
+  const versions = catalog?.find((s) => s.name === name)?.versiones ?? [];
+  const publishedAt = versions.find((v) => v.version === version)?.published_at ?? null;
+  const initial = formFromSpec(
+    spec,
+    { version, sha256: doc.sha256, publishedAt },
+    name,
+    nextVersion(version, versions.map((v) => v.version)),
+  );
+  return {
+    phase: "ready",
+    initial,
+    form: initial,
+    baseSpec: doc.spec,
+    migratedFrom: migrate ? version : null,
+    pendingDraft: readDraft(draftKey(name, version)),
+  };
 }
 
 export function AuthoringView({
@@ -138,31 +194,12 @@ export function AuthoringView({
   useEffect(() => {
     if (copyName === null || copyVersion === null) return;
     let alive = true;
-    void Promise.all([getSystemVersion(copyName, copyVersion), getSystemsCatalog(true).catch(() => null)])
-      .then(([doc, catalog]) => {
-        if (!alive) return;
-        if (!doc) {
-          setState({ phase: "error" });
-          return;
-        }
-        const versions = catalog?.find((s) => s.name === copyName)?.versiones ?? [];
-        const publishedAt = versions.find((v) => v.version === copyVersion)?.published_at ?? null;
-        const initial = formFromSpec(
-          doc.spec,
-          { version: copyVersion, sha256: doc.sha256, publishedAt },
-          copyName,
-          nextVersion(copyVersion, versions.map((v) => v.version)),
-        );
-        setState({
-          phase: "ready",
-          initial,
-          form: initial,
-          baseSpec: doc.spec,
-          pendingDraft: readDraft(draftKey(copyName, copyVersion)),
-        });
+    void loadCopy(copyName, copyVersion)
+      .then((next) => {
+        if (alive) setState(next);
       })
       .catch(() => {
-        if (alive) setState({ phase: "error" });
+        if (alive) setState({ phase: "error", migrateError: null });
       });
     return () => {
       alive = false;
@@ -244,7 +281,7 @@ export function AuthoringView({
       focusField(first);
       return;
     }
-    setStep(5);
+    setStep(REVIEW_STEP);
   };
 
   const requestExit = () => {
@@ -303,12 +340,15 @@ export function AuthoringView({
   }
 
   if (state.phase === "error" || !form || !preserved) {
+    const migrateError = state.phase === "error" ? state.migrateError : null;
     return (
       <div style={{ padding: "32px 40px 48px", maxWidth: 1320, margin: "0 auto", width: "100%" }}>
         <SysCard borderColor="rgba(239,68,68,0.5)">
           <div role="alert" className="flex flex-wrap items-center justify-between" style={{ gap: 12 }}>
             <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "#F87171" }}>
-              {t("systems.form.loadFailed", { n: copyVersion ?? "" })}
+              {migrateError !== null
+                ? t("systems.form.migrateFailed", { v: copyVersion ?? "", message: migrateError })
+                : t("systems.form.loadFailed", { n: copyVersion ?? "" })}
             </p>
             <div className="flex items-center" style={{ gap: 8 }}>
               <SysButton variant="ghost" onClick={onExit}>
@@ -330,7 +370,7 @@ export function AuthoringView({
     );
   }
 
-  if (step === 5) {
+  if (step === REVIEW_STEP) {
     return (
         <ReviewView
           form={form}
@@ -369,9 +409,12 @@ export function AuthoringView({
 
   let section;
   if (step === 1) section = <FormTreeSection {...sectionProps} isNew={form.origin === null} />;
-  else if (step === 2) section = <FormRequirementsSection {...sectionProps} />;
-  else if (step === 3) section = <FormInterfacesSection {...sectionProps} />;
-  else section = <FormBudgetsSection {...sectionProps} />;
+  else if (step === 2) section = <FormNeedsSection {...sectionProps} />;
+  else if (step === 3) section = <FormRequirementsSection {...sectionProps} />;
+  else if (step === 4) section = <FormInterfacesSection {...sectionProps} />;
+  else if (step === 5) section = <FormBudgetsSection {...sectionProps} />;
+  else if (step === 6) section = <FormVerificationsSection {...sectionProps} />;
+  else section = <FormDecisionsSection {...sectionProps} />;
 
   return (
     <>
@@ -412,6 +455,9 @@ export function AuthoringView({
           </Notice>
         ) : (
           <>
+            {ready?.migratedFrom ? (
+              <Notice tone="info">{t("systems.form.migrated", { v: ready.migratedFrom })}</Notice>
+            ) : null}
             <SysCard>{section}</SysCard>
             <div
               className="flex items-center justify-between"

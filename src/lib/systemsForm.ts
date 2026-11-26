@@ -40,6 +40,7 @@ import type {
   NeedJson,
   SystemDiff,
   SystemSpecJson,
+  ValidationCaseJson,
   VerificationJson,
 } from "./systemsTypes";
 
@@ -764,16 +765,17 @@ function scenarioValues(o: Obj): ScenarioValues {
 }
 
 function validationCaseValues(o: Obj): ValidationCaseValues {
+  const v = o as Partial<ValidationCaseJson>;
   return {
-    id: str(o.id),
-    need_ids: strings(o.need_ids),
-    moe_ids: strings(o.moe_ids),
-    scenario_ids: strings(o.scenario_ids),
-    metodo: str(o.metodo),
-    criterio: str(o.criterio),
-    descripcion: str(o.descripcion),
-    estado: "estado" in o ? str(o.estado) : "planificada",
-    owner: str(o.owner),
+    id: str(v.id),
+    need_ids: strings(v.need_ids),
+    moe_ids: strings(v.moe_ids),
+    scenario_ids: strings(v.scenario_ids),
+    metodo: str(v.metodo),
+    criterio: str(v.criterio),
+    descripcion: str(v.descripcion),
+    estado: "estado" in o ? str(v.estado) : "planificada",
+    owner: str(v.owner),
   };
 }
 

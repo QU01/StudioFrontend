@@ -21,8 +21,17 @@
 //
 // Esquema 1.1 (fase 19, SYS-40): necesidades, casos de verificación, decisiones y los campos de gestión
 // de un requisito. Un formulario conserva la versión de la spec que carga; los campos y secciones 1.1
-// sólo se escriben si no es 1.0. Toda publicación nueva sale en 1.1 (D-394), así que un sistema nuevo
-// nace en 1.1 y un borrador guardado se lee siempre como 1.1.
+// sólo se escriben si no es 1.0.
+//
+// Esquema 2.0 (fase 20, SYS-44..47, D-411, D-412, D-415): misión (un bloque único, opcional),
+// interesados, medidas de efectividad, escenarios ConOps y casos de validación, más `stakeholder_ids`
+// y `owner` de una necesidad y `moe_ids` de un requisito. Sólo se escriben en un formulario 2.0: el
+// esquema 1.1 rechaza cualquier clave 2.0. Toda publicación nueva sale en 2.0 (`PUBLISH_VERSION`), así
+// que un sistema nuevo nace en 2.0 y un borrador guardado de una 1.0 se lee como 2.0. El stepper tiene
+// 12 pasos (§S2′ de 20-UI-SPEC). Las secciones de las fases 21–26 (`functions`, `modes`, `relations`…)
+// y los campos que no se editan (`mode_ids` de un escenario, `function_ids` de un requisito, `doi` o
+// `pagina` de una fuente) viajan intactos por `specExtras` y por la fila original. Las listas de textos
+// (objetivos, pasos…) descartan los ítems en blanco al serializar.
 
 import type {
   DecisionJson,
@@ -36,11 +45,13 @@ import type {
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
-/** Paso de la revisión: el último. */
-export const REVIEW_STEP = 8 as const;
+/** Paso de la revisión: el último (12 en 2.0, §S2′). */
+export const REVIEW_STEP = 12 as const;
 
+/** Pasos de la vista 1.1 (fase 19); sólo se conserva el tipo. */
 export type FormStep11 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-export const FORM_STEPS: readonly FormStep11[] = [1, 2, 3, 4, 5, 6, 7, 8];
+export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 export type FormSection11 =
   | "general"
   | "tree"
@@ -51,19 +62,29 @@ export type FormSection11 =
   | "verifications"
   | "decisions";
 
-export type FormStep = FormStep11;
-export type FormSection = FormSection11;
+export type FormSection20 = FormSection11 | "mission" | "stakeholders" | "moes" | "scenarios" | "validations";
 
-/** Paso del stepper de cada sección: General va con el árbol en el paso 1. */
+export type FormStep = FormStep20;
+export type FormSection = FormSection20;
+
+/**
+ * Paso del stepper de cada sección: General va con el árbol en el paso 1 y la misión con los
+ * interesados en el 2 (2a/2b).
+ */
 export const SECTION_STEP: Record<FormSection, FormStep> = {
   general: 1,
   tree: 1,
-  needs: 2,
-  requirements: 3,
-  interfaces: 4,
-  budgets: 5,
-  verifications: 6,
-  decisions: 7,
+  mission: 2,
+  stakeholders: 2,
+  needs: 3,
+  moes: 4,
+  scenarios: 5,
+  requirements: 6,
+  interfaces: 7,
+  budgets: 8,
+  verifications: 9,
+  validations: 10,
+  decisions: 11,
 };
 
 export interface FormRow<T> {
@@ -95,6 +116,10 @@ export interface NeedValues {
   estado: string;
   prioridad: string;
   cita: string;
+  /** 2.0: ids de `stakeholders`. */
+  stakeholder_ids: string[];
+  /** 2.0: responsable; `""` sale como `null`. */
+  owner: string;
 }
 
 export interface RequirementValues {
@@ -121,6 +146,8 @@ export interface RequirementValues {
   prioridad: string;
   estabilidad: string;
   owner: string;
+  /** 2.0: ids de `moes`. */
+  moe_ids: string[];
 }
 
 export interface VariableValues {
@@ -174,6 +201,70 @@ export interface DecisionValues {
   ref_ids: string[];
 }
 
+/** Misión (2.0): un bloque único. Todo vacío = sin misión (se publica sin ella y G1 avisa). */
+export interface MissionValues {
+  problema: string;
+  limites: string;
+  objetivos: string[];
+  supuestos: string[];
+  restricciones: string[];
+  /** `cita` de la fuente (obligatoria si la misión tiene contenido, salvo otra fuente preservada). */
+  cita: string;
+}
+
+export interface StakeholderValues {
+  id: string;
+  nombre: string;
+  rol: string;
+  intereses: string[];
+  prioridad: string;
+  /** `activo` o `retirado`. */
+  estado: string;
+  cita: string;
+}
+
+export interface MoeValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  /** QoI de sistema (`qois_sistema[].nombre`); `""` sale como `null`. */
+  qoi: string;
+  /** `>=`, `<=` o `==`. */
+  op: string;
+  unidad: string;
+  umbral: string;
+  objetivo: string;
+  tol: string;
+  need_ids: string[];
+  estado: string;
+  cita: string;
+}
+
+export interface ScenarioValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  actor_ids: string[];
+  /** Ordenados: el orden es contenido. */
+  pasos: string[];
+  need_ids: string[];
+  estado: string;
+  cita: string;
+}
+
+export interface ValidationCaseValues {
+  id: string;
+  need_ids: string[];
+  moe_ids: string[];
+  scenario_ids: string[];
+  /** `T`, `A`, `I` o `D`. */
+  metodo: string;
+  criterio: string;
+  descripcion: string;
+  estado: string;
+  owner: string;
+}
+
 export interface FormOrigin {
   version: string;
   sha256: string;
@@ -197,6 +288,13 @@ export interface SystemForm {
   budgets: FormRow<BudgetValues>[];
   verifications: FormRow<VerificationValues>[];
   decisions: FormRow<DecisionValues>[];
+  // 2.0
+  /** Misión (fila `MISSION_ROW`); `null` sin misión. */
+  mission: FormRow<MissionValues> | null;
+  stakeholders: FormRow<StakeholderValues>[];
+  moes: FormRow<MoeValues>[];
+  scenarios: FormRow<ScenarioValues>[];
+  validations: FormRow<ValidationCaseValues>[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -227,15 +325,36 @@ function refOrNull(s: string): string | null {
   return s.trim() === "" ? null : s;
 }
 
-/** Versión en la que se publica desde la vista (D-394). */
-const PUBLISH_VERSION = "1.1";
+/** Versión en la que se publica desde la vista (D-394, D-411). */
+export const PUBLISH_VERSION = "2.0";
 
 function is11(version: string | null | undefined): boolean {
   return (version || "1.0") !== "1.0";
 }
 
+/** Una 2.0 también es 1.1: los campos 2.0 se deciden siempre con ésta. */
+function is20(version: string | null | undefined): boolean {
+  return (version || "1.0") === "2.0";
+}
+
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.map(str) : [];
+}
+
+/** Lista de textos sin los ítems en blanco (los controles de lista dejan filas vacías). */
+function cleanList(v: readonly string[]): string[] {
+  return v.filter((x) => x.trim() !== "");
+}
+
+/** Campos de `ParamSource` que bastan como procedencia aunque falte la cita. */
+const SOURCE_TEXT_KEYS = ["cita", "doi", "url", "attachment_id", "research_file"] as const;
+
+/** ¿Hay procedencia? La cita escrita o una fuente original con `doi`, `url`, adjunto o fichero. */
+function hasSource(cita: string, original: Obj | null): boolean {
+  if (cita.trim() !== "") return true;
+  const src = original && isObj(original.source) ? original.source : null;
+  if (!src) return false;
+  return SOURCE_TEXT_KEYS.some((k) => k !== "cita" && typeof src[k] === "string" && (src[k] as string).trim() !== "");
 }
 
 function isEmptyValue(v: unknown): boolean {
@@ -294,8 +413,56 @@ const EDITED_SPEC = [
   "budgets",
   "verifications",
   "decisions",
+  "mission",
+  "stakeholders",
+  "moes",
+  "scenarios",
+  "validations",
 ] as const;
-const EDITED_NEED = ["id", "texto", "stakeholder", "rationale", "estado", "prioridad", "source"] as const;
+const EDITED_NEED = [
+  "id",
+  "texto",
+  "stakeholder",
+  "rationale",
+  "estado",
+  "prioridad",
+  "source",
+  "stakeholder_ids",
+  "owner",
+] as const;
+const EDITED_MISSION = ["problema", "limites", "objetivos", "supuestos", "restricciones", "source"] as const;
+const EDITED_STAKEHOLDER = ["id", "nombre", "rol", "intereses", "prioridad", "estado", "source"] as const;
+const EDITED_MOE = [
+  "id",
+  "nombre",
+  "descripcion",
+  "qoi",
+  "op",
+  "unidad",
+  "umbral",
+  "objetivo",
+  "tol",
+  "need_ids",
+  "estado",
+  "source",
+] as const;
+const EDITED_SCENARIO = ["id", "nombre", "descripcion", "actor_ids", "pasos", "need_ids", "estado", "source"] as const;
+const EDITED_VALIDATION = [
+  "id",
+  "need_ids",
+  "moe_ids",
+  "scenario_ids",
+  "metodo",
+  "criterio",
+  "descripcion",
+  "estado",
+  "owner",
+] as const;
+const MOE_OPS: readonly string[] = [">=", "<=", "=="];
+const METHODS: readonly string[] = ["T", "A", "I", "D"];
+
+/** Clave de la única fila de la misión. */
+export const MISSION_ROW = "main";
 const EDITED_VERIFICATION = ["id", "requirement_ids", "metodo", "descripcion", "estado", "owner"] as const;
 const EDITED_DECISION = ["id", "titulo", "texto", "rationale", "estado", "fecha", "ref_ids"] as const;
 const EDITED_TREE = ["id", "nombre", "nivel", "parent_id", "trl", "component"] as const;
@@ -317,6 +484,7 @@ const EDITED_REQ = [
   "prioridad",
   "estabilidad",
   "owner",
+  "moe_ids",
 ] as const;
 const EDITED_QTY = ["qoi", "output_path", "op", "value", "unit", "tol"] as const;
 const EDITED_IF = ["id", "nombre", "descripcion", "from_node", "to_node", "variables"] as const;
@@ -331,7 +499,17 @@ export function blankTreeValues(): TreeValues {
 }
 
 export function blankNeedValues(): NeedValues {
-  return { id: "", texto: "", stakeholder: "", rationale: "", estado: "propuesto", prioridad: "", cita: "" };
+  return {
+    id: "",
+    texto: "",
+    stakeholder: "",
+    rationale: "",
+    estado: "propuesto",
+    prioridad: "",
+    cita: "",
+    stakeholder_ids: [],
+    owner: "",
+  };
 }
 
 export function blankRequirementValues(): RequirementValues {
@@ -358,6 +536,7 @@ export function blankRequirementValues(): RequirementValues {
     prioridad: "",
     estabilidad: "",
     owner: "",
+    moe_ids: [],
   };
 }
 
@@ -385,6 +564,61 @@ export function blankDecisionValues(): DecisionValues {
   return { id: "", titulo: "", texto: "", rationale: "", estado: "propuesta", fecha: "", ref_ids: [] };
 }
 
+export function blankMissionValues(): MissionValues {
+  return { problema: "", limites: "", objetivos: [], supuestos: [], restricciones: [], cita: "" };
+}
+
+export function blankStakeholderValues(): StakeholderValues {
+  return { id: "", nombre: "", rol: "", intereses: [], prioridad: "", estado: "activo", cita: "" };
+}
+
+export function blankMoeValues(): MoeValues {
+  return {
+    id: "",
+    nombre: "",
+    descripcion: "",
+    qoi: "",
+    op: ">=",
+    unidad: "",
+    umbral: "",
+    objetivo: "",
+    tol: "",
+    need_ids: [],
+    estado: "propuesto",
+    cita: "",
+  };
+}
+
+export function blankScenarioValues(): ScenarioValues {
+  return { id: "", nombre: "", descripcion: "", actor_ids: [], pasos: [], need_ids: [], estado: "propuesto", cita: "" };
+}
+
+export function blankValidationCaseValues(): ValidationCaseValues {
+  return {
+    id: "",
+    need_ids: [],
+    moe_ids: [],
+    scenario_ids: [],
+    metodo: "A",
+    criterio: "",
+    descripcion: "",
+    estado: "planificada",
+    owner: "",
+  };
+}
+
+/** ¿La misión está vacía? Entonces no se publica (y no tiene errores de forma). */
+export function isMissionEmpty(v: MissionValues): boolean {
+  return (
+    v.problema.trim() === "" &&
+    v.limites.trim() === "" &&
+    cleanList(v.objetivos).length === 0 &&
+    cleanList(v.supuestos).length === 0 &&
+    cleanList(v.restricciones).length === 0 &&
+    v.cita.trim() === ""
+  );
+}
+
 // ── Spec → formulario ────────────────────────────────────────────────────────
 
 export function emptyForm(): SystemForm {
@@ -401,6 +635,11 @@ export function emptyForm(): SystemForm {
     budgets: [],
     verifications: [],
     decisions: [],
+    mission: null,
+    stakeholders: [],
+    moes: [],
+    scenarios: [],
+    validations: [],
     specExtras: {},
     specKeys: [],
   };
@@ -447,7 +686,13 @@ function requirementValues(o: Obj): RequirementValues {
     prioridad: str(o.prioridad),
     estabilidad: str(o.estabilidad),
     owner: str(o.owner),
+    moe_ids: strings(o.moe_ids),
   };
+}
+
+/** `cita` de la fuente de una fila, `""` si no hay fuente. */
+function citaOf(o: Obj): string {
+  return isObj(o.source) ? str(o.source.cita) : "";
 }
 
 function needValues(o: Obj): NeedValues {
@@ -460,6 +705,75 @@ function needValues(o: Obj): NeedValues {
     estado: str(n.estado),
     prioridad: str(n.prioridad),
     cita: isObj(n.source) ? str(n.source.cita) : "",
+    stakeholder_ids: strings(n.stakeholder_ids),
+    owner: str(n.owner),
+  };
+}
+
+function missionValues(o: Obj): MissionValues {
+  return {
+    problema: str(o.problema),
+    limites: str(o.limites),
+    objetivos: strings(o.objetivos),
+    supuestos: strings(o.supuestos),
+    restricciones: strings(o.restricciones),
+    cita: citaOf(o),
+  };
+}
+
+function stakeholderValues(o: Obj): StakeholderValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    rol: str(o.rol),
+    intereses: strings(o.intereses),
+    prioridad: str(o.prioridad),
+    estado: "estado" in o ? str(o.estado) : "activo",
+    cita: citaOf(o),
+  };
+}
+
+function moeValues(o: Obj): MoeValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    qoi: str(o.qoi),
+    op: str(o.op),
+    unidad: str(o.unidad),
+    umbral: str(o.umbral),
+    objetivo: str(o.objetivo),
+    tol: str(o.tol),
+    need_ids: strings(o.need_ids),
+    estado: str(o.estado),
+    cita: citaOf(o),
+  };
+}
+
+function scenarioValues(o: Obj): ScenarioValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    actor_ids: strings(o.actor_ids),
+    pasos: strings(o.pasos),
+    need_ids: strings(o.need_ids),
+    estado: str(o.estado),
+    cita: citaOf(o),
+  };
+}
+
+function validationCaseValues(o: Obj): ValidationCaseValues {
+  return {
+    id: str(o.id),
+    need_ids: strings(o.need_ids),
+    moe_ids: strings(o.moe_ids),
+    scenario_ids: strings(o.scenario_ids),
+    metodo: str(o.metodo),
+    criterio: str(o.criterio),
+    descripcion: str(o.descripcion),
+    estado: "estado" in o ? str(o.estado) : "planificada",
+    owner: str(o.owner),
   };
 }
 
@@ -502,6 +816,26 @@ function decisionRows(list: unknown): FormRow<DecisionValues>[] {
 
 function rowsOf(list: unknown): Obj[] {
   return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
+function missionRow(value: unknown): FormRow<MissionValues> | null {
+  return isObj(value) ? { key: MISSION_ROW, original: value, values: missionValues(value) } : null;
+}
+
+function stakeholderRows(list: unknown): FormRow<StakeholderValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `sh${i}`, original: o, values: stakeholderValues(o) }));
+}
+
+function moeRows(list: unknown): FormRow<MoeValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `mo${i}`, original: o, values: moeValues(o) }));
+}
+
+function scenarioRows(list: unknown): FormRow<ScenarioValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `sc${i}`, original: o, values: scenarioValues(o) }));
+}
+
+function validationRows(list: unknown): FormRow<ValidationCaseValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `va${i}`, original: o, values: validationCaseValues(o) }));
 }
 
 /**
@@ -568,6 +902,11 @@ export function formFromSpec(
     })),
     verifications: verificationRows(s.verifications),
     decisions: decisionRows(s.decisions),
+    mission: missionRow(s.mission),
+    stakeholders: stakeholderRows(s.stakeholders),
+    moes: moeRows(s.moes),
+    scenarios: scenarioRows(s.scenarios),
+    validations: validationRows(s.validations),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -614,7 +953,19 @@ function treeOut(row: FormRow<TreeValues>): Obj {
   return out;
 }
 
-function needOut(row: FormRow<NeedValues>): Obj {
+/**
+ * `source` opcional de una fila (`ParamSource`): si existe tiene que decir algo, así que una cita
+ * borrada sin nada más la quita (nula); cambiar la cita conserva `doi`, `url`, `pagina`… (D-415).
+ */
+function sourceOut(out: Obj, o: Obj | null, cita: string): void {
+  const srcBase = o && isObj(o.source) ? o.source : null;
+  const s: Obj = { ...(srcBase ?? {}) };
+  put(s, "cita", cita, srcBase);
+  const keep = srcBase !== null && cita === str(srcBase.cita);
+  put(out, "source", keep ? srcBase : Object.values(s).some(meaningful) ? s : null, o);
+}
+
+function needOut(row: FormRow<NeedValues>, schema20: boolean): Obj {
   const o = row.original;
   const v = row.values;
   const out: Obj = { ...(o ?? {}) };
@@ -624,16 +975,94 @@ function needOut(row: FormRow<NeedValues>): Obj {
   put(out, "rationale", v.rationale, o);
   put(out, "estado", refOrNull(v.estado), o);
   put(out, "prioridad", refOrNull(v.prioridad), o);
-  // `source` es opcional, pero si existe tiene que decir algo: una cita borrada sin nada más la quita.
-  const srcBase = o && isObj(o.source) ? o.source : null;
-  const s: Obj = { ...(srcBase ?? {}) };
-  put(s, "cita", v.cita, srcBase);
-  const keep = srcBase !== null && v.cita === str(srcBase.cita);
-  put(out, "source", keep ? srcBase : Object.values(s).some(meaningful) ? s : null, o);
+  sourceOut(out, o, v.cita);
+  if (schema20) {
+    put(out, "stakeholder_ids", [...v.stakeholder_ids], o);
+    put(out, "owner", v.owner === "" ? null : v.owner, o);
+  }
   return out;
 }
 
-function requirementOut(row: FormRow<RequirementValues>, schema11: boolean): Obj {
+/** Misión a publicar, o `null` si está vacía (entonces no se escribe, D-415). */
+function missionOut(row: FormRow<MissionValues> | null): Obj | null {
+  if (!row || isMissionEmpty(row.values)) return null;
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "problema", v.problema, o);
+  put(out, "limites", v.limites, o);
+  put(out, "objetivos", cleanList(v.objetivos), o);
+  put(out, "supuestos", cleanList(v.supuestos), o);
+  put(out, "restricciones", cleanList(v.restricciones), o);
+  sourceOut(out, o, v.cita);
+  return out;
+}
+
+function stakeholderOut(row: FormRow<StakeholderValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "rol", v.rol, o);
+  put(out, "intereses", cleanList(v.intereses), o);
+  put(out, "prioridad", refOrNull(v.prioridad), o);
+  putDefault(out, "estado", v.estado, o, "activo");
+  sourceOut(out, o, v.cita);
+  return out;
+}
+
+function moeOut(row: FormRow<MoeValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "descripcion", v.descripcion, o);
+  put(out, "qoi", refOrNull(v.qoi), o);
+  put(out, "op", refOrNull(v.op), o);
+  put(out, "unidad", refOrNull(v.unidad), o);
+  put(out, "umbral", num(v.umbral), o);
+  put(out, "objetivo", num(v.objetivo), o);
+  put(out, "tol", num(v.tol), o);
+  put(out, "need_ids", [...v.need_ids], o);
+  put(out, "estado", refOrNull(v.estado), o);
+  sourceOut(out, o, v.cita);
+  return out;
+}
+
+function scenarioOut(row: FormRow<ScenarioValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "descripcion", v.descripcion, o);
+  put(out, "actor_ids", [...v.actor_ids], o);
+  put(out, "pasos", cleanList(v.pasos), o);
+  put(out, "need_ids", [...v.need_ids], o);
+  put(out, "estado", refOrNull(v.estado), o);
+  sourceOut(out, o, v.cita);
+  return out;
+}
+
+function validationCaseOut(row: FormRow<ValidationCaseValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "need_ids", [...v.need_ids], o);
+  put(out, "moe_ids", [...v.moe_ids], o);
+  put(out, "scenario_ids", [...v.scenario_ids], o);
+  put(out, "metodo", v.metodo, o);
+  put(out, "criterio", v.criterio, o);
+  put(out, "descripcion", v.descripcion, o);
+  putDefault(out, "estado", v.estado, o, "planificada");
+  put(out, "owner", v.owner === "" ? null : v.owner, o);
+  return out;
+}
+
+function requirementOut(row: FormRow<RequirementValues>, schema11: boolean, schema20: boolean): Obj {
   const o = row.original;
   const v = row.values;
   const out: Obj = { ...(o ?? {}) };
@@ -674,6 +1103,7 @@ function requirementOut(row: FormRow<RequirementValues>, schema11: boolean): Obj
     put(out, "estabilidad", refOrNull(v.estabilidad), o);
     put(out, "owner", v.owner === "" ? null : v.owner, o);
   }
+  if (schema20) put(out, "moe_ids", [...v.moe_ids], o);
   return out;
 }
 
@@ -751,17 +1181,27 @@ function budgetOut(row: FormRow<BudgetValues>): Obj {
 export function specFromForm(form: SystemForm): SystemSpecJson {
   const keys: Obj | null = form.specKeys.length > 0 ? Object.fromEntries(form.specKeys.map((k) => [k, true])) : null;
   const schema11 = is11(form.sysSchemaVersion);
+  const schema20 = is20(form.sysSchemaVersion);
   const out: Obj = { ...form.specExtras };
   put(out, "sys_schema_version", form.sysSchemaVersion, keys);
   put(out, "nombre", form.general.nombre, keys);
   put(out, "descripcion", form.general.descripcion, keys);
   put(out, "product_tree", form.tree.map(treeOut), keys);
-  put(out, "needs", form.needs.map(needOut), keys);
-  put(out, "requirements", form.requirements.map((r) => requirementOut(r, schema11)), keys);
+  put(out, "needs", form.needs.map((r) => needOut(r, schema20)), keys);
+  put(out, "requirements", form.requirements.map((r) => requirementOut(r, schema11, schema20)), keys);
   put(out, "interfaces", form.interfaces.map(interfaceOut), keys);
   put(out, "budgets", form.budgets.map(budgetOut), keys);
   put(out, "verifications", form.verifications.map(verificationOut), keys);
   put(out, "decisions", form.decisions.map(decisionOut), keys);
+  if (schema20) {
+    // La misión es opcional: sin contenido sólo se escribe (nula) si la spec copiada traía la clave.
+    const mission = missionOut(form.mission);
+    if (mission !== null || (keys && "mission" in keys)) out.mission = mission;
+    put(out, "stakeholders", form.stakeholders.map(stakeholderOut), keys);
+    put(out, "moes", form.moes.map(moeOut), keys);
+    put(out, "scenarios", form.scenarios.map(scenarioOut), keys);
+    put(out, "validations", form.validations.map(validationCaseOut), keys);
+  }
   return out as SystemSpecJson;
 }
 
@@ -776,6 +1216,19 @@ export interface PreservedFields {
   budgets: Record<string, string[]>;
   verifications: Record<string, string[]>;
   decisions: Record<string, string[]>;
+  // 2.0
+  mission: string[];
+  stakeholders: Record<string, string[]>;
+  moes: Record<string, string[]>;
+  scenarios: Record<string, string[]>;
+  validations: Record<string, string[]>;
+}
+
+/** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
+function extraKeysWithSource(o: Obj | null, edited: readonly string[]): string[] {
+  const list = extraKeys(o, edited);
+  if (o && isObj(o.source)) list.push(...extraKeys(o.source, ["cita"]).map((k) => `source.${k}`));
+  return list;
 }
 
 /**
@@ -792,6 +1245,11 @@ export function preservedFields(form: SystemForm): PreservedFields {
     budgets: {},
     verifications: {},
     decisions: {},
+    mission: [],
+    stakeholders: {},
+    moes: {},
+    scenarios: {},
+    validations: {},
   };
   const setRow = (bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
@@ -839,6 +1297,11 @@ export function preservedFields(form: SystemForm): PreservedFields {
   }
   for (const row of form.verifications) setRow(res.verifications, row.key, extraKeys(row.original, EDITED_VERIFICATION));
   for (const row of form.decisions) setRow(res.decisions, row.key, extraKeys(row.original, EDITED_DECISION));
+  if (form.mission) res.mission = extraKeysWithSource(form.mission.original, EDITED_MISSION);
+  for (const row of form.stakeholders) setRow(res.stakeholders, row.key, extraKeysWithSource(row.original, EDITED_STAKEHOLDER));
+  for (const row of form.moes) setRow(res.moes, row.key, extraKeysWithSource(row.original, EDITED_MOE));
+  for (const row of form.scenarios) setRow(res.scenarios, row.key, extraKeysWithSource(row.original, EDITED_SCENARIO));
+  for (const row of form.validations) setRow(res.validations, row.key, extraKeys(row.original, EDITED_VALIDATION));
   return res;
 }
 
@@ -860,6 +1323,12 @@ export const GENERAL_ROW = "main";
 /**
  * Obligatorios vacíos, números no finitos y fechas sin formato (§S2: la validación del cliente se
  * limita a la forma). Indexado por `fieldDomId`, en el orden de los pasos. La cantidad de un requisito sólo se mira si `hasQuantity`.
+ *
+ * 2.0 (D-415, D-420): una misión con contenido exige problema y fuente; un interesado, una MoE o un
+ * escenario vigente (no retirado) exigen fuente, y una MoE vigente además QoI, operador (`>=`, `<=`,
+ * `==`), umbral y unidad; objetivo y tolerancia son opcionales (tolerancia ≥ 0). Una fuente vale con
+ * la cita o con un `doi`, `url`, adjunto o fichero preservado del original. Un operador o un método
+ * fuera de su lista cuenta como «obligatorio»; una tolerancia negativa, como «número».
  */
 export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
   const errs: Record<string, ShapeError> = {};
@@ -884,10 +1353,49 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     numeric("tree", key, "trl", v.trl, false);
     if (v.leafKind === "domain_model" || v.leafKind === "phy_model") req("tree", key, "leafRef", v.leafRef);
   }
+  const source = (section: FormSection, rowKey: string, cita: string, original: Obj | null) => {
+    if (!hasSource(cita, original)) errs[fieldDomId(section, rowKey, "cita")] = "required";
+  };
+  const oneOf = (section: FormSection, rowKey: string, field: string, value: string, allowed: readonly string[]) => {
+    if (!allowed.includes(value.trim())) errs[fieldDomId(section, rowKey, field)] = "required";
+  };
+  // Paso 2: misión e interesados.
+  if (form.mission && !isMissionEmpty(form.mission.values)) {
+    req("mission", form.mission.key, "problema", form.mission.values.problema);
+    source("mission", form.mission.key, form.mission.values.cita, form.mission.original);
+  }
+  for (const { key, values: v, original } of form.stakeholders) {
+    req("stakeholders", key, "id", v.id);
+    req("stakeholders", key, "nombre", v.nombre);
+    if (v.estado !== "retirado") source("stakeholders", key, v.cita, original);
+  }
   for (const { key, values: v } of form.needs) {
     req("needs", key, "id", v.id);
     req("needs", key, "texto", v.texto);
     req("needs", key, "stakeholder", v.stakeholder);
+  }
+  // Paso 4: medidas de efectividad.
+  for (const { key, values: v, original } of form.moes) {
+    req("moes", key, "id", v.id);
+    req("moes", key, "nombre", v.nombre);
+    const vigente = v.estado !== "retirado";
+    if (vigente) {
+      req("moes", key, "qoi", v.qoi);
+      oneOf("moes", key, "op", v.op, MOE_OPS);
+      req("moes", key, "unidad", v.unidad);
+    }
+    numeric("moes", key, "umbral", v.umbral, vigente);
+    numeric("moes", key, "objetivo", v.objetivo, false);
+    numeric("moes", key, "tol", v.tol, false);
+    const tol = num(v.tol);
+    if (tol !== null && tol < 0) errs[fieldDomId("moes", key, "tol")] = "number";
+    if (vigente) source("moes", key, v.cita, original);
+  }
+  // Paso 5: escenarios.
+  for (const { key, values: v, original } of form.scenarios) {
+    req("scenarios", key, "id", v.id);
+    req("scenarios", key, "nombre", v.nombre);
+    if (v.estado !== "retirado") source("scenarios", key, v.cita, original);
   }
   for (const { key, values: v } of form.requirements) {
     req("requirements", key, "id", v.id);
@@ -933,6 +1441,11 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     req("verifications", key, "id", v.id);
     req("verifications", key, "metodo", v.metodo);
   }
+  // Paso 10: casos de validación.
+  for (const { key, values: v } of form.validations) {
+    req("validations", key, "id", v.id);
+    oneOf("validations", key, "metodo", v.metodo, METHODS);
+  }
   for (const { key, values: v } of form.decisions) {
     req("decisions", key, "id", v.id);
     req("decisions", key, "titulo", v.titulo);
@@ -959,7 +1472,7 @@ export interface FieldLocation {
   label: string;
 }
 
-const SECTION_OF: Record<string, Exclude<FormSection11, "general">> = {
+const SECTION_OF: Record<string, Exclude<FormSection, "general">> = {
   product_tree: "tree",
   needs: "needs",
   requirements: "requirements",
@@ -967,7 +1480,19 @@ const SECTION_OF: Record<string, Exclude<FormSection11, "general">> = {
   budgets: "budgets",
   verifications: "verifications",
   decisions: "decisions",
+  mission: "mission",
+  stakeholders: "stakeholders",
+  moes: "moes",
+  scenarios: "scenarios",
+  validations: "validations",
 };
+
+/** Campo editado de una fila (`head` de `tail`); `source` lleva a la cita si la fila tiene fuente. */
+function mapRowField(tail: string, edited: readonly string[], withSource: boolean): string | null {
+  const head = tail.split(".")[0];
+  if (withSource && head === "source") return "cita";
+  return head !== "source" && edited.includes(head) ? head : null;
+}
 
 /** `.N` o `[ID]` al principio de `rest`, y lo que queda detrás. */
 function takeSelector(rest: string): { index: number | null; id: string | null; tail: string } | null {
@@ -1031,7 +1556,26 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   if (c === "descripcion") return general("descripcion");
   if (c === "version") return general("version", REVIEW_STEP);
 
-  const m = /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions)(.*)$/.exec(c);
+  // La misión es un bloque único: `mission`, `mission.source`, `mission.objetivos.1`… (sin fila no hay
+  // controles todavía, pero el hallazgo sigue siendo del paso 2).
+  const mm = /^mission(?:\.(.*))?$/.exec(c);
+  if (mm) {
+    const field = mm[1] === undefined ? null : mapRowField(mm[1], EDITED_MISSION, true);
+    return {
+      step: SECTION_STEP.mission,
+      section: "mission",
+      rowKey: MISSION_ROW,
+      subRowKey: null,
+      field,
+      domId: fieldDomId("mission", MISSION_ROW, field ?? "problema"),
+      label: field ?? "",
+    };
+  }
+
+  const m =
+    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations)(.*)$/.exec(
+      c,
+    );
   if (!m) return null;
   const section = SECTION_OF[m[1]];
   const sel = takeSelector(m[2]);
@@ -1062,6 +1606,22 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   if (section === "requirements") {
     const row = pick(form.requirements, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapRequirementField(sel.tail)) : null;
+  }
+  if (section === "stakeholders") {
+    const row = pick(form.stakeholders, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_STAKEHOLDER, true)) : null;
+  }
+  if (section === "moes") {
+    const row = pick(form.moes, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_MOE, true)) : null;
+  }
+  if (section === "scenarios") {
+    const row = pick(form.scenarios, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_SCENARIO, true)) : null;
+  }
+  if (section === "validations") {
+    const row = pick(form.validations, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_VALIDATION, false)) : null;
   }
   if (section === "verifications" || section === "decisions") {
     const [rows, edited] =
@@ -1120,7 +1680,7 @@ export function formDraftKey(form: SystemForm): string {
 }
 
 export function serializeDraft(form: SystemForm): string {
-  return JSON.stringify({ schema: 2, form });
+  return JSON.stringify({ schema: 3, form });
 }
 
 /**
@@ -1138,6 +1698,27 @@ function draftV1toV2(f: Obj): Obj {
     needs: needRows(needs),
     verifications: verificationRows(verifications),
     decisions: decisionRows(decisions),
+  };
+}
+
+/**
+ * Formulario de un borrador `schema: 2` (anterior a la 2.0) con la forma del 3. Nada se pierde: en una
+ * copia de una baseline 2.0 hecha con la vista 1.1 las cinco secciones 2.0 iban en `specExtras`, y de
+ * ahí salen las filas (como en `formFromSpec`); los campos 2.0 de una necesidad o de un requisito los
+ * pone `draftRows` desde su fila original. Un borrador es de una versión por publicar: sube a 2.0.
+ */
+function draftV2toV3(f: Obj): Obj {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const { mission, stakeholders, moes, scenarios, validations, ...specExtras } = extras;
+  return {
+    ...f,
+    specExtras: isObj(f.specExtras) ? specExtras : f.specExtras,
+    sysSchemaVersion: PUBLISH_VERSION,
+    mission: missionRow(mission),
+    stakeholders: stakeholderRows(stakeholders),
+    moes: moeRows(moes),
+    scenarios: scenarioRows(scenarios),
+    validations: validationRows(validations),
   };
 }
 
@@ -1180,8 +1761,9 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16). Un `schema: 1` se migra al leerlo. Un borrador es siempre de una versión por publicar, así
- * que uno 1.0 sale en 1.1: la conversión no inventa contenido (D-394).
+ * (T-19-16, T-20-20). Un `schema: 1` o `2` se migra en cadena al leerlo (1 → 2 → 3). Un borrador es
+ * siempre de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la
+ * conversión no inventa contenido (D-394, D-411).
  */
 export function parseDraft(text: string): SystemForm | null {
   let data: unknown;
@@ -1190,8 +1772,9 @@ export function parseDraft(text: string): SystemForm | null {
   } catch {
     return null;
   }
-  if (!isObj(data) || (data.schema !== 1 && data.schema !== 2) || !isObj(data.form)) return null;
-  const f = data.schema === 1 ? draftV1toV2(data.form) : data.form;
+  if (!isObj(data) || (data.schema !== 1 && data.schema !== 2 && data.schema !== 3) || !isObj(data.form)) return null;
+  const f =
+    data.schema === 1 ? draftV2toV3(draftV1toV2(data.form)) : data.schema === 2 ? draftV2toV3(data.form) : data.form;
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -1212,6 +1795,14 @@ export function parseDraft(text: string): SystemForm | null {
   const verifications = draftRows(f.verifications, blankVerificationValues, verificationValues);
   const decisions = draftRows(f.decisions, blankDecisionValues, decisionValues);
   if (!tree || !needs || !requirements || !interfaces || !budgets || !verifications || !decisions) return null;
+  // 2.0: la misión es una fila o `null` (la clave tiene que estar); el resto, listas de filas.
+  if (!("mission" in f)) return null;
+  const missionList = f.mission === null ? [] : draftRows([f.mission], blankMissionValues, missionValues);
+  const stakeholders = draftRows(f.stakeholders, blankStakeholderValues, stakeholderValues);
+  const moes = draftRows(f.moes, blankMoeValues, moeValues);
+  const scenarios = draftRows(f.scenarios, blankScenarioValues, scenarioValues);
+  const validations = draftRows(f.validations, blankValidationCaseValues, validationCaseValues);
+  if (!missionList || !stakeholders || !moes || !scenarios || !validations) return null;
   return {
     registryName,
     version,
@@ -1225,6 +1816,11 @@ export function parseDraft(text: string): SystemForm | null {
     budgets,
     verifications,
     decisions,
+    mission: missionList[0] ?? null,
+    stakeholders,
+    moes,
+    scenarios,
+    validations,
     specExtras,
     specKeys,
   };
@@ -1245,7 +1841,7 @@ export function findingsByStep(findings: { errors: Finding[]; warnings: Finding[
 // ── Diff por sección ─────────────────────────────────────────────────────────
 
 export type DiffRowSection11 = FormSection11 | "risks" | "qois_sistema";
-export type DiffRowSection = DiffRowSection11;
+export type DiffRowSection = FormSection | "risks" | "qois_sistema";
 
 export interface DiffChangeRow {
   campo: string;
@@ -1263,25 +1859,42 @@ export interface DiffSectionRows {
 
 /** Secciones que sólo existen en 1.1: con las dos specs en 1.0 salen si traen cambios. */
 const SECTIONS_11: readonly string[] = ["needs", "verifications", "decisions"];
+/** Secciones que sólo existen en 2.0: sin ninguna spec 2.0 salen sólo si traen cambios. */
+const SECTIONS_20: readonly string[] = ["mission", "stakeholders", "moes", "scenarios", "validations"];
 
+/**
+ * Secciones del diff en el orden de los pasos. `mission` es un objeto: `qse_core.diff` lleva sus
+ * cambios a `general` (`/mission/...`), y aquí se separan en su propia fila.
+ */
 const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "tree", key: "product_tree" },
+  { section: "mission", key: "mission" },
+  { section: "stakeholders", key: "stakeholders" },
   { section: "needs", key: "needs" },
+  { section: "moes", key: "moes" },
+  { section: "scenarios", key: "scenarios" },
   { section: "requirements", key: "requirements" },
   { section: "interfaces", key: "interfaces" },
   { section: "budgets", key: "budgets" },
   { section: "verifications", key: "verifications" },
+  { section: "validations", key: "validations" },
   { section: "decisions", key: "decisions" },
   { section: "risks", key: "risks" },
   { section: "qois_sistema", key: "qois_sistema" },
 ];
 
+/** ¿Es un cambio de la misión (`/mission` o `/mission/...`)? */
+function isMissionChange(campo: string): boolean {
+  return campo === "/mission" || campo.startsWith("/mission/");
+}
+
 function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   const rows = rowsOf(spec ? (spec as Obj)[key] : null);
   const row = rows.find((r) => r.id === id) ?? rows.find((r) => r.nombre === id);
   if (!row) return "";
-  // `titulo` va antes que `texto`: una decisión tiene los dos.
-  for (const k of ["nombre", "titulo", "texto", "parametro", "descripcion"]) {
+  // `titulo` va antes que `texto`: una decisión tiene los dos. Un caso de validación no tiene nombre:
+  // se nombra por su criterio.
+  for (const k of ["nombre", "titulo", "texto", "parametro", "criterio", "descripcion"]) {
     if (typeof row[k] === "string" && row[k] !== "") return row[k] as string;
   }
   return "";
@@ -1291,28 +1904,53 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
  * Filas del diff del servidor por sección con el texto de cada fila (`nombre`, `titulo`, `texto` o
  * `parametro`): añadidas y modificadas desde el borrador, eliminadas desde la base. Siempre las
  * secciones editables en el orden de los pasos (General con los cambios de nombre, descripción o
- * versión de esquema), las de la 1.1 si alguna de las dos specs lo es; riesgos y QoIs de sistema sólo
- * si el servidor trae cambios en ellos.
+ * versión de esquema), las de la 1.1 si alguna de las dos specs lo es y las de la 2.0 si alguna lo es
+ * (la misión, con los cambios `/mission/...` de `general`); riesgos y QoIs de sistema sólo si el
+ * servidor trae cambios en ellos.
  */
 export function diffRowsBySection(
   diff: SystemDiff,
   baseSpec: SystemSpecJson | null,
   draftSpec: SystemSpecJson,
 ): DiffSectionRows[] {
+  const generalChanges = diff.secciones.general?.cambios ?? [];
+  const toRow = (ch: { campo: string; antes: unknown; despues: unknown; unidad?: string | null }): DiffChangeRow => ({
+    campo: ch.campo,
+    antes: ch.antes,
+    despues: ch.despues,
+    unidad: ch.unidad ?? null,
+  });
+  const missionChanges = generalChanges.filter((ch) => isMissionChange(ch.campo)).map(toRow);
   const out: DiffSectionRows[] = [
     {
       section: "general",
       added: [],
       removed: [],
-      modified: (diff.secciones.general?.cambios ?? []).map((ch) => ({
-        id: ch.campo,
-        text: "",
-        changes: [{ campo: ch.campo, antes: ch.antes, despues: ch.despues, unidad: ch.unidad ?? null }],
-      })),
+      modified: generalChanges
+        .filter((ch) => !isMissionChange(ch.campo))
+        .map((ch) => ({ id: ch.campo, text: "", changes: [toRow(ch)] })),
     },
   ];
   const schema11 = is11(draftSpec.sys_schema_version) || is11(baseSpec?.sys_schema_version);
+  const schema20 = is20(draftSpec.sys_schema_version) || is20(baseSpec?.sys_schema_version);
   for (const { section, key } of DIFF_SECTIONS) {
+    if (section === "mission") {
+      const problema = (spec: SystemSpecJson | null) => {
+        const m = spec ? (spec as Obj).mission : null;
+        return isObj(m) ? str(m.problema) : "";
+      };
+      const rows: DiffSectionRows = {
+        section,
+        added: [],
+        removed: [],
+        modified:
+          missionChanges.length > 0
+            ? [{ id: "mission", text: problema(draftSpec) || problema(baseSpec), changes: missionChanges }]
+            : [],
+      };
+      if (schema20 || rows.modified.length > 0) out.push(rows);
+      continue;
+    }
     const sec = diff.secciones[key];
     const rows: DiffSectionRows = {
       section,
@@ -1324,7 +1962,11 @@ export function diffRowsBySection(
         changes: m.cambios.map((ch) => ({ campo: ch.campo, antes: ch.antes, despues: ch.despues, unidad: ch.unidad ?? null })),
       })),
     };
-    const editable = section !== "risks" && section !== "qois_sistema" && (schema11 || !SECTIONS_11.includes(section));
+    const editable =
+      section !== "risks" &&
+      section !== "qois_sistema" &&
+      (schema11 || !SECTIONS_11.includes(section)) &&
+      (schema20 || !SECTIONS_20.includes(section));
     if (editable || rows.added.length + rows.removed.length + rows.modified.length > 0) out.push(rows);
   }
   return out;

@@ -18,6 +18,10 @@
 //   1.0 conserva sus cinco pestañas (D-396). Con esas pestañas pedidas en una 1.0 se ve Requisitos.
 // - Firma (17-10, D-347): el rail abre `SignBaselineDialog` con el veredicto listo; tras aprobar
 //   se reevalúa con la misma campaña y el rail pinta la aprobación que devuelve el servidor.
+// - Esquema 2.0 (fase 20, SYS-44..46, D-414): nueve pestañas con «Misión y ConOps» y «Validación»; la
+//   matriz es `verdict.validacion`, la misma evaluación que decide G6 en el rail. Registrar o revocar
+//   una validación recalcula el veredicto y resalta la fila 2 s. Una 1.1 conserva sus siete pestañas
+//   y una 1.0 sus cinco, sin ningún control de esta fase.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -34,6 +38,7 @@ import {
 import {
   homeNode,
   isSpec11,
+  isSpec20,
   measurableRequirements,
   nodeStatuses,
   requirementTrace,
@@ -56,22 +61,28 @@ import { CampaignsPanel } from "./CampaignsPanel";
 import { CausesPanel } from "./CausesPanel";
 import { DecisionsPanel } from "./DecisionsPanel";
 import { N2Panel } from "./N2Panel";
+import { MissionPanel, type MissionFocus } from "./MissionPanel";
 import { NeedsPanel, type FocusRequest } from "./NeedsPanel";
 import { ProductTree } from "./ProductTree";
 import { RequirementsPanel } from "./RequirementsPanel";
+import { RevokeValidationDialog, type RevokeTarget } from "./RevokeValidationDialog";
 import { EvidenceDialog, type EvidenceTarget } from "./EvidenceDialog";
 import { VcrmPanel, evidenceAction, type WaivableCause } from "./VcrmPanel";
 import { SignBaselineDialog } from "./SignBaselineDialog";
+import { ValidationDialog, validationTargetForNeed, type ValidationTarget } from "./ValidationDialog";
+import { ValidationPanel, type ValidationFocus } from "./ValidationPanel";
 import { WaiverDialog } from "./WaiverDialog";
 import { FOCUS_RING, SysButton, SysCard } from "./ui";
 
 export type WorkspaceTab =
+  | "mission"
   | "needs"
   | "requirements"
   | "interfaces"
   | "budgets"
   | "campaigns"
   | "vcrm"
+  | "validation"
   | "decisions";
 
 /** Pestañas del espacio de trabajo; Necesidades y Decisiones, sólo en una baseline 1.1. */
@@ -87,6 +98,16 @@ const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "decisions", labelKey: "systems.ws.tabs.decisions", tree: false },
 ];
 const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
+/**
+ * Pestañas de una baseline 2.0 en el orden del ciclo de la misión a la validación [C-3]; «Validación»
+ * va justo detrás de «Verificación (VCRM)». Las dos nuevas ocultan el árbol (20-UI-SPEC §S4′).
+ */
+const TABS_2_0: typeof TABS = [
+  { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
+  ...TABS.filter((x) => x.id !== "decisions"),
+  { id: "validation", labelKey: "systems.ws.tabs.validation", tree: false },
+  ...TABS.filter((x) => x.id === "decisions"),
+];
 
 type LoadState =
   | { phase: "loading" }
@@ -158,6 +179,11 @@ export function WorkspaceView({
   const [highlightRequest, setHighlightRequest] = useState<{ rowId: string; nonce: number } | null>(null);
   const [needRequest, setNeedRequest] = useState<FocusRequest | null>(null);
   const [decisionRequest, setDecisionRequest] = useState<FocusRequest | null>(null);
+  // 2.0: foco en Misión y ConOps y en Validación; diálogos humanos de validación (D-422, D-425).
+  const [missionFocus, setMissionFocus] = useState<MissionFocus | null>(null);
+  const [validationFocus, setValidationFocus] = useState<ValidationFocus | null>(null);
+  const [validationTarget, setValidationTarget] = useState<ValidationTarget | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<RevokeTarget | null>(null);
   // Registros humanos (D-345): se remontan en cada apertura para empezar limpios.
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceTarget | null>(null);
   const [waiverAviso, setWaiverAviso] = useState<CauseWaiverHint | null>(null);
@@ -173,8 +199,9 @@ export function WorkspaceView({
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const spec = load.phase === "ready" ? load.data.spec : null;
-  const visibleTabs = useMemo(() => (isSpec11(spec) ? TABS : TABS_1_0), [spec]);
-  // Se deriva, no se guarda: al volver a una 1.1 reaparece la pestaña pedida.
+  const is20 = isSpec20(spec);
+  const visibleTabs = useMemo(() => (isSpec20(spec) ? TABS_2_0 : isSpec11(spec) ? TABS : TABS_1_0), [spec]);
+  // Se deriva, no se guarda: al volver a una 1.1 (o 2.0) reaparece la pestaña pedida.
   const currentTab: WorkspaceTab = visibleTabs.some((x) => x.id === tab) ? tab : "requirements";
   const showTree = visibleTabs.find((x) => x.id === currentTab)?.tree ?? true;
 
@@ -304,6 +331,8 @@ export function WorkspaceView({
     setHighlightRequest(null);
     setNeedRequest(null);
     setDecisionRequest(null);
+    setMissionFocus(null);
+    setValidationFocus(null);
   };
   /** «Abrir requisito»: Requisitos con el nodo del requisito seleccionado y su fila resaltada. */
   const onOpenRequirement = (reqId: string) => {
@@ -343,6 +372,10 @@ export function WorkspaceView({
     else if (spec?.needs?.some((n) => n.id === id)) onOpenNeed(id);
     else if (spec?.verifications?.some((v) => v.id === id)) onOpenVerification(id);
     else if (spec?.decisions?.some((d) => d.id === id)) onOpenDecision(id);
+    else if (is20 && spec?.stakeholders?.some((s) => s.id === id)) openMission("stakeholder", id);
+    else if (is20 && spec?.scenarios?.some((s) => s.id === id)) openMission("scenario", id);
+    else if (is20 && spec?.moes?.some((m) => m.id === id)) openValidation("moe", id);
+    else if (is20 && spec?.validations?.some((v) => v.id === id)) openValidation("validation", id);
     else if (spec?.product_tree?.some((n) => n.id === id)) {
       clearRequests();
       selectNode(id);
@@ -358,6 +391,55 @@ export function WorkspaceView({
   const onViewVcrmRow = (rowId: string) => {
     nonceRef.current += 1;
     setHighlightRequest({ rowId, nonce: nonceRef.current });
+  };
+  // ── 2.0 (fase 20) ──────────────────────────────────────────────────────────
+  /** Abre Misión y ConOps en una tarjeta o fila y la resalta 2 s (un escenario se despliega). */
+  function openMission(kind: MissionFocus["kind"], id = "") {
+    clearRequests();
+    nonceRef.current += 1;
+    setMissionFocus({ kind, id, nonce: nonceRef.current });
+    onTabChange("mission");
+  }
+  /** Abre Validación en el bloque A, una MoE, una necesidad (desplegada) o un caso `VAL-…`. */
+  function openValidation(kind: ValidationFocus["kind"], id = "") {
+    clearRequests();
+    nonceRef.current += 1;
+    setValidationFocus({ kind, id, nonce: nonceRef.current });
+    onTabChange("validation");
+  }
+  /** Fila de la matriz por necesidad, si la necesidad está en la matriz del servidor. */
+  const validationNeedRow = (needId: string) => verdict?.validacion?.necesidades?.find((n) => n.id === needId) ?? null;
+  /**
+   * «Registrar validación» desde una causa de G6: sin casos activos, el diálogo sobre la necesidad;
+   * con casos, la fila de la necesidad desplegada, porque el acto va a cada caso (D-425).
+   */
+  const recordValidationForNeed = (needId: string) => {
+    const row = validationNeedRow(needId);
+    if (row && row.n_casos_activos === 0 && verdict?.campana) {
+      setDialogKey((n) => n + 1);
+      setValidationTarget(validationTargetForNeed(row));
+    } else {
+      openValidation("need", needId);
+    }
+  };
+  const openValidationDialog = (target: ValidationTarget) => {
+    setDialogKey((n) => n + 1);
+    setValidationTarget(target);
+  };
+  const openRevokeDialog = (target: RevokeTarget) => {
+    setDialogKey((n) => n + 1);
+    setRevokeTarget(target);
+  };
+  /**
+   * Tras registrar o revocar: se cierra el diálogo, se recalcula el veredicto con la misma campaña y
+   * la fila del objetivo se resalta 2 s en cuanto la matriz vuelve a estar lista.
+   */
+  const onValidationWritten = (objetivoId: string) => {
+    setValidationTarget(null);
+    setRevokeTarget(null);
+    retryVerdict();
+    const isCase = spec?.validations?.some((v) => v.id === objetivoId) === true;
+    openValidation(isCase ? "validation" : "need", objetivoId);
   };
 
   /**
@@ -489,6 +571,13 @@ export function WorkspaceView({
     retryVerdict();
   };
 
+  // Con nueve pestañas la barra desborda: la activa (por teclado o por un enlace) se trae a la vista.
+  const activeTabIndex = visibleTabs.findIndex((x) => x.id === currentTab);
+  useEffect(() => {
+    if (activeTabIndex < 0) return;
+    tabRefs.current[activeTabIndex]?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+  }, [activeTabIndex]);
+
   const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     let next: number | null = null;
     if (e.key === "ArrowRight") next = (i + 1) % visibleTabs.length;
@@ -497,7 +586,9 @@ export function WorkspaceView({
     else if (e.key === "End") next = visibleTabs.length - 1;
     if (next === null) return;
     e.preventDefault();
-    tabRefs.current[next]?.focus();
+    const el = tabRefs.current[next];
+    el?.focus();
+    el?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   };
 
   // ── Fallo de la versión ────────────────────────────────────────────────────
@@ -647,6 +738,31 @@ export function WorkspaceView({
         onClose={() => setWaiverAviso(null)}
         onRecorded={onHumanRecorded}
       />
+      {is20 ? (
+        <>
+          <ValidationDialog
+            key={`validation-${dialogKey}`}
+            open={validationTarget !== null}
+            name={name}
+            version={version}
+            systemName={title}
+            target={validationTarget}
+            campaign={verdict?.campana ?? null}
+            moes={verdict?.validacion?.moes ?? []}
+            onClose={() => setValidationTarget(null)}
+            onRecorded={onValidationWritten}
+          />
+          <RevokeValidationDialog
+            key={`revoke-${dialogKey}`}
+            open={revokeTarget !== null}
+            name={name}
+            version={version}
+            target={revokeTarget}
+            onClose={() => setRevokeTarget(null)}
+            onRevoked={onValidationWritten}
+          />
+        </>
+      ) : null}
       {signVerdict ? (
         <SignBaselineDialog
           key={`sign-${dialogKey}`}
@@ -682,6 +798,9 @@ export function WorkspaceView({
           gap: 24,
           padding: "0 24px",
           borderBottom: "1px solid var(--sys-divider)",
+          overflowX: "auto",
+          scrollbarWidth: "thin",
+          flexShrink: 0,
         }}
       >
         {visibleTabs.map((x, i) => {
@@ -759,8 +878,45 @@ export function WorkspaceView({
                 <Skeleton key={k} style={{ height: 44 }} />
               ))}
             </div>
+          ) : currentTab === "mission" ? (
+            <MissionPanel
+              spec={spec}
+              focus={missionFocus}
+              onOpenNeed={onOpenNeed}
+              onOpenStakeholder={(id) => openMission("stakeholder", id)}
+              onOpenScenario={(id) => openMission("scenario", id)}
+            />
+          ) : currentTab === "validation" ? (
+            <ValidationPanel
+              name={name}
+              version={version}
+              verdict={verdict}
+              verdictLoading={verdictState.status === "loading"}
+              onRetry={retryVerdict}
+              focus={validationFocus}
+              scenarioIds={new Set((spec.scenarios ?? []).map((s) => s.id))}
+              onFocus={(kind, id) => openValidation(kind, id)}
+              onOpenNeed={onOpenNeed}
+              onOpenScenario={(id) => openMission("scenario", id)}
+              onRecord={openValidationDialog}
+              onRevoke={openRevokeDialog}
+            />
           ) : currentTab === "needs" ? (
-            <NeedsPanel spec={spec} focusRequest={needRequest} onOpenRequirement={onOpenRequirement} />
+            is20 ? (
+              <NeedsPanel
+                spec={spec}
+                focusRequest={needRequest}
+                onOpenRequirement={onOpenRequirement}
+                verdict={verdict}
+                verdictLoading={verdictState.status === "loading"}
+                onRetryVerdict={retryVerdict}
+                onOpenStakeholder={(id) => openMission("stakeholder", id)}
+                onOpenMoe={(id) => openValidation("moe", id)}
+                onOpenValidationNeed={(id) => openValidation("need", id)}
+              />
+            ) : (
+              <NeedsPanel spec={spec} focusRequest={needRequest} onOpenRequirement={onOpenRequirement} />
+            )
           ) : currentTab === "decisions" ? (
             <DecisionsPanel spec={spec} focusRequest={decisionRequest} onOpenRef={onOpenRef} />
           ) : currentTab === "requirements" ? (
@@ -773,6 +929,7 @@ export function WorkspaceView({
               onSelectNode={selectNode}
               focusRequest={focusRequest}
               onOpenNeed={onOpenNeed}
+              onOpenMoe={is20 ? (id) => openValidation("moe", id) : undefined}
             />
           ) : currentTab === "interfaces" ? (
             <N2Panel
@@ -848,6 +1005,18 @@ export function WorkspaceView({
                   onRecordEvidence={openEvidence}
                   onRequestWaiver={openWaiver}
                   canRecordFor={canRecordFor}
+                  {...(is20
+                    ? {
+                        onOpenMission: () => openMission("mission"),
+                        onOpenStakeholder: (id: string | null) =>
+                          id ? openMission("stakeholder", id) : openMission("stakeholders"),
+                        onOpenScenario: (id: string | null) => (id ? openMission("scenario", id) : openMission("scenarios")),
+                        onOpenMoe: (id: string | null) => (id ? openValidation("moe", id) : openValidation("moes")),
+                        onViewValidation: (kind: "need" | "validation", id: string) => openValidation(kind, id),
+                        onRecordValidationForNeed: recordValidationForNeed,
+                        canRecordValidation: verdict?.campana != null,
+                      }
+                    : {})}
                 />
               ) : null}
             </div>

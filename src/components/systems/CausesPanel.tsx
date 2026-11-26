@@ -12,13 +12,16 @@
 //   servidor la aceptaría (`canRecordFor`) y «Solicitar dispensa» sólo si la causa trae `aviso`
 //   en G1/G2 (D-290, D-291): una necesidad acordada sin requisito no lo trae y no se dispensa (D-398).
 // - En 1.1 una causa enlaza también a la necesidad, al caso de verificación o a la decisión que nombra.
+// - En 2.0 (fase 20, §S9′, D-416, D-417, D-423) los avisos de G1 enlazan a la misión, los interesados,
+//   los escenarios o las MoE que nombra `causeTargets`; `necesidad_sin_validar` (G6) enlaza a la
+//   necesidad y a su fila de Validación y ofrece «Registrar validación», nunca dispensa ni evidencia.
 // - Esc cierra el panel y el espacio de trabajo devuelve el foco al gate.
 // - Reglas y mensajes del servidor como nodos de texto (T-17-34).
 
-import { useEffect, useEffectEvent, useMemo, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleX, LoaderCircle, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { causeTargets, gateDisplay, ruleCopyKey } from "@/lib/systemsModel";
+import { causeTargets, gateDisplay, isSpec20, ruleCopyKey } from "@/lib/systemsModel";
 import type { SystemSpecJson, Verdict } from "@/lib/systemsTypes";
 import { isWaivableCause, type WaivableCause } from "./VcrmPanel";
 import { FOCUS_RING, StatusGlyph, SysButton, TONES } from "./ui";
@@ -39,6 +42,13 @@ export function CausesPanel({
   onRecordEvidence,
   onRequestWaiver,
   canRecordFor,
+  onOpenMission,
+  onOpenStakeholder,
+  onOpenScenario,
+  onOpenMoe,
+  onViewValidation,
+  onRecordValidationForNeed,
+  canRecordValidation = false,
 }: {
   /** Id del gate abierto (G1–G6). */
   gate: string;
@@ -55,8 +65,24 @@ export function CausesPanel({
   onRecordEvidence: (id: string) => void;
   onRequestWaiver: (cause: WaivableCause) => void;
   canRecordFor: (id: string) => boolean;
+  // 2.0 (sólo se pasan bajo `isSpec20`).
+  /** «Abrir misión»: tarjeta Misión de Misión y ConOps. */
+  onOpenMission?: () => void;
+  /** «Abrir interesados»: su fila si la causa nombra uno, si no la tarjeta. */
+  onOpenStakeholder?: (id: string | null) => void;
+  /** «Abrir escenarios»: su fila (desplegada) si la causa nombra uno, si no la tarjeta. */
+  onOpenScenario?: (id: string | null) => void;
+  /** «Abrir medidas de efectividad»: su fila en Validación o el bloque A. */
+  onOpenMoe?: (id: string | null) => void;
+  /** «Ver fila de validación»: la necesidad (desplegada) o el caso `VAL-…` en Validación. */
+  onViewValidation?: (kind: "need" | "validation", id: string) => void;
+  /** «Registrar validación» de una necesidad sin validar (G6). */
+  onRecordValidationForNeed?: (needId: string) => void;
+  /** ¿Hay campaña evaluada que citar? Sin ella no se puede registrar una validación. */
+  canRecordValidation?: boolean;
 }) {
   const t = useT();
+  const uid = useId();
   const g = verdict?.gates?.find((x) => x.gate === gate) ?? null;
   const display = g ? gateDisplay(g) : null;
   const blocked = display === "bloqueado";
@@ -69,6 +95,15 @@ export function CausesPanel({
       needIds: new Set((spec.needs ?? []).map((n) => n.id)),
       verificationIds: new Set((spec.verifications ?? []).map((v) => v.id)),
       decisionIds: new Set((spec.decisions ?? []).map((d) => d.id)),
+      // Destinos 2.0: sólo en una spec 2.0 (sin estos conjuntos `causeTargets` no los resuelve).
+      ...(isSpec20(spec)
+        ? {
+            stakeholderIds: new Set((spec.stakeholders ?? []).map((s) => s.id)),
+            moeIds: new Set((spec.moes ?? []).map((m) => m.id)),
+            scenarioIds: new Set((spec.scenarios ?? []).map((s) => s.id)),
+            validationIds: new Set((spec.validations ?? []).map((v) => v.id)),
+          }
+        : {}),
     }),
     [spec, verdict],
   );
@@ -209,10 +244,50 @@ export function CausesPanel({
             if (decisionId && onOpenDecision) {
               links.push({ key: "decision", label: t("systems.causes.openDecision"), open: () => onOpenDecision(decisionId) });
             }
+            // 2.0: el destino sale de `causeTargets` (sección y fila), no del nombre de la regla.
+            const { section, stakeholderId, scenarioId, moeId, validationId } = target;
+            if ((section === "mission" || section === "metadatos") && onOpenMission) {
+              links.push({ key: "mission", label: t("systems.causes.openMission"), open: onOpenMission });
+            }
+            if (section === "stakeholders" && onOpenStakeholder) {
+              links.push({
+                key: "stakeholders",
+                label: t("systems.causes.openStakeholders"),
+                open: () => onOpenStakeholder(stakeholderId ?? null),
+              });
+            }
+            if (section === "scenarios" && onOpenScenario) {
+              links.push({
+                key: "scenarios",
+                label: t("systems.causes.openScenarios"),
+                open: () => onOpenScenario(scenarioId ?? null),
+              });
+            }
+            if (section === "moes" && onOpenMoe) {
+              links.push({ key: "moes", label: t("systems.causes.openMoes"), open: () => onOpenMoe(moeId ?? null) });
+            }
+            if (section === "validations" && validationId && onViewValidation) {
+              links.push({
+                key: "validation",
+                label: t("systems.causes.viewValidationRow"),
+                open: () => onViewValidation("validation", validationId),
+              });
+            }
+            // G6 `necesidad_sin_validar` (D-424): no es dispensable ni admite evidencia humana.
+            const unvalidatedNeed = cause.regla === "necesidad_sin_validar" && needId ? needId : null;
+            if (unvalidatedNeed && onViewValidation) {
+              links.push({
+                key: "validation-need",
+                label: t("systems.causes.viewValidationRow"),
+                open: () => onViewValidation("need", unvalidatedNeed),
+              });
+            }
             const ruleKey = ruleCopyKey(cause.regla);
             const recordId = reqTarget ?? verificationId ?? null;
-            const canRecord = recordId !== null && canRecordFor(recordId);
-            const waivable = isWaivableCause(g.gate, cause) ? cause : null;
+            const canRecord = unvalidatedNeed === null && recordId !== null && canRecordFor(recordId);
+            const waivable = unvalidatedNeed === null && isWaivableCause(g.gate, cause) ? cause : null;
+            const recordValidation = unvalidatedNeed !== null && onRecordValidationForNeed ? unvalidatedNeed : null;
+            const noCampaignId = `${uid}-no-campaign-${i}`;
             return (
               <li
                 key={`${cause.campo}-${cause.regla}-${i}`}
@@ -261,6 +336,24 @@ export function CausesPanel({
                         {t("systems.causes.waive")}
                       </SysButton>
                     ) : null}
+                  </div>
+                ) : null}
+                {recordValidation && onRecordValidationForNeed ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                    <SysButton
+                      variant="secondary"
+                      size="compact"
+                      disabled={!canRecordValidation}
+                      aria-describedby={canRecordValidation ? undefined : noCampaignId}
+                      onClick={() => onRecordValidationForNeed(recordValidation)}
+                    >
+                      {t("systems.causes.recordValidation")}
+                    </SysButton>
+                    {canRecordValidation ? null : (
+                      <span id={noCampaignId} style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+                        {t("systems.valMatrix.recordNoCampaign")}
+                      </span>
+                    )}
                   </div>
                 ) : null}
               </li>

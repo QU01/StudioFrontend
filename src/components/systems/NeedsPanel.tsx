@@ -12,12 +12,20 @@
 //   Requisitos y Decisiones.
 // - Textos del servidor como nodos de texto de React (T-19-18).
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
+//
+// En una baseline 2.0 (fase 20, 20-UI-SPEC §S5′, D-417) el «Interesado» resuelve `stakeholder_ids`
+// hacia Misión y ConOps y se añaden las columnas «MoE» y «Validación», que pintan el resultado y el
+// agregado que devuelve el servidor en `verdict.validacion`. En 1.1 la tabla no cambia (D-414).
+
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, CircleMinus, CircleX, type LucideIcon } from "lucide-react";
 import { useT, type Translate } from "@/lib/i18n";
-import { needCoverage, type NeedCoverageKind } from "@/lib/systemsModel";
-import type { EstadoRequisito, Prioridad, SystemSpecJson } from "@/lib/systemsTypes";
-import { FOCUS_RING, StatusChip, SysCard, type Tone } from "./ui";
+import { isSpec20, needCoverage, type NeedCoverageKind } from "@/lib/systemsModel";
+import type { EstadoRequisito, NeedJson, Prioridad, SystemSpecJson, Verdict } from "@/lib/systemsTypes";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MOE_RESULT_VISUAL } from "./ValidationDialog";
+import { needAggregateVisual } from "./ValidationPanel";
+import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
 const HIGHLIGHT_BG = "rgba(58,160,255,0.16)";
@@ -121,16 +129,48 @@ export function NeedsPanel({
   spec,
   focusRequest,
   onOpenRequirement,
+  verdict = null,
+  verdictLoading = false,
+  onRetryVerdict,
+  onOpenStakeholder,
+  onOpenMoe,
+  onOpenValidationNeed,
 }: {
   spec: SystemSpecJson;
   /** Necesidad que se abre desde otra pestaña o desde una causa de G1. */
   focusRequest: FocusRequest | null;
   onOpenRequirement: (reqId: string) => void;
+  // 2.0 (sólo se usan bajo `isSpec20`).
+  /** Veredicto con la campaña evaluada; `null` si carga o falló. */
+  verdict?: Verdict | null;
+  verdictLoading?: boolean;
+  onRetryVerdict?: () => void;
+  onOpenStakeholder?: (id: string) => void;
+  onOpenMoe?: (id: string) => void;
+  onOpenValidationNeed?: (id: string) => void;
 }) {
   const t = useT();
   const rows = useMemo(() => needCoverage(spec), [spec]);
   const { setRowRef, rowStyle } = useRowHighlight(focusRequest);
   const none = <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
+
+  // ── 2.0 ────────────────────────────────────────────────────────────────────
+  const is20 = isSpec20(spec);
+  const stakeholderById = useMemo(() => new Map((spec.stakeholders ?? []).map((s) => [s.id, s])), [spec]);
+  const hasActiveStakeholders = (spec.stakeholders ?? []).some((s) => s.estado !== "retirado");
+  /** MoE vigentes que listan cada necesidad en `need_ids`, en el orden de la spec. */
+  const moesByNeed = useMemo(() => {
+    const out = new Map<string, string[]>();
+    for (const m of spec.moes ?? []) {
+      if (m.estado === "retirado") continue;
+      for (const nid of new Set(m.need_ids ?? [])) out.set(nid, [...(out.get(nid) ?? []), m.id]);
+    }
+    return out;
+  }, [spec]);
+  const matrix = verdict?.validacion ?? null;
+  const evaluatedMoes = useMemo(() => new Map((matrix?.moes ?? []).map((m) => [m.id, m])), [matrix]);
+  const validationRows = useMemo(() => new Map((matrix?.necesidades ?? []).map((n) => [n.id, n])), [matrix]);
+  const validationFailed = is20 && !verdictLoading && matrix === null;
 
   const th: CSSProperties = {
     textAlign: "left",
@@ -160,6 +200,100 @@ export function NeedsPanel({
     cursor: "pointer",
     textAlign: "left",
   };
+  const small: CSSProperties = { fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" };
+  const chipList: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 4 };
+
+  /** «Interesado»: en 2.0 los interesados enlazados; si no hay, el texto heredado. */
+  const stakeholderCell = (need: NeedJson): ReactNode => {
+    if (!is20) return need.stakeholder || none;
+    const ids = [...new Set(need.stakeholder_ids ?? [])];
+    if (ids.length > 0) {
+      return (
+        <ul style={{ ...chipList, flexDirection: "column" }}>
+          {ids.map((id) => {
+            const st = stakeholderById.get(id);
+            return (
+              <li key={id}>
+                {st && onOpenStakeholder ? (
+                  <button
+                    type="button"
+                    className={`hover:underline ${FOCUS_RING}`}
+                    style={{ ...linkStyle, fontFamily: "inherit", fontSize: 14, lineHeight: 1.5 }}
+                    onClick={() => onOpenStakeholder(id)}
+                  >
+                    {st.nombre || id}
+                  </button>
+                ) : (
+                  <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-muted)" }}>{id}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      );
+    }
+    const warn = hasActiveStakeholders && need.estado !== "retirado";
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+        <span style={{ color: "var(--ink-muted)" }}>{need.stakeholder || t("systems.common.none")}</span>
+        {warn ? <StatusChip tone="warning" icon={CircleAlert} label={t("systems.needs.noLinkedStakeholder")} /> : null}
+      </div>
+    );
+  };
+
+  /** «MoE»: chips con el icono del resultado del servidor (texto en `title` y `aria-label`). */
+  const moesCell = (needId: string): ReactNode => {
+    const ids = moesByNeed.get(needId) ?? [];
+    if (ids.length === 0) return <span style={small}>{t("systems.needs.noMoes")}</span>;
+    if (verdictLoading) return <Skeleton style={{ height: 24, width: 96 }} />;
+    return (
+      <ul style={chipList}>
+        {ids.map((id) => {
+          const row = evaluatedMoes.get(id);
+          const visual = row ? (MOE_RESULT_VISUAL[row.estado] ?? MOE_RESULT_VISUAL.no_evaluable) : null;
+          const text = row ? `${id} · ${t(`systems.valMatrix.moeResults.${row.estado}`)}` : id;
+          const Icon = visual?.icon;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                title={text}
+                aria-label={text}
+                disabled={!onOpenMoe}
+                onClick={() => onOpenMoe?.(id)}
+                className={`inline-flex items-center hover:underline ${FOCUS_RING}`}
+                style={{ ...linkStyle, gap: 4 }}
+              >
+                {Icon && visual ? <Icon size={14} strokeWidth={1.5} color={TONES[visual.tone].text} aria-hidden /> : null}
+                {id}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+
+  /** «Validación»: el agregado que calcula el servidor; nunca se recalcula aquí (D-419). */
+  const validationCell = (needId: string): ReactNode => {
+    if (verdictLoading) return <Skeleton style={{ height: 24, width: 120 }} />;
+    const row = validationRows.get(needId);
+    if (!row) return none;
+    const agg = needAggregateVisual(row);
+    const chip = <StatusChip tone={agg.tone} icon={agg.icon} label={t(agg.labelKey)} />;
+    return onOpenValidationNeed ? (
+      <button
+        type="button"
+        className={FOCUS_RING}
+        style={{ padding: 0, border: "none", background: "transparent", cursor: "pointer", borderRadius: 9999 }}
+        onClick={() => onOpenValidationNeed(needId)}
+      >
+        {chip}
+      </button>
+    ) : (
+      chip
+    );
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -180,8 +314,19 @@ export function NeedsPanel({
           </p>
         </SysCard>
       ) : (
+        <>
+        {validationFailed ? (
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <span style={small}>{t("systems.valMatrix.evalFailed")}</span>
+            {onRetryVerdict ? (
+              <SysButton variant="ghost" size="compact" onClick={onRetryVerdict}>
+                {t("systems.common.retry")}
+              </SysButton>
+            ) : null}
+          </div>
+        ) : null}
         <SysCard padding={0} style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", minWidth: 960, borderCollapse: "collapse" }}>
+          <table style={{ width: "100%", minWidth: is20 ? 1120 : 960, borderCollapse: "collapse" }}>
             <thead>
               <tr>
                 <th style={th}>{t("systems.needs.cols.id")}</th>
@@ -191,6 +336,12 @@ export function NeedsPanel({
                 <th style={th}>{t("systems.needs.cols.priority")}</th>
                 <th style={th}>{t("systems.needs.cols.requirements")}</th>
                 <th style={th}>{t("systems.needs.cols.coverage")}</th>
+                {is20 ? (
+                  <>
+                    <th style={th}>{t("systems.needs.cols.moes")}</th>
+                    <th style={th}>{t("systems.needs.cols.validation")}</th>
+                  </>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -204,7 +355,7 @@ export function NeedsPanel({
                     style={rowStyle(need.id)}
                   >
                     <td style={{ ...td, fontFamily: MONO, color: "var(--ink-primary)", whiteSpace: "nowrap" }}>{need.id}</td>
-                    <td style={{ ...td, color: "var(--ink-primary)" }}>{need.stakeholder || none}</td>
+                    <td style={{ ...td, color: "var(--ink-primary)" }}>{stakeholderCell(need)}</td>
                     <td style={{ ...td, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>
                       {need.texto}
                       {need.rationale ? (
@@ -243,12 +394,19 @@ export function NeedsPanel({
                     <td style={td}>
                       <StatusChip tone={cov.tone} icon={cov.icon} label={t(cov.labelKey)} />
                     </td>
+                    {is20 ? (
+                      <>
+                        <td style={td}>{moesCell(need.id)}</td>
+                        <td style={td}>{validationCell(need.id)}</td>
+                      </>
+                    ) : null}
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </SysCard>
+        </>
       )}
     </div>
   );

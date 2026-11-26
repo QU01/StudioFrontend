@@ -10,6 +10,8 @@
 // - `focusRequest` hace lo mismo desde fuera (panel de causas de 17-09).
 // - Estado del requisito sólo desde el veredicto con la campaña evaluada (T-17-18); sin
 //   veredicto, «—». Textos del servidor como nodos de texto de React (T-17-17).
+// - En una baseline 2.0 (fase 20, §S5′) se añade al final la columna «MoE» con las `moe_ids` del
+//   requisito, enlazadas a la pestaña Validación (sólo traza).
 // - En una baseline 1.1 (fase 19, SYS-40) se añaden las necesidades que cubre cada requisito, su
 //   estado declarado y, bajo el texto, tipo, prioridad, estabilidad y responsable. La tabla de una 1.0
 //   no cambia.
@@ -20,6 +22,7 @@ import { useT } from "@/lib/i18n";
 import {
   homeNode,
   isSpec11,
+  isSpec20,
   isWaivedRequirement,
   requirementTrace,
   rowsForNode,
@@ -62,6 +65,7 @@ export function RequirementsPanel({
   onSelectNode,
   focusRequest,
   onOpenNeed,
+  onOpenMoe,
 }: {
   spec: SystemSpecJson;
   /** Veredicto con la campaña evaluada; `null` si carga o falló. */
@@ -73,6 +77,8 @@ export function RequirementsPanel({
   focusRequest: { reqId: string; nonce: number } | null;
   /** Abre una necesidad en su pestaña (sólo 1.1); sin él, los ids salen como texto. */
   onOpenNeed?: (needId: string) => void;
+  /** Abre una MoE en la pestaña Validación (sólo 2.0); sin él, los ids salen como texto. */
+  onOpenMoe?: (moeId: string) => void;
 }) {
   const t = useT();
   const trace = useMemo(() => requirementTrace(spec, verdict?.vcrm?.filas ?? null), [spec, verdict]);
@@ -81,8 +87,10 @@ export function RequirementsPanel({
     [spec],
   );
   const is11 = isSpec11(spec);
+  const is20 = isSpec20(spec);
   const reqById = useMemo(() => new Map((spec.requirements ?? []).map((r) => [r.id, r])), [spec]);
   const needIds = useMemo(() => new Set((spec.needs ?? []).map((n) => n.id)), [spec]);
+  const moeIds = useMemo(() => new Set((spec.moes ?? []).map((m) => m.id)), [spec]);
   const nodeName = (id: string | null): string => (id ? (nodeNames.get(id) ?? id) : t("systems.common.none"));
 
   // «Ver todos» sólo vale para el nodo en el que se pulsó: al cambiar de nodo vuelve el filtro.
@@ -264,6 +272,27 @@ export function RequirementsPanel({
     );
   };
 
+  /** MoE enlazadas al requisito (2.0, sólo traza: el resultado del requisito sigue en la VCRM). */
+  const moesCell = (row: TraceRow) => {
+    const ids = [...new Set(reqById.get(row.id)?.moe_ids ?? [])];
+    if (ids.length === 0) return <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
+    return (
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        {ids.map((id) => (
+          <li key={id}>
+            {onOpenMoe && moeIds.has(id) ? (
+              <button type="button" className={`hover:underline ${FOCUS_RING}`} style={linkStyle} onClick={() => onOpenMoe(id)}>
+                {id}
+              </button>
+            ) : (
+              <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-muted)" }}>{id}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  };
+
   /** Tipo, prioridad, estabilidad y responsable declarados (1.1); lo que falta no se enseña. */
   const metaLine = (row: TraceRow): string | null => {
     const req = reqById.get(row.id);
@@ -363,7 +392,7 @@ export function RequirementsPanel({
         </SysCard>
       ) : (
         <SysCard padding={0} style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", minWidth: is11 ? 1080 : 820, borderCollapse: "collapse" }}>
+          <table style={{ width: "100%", minWidth: is20 ? 1180 : is11 ? 1080 : 820, borderCollapse: "collapse" }}>
             <thead>
               <tr>
                 <th style={th}>{t("systems.req.cols.id")}</th>
@@ -378,6 +407,7 @@ export function RequirementsPanel({
                 <th style={th}>{t("systems.req.cols.status")}</th>
                 <th style={th}>{t("systems.req.cols.parent")}</th>
                 <th style={th}>{t("systems.req.cols.children")}</th>
+                {is20 ? <th style={th}>{t("systems.req.cols.moes")}</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -429,6 +459,7 @@ export function RequirementsPanel({
                       )}
                     </td>
                     <td style={td}>{childrenCell(row)}</td>
+                    {is20 ? <td style={td}>{moesCell(row)}</td> : null}
                   </tr>
                 );
               })}

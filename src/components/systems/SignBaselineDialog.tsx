@@ -223,6 +223,21 @@ export function SignBaselineDialog({
             {row(t("systems.sign.campaign"), snap.campaignId ?? t("systems.common.none"), true)}
             {row(t("systems.sign.verdict"), `sha256 ${truncHash(snap.sha)}`, true, snap.sha ?? undefined)}
             {row(t("systems.sign.signer"), user?.username || t("systems.common.none"), false)}
+            {/* 2.0 (fase 20, §S10): resumen de la Matriz de Validación de la foto revisada; en 1.0/1.1 no hay clave. */}
+            {v.validacion
+              ? row(
+                  t("systems.sign.validation"),
+                  `${t("systems.sign.validationValue", {
+                    v: v.validacion.resumen.n_acordadas_validadas,
+                    a: v.validacion.resumen.n_acordadas,
+                  })}${
+                    v.validacion.resumen.n_heredadas > 0
+                      ? ` ${t("systems.sign.inherited", { h: v.validacion.resumen.n_heredadas })}`
+                      : ""
+                  }`,
+                  false,
+                )
+              : null}
           </dl>
 
           <ul aria-label="G1–G6" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>

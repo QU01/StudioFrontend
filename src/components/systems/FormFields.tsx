@@ -17,7 +17,7 @@
 // de pantallas de Sistemas: el foco por id y el teclado funcionan sin portal.
 
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
 
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -68,6 +68,8 @@ interface FieldBase {
   minWidth?: number;
   /** Ocupa toda la fila de la rejilla. */
   wide?: boolean;
+  /** Pista fija bajo el control (p. ej. el motivo de un control deshabilitado), enlazada por `aria-describedby`. */
+  hint?: string;
 }
 
 export const FIELD_LABEL_STYLE: CSSProperties = {
@@ -97,13 +99,14 @@ function useFieldState(p: FieldBase) {
   const id = fieldDomId(p.section, p.rowKey, p.field);
   const error = p.errors[id];
   const errId = `${id}-err`;
+  const describedBy = [error ? errId : null, p.hint ? `${id}-hint` : null].filter(Boolean).join(" ");
   return {
     id,
     error,
     errId,
     aria: {
       "aria-invalid": error ? (true as const) : undefined,
-      "aria-describedby": error ? errId : undefined,
+      "aria-describedby": describedBy || undefined,
     },
   };
 }
@@ -152,6 +155,11 @@ function FieldShell({
         </span>
       )}
       {children}
+      {base.hint ? (
+        <span id={`${id}-hint`} style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+          {base.hint}
+        </span>
+      ) : null}
       {error ? (
         <span id={errId} style={{ fontSize: 12, lineHeight: 1.4, color: ERROR_TEXT }}>
           {shapeErrorText(error, t)}
@@ -168,6 +176,8 @@ export function TextField(
     value: string;
     onChange: (v: string) => void;
     multiline?: boolean;
+    /** Filas del textarea con `multiline` (3 por defecto). */
+    rows?: number;
     list?: string;
     placeholder?: string;
   },
@@ -180,7 +190,7 @@ export function TextField(
         <textarea
           id={s.id}
           value={props.value}
-          rows={3}
+          rows={props.rows ?? 3}
           disabled={props.disabled}
           placeholder={props.placeholder}
           onChange={(e) => props.onChange(e.target.value)}
@@ -408,6 +418,230 @@ export function MultiNodeField(
         </PopoverContent>
       </Popover>
     </FieldShell>
+  );
+}
+
+// ── Lista de textos [C-1] ────────────────────────────────────────────────────
+
+const ICON_BUTTON: CSSProperties = {
+  width: 36,
+  height: 36,
+  flexShrink: 0,
+  borderRadius: 10,
+  border: "1px solid transparent",
+  background: "transparent",
+  color: "var(--ink-muted)",
+};
+
+/** Primera letra en mayúscula (los anuncios empiezan por el nombre del ítem, que va en minúscula). */
+function capitalize(s: string): string {
+  return s.length > 0 ? s[0].toLocaleUpperCase() + s.slice(1) : s;
+}
+
+/**
+ * Lista de textos [C-1] (objetivos, supuestos, restricciones, intereses y pasos; 20-UI-SPEC §S2′): un
+ * input de una línea por ítem (textarea autoajustable de hasta 3 filas con `multiline`) con su número
+ * en mono 12 `--ink-dim`, y a la derecha botones de icono de 36 px: `ArrowUp`/`ArrowDown` sólo con
+ * `ordered` (donde el orden es contenido), que anuncian el movimiento en una región `aria-live`
+ * `polite`, y `Trash2`. Al pie, «Añadir {ítem}» compacto. Los ítems vacíos se descartan al guardar
+ * (`cleanList` de `systemsForm`).
+ *
+ * El id del campo (`fieldDomId(section, rowKey, field)`, el que usa «Ir al campo») lo lleva el input
+ * del primer ítem, o el botón «Añadir» si la lista está vacía; el resto de ítems usa `{id}-{n}`.
+ */
+export function FormListField(
+  props: FieldBase & {
+    items: string[];
+    onChange: (items: string[]) => void;
+    /** Singular del ítem en minúscula («objetivo»), para «Añadir {item}» y los `aria-label`. */
+    itemLabel: string;
+    ordered?: boolean;
+    multiline?: boolean;
+    placeholder?: string;
+  },
+) {
+  const t = useT();
+  const s = useFieldState(props);
+  const [announce, setAnnounce] = useState("");
+  const { items, itemLabel } = props;
+  const itemId = (i: number) => (i === 0 ? s.id : `${s.id}-${i + 1}`);
+
+  const setItem = (i: number, value: string) => props.onChange(items.map((x, j) => (j === i ? value : x)));
+  const remove = (i: number) => {
+    props.onChange(items.filter((_, j) => j !== i));
+    setAnnounce("");
+  };
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= items.length) return;
+    const next = [...items];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    props.onChange(next);
+    setAnnounce(capitalize(t("systems.form.listMoved", { item: itemLabel, n: from + 1, to: to + 1 })));
+    // El foco sigue al ítem movido: mismo botón en su nueva posición (o el otro si ése queda deshabilitado).
+    const dir = to < from ? "up" : "down";
+    const edge = (dir === "up" && to === 0) || (dir === "down" && to === items.length - 1);
+    const target = `${s.id}-${edge ? (dir === "up" ? "down" : "up") : dir}-${to}`;
+    window.requestAnimationFrame(() => document.getElementById(target)?.focus());
+  };
+  const add = () => {
+    props.onChange([...items, ""]);
+    const nextId = itemId(items.length);
+    window.requestAnimationFrame(() => document.getElementById(nextId)?.focus());
+  };
+
+  const control = (i: number, value: string) => {
+    const style = controlStyle(!!s.error && i === 0, props.mono, props.disabled);
+    const common = {
+      id: itemId(i),
+      value,
+      disabled: props.disabled,
+      placeholder: props.placeholder,
+      "aria-label": `${capitalize(itemLabel)} ${i + 1}`,
+      className: FOCUS_RING,
+      ...(i === 0 ? s.aria : {}),
+    };
+    if (props.multiline) {
+      const lines = value.split("\n").length;
+      return (
+        <textarea
+          {...common}
+          rows={Math.min(3, Math.max(1, lines))}
+          onChange={(e) => setItem(i, e.target.value)}
+          style={{ ...style, padding: "7px 10px", resize: "vertical" }}
+        />
+      );
+    }
+    return (
+      <input
+        {...common}
+        type="text"
+        spellCheck={props.mono ? false : undefined}
+        autoComplete="off"
+        onChange={(e) => setItem(i, e.target.value)}
+        style={style}
+      />
+    );
+  };
+
+  return (
+    <div
+      role="group"
+      aria-labelledby={`${s.id}-label`}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 4,
+        minWidth: props.minWidth ?? 140,
+        gridColumn: props.wide ? "1 / -1" : undefined,
+      }}
+    >
+      <span id={`${s.id}-label`} style={FIELD_LABEL_STYLE}>
+        {props.label}
+        {props.required ? <span aria-hidden> *</span> : null}
+      </span>
+      {items.length > 0 ? (
+        <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+          {items.map((value, i) => {
+            const n = i + 1;
+            const args = { item: itemLabel, n };
+            return (
+              <li key={i} style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
+                <span
+                  aria-hidden
+                  style={{
+                    minWidth: 20,
+                    paddingTop: 9,
+                    textAlign: "right",
+                    fontFamily: MONO,
+                    fontSize: 12,
+                    lineHeight: 1.4,
+                    color: "var(--ink-dim)",
+                  }}
+                >
+                  {n}
+                </span>
+                <div style={{ flex: 1, minWidth: 0 }}>{control(i, value)}</div>
+                {props.ordered ? (
+                  <>
+                    <button
+                      type="button"
+                      id={`${s.id}-up-${i}`}
+                      onClick={() => move(i, i - 1)}
+                      disabled={props.disabled || i === 0}
+                      aria-label={t("systems.form.listMoveUp", args)}
+                      title={t("systems.form.listMoveUp", args)}
+                      className={`inline-flex items-center justify-center ${FOCUS_RING}`}
+                      style={{
+                        ...ICON_BUTTON,
+                        cursor: props.disabled || i === 0 ? "not-allowed" : "pointer",
+                        opacity: i === 0 ? 0.4 : 1,
+                      }}
+                    >
+                      <ArrowUp size={16} strokeWidth={1.5} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      id={`${s.id}-down-${i}`}
+                      onClick={() => move(i, i + 1)}
+                      disabled={props.disabled || i === items.length - 1}
+                      aria-label={t("systems.form.listMoveDown", args)}
+                      title={t("systems.form.listMoveDown", args)}
+                      className={`inline-flex items-center justify-center ${FOCUS_RING}`}
+                      style={{
+                        ...ICON_BUTTON,
+                        cursor: props.disabled || i === items.length - 1 ? "not-allowed" : "pointer",
+                        opacity: i === items.length - 1 ? 0.4 : 1,
+                      }}
+                    >
+                      <ArrowDown size={16} strokeWidth={1.5} aria-hidden />
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => remove(i)}
+                  disabled={props.disabled}
+                  aria-label={t("systems.form.listRemoveItem", args)}
+                  title={t("systems.form.listRemoveItem", args)}
+                  className={`inline-flex items-center justify-center ${FOCUS_RING}`}
+                  style={{ ...ICON_BUTTON, cursor: props.disabled ? "not-allowed" : "pointer" }}
+                >
+                  <Trash2 size={16} strokeWidth={1.5} aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      <div>
+        <SysButton
+          id={items.length === 0 ? s.id : undefined}
+          variant="ghost"
+          size="compact"
+          icon={Plus}
+          onClick={add}
+          disabled={props.disabled}
+          {...(items.length === 0 ? s.aria : {})}
+          style={s.error && items.length === 0 ? { border: `1px solid ${ERROR_TEXT}` } : undefined}
+        >
+          {t("systems.form.add", { item: itemLabel })}
+        </SysButton>
+      </div>
+      {props.hint ? (
+        <span id={`${s.id}-hint`} style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)" }}>
+          {props.hint}
+        </span>
+      ) : null}
+      {s.error ? (
+        <span id={s.errId} style={{ fontSize: 12, lineHeight: 1.4, color: ERROR_TEXT }}>
+          {shapeErrorText(s.error, t)}
+        </span>
+      ) : null}
+      <span className="sr-only" aria-live="polite">
+        {announce}
+      </span>
+    </div>
   );
 }
 

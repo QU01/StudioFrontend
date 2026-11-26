@@ -14,12 +14,17 @@ import type {
   Gate,
   SystemSpecJson,
   TpmElement,
+  ValidationNeedRow,
   VcrmCaseRow,
   VcrmRow,
   Verdict,
 } from "./systemsTypes";
 import {
+  LEGACY_METADATA_KEYS,
   STATUS_PRECEDENCE,
+  isSpec20,
+  legacyMetadataKeys,
+  sortValidationNeeds,
   campaignOption,
   campaignStateKind,
   causeTargets,
@@ -676,6 +681,128 @@ assert.equal(residualTone(null), "neutral");
   const derivado = vcrmRow({ id: "BUD-MASA@compresor", origen: "derivado", op: "<=", estado: "falla", actividad: [humana] });
   assert.equal(evidenceAction(derivado, auto), "replace");
   assert.equal(evidenceAction(derivado, otra), "defaultOnly");
+}
+
+// ── Esquema 2.0 (20-06): isSpec20, metadatos legacy, orden de la matriz, reglas y causas ───────────
+
+{
+  // Una 2.0 también es 1.1; sin versión es 1.0.
+  assert.equal(isSpec20({ sys_schema_version: "2.0" }), true);
+  assert.equal(isSpec11({ sys_schema_version: "2.0" }), true);
+  assert.equal(isSpec20({ sys_schema_version: "1.1" }), false);
+  assert.equal(isSpec20({ sys_schema_version: "1.0" }), false);
+  assert.equal(isSpec20({}), false);
+  assert.equal(isSpec20(null), false);
+  assert.equal(isSpec20(undefined), false);
+}
+
+{
+  const s20: SystemSpecJson = {
+    ...spec,
+    sys_schema_version: "2.0",
+    metadatos: { programa: "X", conops: "texto", mision: "texto", otra: 1 },
+  };
+  // En el orden de LEGACY_METADATA_KEYS, no en el de la spec.
+  assert.deepEqual(legacyMetadataKeys(s20), ["mision", "conops"]);
+  assert.deepEqual([...LEGACY_METADATA_KEYS], ["mision", "interesados", "conops"]);
+  assert.deepEqual(legacyMetadataKeys({ ...s20, metadatos: { programa: "X" } }), []);
+  assert.deepEqual(legacyMetadataKeys({ ...s20, metadatos: null }), []);
+  // En 1.1 los metadatos no son legacy: no se avisa.
+  assert.deepEqual(legacyMetadataKeys({ ...s20, sys_schema_version: "1.1" }), []);
+  assert.deepEqual(legacyMetadataKeys(null), []);
+}
+
+{
+  type Row = Pick<ValidationNeedRow, "id" | "estado" | "estado_declarado">;
+  const rows: Row[] = [
+    { id: "NEED-5", estado: "retirada", estado_declarado: "retirado" },
+    { id: "NEED-4", estado: "validada", estado_declarado: "acordado" },
+    { id: "NEED-3", estado: "sin_validar", estado_declarado: "propuesto" },
+    { id: "NEED-2", estado: "sin_validar", estado_declarado: "acordado" },
+    { id: "NEED-1", estado: "validada", estado_declarado: "propuesto" },
+    { id: "NEED-0", estado: "sin_validar", estado_declarado: null },
+    { id: "NEED-6", estado: "sin_validar", estado_declarado: "acordado" },
+  ];
+  const before = rows.map((r) => r.id);
+  assert.deepEqual(
+    sortValidationNeeds(rows).map((r) => r.id),
+    ["NEED-2", "NEED-6", "NEED-0", "NEED-3", "NEED-1", "NEED-4", "NEED-5"],
+  );
+  assert.deepEqual(rows.map((r) => r.id), before, "no muta la lista");
+  assert.deepEqual(sortValidationNeeds([]), []);
+}
+
+{
+  // Las 16 reglas nuevas de la fase 20, cada una con su clave de texto.
+  const nuevas = [
+    "procedencia_obligatoria",
+    "sin_mision",
+    "sin_interesados",
+    "sin_moes",
+    "sin_escenarios",
+    "necesidad_sin_interesado",
+    "metadatos_legacy_en_2_0",
+    "seccion_fase_inactiva",
+    "moe_incompleta",
+    "moe_qoi_inexistente",
+    "moe_unidad_incompatible",
+    "validacion_sin_campana_cierra",
+    "validacion_moe_incumplida",
+    "validacion_de_alcance_cambiado",
+    "necesidad_sin_validar",
+    "sin_autor",
+  ];
+  const all: readonly string[] = SYSTEM_RULES;
+  for (const r of nuevas) {
+    assert.ok(all.includes(r), r);
+    assert.equal(ruleCopyKey(r), `systems.rules.${r}`);
+  }
+  assert.equal(new Set(all).size, all.length, "sin reglas duplicadas");
+}
+
+{
+  const ctx20 = {
+    requirementIds: new Set(["REQ-1"]),
+    vcrmRowIds: new Set(["REQ-1"]),
+    nodeIds: new Set(["sis"]),
+    needIds: new Set(["NEED-1"]),
+    stakeholderIds: new Set(["STK-1"]),
+    moeIds: new Set(["MOE-1"]),
+    scenarioIds: new Set(["SCN-1"]),
+    validationIds: new Set(["VAL-1"]),
+  };
+  const c = (campo: string) => causeTargets({ campo, regla: "r", mensaje: "" }, ctx20);
+  // G6: necesidad acordada sin validar → la fila de la necesidad.
+  assert.deepEqual(c("needs[NEED-1]"), { needId: "NEED-1" });
+  assert.deepEqual(c("needs[NEED-1].stakeholder_ids"), { needId: "NEED-1" });
+  assert.deepEqual(c("needs[NEED-9]"), {});
+  // G1 2.0 de sección entera.
+  assert.deepEqual(c("mission"), { section: "mission" });
+  assert.deepEqual(c("mission.source"), { section: "mission" });
+  assert.deepEqual(c("stakeholders"), { section: "stakeholders" });
+  assert.deepEqual(c("moes"), { section: "moes" });
+  assert.deepEqual(c("scenarios"), { section: "scenarios" });
+  assert.deepEqual(c("validations"), { section: "validations" });
+  assert.deepEqual(c("metadatos"), { section: "metadatos" });
+  // Filas de las secciones 2.0, sólo si existen.
+  assert.deepEqual(c("stakeholders[STK-1].source"), { section: "stakeholders", stakeholderId: "STK-1" });
+  assert.deepEqual(c("moes[MOE-1].unidad"), { section: "moes", moeId: "MOE-1" });
+  assert.deepEqual(c("moes[MOE-9].qoi"), { section: "moes" });
+  assert.deepEqual(c("scenarios[SCN-1].need_ids"), { section: "scenarios", scenarioId: "SCN-1" });
+  assert.deepEqual(c("validations[VAL-1].moe_ids"), { section: "validations", validationId: "VAL-1" });
+  // Lo de 1.0/1.1 sigue igual.
+  assert.equal(c("requirements[REQ-1].moe_ids").requirementId, "REQ-1");
+  assert.deepEqual(c("hojas[sis]"), { nodeId: "sis" });
+  // Sin los conjuntos de ids 2.0 (contexto de una 1.1), una causa 2.0 no tiene destino.
+  const ctx11 = {
+    requirementIds: ctx20.requirementIds,
+    vcrmRowIds: ctx20.vcrmRowIds,
+    nodeIds: ctx20.nodeIds,
+    needIds: ctx20.needIds,
+  };
+  assert.deepEqual(causeTargets({ campo: "metadatos", regla: "r", mensaje: "" }, ctx11), {});
+  assert.deepEqual(causeTargets({ campo: "mission", regla: "sin_mision", mensaje: "" }, ctx11), {});
+  assert.deepEqual(causeTargets({ campo: "moes[MOE-1]", regla: "r", mensaje: "" }, ctx11), {});
 }
 
 console.log("systems-model: OK");

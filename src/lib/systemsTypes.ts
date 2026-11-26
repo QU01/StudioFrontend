@@ -76,6 +76,8 @@ export interface RequirementJson {
   prioridad?: Prioridad | null;
   estabilidad?: Estabilidad | null;
   owner?: string | null;
+  // 2.0: medidas de efectividad enlazadas (`function_ids`, `mode_ids`… de fases 21–26 viajan por el índice).
+  moe_ids?: string[];
   [key: string]: unknown;
 }
 
@@ -88,6 +90,102 @@ export interface NeedJson {
   estado?: EstadoRequisito | null;
   prioridad?: Prioridad | null;
   source?: RequirementSourceJson | null;
+  // 2.0: interesados enlazados (ids de `stakeholders`) y responsable.
+  stakeholder_ids?: string[];
+  owner?: string | null;
+  [key: string]: unknown;
+}
+
+// ── Esquema 2.0 (fase 20, SYS-44..47; espejo de forma de qse_core/spec20.py) ──
+//
+// Todo opcional y abierto con `[key: string]: unknown`: las secciones de las fases 21–26 (functions,
+// modes, relations…) y los campos que el formulario no edita (`mode_ids` de un escenario, `doi` o
+// `pagina` de una fuente) viajan intactos (D-412).
+
+/** Estado de un interesado: nunca se borra, se retira. */
+export type EstadoActivo = "activo" | "retirado";
+export type OperadorMoe = ">=" | "<=" | "==";
+
+/** Procedencia citable (`ParamSource`): al menos uno de `cita`, `doi`, `url`, `attachment_id` o `research_file`. */
+export interface ParamSourceJson {
+  cita?: string;
+  doi?: string | null;
+  url?: string | null;
+  attachment_id?: string | null;
+  research_file?: string | null;
+  pagina?: number | null;
+  tabla?: number | null;
+  figura?: number | string | null;
+  [key: string]: unknown;
+}
+
+/** Parte interesada (2.0). */
+export interface StakeholderJson {
+  id: string;
+  nombre: string;
+  rol?: string;
+  intereses?: string[];
+  prioridad?: Prioridad | null;
+  /** Sin él, `activo`. */
+  estado?: EstadoActivo;
+  source?: ParamSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Misión: un bloque único, opcional (2.0). */
+export interface MissionJson {
+  problema: string;
+  limites?: string;
+  objetivos?: string[];
+  supuestos?: string[];
+  restricciones?: string[];
+  source?: ParamSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Medida de efectividad, evaluable contra una QoI de sistema (2.0). */
+export interface MoeJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  qoi?: string | null;
+  op?: OperadorMoe | null;
+  unidad?: string | null;
+  umbral?: number | null;
+  objetivo?: number | null;
+  tol?: number | null;
+  need_ids?: string[];
+  estado?: EstadoRequisito | null;
+  source?: ParamSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Escenario ConOps; el orden de `pasos` es significativo (2.0). `mode_ids` es de la fase 23. */
+export interface ScenarioJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  actor_ids?: string[];
+  pasos?: string[];
+  need_ids?: string[];
+  mode_ids?: string[];
+  estado?: EstadoRequisito | null;
+  source?: ParamSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Caso de validación planificado. Aceptarlo es un acto humano, fuera del spec (2.0). */
+export interface ValidationCaseJson {
+  id: string;
+  need_ids?: string[];
+  moe_ids?: string[];
+  scenario_ids?: string[];
+  metodo: MetodoVerificacion;
+  criterio?: string;
+  descripcion?: string;
+  /** Sin él, `planificada`. */
+  estado?: EstadoVerificacion;
+  owner?: string | null;
   [key: string]: unknown;
 }
 
@@ -172,6 +270,12 @@ export interface SystemSpecJson {
   needs?: NeedJson[];
   verifications?: VerificationJson[];
   decisions?: DecisionJson[];
+  // 2.0
+  mission?: MissionJson | null;
+  stakeholders?: StakeholderJson[];
+  moes?: MoeJson[];
+  scenarios?: ScenarioJson[];
+  validations?: ValidationCaseJson[];
   [key: string]: unknown;
 }
 
@@ -208,7 +312,13 @@ export type DiffSectionName =
   | "qois_sistema"
   | "needs"
   | "verifications"
-  | "decisions";
+  | "decisions"
+  // 2.0
+  | "stakeholders"
+  | "mission"
+  | "moes"
+  | "scenarios"
+  | "validations";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */
@@ -643,6 +753,125 @@ export interface Verdict {
   avisos: unknown[];
   veredicto_sha256: string | null;
   aprobacion: ApprovalStatus;
+  /** Matriz de Validación; sólo la trae una baseline 2.0 (en 1.0 y 1.1 la clave no existe). */
+  validacion?: ValidationMatrix | null;
+}
+
+// ── Matriz de Validación (2.0; espejo de services/systems/validation_matrix.py) ──
+
+export type MoeEvalEstado = "pasa" | "falla" | "no_evaluable";
+
+/** Por qué una MoE no se evalúa (`razon`); `null` si se evaluó. Abierto: el servidor puede añadir más. */
+export type MoeEvalRazon =
+  | "sin_campana"
+  | "campana_diagnostico"
+  | "qoi_ausente"
+  | "qoi_provisional"
+  | "valor_no_numerico"
+  | "moe_incompleta"
+  | "unidad_no_convertible"
+  | "valor_no_finito"
+  | (string & {});
+
+/** Fila de una MoE vigente evaluada contra el bundle de la campaña de cierre. */
+export interface EvaluatedMoeRow {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  qoi: string | null;
+  op: OperadorMoe | null;
+  unidad: string | null;
+  umbral: number | null;
+  objetivo: number | null;
+  tol: number | null;
+  need_ids: string[];
+  estado_declarado: EstadoRequisito | null;
+  valor: number | null;
+  estado: MoeEvalEstado;
+  razon: MoeEvalRazon | null;
+  /** Sólo se informa: nunca decide si la MoE pasa. `null` sin objetivo o sin valor. */
+  objetivo_cumplido: boolean | null;
+}
+
+/** Registro vigente de validación tal como lo enseña la matriz (filtrado por campaña y bundle). */
+export interface ValidationRecordView {
+  seq: number;
+  sha256: string;
+  objetivo_id: string;
+  objetivo_tipo: "caso" | "necesidad";
+  veredicto: "aceptada" | "rechazada";
+  nota: string | null;
+  fichero: { nombre: string; sha256: string; bytes: number } | null;
+  campaign_id: string | null;
+  bundle_sha256: string | null;
+  autor: string | null;
+  fecha: string | null;
+  /** Versión que la escribió si no es la evaluada (aceptación heredada); `null` si es de ésta. */
+  heredada_de: string | null;
+  [key: string]: unknown;
+}
+
+/** Campos que comparten un caso y una necesidad sobre su registro humano vigente. */
+interface ValidationTargetState {
+  validacion: ValidationRecordView | null;
+  alcance_cambiado: boolean;
+  alcance_cambiado_mensaje: string | null;
+  revocada_en: string | null;
+  /** MoE enlazadas que no pasan: impiden aceptar. */
+  moes_bloqueantes: string[];
+}
+
+export interface ValidationCaseStatusRow extends ValidationTargetState {
+  id: string;
+  metodo: MetodoVerificacion;
+  criterio: string;
+  descripcion: string;
+  owner: string | null;
+  estado_declarado: EstadoVerificacion;
+  moe_ids: string[];
+  scenario_ids: string[];
+  need_ids: string[];
+}
+
+export type ValidationNeedEstado = "validada" | "sin_validar" | "retirada";
+
+export interface ValidationNeedRow extends ValidationTargetState {
+  id: string;
+  texto: string;
+  estado_declarado: EstadoRequisito | null;
+  moe_ids: string[];
+  /** Casos activos primero y luego los retirados, en el orden de la spec. */
+  casos: ValidationCaseStatusRow[];
+  n_casos_activos: number;
+  n_casos_aceptados: number;
+  estado: ValidationNeedEstado;
+  bloquea_g6: boolean;
+}
+
+export interface ValidationSummary {
+  n_moes_pasan: number;
+  n_moes_fallan: number;
+  n_moes_no_evaluables: number;
+  n_moes_retiradas: number;
+  n_acordadas: number;
+  n_acordadas_validadas: number;
+  n_bloquean_g6: number;
+  n_heredadas: number;
+}
+
+export interface ValidationMatrix {
+  moes: EvaluatedMoeRow[];
+  necesidades: ValidationNeedRow[];
+  resumen: ValidationSummary;
+  avisos: Finding[];
+}
+
+/** `GET /{name}/{version}/validation`: `validacion` es `null` en 1.0 y 1.1. */
+export interface SystemValidationResponse {
+  ref: string;
+  campana: VerdictCampaign | null;
+  validacion: ValidationMatrix | null;
+  avisos: Finding[];
 }
 
 // ── Actos humanos (respuestas) ───────────────────────────────────────────────
@@ -676,6 +905,39 @@ export interface EvidenceEntry {
   baseline?: unknown;
   [key: string]: unknown;
 }
+
+/**
+ * Entrada del registro de validaciones (`GET /validations`, respuesta de `POST /validations` y de
+ * `POST /validations/revoke`). `tipo` distingue una aceptación o rechazo de una revocación. El autor
+ * sale siempre del JWT: ninguna petición lo lleva (T-20-19).
+ */
+export interface ValidationEntry {
+  seq: number;
+  sha256: string;
+  tipo: "validacion" | "revocacion";
+  objetivo_id: string;
+  autor: string | null;
+  fecha: string | null;
+  baseline?: unknown;
+  // validacion
+  objetivo_tipo?: "caso" | "necesidad";
+  veredicto?: "aceptada" | "rechazada";
+  nota?: string | null;
+  fichero?: { nombre: string; sha256: string; bytes: number } | null;
+  campaign_id?: string | null;
+  bundle_sha256?: string | null;
+  rol?: string | null;
+  moes?: { id: string; estado: MoeEvalEstado; valor: number | null; razon: string | null }[];
+  // revocacion
+  validacion_seq?: number;
+  validacion_sha256?: string;
+  version_origen?: string | null;
+  motivo?: string;
+  [key: string]: unknown;
+}
+
+/** Alias con el nombre del contrato de 20-UI-SPEC. */
+export type ValidationRecordEntry = ValidationEntry;
 
 // ── Espejo Django (quasar_online/core) ───────────────────────────────────────
 

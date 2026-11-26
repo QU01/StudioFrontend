@@ -15,6 +15,7 @@ import type {
   SystemSpecJson,
   TpmElement,
   VcrmCaseRow,
+  ValidationNeedRow,
   VcrmRow,
   Verdict,
 } from "./systemsTypes";
@@ -43,6 +44,43 @@ export function formatNumber(
 /** ¿La spec tiene necesidades, casos y decisiones? Sin versión declarada es 1.0. */
 export function isSpec11(spec: Pick<SystemSpecJson, "sys_schema_version"> | null | undefined): boolean {
   return (spec?.sys_schema_version || "1.0") !== "1.0";
+}
+
+// ── Esquema 2.0 (fase 20) ────────────────────────────────────────────────────
+
+/**
+ * ¿La spec tiene misión, interesados, MoE, escenarios y casos de validación? Una 2.0 también es 1.1
+ * (`isSpec11` sigue siendo cierto): las vistas 2.0 se deciden siempre con esta función (D-414).
+ */
+export function isSpec20(spec: Pick<SystemSpecJson, "sys_schema_version"> | null | undefined): boolean {
+  return (spec?.sys_schema_version || "1.0") === "2.0";
+}
+
+/** Claves de `metadatos` que en 2.0 tienen sección propia; G1 avisa mientras sigan ahí (D-418). */
+export const LEGACY_METADATA_KEYS = ["mision", "interesados", "conops"] as const;
+
+/** Claves legacy presentes en `metadatos` de una spec 2.0, en el orden de `LEGACY_METADATA_KEYS`. */
+export function legacyMetadataKeys(spec: SystemSpecJson | null | undefined): string[] {
+  if (!spec || !isSpec20(spec)) return [];
+  const meta = spec.metadatos;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return [];
+  return LEGACY_METADATA_KEYS.filter((k) => k in meta);
+}
+
+/**
+ * Filas de la matriz por necesidad en el orden de lectura [C-5]: acordadas sin validar (las que
+ * bloquean G6) → resto sin validar → validadas → retiradas; dentro de cada grupo, por `id`
+ * ascendente. No muta la lista recibida.
+ */
+export function sortValidationNeeds<T extends Pick<ValidationNeedRow, "id" | "estado" | "estado_declarado">>(
+  rows: readonly T[],
+): T[] {
+  const rank = (r: T): number => {
+    if (r.estado === "retirada") return 3;
+    if (r.estado === "validada") return 2;
+    return r.estado_declarado === "acordado" ? 0 : 1;
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**
@@ -151,6 +189,23 @@ export const SYSTEM_RULES = [
   "dispensa_sin_aviso",
   // Guarda de autoridad sobre lo que propone un agente (D-399).
   "autoridad_humana",
+  // Fase 20 (2.0): procedencia, G1 2.0, fases inactivas, MoE, validación y G6.
+  "procedencia_obligatoria",
+  "sin_mision",
+  "sin_interesados",
+  "sin_moes",
+  "sin_escenarios",
+  "necesidad_sin_interesado",
+  "metadatos_legacy_en_2_0",
+  "seccion_fase_inactiva",
+  "moe_incompleta",
+  "moe_qoi_inexistente",
+  "moe_unidad_incompatible",
+  "validacion_sin_campana_cierra",
+  "validacion_moe_incumplida",
+  "validacion_de_alcance_cambiado",
+  "necesidad_sin_validar",
+  "sin_autor",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -370,7 +425,24 @@ export interface CauseContext {
   needIds?: Set<string>;
   verificationIds?: Set<string>;
   decisionIds?: Set<string>;
+  // 2.0 (opcionales: sin ellos esas causas no tienen destino de fila).
+  stakeholderIds?: Set<string>;
+  moeIds?: Set<string>;
+  scenarioIds?: Set<string>;
+  validationIds?: Set<string>;
 }
+
+/**
+ * ¿El contexto es de una spec 2.0? Lo dice la presencia de algún conjunto de ids 2.0 (el llamador
+ * sólo los pone bajo `isSpec20`), igual que los opcionales de la 1.1. Sin ellos, `mission`,
+ * `metadatos` y las secciones 2.0 no tienen destino: una 1.1 no las emite.
+ */
+function isContext20(ctx: CauseContext): boolean {
+  return !!(ctx.stakeholderIds || ctx.moeIds || ctx.scenarioIds || ctx.validationIds);
+}
+
+/** Sección 2.0 a abrir cuando la causa nombra la sección entera (`sin_interesados`, `sin_moes`…). */
+export type CauseSection20 = "mission" | "stakeholders" | "moes" | "scenarios" | "validations" | "metadatos";
 
 export interface CauseTargets {
   requirementId?: string;
@@ -379,12 +451,36 @@ export interface CauseTargets {
   needId?: string;
   verificationId?: string;
   decisionId?: string;
+  // 2.0
+  stakeholderId?: string;
+  moeId?: string;
+  scenarioId?: string;
+  validationId?: string;
+  section?: CauseSection20;
 }
+
+const SECTIONS_20: ReadonlySet<string> = new Set(["mission", "stakeholders", "moes", "scenarios", "validations", "metadatos"]);
 
 /** Destinos de una causa; sólo los que existen en la spec o en la VCRM. */
 export function causeTargets(cause: Pick<Cause, "campo"> & Partial<Cause>, ctx: CauseContext): CauseTargets {
+  const campo = cause.campo ?? "";
+  if (isContext20(ctx)) {
+    // `mission`, `mission.source`, `stakeholders`, `metadatos`… : la sección entera.
+    const head = /^([a-z_]+)(?:$|\.)/.exec(campo);
+    if (head && SECTIONS_20.has(head[1])) return { section: head[1] as CauseSection20 };
+    const m20 = /^(stakeholders|moes|scenarios|validations)\[([^\]]+)\]/.exec(campo);
+    if (m20) {
+      const [, kind20, id20] = m20;
+      const t: CauseTargets = { section: kind20 as CauseSection20 };
+      if (kind20 === "stakeholders" && ctx.stakeholderIds?.has(id20)) t.stakeholderId = id20;
+      if (kind20 === "moes" && ctx.moeIds?.has(id20)) t.moeId = id20;
+      if (kind20 === "scenarios" && ctx.scenarioIds?.has(id20)) t.scenarioId = id20;
+      if (kind20 === "validations" && ctx.validationIds?.has(id20)) t.validationId = id20;
+      return t;
+    }
+  }
   const m =
-    /^(requirements|derivados|product_tree|hojas|tpm|needs|verifications|decisions)\[([^\]]+)\]/.exec(cause.campo ?? "");
+    /^(requirements|derivados|product_tree|hojas|tpm|needs|verifications|decisions)\[([^\]]+)\]/.exec(campo);
   if (!m) return {};
   const [, kind, id] = m;
   const out: CauseTargets = {};

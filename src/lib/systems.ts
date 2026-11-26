@@ -31,8 +31,10 @@ import type {
   PublishSuccess,
   SystemSchemaResponse,
   SystemSpecJson,
+  SystemValidationResponse,
   SystemVersionResponse,
   ValidateResponse,
+  ValidationEntry,
   Verdict,
   WaiverEntry,
 } from "./systemsTypes";
@@ -208,11 +210,20 @@ export async function validateSystemDraft(input: {
   return (await res.json()) as ValidateResponse;
 }
 
-/** Spec 1.0 convertida a 1.1 sin inventar contenido ni escribir nada (D-394). Lanza si no es 200. */
-export async function migrateSpec10To11(spec: SystemSpecJson): Promise<MigrateSpecResponse> {
-  const res = await postJson(`${BASE}/migrate`, { spec });
+/**
+ * Spec convertida a `targetVersion` sin inventar contenido ni escribir nada (D-394, D-411). El
+ * servidor encadena 1.0 → 1.1 → 2.0; por defecto se pide 2.0, la versión de publicación. Lanza si no
+ * es 200.
+ */
+export async function migrateSpec(spec: SystemSpecJson, targetVersion = "2.0"): Promise<MigrateSpecResponse> {
+  const res = await postJson(`${BASE}/migrate`, { spec, target_version: targetVersion });
   if (!res.ok) throw await apiError(res);
   return (await res.json()) as MigrateSpecResponse;
+}
+
+/** Compatibilidad (fase 19): spec 1.0 convertida a 1.1. La autoría 2.0 usa `migrateSpec(spec, "2.0")`. */
+export function migrateSpec10To11(spec: SystemSpecJson): Promise<MigrateSpecResponse> {
+  return migrateSpec(spec, "1.1");
 }
 
 export type PublishSystemResult =
@@ -568,6 +579,100 @@ export async function downloadEvidenceFile(name: string, version: string, sha256
     const a = document.createElement("a");
     a.href = url;
     a.download = `evidencia-${sha256.slice(0, 12)}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ── Validación (2.0, D-421, D-425) ───────────────────────────────────────────
+
+export type SystemValidationRead =
+  | { ok: true; data: SystemValidationResponse }
+  | { notFound: string }
+  | { conflict: Finding[] };
+
+/**
+ * Matriz de Validación de la baseline (`GET …/validation`); sin `campaignId` elige el servidor, igual
+ * que el veredicto. `validacion` es `null` en 1.0 y 1.1. Lanza ante un estado no previsto.
+ */
+export async function getSystemValidation(
+  name: string,
+  version: string,
+  campaignId?: string | null,
+): Promise<SystemValidationRead> {
+  const query = campaignId ? `?campaign_id=${encodeURIComponent(campaignId)}` : "";
+  const res = await fetchWithAuth(`${versionUrl(name, version)}/validation${query}`);
+  if (res.status === 404) {
+    const d = await readDetail(res);
+    return { notFound: d.text ?? d.errors[0]?.mensaje ?? "" };
+  }
+  if (res.status === 409) {
+    const d = await readDetail(res);
+    return { conflict: d.errors.length > 0 ? d.errors : [firstFinding(d, 409)] };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, data: (await res.json()) as SystemValidationResponse };
+}
+
+/** Registro de aceptaciones, rechazos y revocaciones de la versión; `null` sin token o con un fallo. */
+export async function listValidations(name: string, version: string): Promise<ValidationEntry[] | null> {
+  const body = await getJson<{ validations?: ValidationEntry[] }>(`${versionUrl(name, version)}/validations`);
+  if (!body) return null;
+  return Array.isArray(body.validations) ? body.validations : [];
+}
+
+/**
+ * Acepta o rechaza un caso de validación o una necesidad (acto humano, D-425) en multipart. NUNCA
+ * lleva `autor`: sale del JWT y el servidor rechaza el campo con 422 `campo_no_permitido` (T-20-19).
+ * Un adjunto demasiado grande (413) vuelve como error de validación, igual que el 422.
+ */
+export async function recordValidation(
+  name: string,
+  version: string,
+  fields: {
+    objetivo_id: string;
+    veredicto: "aceptada" | "rechazada";
+    nota?: string | null;
+    campaign_id?: string | null;
+    fichero?: File | null;
+  },
+): Promise<HumanWriteResult<ValidationEntry>> {
+  const form = new FormData();
+  form.append("objetivo_id", fields.objetivo_id);
+  form.append("veredicto", fields.veredicto);
+  if (fields.nota) form.append("nota", fields.nota);
+  if (fields.campaign_id) form.append("campaign_id", fields.campaign_id);
+  if (fields.fichero) form.append("fichero", fields.fichero, fields.fichero.name);
+  const res = await fetchWithAuth(`${versionUrl(name, version)}/validations`, { method: "POST", body: form });
+  if (res.status === 413) return { validationErrors: [firstFinding(await readDetail(res), 413)] };
+  return humanWrite<ValidationEntry>(res);
+}
+
+/** Revoca la validación vigente de `objetivo_id` con motivo (D-425). Sin autor: sale del JWT (T-20-19). */
+export async function revokeValidation(
+  name: string,
+  version: string,
+  body: { objetivo_id: string; motivo: string },
+): Promise<HumanWriteResult<ValidationEntry>> {
+  const payload = { objetivo_id: body.objetivo_id, motivo: body.motivo };
+  return humanWrite<ValidationEntry>(await postJson(`${versionUrl(name, version)}/validations/revoke`, payload));
+}
+
+/** Descarga el adjunto de una validación como binario (nunca se interpreta, como la evidencia). */
+export async function downloadValidationFile(name: string, version: string, sha256: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${versionUrl(name, version)}/validations/${encodeURIComponent(sha256)}`);
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `validacion-${sha256.slice(0, 12)}`;
     document.body.appendChild(a);
     a.click();
     a.remove();

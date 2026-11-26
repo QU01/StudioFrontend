@@ -32,6 +32,7 @@ import {
   fieldDomId,
   findingsByStep,
   formDraftKey,
+  isMissionEmpty,
   locateField,
   specFromForm,
   type DiffRowSection,
@@ -40,6 +41,7 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
+import { isSpec20 } from "@/lib/systemsModel";
 import type { Finding, PublishSuccess, SystemSpecJson, ValidateResponse } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
@@ -60,6 +62,12 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   decisions: "systems.form.steps.decisions",
   risks: "systems.review.sectionRisks",
   qois_sistema: "systems.review.sectionSystemQois",
+  // 2.0
+  mission: "systems.sections.mission",
+  stakeholders: "systems.sections.stakeholders",
+  moes: "systems.sections.moes",
+  scenarios: "systems.sections.scenarios",
+  validations: "systems.sections.validations",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };
@@ -154,6 +162,9 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
     errors: stepFindings?.[step].errors,
     warnings: stepFindings?.[step].warnings,
   }));
+  // Resumen de un sistema nuevo: las secciones 2.0 sólo en un formulario 2.0; una misión vacía no se publica.
+  const is20 = isSpec20({ sys_schema_version: form.sysSchemaVersion });
+  const missionCount = form.mission && !isMissionEmpty(form.mission.values) ? 1 : 0;
 
   const blocked = publishing || validating || !findings || errorCount > 0;
   const blockedHint =
@@ -348,11 +359,16 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
             </h2>
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
               <li style={{ fontSize: 14 }}>{t("systems.review.countTree", { n: form.tree.length })}</li>
+              {is20 && <SectionCount label={t("systems.sections.mission")} n={missionCount} />}
+              {is20 && <SectionCount label={t("systems.sections.stakeholders")} n={form.stakeholders.length} />}
               <li style={{ fontSize: 14 }}>{t("systems.review.countNeeds", { n: form.needs.length })}</li>
+              {is20 && <SectionCount label={t("systems.sections.moes")} n={form.moes.length} />}
+              {is20 && <SectionCount label={t("systems.sections.scenarios")} n={form.scenarios.length} />}
               <li style={{ fontSize: 14 }}>{t("systems.review.countRequirements", { n: form.requirements.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countInterfaces", { n: form.interfaces.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countBudgets", { n: form.budgets.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countVerifications", { n: form.verifications.length })}</li>
+              {is20 && <SectionCount label={t("systems.sections.validations")} n={form.validations.length} />}
               <li style={{ fontSize: 14 }}>{t("systems.review.countDecisions", { n: form.decisions.length })}</li>
             </ul>
           </SysCard>
@@ -372,6 +388,15 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
     >
       {body}
     </AuthoringFrame>
+  );
+}
+
+/** Línea «Sección · n» del resumen (el mismo formato que `systems.review.count*`). */
+function SectionCount({ label, n }: { label: string; n: number }) {
+  return (
+    <li style={{ fontSize: 14 }}>
+      {label} · {n}
+    </li>
   );
 }
 

@@ -21,14 +21,19 @@ export interface AuthoringStep {
   warnings?: number;
 }
 
+/** Los 12 pasos de la autoría 2.0 (§S2′ de 20-UI-SPEC). */
 const STEP_LABEL: Record<FormStep, string> = {
   1: "systems.form.steps.tree",
-  2: "systems.form.steps.needs",
-  3: "systems.form.steps.requirements",
-  4: "systems.form.steps.interfaces",
-  5: "systems.form.steps.budgets",
-  6: "systems.form.steps.verifications",
-  7: "systems.form.steps.decisions",
+  2: "systems.form.steps.mission",
+  3: "systems.form.steps.needs",
+  4: "systems.form.steps.moes",
+  5: "systems.form.steps.scenarios",
+  6: "systems.form.steps.requirements",
+  7: "systems.form.steps.interfaces",
+  8: "systems.form.steps.budgets",
+  9: "systems.form.steps.verifications",
+  10: "systems.form.steps.validations",
+  11: "systems.form.steps.decisions",
   [REVIEW_STEP]: "systems.form.steps.review",
 };
 

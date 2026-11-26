@@ -17,7 +17,7 @@
 //   «Reintentar».
 
 import { useId, useMemo, type CSSProperties } from "react";
-import { Circle, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
+import { Circle, CircleCheck, CircleX, Download, LoaderCircle } from "lucide-react";
 import { useLocale, useT } from "@/lib/i18n";
 import {
   campaignOption,
@@ -122,6 +122,8 @@ export function GateRail({
   openGate,
   onOpenGate,
   onSign,
+  onDownloadReport,
+  downloadingReport = false,
 }: {
   verdictState: VerdictState;
   campaigns: CampaignStatus[] | null;
@@ -135,6 +137,9 @@ export function GateRail({
   onOpenGate: (gateId: string, button: HTMLButtonElement) => void;
   /** «Firmar baseline»: abre el diálogo de firma (sólo se ofrece si `signAvailability` lo permite). */
   onSign: () => void;
+  /** «Descargar PDF» (D-304): el informe de la versión con la campaña evaluada. */
+  onDownloadReport?: () => void;
+  downloadingReport?: boolean;
 }) {
   const t = useT();
   const { locale } = useLocale();
@@ -335,6 +340,17 @@ export function GateRail({
       </label>
 
       {signArea}
+      {onDownloadReport ? (
+        <SysButton
+          variant="secondary"
+          icon={Download}
+          loading={downloadingReport}
+          title={t("systems.gates.reportHint")}
+          onClick={onDownloadReport}
+        >
+          {t("systems.gates.report")}
+        </SysButton>
+      ) : null}
     </div>
   );
 }

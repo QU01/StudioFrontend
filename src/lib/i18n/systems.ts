@@ -332,6 +332,10 @@ export const systemsEn = {
     pending: "Pending",
     evaluating: "Evaluating…",
     sign: "Sign baseline",
+    report: "Download PDF",
+    reportHint:
+      "System report for this version with the evaluated campaign; with an approval in force and the automatic campaign, the approved snapshot",
+    reportFailed: "The PDF could not be downloaded.",
     signBlocked: "Signing unavailable: {gate} blocked",
     signNoCampaign: "Signing unavailable: no eligible campaign for G3–G6",
     signNotApprovable: "Signing unavailable: the server does not mark this verdict as approvable",
@@ -1026,6 +1030,10 @@ export const systemsEs: Widen<typeof systemsEn> = {
     pending: "Pendiente",
     evaluating: "Evaluando…",
     sign: "Firmar baseline",
+    report: "Descargar PDF",
+    reportHint:
+      "Informe del sistema de esta versión con la campaña evaluada; con una aprobación vigente y la campaña automática, la foto aprobada",
+    reportFailed: "No se pudo descargar el PDF.",
     signBlocked: "Firma no disponible: {gate} bloqueado",
     signNoCampaign: "Firma no disponible: no hay una campaña elegible para G3–G6",
     signNotApprovable: "Firma no disponible: el servidor no marca este veredicto como aprobable",

@@ -21,7 +21,9 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
+import { toast } from "sonner";
 import {
+  downloadSystemReport,
   evaluateVerdict,
   getCampaignMonitor,
   getSystemVersion,
@@ -415,6 +417,15 @@ export function WorkspaceView({
     retryVerdict();
   };
 
+  /** «Descargar PDF» (D-304): con la campaña automática, el servidor imprime la foto aprobada si la hay. */
+  const [downloadingReport, setDownloadingReport] = useState(false);
+  const onDownloadReport = async () => {
+    setDownloadingReport(true);
+    const ok = await downloadSystemReport(name, version, evaluatedCampaignId);
+    setDownloadingReport(false);
+    if (!ok) toast.error(t("systems.gates.reportFailed"));
+  };
+
   /** «Firmar baseline»: congela el veredicto listo y abre el diálogo limpio. */
   const openSign = () => {
     if (verdictState.status !== "ready") return;
@@ -659,6 +670,8 @@ export function WorkspaceView({
         openGate={causesOpenGate}
         onOpenGate={onOpenGate}
         onSign={openSign}
+        onDownloadReport={() => void onDownloadReport()}
+        downloadingReport={downloadingReport}
       />
 
       <div

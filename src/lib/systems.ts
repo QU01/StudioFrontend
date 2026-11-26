@@ -578,6 +578,31 @@ export async function downloadEvidenceFile(name: string, version: string, sha256
   }
 }
 
+/**
+ * Descarga el PDF del sistema (`GET …/report.pdf`, D-304). Sin `campaignId` y con una aprobación
+ * vigente el servidor imprime la foto aprobada (D-302); con otra campaña, el veredicto recalculado
+ * con NO APROBADO. El PDF sólo se guarda, nunca se interpreta.
+ */
+export async function downloadSystemReport(name: string, version: string, campaignId: string | null): Promise<boolean> {
+  try {
+    const query = campaignId ? `?campaign_id=${encodeURIComponent(campaignId)}` : "";
+    const res = await fetchWithAuth(`${versionUrl(name, version)}/report.pdf${query}`);
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}_${version}.pdf`.replace(/[^\w.@-]+/g, "_");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getApproval(name: string, version: string): Promise<ApprovalStatus | null> {
   return getJson<ApprovalStatus>(`${versionUrl(name, version)}/approval`);
 }

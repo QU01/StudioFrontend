@@ -10,9 +10,16 @@ import assert from "node:assert/strict";
 import type { Finding, SystemDiff, SystemSpecJson } from "./systemsTypes";
 import {
   FORM_STEPS,
+  MISSION_ROW,
+  PUBLISH_VERSION,
   REVIEW_STEP,
   SECTION_STEP,
   blankDecisionValues,
+  blankMissionValues,
+  blankMoeValues,
+  blankScenarioValues,
+  blankStakeholderValues,
+  blankValidationCaseValues,
   blankNeedValues,
   blankRequirementValues,
   blankVerificationValues,
@@ -195,6 +202,107 @@ function toySpec11(): SystemSpecJson {
   };
 }
 
+/**
+ * Spec 2.0 con las cinco secciones de la fase 20, los campos 2.0 de necesidades y requisitos, fuentes
+ * con `doi`/`pagina` y secciones de las fases 21–26 que el formulario no edita (D-412, D-415).
+ */
+function toySpec20(): SystemSpecJson {
+  const s = toySpec11();
+  return {
+    ...s,
+    sys_schema_version: "2.0",
+    requirements: [
+      { ...s.requirements[0], moe_ids: ["MOE-1"], function_ids: ["F-1"], mode_ids: ["MOD-1"], variant_tags: [] },
+      { ...s.requirements[1], moe_ids: [] },
+    ],
+    needs: [
+      { ...s.needs![0], stakeholder_ids: ["STK-1"], owner: "Ana" },
+      { ...s.needs![1], stakeholder_ids: [], owner: null },
+    ],
+    mission: {
+      problema: "Poner 5 kg en LEO",
+      limites: "Sin propulsión eléctrica",
+      objetivos: ["Coste bajo", "Lanzar en 2028"],
+      supuestos: ["Hay plataforma"],
+      restricciones: [],
+      source: { cita: "", doi: "10.1000/mis", pagina: 4 },
+    },
+    stakeholders: [
+      {
+        id: "STK-1",
+        nombre: "Operador",
+        rol: "Explota el sistema",
+        intereses: ["Disponibilidad"],
+        prioridad: "alta",
+        estado: "activo",
+        source: { cita: "Entrevista 3", url: "https://ejemplo.org/e3" },
+      },
+      { id: "STK-2", nombre: "Regulador", rol: "", intereses: [], prioridad: null, estado: "retirado", source: null },
+    ],
+    moes: [
+      {
+        id: "MOE-1",
+        nombre: "Masa en órbita",
+        descripcion: "",
+        qoi: "eta",
+        op: ">=",
+        unidad: "1",
+        umbral: 0.3,
+        objetivo: 0.4,
+        tol: 0.01,
+        need_ids: ["NEED-1"],
+        estado: "acordado",
+        source: { cita: "SRD §5" },
+      },
+      {
+        id: "MOE-2",
+        nombre: "A medias",
+        descripcion: "",
+        qoi: null,
+        op: null,
+        unidad: null,
+        umbral: null,
+        objetivo: null,
+        tol: null,
+        need_ids: [],
+        estado: "retirado",
+        source: null,
+      },
+    ],
+    scenarios: [
+      {
+        id: "SCN-1",
+        nombre: "Lanzamiento",
+        descripcion: "Del pad a la órbita",
+        actor_ids: ["STK-1"],
+        pasos: ["Integrar", "Lanzar", "Separar"],
+        need_ids: ["NEED-1"],
+        mode_ids: ["MOD-1"],
+        estado: "acordado",
+        source: { cita: "ConOps §2" },
+      },
+    ],
+    validations: [
+      {
+        id: "VAL-1",
+        need_ids: ["NEED-1"],
+        moe_ids: ["MOE-1"],
+        scenario_ids: ["SCN-1"],
+        metodo: "D",
+        criterio: "Pasa la MoE",
+        descripcion: "",
+        estado: "planificada",
+        owner: "Ana",
+      },
+    ],
+    // Fases 21–26: se conservan intactas.
+    functions: [{ id: "F-1", nombre: "Propulsar", entradas: [], salidas: [{ nombre: "F", unidad: "N" }] }],
+    modes: [{ id: "MOD-1", nombre: "Ascenso", inicial: true, estado: "activo" }],
+    relations: [{ id: "REL-1", tipo: "deriva", origen: "REQ-A", destino: "REQ-SYS" }],
+    lifecycle: { etapas: [{ id: "E1", nombre: "Diseño" }], gates: [] },
+  };
+}
+
 const ORIGIN = { version: "1.0.0", sha256: "b".repeat(64), publishedAt: "2026-11-01T10:00:00Z" };
 const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIGIN, "toy", "1.1.0");
 
@@ -217,10 +325,10 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   };
   assert.equal(canon(specFromForm(load(sparse))), canon(sparse), "spec escueta sin claves añadidas");
 
-  // Pasar por el borrador (JSON) sólo cambia la versión de esquema: lo que se va a publicar es 1.1.
+  // Pasar por el borrador (JSON) sólo cambia la versión de esquema: lo que se va a publicar es 2.0.
   const back = parseDraft(serializeDraft(form));
   assert.ok(back);
-  assert.equal(canon(specFromForm(back)), canon({ ...toySpec(), sys_schema_version: "1.1" }));
+  assert.equal(canon(specFromForm(back)), canon({ ...toySpec(), sys_schema_version: "2.0" }));
 }
 
 // ── Ida y vuelta 1.1 (SYS-40) ────────────────────────────────────────────────
@@ -319,7 +427,17 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   nuevo.decisions = [{ key: "d", original: null, values: { ...blankDecisionValues(), id: "D", titulo: "t", texto: "x" } }];
   const spec = specFromForm(nuevo);
   assert.deepEqual(spec.needs, [
-    { id: "N", texto: "t", stakeholder: "s", rationale: "", estado: "propuesto", prioridad: null, source: null },
+    {
+      id: "N",
+      texto: "t",
+      stakeholder: "s",
+      rationale: "",
+      estado: "propuesto",
+      prioridad: null,
+      source: null,
+      stakeholder_ids: [],
+      owner: null,
+    },
   ]);
   assert.deepEqual(spec.verifications, [
     { id: "V", requirement_ids: [], metodo: "T", descripcion: "", estado: "planificada", owner: null },
@@ -330,7 +448,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(spec.requirements[0].metodo, null);
   assert.deepEqual(spec.requirements[0].need_ids, []);
   assert.equal(spec.requirements[0].estado, null);
-  assert.equal(spec.sys_schema_version, "1.1");
+  assert.deepEqual(spec.requirements[0].moe_ids, []);
+  assert.equal(spec.sys_schema_version, "2.0");
 
   // Un formulario 1.0 no añade campos 1.1 ni a una fila nueva: el esquema 1.0 los rechaza.
   const viejo = load();
@@ -454,7 +573,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const form = load();
   const a = locateField("requirements.1.source", form);
   assert.ok(a);
-  assert.equal(a.step, 3);
+  assert.equal(a.step, 6);
   assert.equal(a.section, "requirements");
   assert.equal(a.rowKey, form.requirements[1].key);
   assert.equal(a.field, "cita");
@@ -474,7 +593,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
 
   const d = locateField("interfaces[IF-1].variables[p3].unit", form);
   assert.ok(d);
-  assert.equal(d.step, 4);
+  assert.equal(d.step, 7);
   assert.equal(d.rowKey, form.interfaces[0].key);
   assert.equal(d.subRowKey, form.interfaces[0].values.variables[0].key);
   assert.equal(d.field, "unit");
@@ -494,19 +613,25 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(locateField("requirements.9.texto", form), null);
 }
 
-// Pasos y localización 1.1 (19-05).
+// Pasos (12 en 2.0, 20-06) y localización 1.1 (19-05).
 {
-  assert.equal(REVIEW_STEP, 8);
-  assert.deepEqual([...FORM_STEPS], [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(REVIEW_STEP, 12);
+  assert.equal(PUBLISH_VERSION, "2.0");
+  assert.deepEqual([...FORM_STEPS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   assert.deepEqual(SECTION_STEP, {
     general: 1,
     tree: 1,
-    needs: 2,
-    requirements: 3,
-    interfaces: 4,
-    budgets: 5,
-    verifications: 6,
-    decisions: 7,
+    mission: 2,
+    stakeholders: 2,
+    needs: 3,
+    moes: 4,
+    scenarios: 5,
+    requirements: 6,
+    interfaces: 7,
+    budgets: 8,
+    verifications: 9,
+    validations: 10,
+    decisions: 11,
   });
   const form = load(toySpec11());
   const at = (campo: string) => {
@@ -517,15 +642,15 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const v0 = form.verifications[0].key;
   const d0 = form.decisions[0].key;
   const r0 = form.requirements[0].key;
-  assert.deepEqual(at("needs[NEED-1].texto"), [2, "needs", n0, "texto", fieldDomId("needs", n0, "texto")]);
-  assert.deepEqual(at("needs.0.stakeholder"), [2, "needs", n0, "stakeholder", fieldDomId("needs", n0, "stakeholder")]);
-  assert.deepEqual(at("spec.needs.1.source.cita"), [2, "needs", n1, "cita", fieldDomId("needs", n1, "cita")]);
-  assert.deepEqual(at("needs[NEED-1].source"), [2, "needs", n0, "cita", fieldDomId("needs", n0, "cita")]);
+  assert.deepEqual(at("needs[NEED-1].texto"), [3, "needs", n0, "texto", fieldDomId("needs", n0, "texto")]);
+  assert.deepEqual(at("needs.0.stakeholder"), [3, "needs", n0, "stakeholder", fieldDomId("needs", n0, "stakeholder")]);
+  assert.deepEqual(at("spec.needs.1.source.cita"), [3, "needs", n1, "cita", fieldDomId("needs", n1, "cita")]);
+  assert.deepEqual(at("needs[NEED-1].source"), [3, "needs", n0, "cita", fieldDomId("needs", n0, "cita")]);
   // `id_duplicado` y la traza nombran la fila sin campo: el foco va al id.
-  assert.deepEqual(at("needs[NEED-1]"), [2, "needs", n0, null, fieldDomId("needs", n0, "id")]);
+  assert.deepEqual(at("needs[NEED-1]"), [3, "needs", n0, null, fieldDomId("needs", n0, "id")]);
   for (const k of ["id", "rationale", "estado", "prioridad"]) assert.equal(at(`needs[NEED-1].${k}`)?.[3], k);
   assert.deepEqual(at("verifications[VER-1].metodo"), [
-    6,
+    9,
     "verifications",
     v0,
     "metodo",
@@ -535,10 +660,10 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     assert.equal(at(`verifications[VER-1].${k}`)?.[3], k);
   }
   assert.equal(at("verifications.0.requirement_ids.0")?.[3], "requirement_ids");
-  assert.deepEqual(at("decisions[DEC-1].ref_ids"), [7, "decisions", d0, "ref_ids", fieldDomId("decisions", d0, "ref_ids")]);
+  assert.deepEqual(at("decisions[DEC-1].ref_ids"), [11, "decisions", d0, "ref_ids", fieldDomId("decisions", d0, "ref_ids")]);
   for (const k of ["id", "titulo", "texto", "rationale", "fecha", "estado"]) assert.equal(at(`decisions[DEC-1].${k}`)?.[3], k);
   for (const k of ["need_ids", "estado", "prioridad", "estabilidad", "owner"]) {
-    assert.deepEqual(at(`requirements[REQ-SYS].${k}`), [3, "requirements", r0, k, fieldDomId("requirements", r0, k)]);
+    assert.deepEqual(at(`requirements[REQ-SYS].${k}`), [6, "requirements", r0, k, fieldDomId("requirements", r0, k)]);
   }
   assert.equal(at("requirements.0.need_ids.1")?.[3], "need_ids");
   assert.equal(locateField("needs[NEED-1].texto", form)?.label, "NEED-1 › texto");
@@ -611,19 +736,19 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const form = load();
   assert.equal(formDraftKey(form), "quasar.systems.draft.v1:toy:1.0.0");
   assert.equal(formDraftKey({ ...emptyForm(), registryName: "nuevo" }), "quasar.systems.draft.v1:__new__:scratch");
-  for (const schema of [0, 3, "2", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
+  for (const schema of [0, 4, "3", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
   assert.equal(parseDraft("{no es json"), null);
   assert.equal(parseDraft("null"), null);
   assert.equal(parseDraft("[]"), null);
-  for (const schema of [1, 2]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
+  for (const schema of [1, 2, 3]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
 
-  // Se guarda en `schema: 2`; un borrador 1.1 vuelve idéntico.
+  // Se guarda en `schema: 3`; un borrador 1.1 vuelve idéntico.
   const form11 = load(toySpec11());
-  assert.equal(JSON.parse(serializeDraft(form11)).schema, 2);
+  assert.equal(JSON.parse(serializeDraft(form11)).schema, 3);
   assert.deepEqual(parseDraft(serializeDraft(form11)), form11);
   assert.deepEqual(parseDraft(serializeDraft(emptyForm())), emptyForm());
-  // Un borrador es siempre de una versión por publicar: uno 1.0 pasa a 1.1 (D-394).
-  assert.deepEqual(parseDraft(serializeDraft(form)), { ...form, sysSchemaVersion: "1.1" });
+  // Un borrador es siempre de una versión por publicar: uno 1.0 pasa a 2.0 (D-394, D-411).
+  assert.deepEqual(parseDraft(serializeDraft(form)), { ...form, sysSchemaVersion: "2.0" });
 }
 
 // Borradores `schema: 1` (T-19-16): se migran al leer, sin perder nada.
@@ -662,12 +787,13 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     ]),
   );
   assert.ok(m);
-  assert.equal(m.sysSchemaVersion, "1.1");
+  assert.equal(m.sysSchemaVersion, "2.0");
   assert.deepEqual([m.needs, m.verifications, m.decisions], [[], [], []]);
+  assert.deepEqual([m.mission, m.stakeholders, m.moes, m.scenarios, m.validations], [null, [], [], [], []]);
   assert.ok(!("sys_schema_version" in m.specExtras));
   assert.deepEqual(m.origin, ORIGIN);
   const out = specFromForm(m);
-  assert.equal(out.sys_schema_version, "1.1");
+  assert.equal(out.sys_schema_version, "2.0");
   assert.equal(out.requirements[0].texto, "Empuje editado");
   assert.deepEqual(out.requirements[0].source, { cita: "SRD §3", doi: "10.1000/xyz", url: null });
   assert.deepEqual(out.requirements[2].need_ids, []);
@@ -676,14 +802,14 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(m.requirements[2].values, { ...blankRequirementValues(), id: "REQ-N", texto: "Nuevo" });
   assert.deepEqual(shapeErrors(m), { [fieldDomId("requirements", "rn1", "cita")]: "required" });
   // Sin tocar nada más que la versión, la copia migrada es la misma spec.
-  assert.equal(canon(specFromForm(parseDraft(v1(toySpec()))!)), canon({ ...toySpec(), sys_schema_version: "1.1" }));
+  assert.equal(canon(specFromForm(parseDraft(v1(toySpec()))!)), canon({ ...toySpec(), sys_schema_version: "2.0" }));
 
   // Copia de una 1.1 hecha con la vista anterior: lo que iba en `specExtras` y en las filas originales
   // pasa a las secciones y a los campos nuevos, no se borra.
   const m11 = parseDraft(v1(toySpec11()));
   assert.ok(m11);
-  assert.deepEqual(m11, load(toySpec11()));
-  assert.equal(canon(specFromForm(m11)), canon(toySpec11()));
+  assert.deepEqual(m11, { ...load(toySpec11()), sysSchemaVersion: "2.0" });
+  assert.equal(canon(specFromForm(m11)), canon({ ...toySpec11(), sys_schema_version: "2.0" }));
 
   // Sistema nuevo sin publicar.
   const nuevo = poke({ ...emptyForm(), registryName: "nuevo" }, [["sysSchemaVersion"], ["needs"], ["verifications"], ["decisions"]]);
@@ -722,8 +848,22 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     ["sysSchemaVersion"],
     ["sysSchemaVersion", 1.1],
   ];
-  for (const malo of malos2) assert.equal(parseDraft(v2([malo])), null, `schema 2: ${malo[0]}`);
+  for (const malo of malos2) assert.equal(parseDraft(v2([malo])), null, `schema 3: ${malo[0]}`);
   assert.ok(parseDraft(v2([])));
+  // Lo propio de `schema: 3`: secciones 2.0 y la misión, un bloque único.
+  const malos3: Poke[] = [
+    ["mission"],
+    ["mission", []],
+    ["mission", { key: "main", original: null }],
+    ["stakeholders"],
+    ["moes", {}],
+    ["scenarios", [null]],
+    ["validations", [{ key: "x" }]],
+  ];
+  for (const malo of malos3) assert.equal(parseDraft(v2([malo])), null, `schema 3: ${malo[0]}`);
+  assert.equal(parseDraft(v2([["mission", { key: "main", original: null, values: { problema: 3 } }]])), null);
+  assert.equal(parseDraft(v2([["needs.0.values.stakeholder_ids", "STK"]])), null);
+  assert.equal(parseDraft(v2([["requirements.0.values.moe_ids", [1]]])), null);
 }
 
 // ── Hallazgos por paso ───────────────────────────────────────────────────────
@@ -732,7 +872,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const form = load();
   const f = (campo: string): Finding => ({ campo, regla: "r", mensaje: "m" });
   const by = findingsByStep({ errors: [f("requirements[REQ-A].parent_id"), f("hooks.x")], warnings: [f("product_tree.1.trl")] }, form);
-  assert.deepEqual(by[3], { errors: 1, warnings: 0 });
+  assert.deepEqual(by[6], { errors: 1, warnings: 0 });
   assert.deepEqual(by[REVIEW_STEP], { errors: 1, warnings: 0 });
   assert.deepEqual(by[1], { errors: 0, warnings: 1 });
   assert.deepEqual(by[2], { errors: 0, warnings: 0 });
@@ -745,9 +885,9 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     load(toySpec11()),
   );
   assert.deepEqual(Object.keys(by11).map(Number), [...FORM_STEPS]);
-  assert.deepEqual(by11[2], { errors: 1, warnings: 0 });
-  assert.deepEqual(by11[6], { errors: 0, warnings: 1 });
-  assert.deepEqual(by11[7], { errors: 1, warnings: 0 });
+  assert.deepEqual(by11[3], { errors: 1, warnings: 0 });
+  assert.deepEqual(by11[9], { errors: 0, warnings: 1 });
+  assert.deepEqual(by11[11], { errors: 1, warnings: 0 });
   assert.deepEqual(by11[5], { errors: 0, warnings: 0 });
   assert.deepEqual(by11[REVIEW_STEP], { errors: 1, warnings: 1 });
 }
@@ -786,7 +926,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     ["general", "tree", "requirements", "interfaces", "budgets"],
     "las cinco secciones editables siempre, en orden: una 1.0 no tiene las nuevas",
   );
-  assert.deepEqual(changesByStep(rows), { 3: 3 });
+  assert.deepEqual(changesByStep(rows), { 6: 3 });
   const tree = rows.find((r) => r.section === "tree");
   assert.equal(tree?.added.length, 0);
 }
@@ -818,15 +958,16 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(of("verifications").added, [{ id: "VER-1", text: "Ciclo" }]);
   assert.deepEqual(of("decisions").modified, [{ id: "DEC-1", text: "Hojas en L0", changes: [cambio] }]);
   assert.deepEqual(of("decisions").removed, [{ id: "DEC-9", text: "" }]);
-  assert.deepEqual(changesByStep(rows), { 1: 1, 2: 1, 6: 1, 7: 2, [REVIEW_STEP]: 1 });
+  assert.deepEqual(changesByStep(rows), { 1: 1, 3: 1, 9: 1, 11: 2, [REVIEW_STEP]: 1 });
 }
 
 // ── Formulario vacío ─────────────────────────────────────────────────────────
 
 {
   const out = specFromForm(emptyForm());
+  // Sin misión (es un bloque opcional): no se escribe; las secciones 2.0 salen vacías.
   assert.deepEqual(out, {
-    sys_schema_version: "1.1",
+    sys_schema_version: "2.0",
     nombre: "",
     descripcion: "",
     product_tree: [],
@@ -836,7 +977,469 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     budgets: [],
     verifications: [],
     decisions: [],
+    stakeholders: [],
+    moes: [],
+    scenarios: [],
+    validations: [],
   });
+}
+
+// ── Esquema 2.0 (20-06; SYS-44, SYS-45, D-411, D-412, D-415, D-420) ─────────────────────────────
+
+// Ida y vuelta canónica 2.0 con secciones 21–26, `mode_ids`, `function_ids` y `ParamSource.doi`.
+{
+  const form = load(toySpec20());
+  assert.equal(form.sysSchemaVersion, "2.0");
+  assert.equal(form.mission?.key, MISSION_ROW);
+  assert.deepEqual(form.mission?.values, {
+    problema: "Poner 5 kg en LEO",
+    limites: "Sin propulsión eléctrica",
+    objetivos: ["Coste bajo", "Lanzar en 2028"],
+    supuestos: ["Hay plataforma"],
+    restricciones: [],
+    cita: "",
+  });
+  assert.deepEqual(form.stakeholders.map((r) => r.values.id), ["STK-1", "STK-2"]);
+  assert.deepEqual(form.moes[0].values, {
+    id: "MOE-1",
+    nombre: "Masa en órbita",
+    descripcion: "",
+    qoi: "eta",
+    op: ">=",
+    unidad: "1",
+    umbral: "0.3",
+    objetivo: "0.4",
+    tol: "0.01",
+    need_ids: ["NEED-1"],
+    estado: "acordado",
+    cita: "SRD §5",
+  });
+  assert.deepEqual(form.scenarios[0].values.pasos, ["Integrar", "Lanzar", "Separar"]);
+  assert.deepEqual(form.validations[0].values, {
+    id: "VAL-1",
+    need_ids: ["NEED-1"],
+    moe_ids: ["MOE-1"],
+    scenario_ids: ["SCN-1"],
+    metodo: "D",
+    criterio: "Pasa la MoE",
+    descripcion: "",
+    estado: "planificada",
+    owner: "Ana",
+  });
+  assert.deepEqual(form.needs[0].values.stakeholder_ids, ["STK-1"]);
+  assert.equal(form.needs[0].values.owner, "Ana");
+  assert.deepEqual(form.requirements[0].values.moe_ids, ["MOE-1"]);
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) assert.ok(!(k in form.specExtras), k);
+  assert.equal(canon(specFromForm(form)), canon(toySpec20()), "ida y vuelta 2.0 sin cambios");
+  const back = parseDraft(serializeDraft(form));
+  assert.ok(back);
+  assert.deepEqual(back, form);
+  assert.equal(canon(specFromForm(back)), canon(toySpec20()));
+  assert.deepEqual(shapeErrors(form), {}, "la 2.0 copiada no tiene errores de forma");
+
+  // Una migrada por el servidor (misión nula y secciones vacías) las conserva tal cual.
+  const migrada = { ...toySpec11(), sys_schema_version: "2.0", mission: null, stakeholders: [], moes: [], scenarios: [], validations: [] };
+  const fm = load(migrada);
+  assert.equal(fm.mission, null);
+  assert.equal(canon(specFromForm(fm)), canon(migrada));
+  // Y una 2.0 escueta, sin las claves, tampoco las añade.
+  const escueta = { ...toySpec11(), sys_schema_version: "2.0" };
+  assert.equal(canon(specFromForm(load(escueta))), canon(escueta));
+}
+
+// Edición 2.0: listas, misión vacía, fuentes y campos nuevos.
+{
+  const form = load(toySpec20());
+  const mission = form.mission!;
+  mission.values.objetivos = ["Coste bajo", "  ", "", "Lanzar en 2028"];
+  mission.values.restricciones = [""];
+  mission.values.cita = "Carta del cliente";
+  let out = specFromForm(form);
+  assert.deepEqual(out.mission?.objetivos, ["Coste bajo", "Lanzar en 2028"], "los ítems en blanco se descartan");
+  assert.deepEqual(out.mission?.restricciones, []);
+  assert.deepEqual(out.mission?.source, { cita: "Carta del cliente", doi: "10.1000/mis", pagina: 4 }, "doi y página se conservan");
+
+  // Vaciar la misión la quita: nula si la spec la traía.
+  form.mission = { ...mission, values: blankMissionValues() };
+  assert.equal(specFromForm(form).mission, null);
+  form.mission = null;
+  assert.equal(specFromForm(form).mission, null);
+
+  // En una spec sin misión, una misión vacía no aparece y una nueva se escribe entera.
+  const sinMision = load({ ...toySpec11(), sys_schema_version: "2.0" });
+  sinMision.mission = { key: MISSION_ROW, original: null, values: blankMissionValues() };
+  assert.ok(!("mission" in specFromForm(sinMision)));
+  sinMision.mission.values = { ...blankMissionValues(), problema: "P", objetivos: ["O1", ""], cita: "Cliente" };
+  assert.deepEqual(specFromForm(sinMision).mission, {
+    problema: "P",
+    limites: "",
+    objetivos: ["O1"],
+    supuestos: [],
+    restricciones: [],
+    source: { cita: "Cliente" },
+  });
+
+  // Interesado: cita borrada con url preservada conserva la fuente; sin nada, nula.
+  const st = form.stakeholders[0];
+  st.values.cita = "";
+  assert.deepEqual(specFromForm(form).stakeholders![0].source, { cita: "", url: "https://ejemplo.org/e3" });
+  st.values.intereses = ["", "Disponibilidad", " "];
+  assert.deepEqual(specFromForm(form).stakeholders![0].intereses, ["Disponibilidad"]);
+
+  // MoE: números, nulos y la QoI vacía como null.
+  const moe = form.moes[0];
+  moe.values = { ...moe.values, umbral: "0.35", objetivo: "", tol: "", qoi: "" };
+  out = specFromForm(form);
+  assert.equal(out.moes![0].umbral, 0.35);
+  assert.equal(out.moes![0].objetivo, null);
+  assert.equal(out.moes![0].tol, null);
+  assert.equal(out.moes![0].qoi, null);
+
+  // Escenario: `mode_ids` (fase 23) se conserva al editar los pasos, que guardan su orden.
+  form.scenarios[0].values.pasos = ["Lanzar", "Integrar", ""];
+  out = specFromForm(form);
+  assert.deepEqual(out.scenarios![0].pasos, ["Lanzar", "Integrar"]);
+  assert.deepEqual(out.scenarios![0].mode_ids, ["MOD-1"]);
+
+  // Requisito: `function_ids`/`mode_ids` se conservan al editar `moe_ids`.
+  form.requirements[0].values.moe_ids = [];
+  out = specFromForm(form);
+  assert.deepEqual(out.requirements[0].moe_ids, []);
+  assert.deepEqual(out.requirements[0].function_ids, ["F-1"]);
+  assert.deepEqual(out.requirements[0].mode_ids, ["MOD-1"]);
+  // Necesidad: interesados enlazados y responsable vacío → null.
+  form.needs[0].values.stakeholder_ids = ["STK-1", "STK-2"];
+  form.needs[0].values.owner = "";
+  out = specFromForm(form);
+  assert.deepEqual(out.needs![0].stakeholder_ids, ["STK-1", "STK-2"]);
+  assert.equal(out.needs![0].owner, null);
+  // Secciones 21–26 intactas.
+  for (const k of ["functions", "modes", "relations", "lifecycle"]) assert.deepEqual(out[k], toySpec20()[k], k);
+
+  // Filas nuevas con los valores en blanco.
+  const nuevo = emptyForm();
+  nuevo.stakeholders = [{ key: "s", original: null, values: { ...blankStakeholderValues(), id: "STK-9", nombre: "N", cita: "c" } }];
+  nuevo.moes = [{ key: "m", original: null, values: { ...blankMoeValues(), id: "MOE-9", nombre: "M", umbral: "1", unidad: "kg", qoi: "q", cita: "c" } }];
+  nuevo.scenarios = [{ key: "c", original: null, values: { ...blankScenarioValues(), id: "SCN-9", nombre: "S", cita: "c" } }];
+  nuevo.validations = [{ key: "v", original: null, values: { ...blankValidationCaseValues(), id: "VAL-9" } }];
+  const spec = specFromForm(nuevo);
+  assert.deepEqual(spec.stakeholders, [
+    { id: "STK-9", nombre: "N", rol: "", intereses: [], prioridad: null, estado: "activo", source: { cita: "c" } },
+  ]);
+  assert.deepEqual(spec.moes, [
+    {
+      id: "MOE-9",
+      nombre: "M",
+      descripcion: "",
+      qoi: "q",
+      op: ">=",
+      unidad: "kg",
+      umbral: 1,
+      objetivo: null,
+      tol: null,
+      need_ids: [],
+      estado: "propuesto",
+      source: { cita: "c" },
+    },
+  ]);
+  assert.deepEqual(spec.scenarios, [
+    {
+      id: "SCN-9",
+      nombre: "S",
+      descripcion: "",
+      actor_ids: [],
+      pasos: [],
+      need_ids: [],
+      estado: "propuesto",
+      source: { cita: "c" },
+    },
+  ]);
+  assert.deepEqual(spec.validations, [
+    {
+      id: "VAL-9",
+      need_ids: [],
+      moe_ids: [],
+      scenario_ids: [],
+      metodo: "A",
+      criterio: "",
+      descripcion: "",
+      estado: "planificada",
+      owner: null,
+    },
+  ]);
+  assert.deepEqual(shapeErrors(nuevo), {
+    [fieldDomId("general", "main", "registryName")]: "required",
+    [fieldDomId("general", "main", "nombre")]: "required",
+  });
+}
+
+// Un formulario 1.1 no escribe nada de la 2.0, ni en una fila añadida (el esquema 1.1 lo rechaza).
+{
+  const f11 = load(toySpec11());
+  f11.needs.push({ key: "n9", original: null, values: { ...blankNeedValues(), id: "N9", texto: "t", stakeholder: "s" } });
+  f11.requirements.push({ key: "r9", original: null, values: { ...blankRequirementValues(), id: "R9" } });
+  f11.stakeholders.push({ key: "s9", original: null, values: { ...blankStakeholderValues(), id: "STK-9" } });
+  const out = specFromForm(f11);
+  assert.equal(out.sys_schema_version, "1.1");
+  for (const k of ["stakeholder_ids", "owner"]) assert.ok(!(k in out.needs![2]), k);
+  assert.ok(!("moe_ids" in out.requirements[2]));
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) assert.ok(!(k in out), k);
+}
+
+// Campos que se conservan sin editar en las secciones 2.0.
+{
+  const form = load(toySpec20());
+  const p = preservedFields(form);
+  assert.deepEqual(p.mission, ["source.doi", "source.pagina"]);
+  assert.deepEqual(p.stakeholders, { [form.stakeholders[0].key]: ["source.url"] });
+  assert.deepEqual(p.scenarios, { [form.scenarios[0].key]: ["mode_ids"] });
+  assert.deepEqual(p.moes, {});
+  assert.deepEqual(p.validations, {});
+  assert.ok(p.requirements[form.requirements[0].key].includes("function_ids"));
+  assert.ok(p.requirements[form.requirements[0].key].includes("mode_ids"));
+  assert.ok(!p.requirements[form.requirements[0].key].includes("moe_ids"));
+  assert.ok(!(p.needs[form.needs[0].key] ?? []).includes("stakeholder_ids"));
+  for (const k of ["functions", "modes", "relations", "lifecycle"]) assert.ok(p.spec.includes(k), k);
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) assert.ok(!p.spec.includes(k), k);
+  assert.deepEqual(preservedFields(emptyForm()).mission, []);
+}
+
+// Errores de forma 2.0: procedencia obligatoria, MoE y casos de validación.
+{
+  const form = load(toySpec20());
+  const e = (section: FormSection, key: string, field: string) => shapeErrors(form)[fieldDomId(section, key, field)];
+  const mk = MISSION_ROW;
+  // Misión con contenido: problema y fuente; la fuente vale con un doi preservado.
+  form.mission!.values.problema = "";
+  assert.equal(e("mission", mk, "problema"), "required");
+  assert.equal(e("mission", mk, "cita"), undefined, "doi preservado = fuente válida");
+  const sinFuente = load({ ...toySpec20(), mission: { problema: "P", source: { cita: "x" } } });
+  sinFuente.mission!.values.cita = "  ";
+  assert.equal(shapeErrors(sinFuente)[fieldDomId("mission", mk, "cita")], "required");
+  // Misión vacía: sin error (se publica sin misión).
+  form.mission!.values = blankMissionValues();
+  assert.equal(e("mission", mk, "problema"), undefined);
+  assert.equal(e("mission", mk, "cita"), undefined);
+
+  // Interesado activo sin fuente; uno retirado no la necesita, pero id y nombre siempre.
+  const [s0, s1] = form.stakeholders;
+  s0.values.cita = "";
+  s0.original = { ...s0.original, source: { cita: "x" } };
+  assert.equal(e("stakeholders", s0.key, "cita"), "required");
+  s1.values = { ...s1.values, nombre: "" };
+  assert.equal(e("stakeholders", s1.key, "cita"), undefined, "retirado: sin procedencia");
+  assert.equal(e("stakeholders", s1.key, "nombre"), "required");
+
+  // MoE vigente: QoI, operador, umbral, unidad y procedencia; objetivo y tolerancia opcionales.
+  const m0 = form.moes[0];
+  m0.values = { ...m0.values, qoi: "", op: "<", umbral: "abc", unidad: " ", objetivo: "x", tol: "-1", cita: "" };
+  assert.equal(e("moes", m0.key, "qoi"), "required");
+  assert.equal(e("moes", m0.key, "op"), "required");
+  assert.equal(e("moes", m0.key, "umbral"), "number");
+  assert.equal(e("moes", m0.key, "unidad"), "required");
+  assert.equal(e("moes", m0.key, "objetivo"), "number");
+  assert.equal(e("moes", m0.key, "tol"), "number", "tolerancia negativa");
+  assert.equal(e("moes", m0.key, "cita"), "required");
+  m0.values = { ...m0.values, umbral: "", objetivo: "", tol: "0" };
+  assert.equal(e("moes", m0.key, "umbral"), "required");
+  assert.equal(e("moes", m0.key, "objetivo"), undefined);
+  assert.equal(e("moes", m0.key, "tol"), undefined, "tol = 0 vale");
+  for (const op of [">=", "<=", "=="]) {
+    m0.values.op = op;
+    assert.equal(e("moes", m0.key, "op"), undefined, op);
+  }
+  // MoE retirada a medias: sin errores de MoE incompleta.
+  const m1 = form.moes[1];
+  for (const k of ["qoi", "op", "umbral", "unidad", "cita"]) assert.equal(e("moes", m1.key, k), undefined, k);
+
+  // Escenario vigente sin fuente.
+  const c0 = form.scenarios[0];
+  c0.values.cita = "";
+  assert.equal(e("scenarios", c0.key, "cita"), "required");
+  c0.values.estado = "retirado";
+  assert.equal(e("scenarios", c0.key, "cita"), undefined);
+
+  // Caso de validación: id y método T/A/I/D.
+  const v0 = form.validations[0];
+  v0.values = { ...v0.values, id: "", metodo: "X" };
+  assert.equal(e("validations", v0.key, "id"), "required");
+  assert.equal(e("validations", v0.key, "metodo"), "required");
+  v0.values.metodo = "T";
+  assert.equal(e("validations", v0.key, "metodo"), undefined);
+
+  // Orden de los pasos: la misión (paso 2) va antes que las necesidades (3) y las MoE (4).
+  const orden = load(toySpec20());
+  orden.mission!.values.problema = "";
+  orden.needs[0].values.texto = "";
+  orden.moes[0].values.qoi = "";
+  orden.validations[0].values.id = "";
+  assert.deepEqual(Object.keys(shapeErrors(orden)), [
+    fieldDomId("mission", MISSION_ROW, "problema"),
+    fieldDomId("needs", orden.needs[0].key, "texto"),
+    fieldDomId("moes", orden.moes[0].key, "qoi"),
+    fieldDomId("validations", orden.validations[0].key, "id"),
+  ]);
+}
+
+// Localizar hallazgos 2.0.
+{
+  const form = load(toySpec20());
+  const at = (campo: string) => {
+    const l = locateField(campo, form);
+    return l ? [l.step, l.section, l.rowKey, l.field, l.domId] : null;
+  };
+  const mk = MISSION_ROW;
+  assert.deepEqual(at("mission"), [2, "mission", mk, null, fieldDomId("mission", mk, "problema")]);
+  assert.deepEqual(at("mission.source"), [2, "mission", mk, "cita", fieldDomId("mission", mk, "cita")]);
+  assert.deepEqual(at("spec.mission.problema"), [2, "mission", mk, "problema", fieldDomId("mission", mk, "problema")]);
+  assert.equal(at("mission.objetivos.1")?.[3], "objetivos");
+  const [s0] = form.stakeholders.map((r) => r.key);
+  assert.deepEqual(at("stakeholders[STK-1].source"), [2, "stakeholders", s0, "cita", fieldDomId("stakeholders", s0, "cita")]);
+  assert.deepEqual(at("stakeholders.0.intereses.0"), [2, "stakeholders", s0, "intereses", fieldDomId("stakeholders", s0, "intereses")]);
+  const m1 = form.moes[1].key;
+  assert.deepEqual(at("moes[MOE-2]"), [4, "moes", m1, null, fieldDomId("moes", m1, "id")]);
+  assert.deepEqual(at("moes[MOE-2].unidad"), [4, "moes", m1, "unidad", fieldDomId("moes", m1, "unidad")]);
+  const c0 = form.scenarios[0].key;
+  assert.deepEqual(at("scenarios.0.pasos.2"), [5, "scenarios", c0, "pasos", fieldDomId("scenarios", c0, "pasos")]);
+  assert.deepEqual(at("scenarios[SCN-1].mode_ids"), [5, "scenarios", c0, null, fieldDomId("scenarios", c0, "id")]);
+  const v0 = form.validations[0].key;
+  assert.deepEqual(at("validations[VAL-1].metodo"), [10, "validations", v0, "metodo", fieldDomId("validations", v0, "metodo")]);
+  const n0 = form.needs[0].key;
+  assert.deepEqual(at("needs[NEED-1].stakeholder_ids"), [3, "needs", n0, "stakeholder_ids", fieldDomId("needs", n0, "stakeholder_ids")]);
+  assert.equal(at("needs[NEED-1].owner")?.[3], "owner");
+  const r0 = form.requirements[0].key;
+  assert.deepEqual(at("requirements[REQ-SYS].moe_ids"), [6, "requirements", r0, "moe_ids", fieldDomId("requirements", r0, "moe_ids")]);
+  assert.equal(locateField("stakeholders[STK-1].nombre", form)?.label, "STK-1 › nombre");
+  for (const campo of ["stakeholders[STK-9].nombre", "moes.7.qoi", "validations[NO]", "metadatos"]) {
+    assert.equal(locateField(campo, form), null, campo);
+  }
+  // Sin misión en el formulario, `sin_mision` sigue llevando al paso 2.
+  const sin = load({ ...toySpec11(), sys_schema_version: "2.0" });
+  assert.equal(locateField("mission", sin)?.step, 2);
+
+  const f = (campo: string): Finding => ({ campo, regla: "r", mensaje: "m" });
+  const by = findingsByStep(
+    {
+      errors: [f("mission.source"), f("moes[MOE-1].qoi"), f("validations[VAL-1].metodo")],
+      warnings: [f("mission"), f("needs[NEED-1].stakeholder_ids"), f("scenarios[SCN-1]"), f("metadatos")],
+    },
+    form,
+  );
+  assert.deepEqual(by[2], { errors: 1, warnings: 1 });
+  assert.deepEqual(by[3], { errors: 0, warnings: 1 });
+  assert.deepEqual(by[4], { errors: 1, warnings: 0 });
+  assert.deepEqual(by[5], { errors: 0, warnings: 1 });
+  assert.deepEqual(by[10], { errors: 1, warnings: 0 });
+  assert.deepEqual(by[REVIEW_STEP], { errors: 0, warnings: 1 });
+}
+
+// Borradores `schema: 2` (antes de la 2.0): se migran a `schema: 3` sin perder nada.
+{
+  /** Lo que habría guardado la vista 1.1 de una copia 2.0: secciones 2.0 en `specExtras`, filas sin campos 2.0. */
+  const v2De = (spec: SystemSpecJson, edit?: (f: Record<string, unknown>) => void): string => {
+    const f = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+    const extras = f.specExtras as Record<string, unknown>;
+    for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) {
+      if (k in spec) extras[k] = spec[k];
+      delete f[k];
+    }
+    for (const r of f.needs as { values: Record<string, unknown> }[]) {
+      delete r.values.stakeholder_ids;
+      delete r.values.owner;
+    }
+    for (const r of f.requirements as { values: Record<string, unknown> }[]) delete r.values.moe_ids;
+    edit?.(f);
+    return JSON.stringify({ schema: 2, form: f });
+  };
+  const m = parseDraft(v2De(toySpec20()));
+  assert.ok(m);
+  assert.deepEqual(m, load(toySpec20()), "las secciones y campos 2.0 salen de specExtras y de las filas originales");
+  assert.equal(canon(specFromForm(m)), canon(toySpec20()));
+
+  // Copia de una 1.1 con una edición a medias: sube a 2.0 y conserva la edición.
+  const m11 = parseDraft(
+    v2De(toySpec11(), (f) => {
+      (f.needs as { values: Record<string, unknown> }[])[0].values.texto = "Empuje editado";
+    }),
+  );
+  assert.ok(m11);
+  assert.equal(m11.sysSchemaVersion, "2.0");
+  assert.equal(m11.needs[0].values.texto, "Empuje editado");
+  assert.deepEqual(m11.needs[0].values.stakeholder_ids, []);
+  assert.equal(m11.needs[0].values.owner, "");
+  assert.deepEqual(m11.requirements[0].values.moe_ids, []);
+  assert.deepEqual([m11.mission, m11.stakeholders, m11.moes, m11.scenarios, m11.validations], [null, [], [], [], []]);
+  const out = specFromForm(m11);
+  assert.equal(out.sys_schema_version, "2.0");
+  assert.equal(out.needs![0].texto, "Empuje editado");
+  assert.ok(!("stakeholder_ids" in out.needs![0]), "un campo 2.0 vacío que el original no traía no aparece");
+
+  // Sistema nuevo sin publicar guardado en `schema: 2`.
+  const nuevo = JSON.parse(JSON.stringify({ ...emptyForm(), registryName: "nuevo", sysSchemaVersion: "1.1" })) as Record<string, unknown>;
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) delete nuevo[k];
+  assert.deepEqual(parseDraft(JSON.stringify({ schema: 2, form: nuevo })), { ...emptyForm(), registryName: "nuevo" });
+
+  // Una fila corrupta sigue descartando el borrador `schema: 2` entero (T-20-20).
+  assert.equal(parseDraft(v2De(toySpec20(), (f) => ((f.needs as unknown[])[0] = null))), null);
+  // Las secciones 2.0 de `specExtras` se leen como en formFromSpec: lo que no es un objeto se ignora.
+  const raro = parseDraft(
+    v2De(toySpec20(), (f) => {
+      const extras = f.specExtras as Record<string, unknown>;
+      extras.stakeholders = [null, ...(extras.stakeholders as unknown[])];
+      extras.mission = "texto";
+    }),
+  );
+  assert.ok(raro);
+  assert.equal(raro.mission, null);
+  assert.deepEqual(raro.stakeholders.map((r) => r.values.id), ["STK-1", "STK-2"]);
+}
+
+// Diff 2.0: la misión llega en `general` (es un objeto, no una sección por clave).
+{
+  const base = toySpec11();
+  const draft = toySpec20();
+  const general = [
+    { campo: "/sys_schema_version", antes: "1.1", despues: "2.0", unidad: null },
+    { campo: "/mission/problema", antes: null, despues: "Poner 5 kg en LEO", unidad: null },
+    { campo: "/mission/objetivos", antes: null, despues: ["Coste bajo"], unidad: null },
+  ];
+  const diff: SystemDiff = {
+    secciones: {
+      stakeholders: { added: ["STK-1", "STK-2"], removed: [], modified: [] },
+      moes: { added: ["MOE-1"], removed: [], modified: [] },
+      validations: { added: ["VAL-1"], removed: [], modified: [] },
+      general: { cambios: general },
+    },
+    resumen: { added: 4, removed: 0, modified: 1 },
+    sin_cambios: false,
+  };
+  const rows = diffRowsBySection(diff, base, draft);
+  assert.deepEqual(rows.map((r) => r.section), [
+    "general",
+    "tree",
+    "mission",
+    "stakeholders",
+    "needs",
+    "moes",
+    "scenarios",
+    "requirements",
+    "interfaces",
+    "budgets",
+    "verifications",
+    "validations",
+    "decisions",
+  ]);
+  const of = (s: string) => rows.find((r) => r.section === s)!;
+  assert.deepEqual(of("general").modified.map((r) => r.id), ["/sys_schema_version"]);
+  assert.deepEqual(of("mission").modified, [
+    { id: "mission", text: "Poner 5 kg en LEO", changes: [general[1], general[2]] },
+  ]);
+  assert.deepEqual(of("stakeholders").added, [
+    { id: "STK-1", text: "Operador" },
+    { id: "STK-2", text: "Regulador" },
+  ]);
+  assert.deepEqual(of("validations").added, [{ id: "VAL-1", text: "Pasa la MoE" }], "un caso de validación se nombra por su criterio");
+  assert.deepEqual(changesByStep(rows), { 1: 1, 2: 3, 4: 1, 10: 1 });
 }
 
 console.log("systems-form: OK");

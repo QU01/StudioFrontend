@@ -6,13 +6,21 @@
 // necesidad cuenta como propuesta. Las cubren los requisitos (`need_ids`, paso 3).
 //
 // Las opciones de estado y prioridad las comparte `FormRequirementsSection`.
+//
+// 2.0 (fase 20, paso 3; SYS-44): «Interesados» enlaza la necesidad con los interesados vigentes del paso
+// 2 (`stakeholder_ids`; sin interesados declarados, el control se sustituye por la pista
+// `form.noStakeholdersYet`) y «Responsable» (`owner`). El texto heredado «Interesado» sigue editable.
+// Sólo se pintan en un formulario 2.0: en uno 1.1 `needOut` no los escribiría.
 
 import { useT, type Translate } from "@/lib/i18n";
-import { blankNeedValues, newRowKey, type FormRow, type NeedValues } from "@/lib/systemsForm";
+import { blankNeedValues, fieldDomId, newRowKey, type FormRow, type NeedValues } from "@/lib/systemsForm";
+import { isSpec20 } from "@/lib/systemsModel";
 import type { EstadoRequisito, Prioridad } from "@/lib/systemsTypes";
 import {
+  FIELD_LABEL_STYLE,
   FieldGrid,
   FormHint,
+  MultiNodeField,
   PreservedBlock,
   RowTable,
   SECTION_STACK,
@@ -48,10 +56,17 @@ export function FormNeedsSection({ form, onChange, errors, preserved }: SectionP
   const f = (k: string) => t(`systems.form.fields.${k}`);
   const setRow = (key: string, patch: Partial<NeedValues>) =>
     onChange((prev) => ({ ...prev, needs: patchRow(prev.needs, key, patch) }));
+  const spec20 = isSpec20({ sys_schema_version: form.sysSchemaVersion });
 
   const renderRow = (row: FormRow<NeedValues>) => {
     const v = row.values;
     const base = { section: "needs" as const, rowKey: row.key, errors };
+    // Interesados vigentes, más los retirados que ya estén elegidos (para verlos con su nombre).
+    const stakeholders = form.stakeholders
+      .filter((s) => s.values.estado !== "retirado" || v.stakeholder_ids.includes(s.values.id))
+      .map((s) => ({ id: s.values.id, nombre: s.values.nombre }));
+    const noStakeholders = stakeholders.every((s) => s.id.trim() === "") && v.stakeholder_ids.length === 0;
+    const stakeholdersId = fieldDomId("needs", row.key, "stakeholder_ids");
     return (
       <FieldGrid>
         <TextField
@@ -88,6 +103,40 @@ export function FormNeedsSection({ form, onChange, errors, preserved }: SectionP
           options={prioridadOptions(t)}
           onChange={(x) => setRow(row.key, { prioridad: x })}
         />
+        {spec20 ? (
+          <TextField {...base} field="owner" label={f("owner")} value={v.owner} onChange={(x) => setRow(row.key, { owner: x })} />
+        ) : null}
+        {spec20 ? (
+          noStakeholders ? (
+            // Sin interesados que elegir, la pista ocupa el sitio del control (20-UI-SPEC §S2′). El id
+            // del campo va en el contenedor para que «Ir al campo» siga llegando aquí.
+            <div
+              id={stakeholdersId}
+              tabIndex={-1}
+              role="group"
+              aria-labelledby={`${stakeholdersId}-label`}
+              style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 140 }}
+            >
+              <span id={`${stakeholdersId}-label`} style={FIELD_LABEL_STYLE}>
+                {f("stakeholders")}
+              </span>
+              <span style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-muted)", paddingTop: 8 }}>
+                {t("systems.form.noStakeholdersYet")}
+              </span>
+            </div>
+          ) : (
+            <MultiNodeField
+              {...base}
+              field="stakeholder_ids"
+              label={f("stakeholders")}
+              value={v.stakeholder_ids}
+              nodes={stakeholders}
+              emptyLabel={f("noneOption")}
+              emptyHint={t("systems.form.noStakeholdersYet")}
+              onChange={(x) => setRow(row.key, { stakeholder_ids: x })}
+            />
+          )
+        ) : null}
         <TextField
           {...base}
           field="texto"

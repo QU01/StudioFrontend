@@ -7,9 +7,15 @@
 //
 // Campos 1.1 (fase 19): necesidades que cubre, estado, prioridad, estabilidad y responsable. El estado
 // admite `acordado`: aquí acuerda una persona (D-399).
+//
+// 2.0 (fase 20, paso 6; SYS-45): «MoE» enlaza el requisito con las medidas de efectividad vigentes
+// (`moe_ids`), sólo en un formulario 2.0 (en uno 1.1 `requirementOut` no lo escribiría). El resto de
+// campos 2.0 que no se editan aquí (`function_ids`, `mode_ids`, `variant_tags`, `external_id` de las
+// fases 21–26) viaja intacto y se lista en «Campos que se conservan sin editar».
 
 import { useT } from "@/lib/i18n";
 import { blankRequirementValues, newRowKey, type FormRow, type RequirementValues } from "@/lib/systemsForm";
+import { isSpec20 } from "@/lib/systemsModel";
 import {
   CheckboxField,
   FieldGrid,
@@ -41,6 +47,7 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
 
   const nodes = form.tree.map((r) => ({ id: r.values.id, nombre: r.values.nombre }));
   const needs = form.needs.map((r) => ({ id: r.values.id, nombre: r.values.texto }));
+  const spec20 = isSpec20({ sys_schema_version: form.sysSchemaVersion });
   const typeOptions: SelectOption[] = TYPES.map((x) => ({ value: x, label: t(`systems.form.fields.types.${x}`) }));
   const methodOptions: SelectOption[] = [
     { value: "", label: t("systems.req.noMethod") },
@@ -61,6 +68,10 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
         .filter((r) => r.key !== row.key && r.values.id.trim() !== "")
         .map((r) => ({ value: r.values.id, label: r.values.id })),
     ];
+    // MoE vigentes, más las retiradas que ya estén elegidas (para verlas con su nombre).
+    const moeNodes = form.moes
+      .filter((m) => m.values.estado !== "retirado" || v.moe_ids.includes(m.values.id))
+      .map((m) => ({ id: m.values.id, nombre: m.values.nombre }));
     return (
       <FieldGrid>
         <TextField {...base} field="id" label={f("id")} value={v.id} onChange={(x) => setRow(row.key, { id: x })} mono required />
@@ -135,6 +146,18 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
           emptyHint={f("noNeedsYet")}
           onChange={(x) => setRow(row.key, { need_ids: x })}
         />
+        {spec20 ? (
+          <MultiNodeField
+            {...base}
+            field="moe_ids"
+            label={f("moes")}
+            value={v.moe_ids}
+            nodes={moeNodes}
+            emptyLabel={f("noneOption")}
+            emptyHint={t("systems.form.emptySection", { items: t("systems.form.items.moes") })}
+            onChange={(x) => setRow(row.key, { moe_ids: x })}
+          />
+        ) : null}
         <MultiNodeField
           {...base}
           field="allocated_to"

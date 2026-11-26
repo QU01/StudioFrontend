@@ -125,8 +125,11 @@ export function ValidationPanel({
   const setOpen = (id: string, open: boolean) => setOverrides(new Map(overrides).set(id, open));
 
   // Un foco nuevo sobre una necesidad o un caso despliega la necesidad (estado derivado de la prop).
+  // Un caso sólo se sabe de qué necesidad cuelga con la matriz cargada: hasta entonces no se consume
+  // el foco (tras registrar, el veredicto se recalcula y la necesidad puede dejar de abrirse por [C-6]).
+  const matrixReady = matrix !== null && !verdictLoading;
   const [seenNonce, setSeenNonce] = useState<number | null>(null);
-  if (focus && focus.nonce !== seenNonce) {
+  if (focus && focus.nonce !== seenNonce && (focus.kind !== "validation" || matrixReady)) {
     setSeenNonce(focus.nonce);
     const parent = focus.kind === "need" ? focus.id : focus.kind === "validation" ? parentOfCase.get(focus.id) : undefined;
     if (parent && overrides.get(parent) !== true) setOverrides(new Map(overrides).set(parent, true));
@@ -137,7 +140,7 @@ export function ValidationPanel({
       focus.kind === "moes" ? "card:moes" : focus.kind === "moe" ? `moe:${focus.id}` : focus.kind === "need" ? `need:${focus.id}` : `val:${focus.id}`;
     return { key, nonce: focus.nonce };
   }, [focus]);
-  const { setRef, highlightStyle } = useKeyedHighlight(request, matrix !== null && !verdictLoading);
+  const { setRef, highlightStyle } = useKeyedHighlight(request, matrixReady);
 
   // ── Estilos ────────────────────────────────────────────────────────────────
   const label: CSSProperties = { fontSize: 12, fontWeight: 400, lineHeight: 1.4, color: "var(--ink-muted)" };

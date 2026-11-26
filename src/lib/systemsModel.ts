@@ -436,6 +436,42 @@ export function vcrmRowHasQuantity(row: Pick<VcrmRow, "quantity" | "op">): boole
   return row.quantity != null || row.op != null;
 }
 
+/** Métodos sin cantidad que se cierran con evidencia humana (inspección, ensayo, demostración). */
+const HUMAN_METHODS = new Set(["I", "T", "D"]);
+
+export type EvidenceAction = "record" | "replace" | "defaultOnly" | null;
+
+/** ¿La fila ya se juzga con evidencia humana? Entonces una entrada nueva la sustituye (A8). */
+export function hasHumanEvidence(row: Pick<VcrmRow, "actividad">): boolean {
+  return (row.actividad ?? []).some((a) => a.tipo === "humana");
+}
+
+/**
+ * ¿Se puede registrar evidencia humana sobre esta fila? (reconciliación 4 de 17-09).
+ * Sí si está abierta o si no tiene cantidad y su método es I, T o D; nunca si tiene casos de
+ * verificación, porque entonces va a uno de ellos (D-401) y el servidor da 422. Un derivado sólo es objetivo
+ * válido con la asignación del veredicto sin `campaign_id` (D-313): con otra campaña elegida se
+ * explica y se ofrece volver a la automática.
+ *
+ * Una fila ya cerrada con evidencia humana (cumple, no cumple o no evaluable) devuelve «replace»:
+ * nada se borra, pero una entrada nueva sobre el mismo objetivo sustituye a la vigente (A8), y sin
+ * esta acción un valor o una unidad mal escritos no tenían arreglo desde la interfaz.
+ */
+export function evidenceAction(
+  row: Pick<VcrmRow, "estado" | "quantity" | "op" | "metodo" | "origen" | "casos" | "actividad">,
+  campaigns: { evaluatedCampaignId: string | null; autoCampaignId: string | null },
+): EvidenceAction {
+  if (row.casos && row.casos.length > 0) return null;
+  const method = (row.metodo ?? "").toUpperCase();
+  const needs = row.estado === "abierto" || (!vcrmRowHasQuantity(row) && HUMAN_METHODS.has(method));
+  const kind: EvidenceAction = needs ? "record" : hasHumanEvidence(row) ? "replace" : null;
+  if (kind === null) return null;
+  if (row.origen === "manual") return kind;
+  const isDefault =
+    campaigns.evaluatedCampaignId === null || campaigns.evaluatedCampaignId === campaigns.autoCampaignId;
+  return isDefault ? kind : "defaultOnly";
+}
+
 /**
  * Objetivo de la evidencia humana de un caso (D-401): el propio caso si es `T`, `I` o `D`, o `A` sin
  * cantidad. Un caso `A` con cantidad lo juzgan los checks de la campaña: `null`.

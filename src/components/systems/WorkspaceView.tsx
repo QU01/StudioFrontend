@@ -369,7 +369,11 @@ export function WorkspaceView({
     const campaigns = { evaluatedCampaignId, autoCampaignId };
     const rows = verdict?.vcrm?.filas ?? [];
     const row = rows.find((r) => r.id === id) ?? null;
-    if (row) return evidenceAction(row, campaigns) === "record";
+    if (row) {
+      // «replace»: la fila ya tiene evidencia humana y una entrada nueva la sustituye (A8).
+      const action = evidenceAction(row, campaigns);
+      return action === "record" || action === "replace";
+    }
     if (spec?.verifications?.some((v) => v.id === id)) {
       return rows.some((r) => (r.casos ?? []).some((c) => c.id === id && vcrmCaseEvidenceTarget(r, c) !== null));
     }
@@ -378,7 +382,7 @@ export function WorkspaceView({
     if (spec?.verifications?.some((v) => v.estado !== "retirada" && (v.requirement_ids ?? []).includes(id))) return false;
     return (
       evidenceAction(
-        { estado: "abierto", quantity: req.quantity ?? null, metodo: req.metodo ?? null, origen: "manual" },
+        { estado: "abierto", quantity: req.quantity ?? null, metodo: req.metodo ?? null, origen: "manual", actividad: [] },
         campaigns,
       ) === "record"
     );
@@ -387,9 +391,10 @@ export function WorkspaceView({
   const evidenceTargetFor = (id: string): EvidenceTarget => {
     const caso = spec?.verifications?.find((v) => v.id === id);
     if (caso) return { objetivoId: id, texto: caso.descripcion || null, isVerificationCase: true };
-    const texto =
-      verdict?.vcrm?.filas?.find((r) => r.id === id)?.texto ?? spec?.requirements?.find((r) => r.id === id)?.texto ?? null;
-    return { objetivoId: id, texto, isVerificationCase: false };
+    const row = verdict?.vcrm?.filas?.find((r) => r.id === id) ?? null;
+    const texto = row?.texto ?? spec?.requirements?.find((r) => r.id === id)?.texto ?? null;
+    const replaces = row !== null && evidenceAction(row, { evaluatedCampaignId, autoCampaignId }) === "replace";
+    return { objetivoId: id, texto, isVerificationCase: false, replaces };
   };
   /** Abre «Registrar evidencia humana» con el objetivo precargado. */
   const openEvidence = (target: string | EvidenceTarget) => {

@@ -32,13 +32,15 @@ const MAX_FILE_BYTES = 5_000_000;
 
 /**
  * Objetivo de la evidencia; `isVerificationCase` si es un caso `VER-…` y no un requisito, y `medibles`,
- * los requisitos vivos con cantidad del caso (`measurableRequirements`).
+ * los requisitos vivos con cantidad del caso (`measurableRequirements`). `replaces` cuando el objetivo
+ * ya tiene evidencia humana vigente y la nueva entrada la sustituye (A8: nada se borra).
  */
 export type EvidenceTarget = {
   objetivoId: string;
   texto?: string | null;
   isVerificationCase?: boolean;
   medibles?: string[];
+  replaces?: boolean;
 };
 /** Cuántos requisitos nombra el aviso de que el caso no lleva valor. */
 const MAX_MEDIBLES = 5;
@@ -307,6 +309,9 @@ export function EvidenceDialog({
             <Textarea id={`${uid}-nota`} value={nota} rows={3} onChange={(e) => setNota(e.target.value)} />,
           )}
 
+          {target?.replaces ? (
+            <Notice tone="warn">{t("systems.evidence.replaceNotice", { req: target.objetivoId })}</Notice>
+          ) : null}
           <Notice tone="info">{t(isCase ? "systems.evidence.caseNotice" : "systems.evidence.notice")}</Notice>
 
           {formError ? (

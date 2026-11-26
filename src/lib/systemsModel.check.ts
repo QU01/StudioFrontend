@@ -14,6 +14,7 @@ import type {
   Gate,
   SystemSpecJson,
   TpmElement,
+  VcrmCaseRow,
   VcrmRow,
   Verdict,
 } from "./systemsTypes";
@@ -22,6 +23,8 @@ import {
   campaignOption,
   campaignStateKind,
   causeTargets,
+  evidenceAction,
+  hasHumanEvidence,
   SYSTEM_RULES,
   descendants,
   firstNotGreen,
@@ -622,5 +625,57 @@ assert.equal(quantityText(null, "en"), "—");
 assert.equal(residualTone(1.2), "warning");
 assert.equal(residualTone(1), "success");
 assert.equal(residualTone(null), "neutral");
+
+// --- Sustituir evidencia humana (A8): una fila cerrada con evidencia humana admite otra entrada ---
+{
+  const humana = {
+    tipo: "humana" as const,
+    objetivo_id: "BUD-MASA@turbina",
+    autor: "fundador",
+    fecha: "2026-11-26",
+    seq: 2,
+    version_origen: "1.1.0",
+  };
+  const auto = { evaluatedCampaignId: null, autoCampaignId: "cmp-1" };
+  const otra = { evaluatedCampaignId: "cmp-2", autoCampaignId: "cmp-1" };
+  // Abierta: se registra, como antes.
+  assert.equal(evidenceAction(vcrmRow({ id: "R1", op: "<=", estado: "abierto" }), auto), "record");
+  // Cerrada con evidencia humana (no cumple, no evaluable o cumple): se sustituye.
+  for (const estado of ["falla", "no_evaluable", "pasa"] as const) {
+    const fila = vcrmRow({ id: "BUD-MASA@turbina", op: "<=", estado, actividad: [humana] });
+    assert.equal(hasHumanEvidence(fila), true);
+    assert.equal(evidenceAction(fila, auto), "replace", estado);
+  }
+  // Cerrada por una corrida, sin evidencia humana: nada que sustituir.
+  const corrida = {
+    tipo: "corrida" as const,
+    node_id: "turbina",
+    modo: "phy" as const,
+    run_id: "r1",
+    iteracion: 2,
+    ejecucion: null,
+  };
+  const porCorrida = vcrmRow({ id: "REQ-AT-001", op: ">=", estado: "pasa", actividad: [corrida] });
+  assert.equal(hasHumanEvidence(porCorrida), false);
+  assert.equal(evidenceAction(porCorrida, auto), null);
+  // Con casos va al caso (D-401), aunque haya evidencia humana.
+  assert.equal(
+    evidenceAction(
+      vcrmRow({
+        id: "REQ-SYS-003",
+        op: "<=",
+        estado: "falla",
+        actividad: [humana],
+        casos: [{ id: "VER-005" } as VcrmCaseRow],
+      }),
+      auto,
+    ),
+    null,
+  );
+  // Un derivado con evidencia humana sólo se sustituye con la campaña automática (D-313).
+  const derivado = vcrmRow({ id: "BUD-MASA@compresor", origen: "derivado", op: "<=", estado: "falla", actividad: [humana] });
+  assert.equal(evidenceAction(derivado, auto), "replace");
+  assert.equal(evidenceAction(derivado, otra), "defaultOnly");
+}
 
 console.log("systems-model: OK");

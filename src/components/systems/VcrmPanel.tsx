@@ -38,9 +38,11 @@ import {
   ruleCopyKey,
   vcrmCaseEvidenceTarget,
   vcrmResultKind,
-  vcrmRowHasQuantity,
   type VcrmResultKind,
 } from "@/lib/systemsModel";
+// La regla vive en el modelo puro para que el arnés la pruebe; se reexporta para no mover imports.
+export { evidenceAction, hasHumanEvidence, type EvidenceAction } from "@/lib/systemsModel";
+import { evidenceAction } from "@/lib/systemsModel";
 import type {
   Cause,
   CauseWaiverHint,
@@ -68,8 +70,6 @@ const OPEN_TINT = "rgba(245,158,11,0.05)";
 
 /** Gates cuyas causas con `aviso` admiten dispensa (`human_records.GATES_DISPENSABLES`). */
 const WAIVABLE_GATES = new Set(["G1", "G2"]);
-/** Métodos sin cantidad que se cierran con evidencia humana (inspección, ensayo, demostración). */
-const HUMAN_METHODS = new Set(["I", "T", "D"]);
 /** Orígenes de la evidencia con texto propio. */
 const ORIGINS: ReadonlySet<string> = new Set<OrigenEvidencia>(["corrida", "humana", "hijos", "mixta"]);
 
@@ -89,29 +89,6 @@ export function waivableCauseFor(reqId: string, gates: Gate[]): WaivableCause | 
     }
   }
   return null;
-}
-
-export type EvidenceAction = "record" | "defaultOnly" | null;
-
-/**
- * ¿Se puede registrar evidencia humana sobre esta fila? (reconciliación 4 de 17-09).
- * Sí si está abierta o si no tiene cantidad y su método es I, T o D; nunca si tiene casos de
- * verificación, porque entonces va a uno de ellos (D-401) y el servidor da 422. Un derivado sólo es objetivo
- * válido con la asignación del veredicto sin `campaign_id` (D-313): con otra campaña elegida se
- * explica y se ofrece volver a la automática.
- */
-export function evidenceAction(
-  row: Pick<VcrmRow, "estado" | "quantity" | "op" | "metodo" | "origen" | "casos">,
-  campaigns: { evaluatedCampaignId: string | null; autoCampaignId: string | null },
-): EvidenceAction {
-  if (row.casos && row.casos.length > 0) return null;
-  const method = (row.metodo ?? "").toUpperCase();
-  const needs = row.estado === "abierto" || (!vcrmRowHasQuantity(row) && HUMAN_METHODS.has(method));
-  if (!needs) return null;
-  if (row.origen === "manual") return "record";
-  const isDefault =
-    campaigns.evaluatedCampaignId === null || campaigns.evaluatedCampaignId === campaigns.autoCampaignId;
-  return isDefault ? "record" : "defaultOnly";
 }
 
 /** Entradas de evidencia humana efectivas del veredicto (una por objetivo). */
@@ -384,6 +361,18 @@ export function VcrmPanel({
             onClick={() => onRecordEvidence({ objetivoId: row.id, texto: row.texto, isVerificationCase: false })}
           >
             {t("systems.vcrm.record")}
+          </SysButton>
+        ) : null}
+        {action === "replace" ? (
+          <SysButton
+            variant="secondary"
+            size="compact"
+            aria-label={`${t("systems.vcrm.replace")} · ${row.id}`}
+            onClick={() =>
+              onRecordEvidence({ objetivoId: row.id, texto: row.texto, isVerificationCase: false, replaces: true })
+            }
+          >
+            {t("systems.vcrm.replace")}
           </SysButton>
         ) : null}
         {action === "defaultOnly" ? (

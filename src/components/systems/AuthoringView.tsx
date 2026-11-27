@@ -6,28 +6,31 @@
 //     `{ kind: "copy", name, version }` lo precarga con esa versión publicada y guarda su referencia
 //     exacta (versión, sha256 y fecha) para la revisión. La versión propuesta de una copia es la
 //     patch + 1 de la versión más alta del sistema, retiradas incluidas; se cambia en la revisión.
-//   · Toda publicación sale en 1.1 (D-394): la copia de una baseline 1.0 la convierte el servidor
-//     (`POST /migrate`, que no inventa contenido) y un aviso lo dice; la referencia de origen sigue
-//     siendo la 1.0. Si la conversión falla no hay formulario: error con «Reintentar», y el borrador
-//     que hubiera guardado no se toca.
+//   · Toda publicación sale en 2.0 (D-394, D-411): la copia de una baseline 1.0 o 1.1 la convierte el
+//     servidor en cadena (`POST /migrate` con `target_version: "2.0"`, que no inventa contenido) y un
+//     aviso con el esquema de origen lo dice; la referencia de origen sigue siendo la copiada. Si la
+//     conversión falla no hay formulario: error con «Reintentar», y el borrador guardado no se toca.
 //   · Borrador local (T-17-44, T-17-46): se guarda con 500 ms de espera tras el último cambio bajo
 //     `draftKey(null, null)` (sistema nuevo) o `draftKey(name, versiónOrigen)` (copia), igual que
 //     `formDraftKey` de 17-11, que lo borra al publicar. Si al entrar hay un borrador válido se ofrece
 //     continuarlo o empezar de nuevo. Si `localStorage` falla, el formulario sigue en memoria.
-//   · Pasos 1–7: las siete secciones; «Guardar y revisar» lleva al primer error de forma (y lo
-//     enfoca) o a la revisión. Paso 8 (`REVIEW_STEP`): `ReviewView` de 17-11 con el formulario.
+//   · Stepper único de 12 pasos (20-UI-SPEC §S2′, [C-8]): 1 árbol y datos generales, 2 misión e
+//     interesados (dos tarjetas), 3 necesidades, 4 MoE, 5 escenarios ConOps, 6 requisitos,
+//     7 interfaces, 8 presupuestos, 9 casos de verificación, 10 casos de validación, 11 decisiones.
+//     «Guardar y revisar» lleva al primer error de forma (y lo enfoca) o a la revisión. Paso 12
+//     (`REVIEW_STEP`): `ReviewView` con el formulario.
 //   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
 //     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
 //   · Salir con cambios pide confirmar el descarte.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Notice } from "@/components/phy/ui";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compareSemver } from "@/lib/domainModels";
 import { useT } from "@/lib/i18n";
-import { getSystemVersion, getSystemsCatalog, migrateSpec10To11 } from "@/lib/systems";
+import { getSystemVersion, getSystemsCatalog, migrateSpec } from "@/lib/systems";
 import {
   FORM_STEPS,
   GENERAL_ROW,
@@ -46,15 +49,20 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
-import { isSpec11 } from "@/lib/systemsModel";
+import { isSpec20 } from "@/lib/systemsModel";
 import type { PublishSuccess, SystemSpecJson } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FormBudgetsSection } from "./FormBudgetsSection";
 import { FormDecisionsSection } from "./FormDecisionsSection";
 import { FormInterfacesSection } from "./FormInterfacesSection";
+import { FormMissionSection } from "./FormMissionSection";
+import { FormMoesSection } from "./FormMoesSection";
 import { FormNeedsSection } from "./FormNeedsSection";
 import { FormRequirementsSection } from "./FormRequirementsSection";
+import { FormScenariosSection } from "./FormScenariosSection";
+import { FormStakeholdersSection } from "./FormStakeholdersSection";
 import { FormTreeSection } from "./FormTreeSection";
+import { FormValidationsSection } from "./FormValidationsSection";
 import { FormVerificationsSection } from "./FormVerificationsSection";
 import type { FieldErrors } from "./FormFields";
 import { ReviewView } from "./ReviewView";
@@ -73,14 +81,17 @@ type Ready = {
   initial: SystemForm;
   form: SystemForm;
   baseSpec: SystemSpecJson | null;
-  /** Versión 1.0 copiada que el servidor ha convertido a 1.1; `null` si no hizo falta. */
-  migratedFrom: string | null;
+  /**
+   * Versión copiada (`v`) que el servidor ha convertido a 2.0 desde el esquema `from` (1.0 o 1.1);
+   * `null` si ya era 2.0.
+   */
+  migratedFrom: { v: string; from: string } | null;
   /** Borrador encontrado al entrar, pendiente de «Continuar» o «Empezar de nuevo». */
   pendingDraft: SystemForm | null;
 };
 type State =
   | { phase: "loading" }
-  /** `migrateError`: el motivo de que no se pudiera convertir a 1.1; `null` si no se pudo abrir. */
+  /** `migrateError`: el motivo de que no se pudiera convertir a 2.0; `null` si no se pudo abrir. */
   | { phase: "error"; migrateError: string | null }
   | Ready;
 
@@ -117,9 +128,12 @@ function nextVersion(origin: string, known: string[]): string {
   return bumpPatch(highest) ?? bumpPatch(origin) ?? origin;
 }
 
+/** `sys-f-{sección}-…` de cualquier sección del stepper (las 1.1 y mission|stakeholders|moes|scenarios|validations). */
+const SECTION_DOM_ID = new RegExp(`^sys-f-(${Object.keys(SECTION_STEP).join("|")})-`);
+
 function stepOfDomId(id: string): FormStep {
   if (id === VERSION_DOM_ID) return REVIEW_STEP;
-  const m = /^sys-f-(general|tree|needs|requirements|interfaces|budgets|verifications|decisions)-/.exec(id);
+  const m = SECTION_DOM_ID.exec(id);
   return m ? SECTION_STEP[m[1] as FormSection] : 1;
 }
 
@@ -131,8 +145,9 @@ function initialState(mode: AuthoringMode): State {
 }
 
 /**
- * Formulario precargado con la versión copiada, siempre en 1.1 (D-394). Una 1.0 la convierte el
- * servidor; si no puede, el resultado es un error y nunca un formulario 1.0.
+ * Formulario precargado con la versión copiada, siempre en 2.0 (D-394, D-411). Una 1.0 o una 1.1 la
+ * convierte el servidor en cadena (1.0 → 1.1 → 2.0) sin inventar contenido; si no puede, el
+ * resultado es un error y nunca un formulario de un esquema anterior.
  */
 async function loadCopy(name: string, version: string): Promise<State> {
   const [doc, catalog] = await Promise.all([
@@ -140,15 +155,16 @@ async function loadCopy(name: string, version: string): Promise<State> {
     getSystemsCatalog(true).catch(() => null),
   ]);
   if (!doc) return { phase: "error", migrateError: null };
-  const migrate = !isSpec11(doc.spec);
+  const migrate = !isSpec20(doc.spec);
+  const fromVersion = doc.spec.sys_schema_version || "1.0";
   let spec = doc.spec;
   if (migrate) {
     try {
-      spec = (await migrateSpec10To11(doc.spec)).spec;
+      spec = (await migrateSpec(doc.spec, "2.0")).spec;
     } catch (e) {
       return { phase: "error", migrateError: e instanceof Error ? e.message : String(e) };
     }
-    if (!isSpec11(spec)) {
+    if (!isSpec20(spec)) {
       return { phase: "error", migrateError: `sys_schema_version = ${spec?.sys_schema_version ?? "null"}` };
     }
   }
@@ -165,7 +181,7 @@ async function loadCopy(name: string, version: string): Promise<State> {
     initial,
     form: initial,
     baseSpec: doc.spec,
-    migratedFrom: migrate ? version : null,
+    migratedFrom: migrate ? { v: version, from: fromVersion } : null,
     pendingDraft: readDraft(draftKey(name, version)),
   };
 }
@@ -347,7 +363,7 @@ export function AuthoringView({
           <div role="alert" className="flex flex-wrap items-center justify-between" style={{ gap: 12 }}>
             <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "#F87171" }}>
               {migrateError !== null
-                ? t("systems.form.migrateFailed", { v: copyVersion ?? "", message: migrateError })
+                ? t("systems.form.migrateFailed20", { v: copyVersion ?? "", message: migrateError })
                 : t("systems.form.loadFailed", { n: copyVersion ?? "" })}
             </p>
             <div className="flex items-center" style={{ gap: 8 }}>
@@ -407,14 +423,50 @@ export function AuthoringView({
     </div>
   );
 
-  let section;
-  if (step === 1) section = <FormTreeSection {...sectionProps} isNew={form.origin === null} />;
-  else if (step === 2) section = <FormNeedsSection {...sectionProps} />;
-  else if (step === 3) section = <FormRequirementsSection {...sectionProps} />;
-  else if (step === 4) section = <FormInterfacesSection {...sectionProps} />;
-  else if (step === 5) section = <FormBudgetsSection {...sectionProps} />;
-  else if (step === 6) section = <FormVerificationsSection {...sectionProps} />;
-  else section = <FormDecisionsSection {...sectionProps} />;
+  // Stepper de 12 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados), que
+  // apila dos con 20 px de hueco. El paso 12 (revisión) ya ha salido arriba.
+  const card = (node: ReactNode) => <SysCard>{node}</SysCard>;
+  let cards: ReactNode;
+  switch (step) {
+    case 1:
+      cards = card(<FormTreeSection {...sectionProps} isNew={form.origin === null} />);
+      break;
+    case 2:
+      cards = (
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          {card(<FormMissionSection {...sectionProps} />)}
+          {card(<FormStakeholdersSection {...sectionProps} />)}
+        </div>
+      );
+      break;
+    case 3:
+      cards = card(<FormNeedsSection {...sectionProps} />);
+      break;
+    case 4:
+      cards = card(<FormMoesSection {...sectionProps} />);
+      break;
+    case 5:
+      cards = card(<FormScenariosSection {...sectionProps} />);
+      break;
+    case 6:
+      cards = card(<FormRequirementsSection {...sectionProps} />);
+      break;
+    case 7:
+      cards = card(<FormInterfacesSection {...sectionProps} />);
+      break;
+    case 8:
+      cards = card(<FormBudgetsSection {...sectionProps} />);
+      break;
+    case 9:
+      cards = card(<FormVerificationsSection {...sectionProps} />);
+      break;
+    case 10:
+      cards = card(<FormValidationsSection {...sectionProps} />);
+      break;
+    case 11:
+      cards = card(<FormDecisionsSection {...sectionProps} />);
+      break;
+  }
 
   return (
     <>
@@ -456,9 +508,11 @@ export function AuthoringView({
         ) : (
           <>
             {ready?.migratedFrom ? (
-              <Notice tone="info">{t("systems.form.migrated", { v: ready.migratedFrom })}</Notice>
+              <Notice tone="info">
+                {t("systems.form.migrated20", { v: ready.migratedFrom.v, from: ready.migratedFrom.from })}
+              </Notice>
             ) : null}
-            <SysCard>{section}</SysCard>
+            {cards}
             <div
               className="flex items-center justify-between"
               style={{

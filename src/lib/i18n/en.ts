@@ -2745,6 +2745,8 @@ export const en = {
       warnings: "Validator and linter warnings",
       notApproval: "Publishing is not approving: the baseline stays pending G1–G6 and the two-key approval.",
       blocked: "The proposal does not validate; it cannot be published.",
+      validationsNotice:
+        "Agents only propose planned validation cases. Accepting or rejecting a validation belongs to a person, in the Validation tab.",
     },
     // 16-04 · HITL card of `system_risk_propose` (D-323).
     riskEdit: {

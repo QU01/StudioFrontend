@@ -8,6 +8,8 @@
 //     rastro «Preparado por: QUO → SE 01 … → SE 05 …», resumen por sección, cambios semánticos,
 //     avisos del validador y del linter, el aviso fijo «publicar no es aprobar» y el `DiffView` por
 //     sección (reutiliza `readEditSections`), con el nombre de cada sección en el idioma de la vista.
+//     Si la propuesta toca `validations` (2.0), un aviso neutral recuerda que aceptar o rechazar una
+//     validación es de una persona (S15, D-427); no hay ningún control nuevo.
 //   · `system_risk_propose`: riesgo, acción (alta o repuntuación), P, I, P×I frente al umbral,
 //     motivo, rastro y el aviso fijo de que aceptar, mitigar o cerrar es del dueño del riesgo.
 //
@@ -44,7 +46,27 @@ const NAMED_SECTIONS = new Set([
   "risks",
   "qois_sistema",
   "hooks",
+  // 2.0 (fase 20, S15): misión, interesados, MoE, escenarios ConOps y casos de validación.
+  "stakeholders",
+  "mission",
+  "moes",
+  "scenarios",
+  "validations",
 ]);
+
+/**
+ * ¿La propuesta toca `validations`? Se mira el diff por sección, `resumen.secciones` y las claves de
+ * `semantic.secciones`: basta con que cualquiera lo diga (lectura defensiva, nunca bloquea).
+ */
+export function touchesValidations(p: Record<string, unknown>): boolean {
+  const sections = readEditSections(p.sections);
+  if (sections?.some((s) => s.id === "validations")) return true;
+  const resumen = asRecord(p.resumen);
+  if (resumen && Array.isArray(resumen.secciones) && resumen.secciones.includes("validations")) return true;
+  const semantic = asRecord(p.semantic);
+  const semanticSections = semantic ? asRecord(semantic.secciones) : null;
+  return semanticSections !== null && Object.prototype.hasOwnProperty.call(semanticSections, "validations");
+}
 
 function sectionName(id: string, t: Translate): string {
   return NAMED_SECTIONS.has(id) ? t(`systems.sections.${id}`) : id;
@@ -320,6 +342,10 @@ function SystemEditBody({ p, payload, t, onUnreadable }: { p: Record<string, unk
       <SemanticChanges raw={p.semantic} t={t} />
       <Warnings raw={p.warnings} t={t} />
       <Notice tone="warn">{t("agent.systemEdit.notApproval")}</Notice>
+      {touchesValidations(p) ? (
+        // D-427: los agentes sólo proponen casos planificados; aceptar o rechazar es de una persona.
+        <Notice tone="info">{t("agent.systemEdit.validationsNotice")}</Notice>
+      ) : null}
       {p.blocking === true ? <Notice tone="err">{t("agent.systemEdit.blocked")}</Notice> : null}
       {sections ? (
         <DiffView

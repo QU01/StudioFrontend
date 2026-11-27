@@ -2727,6 +2727,8 @@ export const es: Dictionary = {
       warnings: "Avisos del validador y del linter",
       notApproval: "Publicar no es aprobar: la baseline queda pendiente de G1–G6 y de la aprobación de dos llaves.",
       blocked: "La propuesta no valida; no se puede publicar.",
+      validationsNotice:
+        "Los agentes sólo proponen casos de validación planificados. Aceptar o rechazar una validación es de una persona, en la pestaña Validación.",
     },
     riskEdit: {
       approve: "Registrar riesgo {id}",

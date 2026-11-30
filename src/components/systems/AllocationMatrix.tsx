@@ -418,7 +418,7 @@ export function AllocationMatrix({
     if (!selectedFunctionId) return;
     const el = rowEls.current.get(selectedFunctionId);
     if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
-  }, [selectedFunctionId, rows]);
+  }, [selectedFunctionId]);
 
   const fnLabel = (id: string) => fnName.get(id) || id;
   const compLabel = (id: string) => compName.get(id) || id;

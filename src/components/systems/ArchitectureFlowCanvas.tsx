@@ -708,6 +708,7 @@ function ArchitectureFlowCanvasInner({
   const t = useT();
   const [pending, setPending] = useState<PendingFlow | null>(null);
   const [dragged, setDragged] = useState<Record<string, { x: number; y: number }>>({});
+  const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
 
   const rows = useMemo(() => visibleFunctionsForTree(functions, expandedIds), [functions, expandedIds]);
   const folded = useMemo(() => canonicalFunctionFlows(functions, expandedIds), [functions, expandedIds]);
@@ -754,6 +755,7 @@ function ArchitectureFlowCanvasInner({
         id,
         type: "sysFunction" as const,
         position: dragged[id] ?? layout.get(id) ?? { x: 0, y: 0 },
+        ...(measured[id] ? { measured: measured[id] } : null),
         selected: id === selectedFunctionId,
         data: {
           fnId: id,
@@ -767,7 +769,7 @@ function ArchitectureFlowCanvasInner({
         },
       };
     });
-  }, [rows, folded, layout, dragged, selectedFunctionId, coveredFunctionIds, uncoveredLeafFunctionIds]);
+  }, [rows, folded, layout, dragged, measured, selectedFunctionId, coveredFunctionIds, uncoveredLeafFunctionIds]);
 
   const edges = useMemo<FunctionFlowEdgeType[]>(() => {
     const byPair = new Map<string, FunctionFlowEdgeType>();
@@ -800,6 +802,25 @@ function ArchitectureFlowCanvasInner({
 
   const onNodesChange = useCallback(
     (changes: NodeChange<FunctionFlowNodeType>[]) => {
+      // xyflow vuelve a adoptar cada nodo nuevo con el `measured` que traiga el objeto: sin guardarlo
+      // aquí, cada clic de selección ocultaría los nodos un fotograma y desmontaría las aristas.
+      const sizes = changes.filter(
+        (c): c is Extract<NodeChange<FunctionFlowNodeType>, { type: "dimensions" }> =>
+          c.type === "dimensions" && c.dimensions !== undefined,
+      );
+      if (sizes.length > 0) {
+        setMeasured((prev) => {
+          let next: typeof prev | null = null;
+          for (const s of sizes) {
+            if (!s.dimensions) continue;
+            const old = prev[s.id];
+            if (old && old.width === s.dimensions.width && old.height === s.dimensions.height) continue;
+            next ??= { ...prev };
+            next[s.id] = { width: s.dimensions.width, height: s.dimensions.height };
+          }
+          return next ?? prev;
+        });
+      }
       if (!editable) return;
       const moves = changes.filter(
         (c): c is Extract<NodeChange<FunctionFlowNodeType>, { type: "position" }> =>

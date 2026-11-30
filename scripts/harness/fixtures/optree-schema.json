@@ -1863,6 +1863,23 @@
             "default": false,
             "title": "Ruled",
             "type": "boolean"
+          },
+          "profiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "step_id de los bocetos que se unen, en orden (sólo profile_kind=sketches; vacío = los pendientes)",
+            "title": "Profiles"
           }
         },
         "required": [
@@ -1968,6 +1985,11 @@
               "default": false,
               "name": "ruled",
               "type": "bool"
+            },
+            {
+              "default": null,
+              "name": "profiles",
+              "type": "steps"
             }
           ],
           "handle": {

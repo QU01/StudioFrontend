@@ -440,10 +440,12 @@ function BodyRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProp
 }
 
 // CV-5: pasos del documento como campo (patrones y simetría de operaciones, puntos de un boceto).
-// Ops que no se copian con un patrón de operaciones (espejo de `_NOT_PATTERNABLE` del backend, que
-// es quien valida: aquí sólo se filtran las opciones).
 /** Campos del loft que describen el segundo perfil generado (sin uso al unir bocetos). */
 const LOFT_SECOND_PROFILE_FIELDS = new Set(["offset", "x_len", "y_len", "radius", "n_sides", "diameter"]);
+/** Pasos que dejan un perfil (espejo de `_PROFILE_OPS` del backend): lo que un loft puede unir. */
+const PROFILE_OPS = new Set(["rect", "circle", "polygon", "polyline", "profile", "sketch", "slot", "spline"]);
+// Ops que no se copian con un patrón de operaciones (espejo de `_NOT_PATTERNABLE` del backend, que
+// es quien valida: aquí sólo se filtran las opciones).
 const NOT_PATTERNABLE = new Set(["workplane", "rect", "circle", "polygon", "polyline", "profile", "sketch", "slot",
   "spline", "rarray", "polar_array", "script"]);
 
@@ -455,17 +457,26 @@ function previousSteps(doc: CadDocument, stepId: string): CadStep[] {
 function StepsField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProps) {
   const raw = step[field.name];
   const chosen: string[] = Array.isArray(raw) ? (raw as string[]) : [];
-  const options = previousSteps(doc, step.step_id).filter((s) => !NOT_PATTERNABLE.has(s.op));
+  // `profiles` (loft entre bocetos): se eligen bocetos; el resto de campos `steps`, operaciones.
+  const profiles = field.name === "profiles";
+  const options = previousSteps(doc, step.step_id).filter((s) => (profiles ? PROFILE_OPS.has(s.op) : !NOT_PATTERNABLE.has(s.op)));
   const toggle = (id: string) =>
     onUpdateStep(step.step_id, { [field.name]: chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id] });
+  // Nombre como en el árbol («Boceto 2»): el ordinal del paso entre los de su misma operación.
+  const all = doc.tree.bodies.flatMap((b) => b.steps);
+  const treeName = (s: CadStep) => {
+    const label = t(`cad.ops.${s.op}`);
+    return `${label === `cad.ops.${s.op}` ? s.op : label} ${all.filter((x) => x.op === s.op).findIndex((x) => x.step_id === s.step_id) + 1}`;
+  };
   return (
     <fieldset className="flex flex-col gap-1" style={{ border: 0, padding: 0, margin: 0 }}>
       <legend style={microLabel}>{field.name}</legend>
-      {options.length === 0 ? <span style={microLabel}>{t("cad.params.noSteps")}</span> : null}
+      {profiles ? <span style={microLabel}>{t(chosen.length ? "cad.params.loftProfilesOrder" : "cad.params.loftProfilesAuto")}</span> : null}
+      {options.length === 0 ? <span style={microLabel}>{t(profiles ? "cad.params.noSketch" : "cad.params.noSteps")}</span> : null}
       {options.map((s) => (
         <label key={s.step_id} className="flex items-center gap-2" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-primary)" }}>
           <input type="checkbox" checked={chosen.includes(s.step_id)} disabled={readOnly} onChange={() => toggle(s.step_id)} />
-          {s.step_id} · {s.op}
+          {profiles ? `${chosen.includes(s.step_id) ? `${chosen.indexOf(s.step_id) + 1}. ` : ""}${treeName(s)}` : `${s.step_id} · ${s.op}`}
         </label>
       ))}
     </fieldset>
@@ -838,6 +849,7 @@ export function ParamPanel({
               if (field.type === "selector" && Array.isArray(step.refs)) return null;
               // Loft entre bocetos: no hay segundo perfil que describir ni distancia que dar.
               if (step.op === "loft" && step.profile_kind === "sketches" && LOFT_SECOND_PROFILE_FIELDS.has(field.name)) return null;
+              if (step.op === "loft" && step.profile_kind !== "sketches" && field.name === "profiles") return null;
               if (step.op === "workplane" && field.name === "plane" && (step.face_ref !== undefined || Array.isArray(step.points_refs) || step.plane === null)) return null;
               if (step.op === "workplane" && field.name === "angle" && !("axis_ref" in step) && typeof step.angle !== "number") return null;
               switch (field.type) {

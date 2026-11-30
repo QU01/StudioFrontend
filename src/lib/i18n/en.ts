@@ -1208,6 +1208,8 @@ export const en = {
       noOtherBody: "— no other body —",
       noSteps: "No earlier operation in this body can be copied",
       noSketch: "— no earlier sketch —",
+      loftProfilesAuto: "None chosen: all pending sketches are joined, in tree order.",
+      loftProfilesOrder: "They are joined in the order you tick them.",
       readOnly: "Read-only",
       // 09-28 (redesign): operation header, switches and spec section.
       noStepTitle: "No step selected",

@@ -1197,6 +1197,8 @@ export const es: Dictionary = {
       noOtherBody: "— sin otro cuerpo —",
       noSteps: "No hay operaciones anteriores de este cuerpo que se puedan copiar",
       noSketch: "— sin boceto anterior —",
+      loftProfilesAuto: "Sin elegir: se unen todos los bocetos pendientes, en el orden del árbol.",
+      loftProfilesOrder: "Se unen en el orden en que los marcas.",
       readOnly: "Sólo lectura",
       // 09-28 (rediseño): cabecera de la operación, interruptores y sección de la spec.
       noStepTitle: "Sin paso seleccionado",

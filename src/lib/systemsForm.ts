@@ -28,15 +28,22 @@
 // y `owner` de una necesidad y `moe_ids` de un requisito. Sólo se escriben en un formulario 2.0: el
 // esquema 1.1 rechaza cualquier clave 2.0. Toda publicación nueva sale en 2.0 (`PUBLISH_VERSION`), así
 // que un sistema nuevo nace en 2.0 y un borrador guardado de una 1.0 se lee como 2.0. El stepper tiene
-// 12 pasos (§S2′ de 20-UI-SPEC). Las secciones de las fases 21–26 (`functions`, `modes`, `relations`…)
-// y los campos que no se editan (`mode_ids` de un escenario, `function_ids` de un requisito, `doi` o
+// 12 pasos (§S2′ de 20-UI-SPEC; 13 desde la fase 21). Las secciones de las fases 22–26 (`modes`,
+// `relations`…) y los campos que no se editan (`mode_ids` de un escenario o de una función, `doi` o
 // `pagina` de una fuente) viajan intactos por `specExtras` y por la fila original. Las listas de textos
 // (objetivos, pasos…) descartan los ítems en blanco al serializar.
+//
+// Arquitectura funcional y lógica (fase 21, 21-10; SYS-48, SYS-49, SYS-50, D-434..D-438): el paso 7
+// edita `functions` (con sus `entradas`/`salidas`, que se copian objeto a objeto), `logical_elements` y
+// `allocations_arch`, y un requisito gana `function_ids`. El stepper pasa a 13 pasos (interfaces..
+// decisiones en 8..12, revisión en 13) y el borrador a `schema: 4` (`draftV3toV4` saca las tres
+// secciones de `specExtras`). `mode_ids` de una función (fase 23) no se edita: viaja en la fila original.
 
 import type {
   DecisionJson,
   DiffSectionName,
   Finding,
+  FunctionFlowJson,
   NeedJson,
   SystemDiff,
   SystemSpecJson,
@@ -46,13 +53,13 @@ import type {
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
-/** Paso de la revisión: el último (12 en 2.0, §S2′). */
-export const REVIEW_STEP = 12 as const;
+/** Paso de la revisión: el último (13 en 2.0 desde la fase 21; 12 en §S2′). */
+export const REVIEW_STEP = 13 as const;
 
 /** Pasos de la vista 1.1 (fase 19); sólo se conserva el tipo. */
 export type FormStep11 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
-export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
+export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 export type FormSection11 =
   | "general"
   | "tree"
@@ -63,14 +70,24 @@ export type FormSection11 =
   | "verifications"
   | "decisions";
 
-export type FormSection20 = FormSection11 | "mission" | "stakeholders" | "moes" | "scenarios" | "validations";
+export type FormSection20 =
+  | FormSection11
+  | "mission"
+  | "stakeholders"
+  | "moes"
+  | "scenarios"
+  | "validations"
+  // Fase 21: arquitectura funcional y lógica (paso 7).
+  | "functions"
+  | "logical_elements"
+  | "allocations_arch";
 
 export type FormStep = FormStep20;
 export type FormSection = FormSection20;
 
 /**
- * Paso del stepper de cada sección: General va con el árbol en el paso 1 y la misión con los
- * interesados en el 2 (2a/2b).
+ * Paso del stepper de cada sección: General va con el árbol en el paso 1, la misión con los
+ * interesados en el 2 (2a/2b) y las tres secciones de la arquitectura juntas en el 7.
  */
 export const SECTION_STEP: Record<FormSection, FormStep> = {
   general: 1,
@@ -81,11 +98,14 @@ export const SECTION_STEP: Record<FormSection, FormStep> = {
   moes: 4,
   scenarios: 5,
   requirements: 6,
-  interfaces: 7,
-  budgets: 8,
-  verifications: 9,
-  validations: 10,
-  decisions: 11,
+  functions: 7,
+  logical_elements: 7,
+  allocations_arch: 7,
+  interfaces: 8,
+  budgets: 9,
+  verifications: 10,
+  validations: 11,
+  decisions: 12,
 };
 
 export interface FormRow<T> {
@@ -149,6 +169,8 @@ export interface RequirementValues {
   owner: string;
   /** 2.0: ids de `moes`. */
   moe_ids: string[];
+  /** 2.0 (fase 21, D-434): ids de `functions`. */
+  function_ids: string[];
 }
 
 export interface VariableValues {
@@ -266,6 +288,45 @@ export interface ValidationCaseValues {
   owner: string;
 }
 
+/**
+ * Función del árbol de funciones (2.0, fase 21). `entradas` y `salidas` son copias de los objetos del
+ * spec (`FunctionFlowJson`, con sus claves propias); el diagrama los edita en los dos extremos (D-437).
+ */
+export interface FunctionValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  /** `""` = raíz (sale como `null`). */
+  parent_id: string;
+  entradas: FunctionFlowJson[];
+  salidas: FunctionFlowJson[];
+  /** `""` sin estado (sale como `null`). */
+  estado: string;
+}
+
+/** Elemento de la arquitectura lógica (2.0, fase 21). */
+export interface LogicalElementValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  parent_id: string;
+  /** `""` sale como `null`. */
+  owner: string;
+  estado: string;
+}
+
+/** Asignación de arquitectura (función → elemento lógico o elemento lógico → nodo de producto). */
+export interface ArchAllocationValues {
+  id: string;
+  source_id: string;
+  /** `function` o `logical_element`. */
+  source_kind: string;
+  target_id: string;
+  /** `logical_element` (desde una función) o `product_node` (desde un elemento lógico). */
+  target_kind: string;
+  rationale: string;
+}
+
 export interface FormOrigin {
   version: string;
   sha256: string;
@@ -296,6 +357,10 @@ export interface SystemForm {
   moes: FormRow<MoeValues>[];
   scenarios: FormRow<ScenarioValues>[];
   validations: FormRow<ValidationCaseValues>[];
+  // 2.0, fase 21
+  functions: FormRow<FunctionValues>[];
+  logical_elements: FormRow<LogicalElementValues>[];
+  allocations_arch: FormRow<ArchAllocationValues>[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -419,6 +484,9 @@ const EDITED_SPEC = [
   "moes",
   "scenarios",
   "validations",
+  "functions",
+  "logical_elements",
+  "allocations_arch",
 ] as const;
 const EDITED_NEED = [
   "id",
@@ -486,7 +554,13 @@ const EDITED_REQ = [
   "estabilidad",
   "owner",
   "moe_ids",
+  "function_ids",
 ] as const;
+const EDITED_FUNCTION = ["id", "nombre", "descripcion", "parent_id", "entradas", "salidas", "estado"] as const;
+const EDITED_LOGICAL = ["id", "nombre", "descripcion", "parent_id", "owner", "estado"] as const;
+const EDITED_ARCH_ALLOC = ["id", "source_id", "source_kind", "target_id", "target_kind", "rationale"] as const;
+/** Único `target_kind` válido para cada `source_kind` (`VALID_ALLOC_KIND_PAIRS` del servidor). */
+const ARCH_TARGET_OF: Readonly<Record<string, string>> = { function: "logical_element", logical_element: "product_node" };
 const EDITED_QTY = ["qoi", "output_path", "op", "value", "unit", "tol"] as const;
 const EDITED_IF = ["id", "nombre", "descripcion", "from_node", "to_node", "variables"] as const;
 const EDITED_VAR = ["nombre", "from_output", "to_input", "unit", "tol"] as const;
@@ -538,6 +612,26 @@ export function blankRequirementValues(): RequirementValues {
     estabilidad: "",
     owner: "",
     moe_ids: [],
+    function_ids: [],
+  };
+}
+
+export function blankFunctionValues(): FunctionValues {
+  return { id: "", nombre: "", descripcion: "", parent_id: "", entradas: [], salidas: [], estado: "propuesto" };
+}
+
+export function blankLogicalElementValues(): LogicalElementValues {
+  return { id: "", nombre: "", descripcion: "", parent_id: "", owner: "", estado: "propuesto" };
+}
+
+export function blankArchAllocationValues(): ArchAllocationValues {
+  return {
+    id: "",
+    source_id: "",
+    source_kind: "function",
+    target_id: "",
+    target_kind: "logical_element",
+    rationale: "",
   };
 }
 
@@ -641,6 +735,9 @@ export function emptyForm(): SystemForm {
     moes: [],
     scenarios: [],
     validations: [],
+    functions: [],
+    logical_elements: [],
+    allocations_arch: [],
     specExtras: {},
     specKeys: [],
   };
@@ -688,6 +785,7 @@ function requirementValues(o: Obj): RequirementValues {
     estabilidad: str(o.estabilidad),
     owner: str(o.owner),
     moe_ids: strings(o.moe_ids),
+    function_ids: strings(o.function_ids),
   };
 }
 
@@ -804,6 +902,45 @@ function decisionValues(o: Obj): DecisionValues {
   };
 }
 
+/** Copia de los flujos de una función: sólo los objetos, cada uno copiado (no se comparte con el spec). */
+function copyFlows(list: unknown): FunctionFlowJson[] {
+  return rowsOf(list).map((f) => ({ ...f }) as FunctionFlowJson);
+}
+
+function functionValues(o: Obj): FunctionValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    parent_id: str(o.parent_id),
+    entradas: copyFlows(o.entradas),
+    salidas: copyFlows(o.salidas),
+    estado: str(o.estado),
+  };
+}
+
+function logicalElementValues(o: Obj): LogicalElementValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    parent_id: str(o.parent_id),
+    owner: str(o.owner),
+    estado: str(o.estado),
+  };
+}
+
+function archAllocationValues(o: Obj): ArchAllocationValues {
+  return {
+    id: str(o.id),
+    source_id: str(o.source_id),
+    source_kind: str(o.source_kind),
+    target_id: str(o.target_id),
+    target_kind: str(o.target_kind),
+    rationale: str(o.rationale),
+  };
+}
+
 function needRows(list: unknown): FormRow<NeedValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `n${i}`, original: o, values: needValues(o) }));
 }
@@ -838,6 +975,18 @@ function scenarioRows(list: unknown): FormRow<ScenarioValues>[] {
 
 function validationRows(list: unknown): FormRow<ValidationCaseValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `va${i}`, original: o, values: validationCaseValues(o) }));
+}
+
+function functionRows(list: unknown): FormRow<FunctionValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `fn${i}`, original: o, values: functionValues(o) }));
+}
+
+function logicalElementRows(list: unknown): FormRow<LogicalElementValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `le${i}`, original: o, values: logicalElementValues(o) }));
+}
+
+function archAllocationRows(list: unknown): FormRow<ArchAllocationValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `aa${i}`, original: o, values: archAllocationValues(o) }));
 }
 
 /**
@@ -909,6 +1058,9 @@ export function formFromSpec(
     moes: moeRows(s.moes),
     scenarios: scenarioRows(s.scenarios),
     validations: validationRows(s.validations),
+    functions: functionRows(s.functions),
+    logical_elements: logicalElementRows(s.logical_elements),
+    allocations_arch: archAllocationRows(s.allocations_arch),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -1105,7 +1257,51 @@ function requirementOut(row: FormRow<RequirementValues>, schema11: boolean, sche
     put(out, "estabilidad", refOrNull(v.estabilidad), o);
     put(out, "owner", v.owner === "" ? null : v.owner, o);
   }
-  if (schema20) put(out, "moe_ids", [...v.moe_ids], o);
+  if (schema20) {
+    put(out, "moe_ids", [...v.moe_ids], o);
+    put(out, "function_ids", [...v.function_ids], o);
+  }
+  return out;
+}
+
+function functionOut(row: FormRow<FunctionValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "descripcion", v.descripcion, o);
+  put(out, "parent_id", refOrNull(v.parent_id), o);
+  // Copias: el spec publicado no comparte objetos con el formulario.
+  put(out, "entradas", v.entradas.map((f) => ({ ...f })), o);
+  put(out, "salidas", v.salidas.map((f) => ({ ...f })), o);
+  put(out, "estado", refOrNull(v.estado), o);
+  return out;
+}
+
+function logicalElementOut(row: FormRow<LogicalElementValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "descripcion", v.descripcion, o);
+  put(out, "parent_id", refOrNull(v.parent_id), o);
+  put(out, "owner", v.owner === "" ? null : v.owner, o);
+  put(out, "estado", refOrNull(v.estado), o);
+  return out;
+}
+
+function archAllocationOut(row: FormRow<ArchAllocationValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "source_id", v.source_id, o);
+  put(out, "source_kind", v.source_kind, o);
+  put(out, "target_id", v.target_id, o);
+  put(out, "target_kind", v.target_kind, o);
+  put(out, "rationale", v.rationale, o);
   return out;
 }
 
@@ -1203,6 +1399,9 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
     put(out, "moes", form.moes.map(moeOut), keys);
     put(out, "scenarios", form.scenarios.map(scenarioOut), keys);
     put(out, "validations", form.validations.map(validationCaseOut), keys);
+    put(out, "functions", form.functions.map(functionOut), keys);
+    put(out, "logical_elements", form.logical_elements.map(logicalElementOut), keys);
+    put(out, "allocations_arch", form.allocations_arch.map(archAllocationOut), keys);
   }
   return out as SystemSpecJson;
 }
@@ -1224,6 +1423,10 @@ export interface PreservedFields {
   moes: Record<string, string[]>;
   scenarios: Record<string, string[]>;
   validations: Record<string, string[]>;
+  // 2.0, fase 21
+  functions: Record<string, string[]>;
+  logical_elements: Record<string, string[]>;
+  allocations_arch: Record<string, string[]>;
 }
 
 /** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
@@ -1252,8 +1455,11 @@ export function preservedFields(form: SystemForm): PreservedFields {
     moes: {},
     scenarios: {},
     validations: {},
+    functions: {},
+    logical_elements: {},
+    allocations_arch: {},
   };
-  const setRow = (bucket: Record<string, string[]>, key: string, list: string[]) => {
+  const setRow =(bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
   };
   if (form.specKeys.length > 0) {
@@ -1304,6 +1510,10 @@ export function preservedFields(form: SystemForm): PreservedFields {
   for (const row of form.moes) setRow(res.moes, row.key, extraKeysWithSource(row.original, EDITED_MOE));
   for (const row of form.scenarios) setRow(res.scenarios, row.key, extraKeysWithSource(row.original, EDITED_SCENARIO));
   for (const row of form.validations) setRow(res.validations, row.key, extraKeys(row.original, EDITED_VALIDATION));
+  // `mode_ids` de una función (fase 23) sale aquí: no se edita en el paso 7.
+  for (const row of form.functions) setRow(res.functions, row.key, extraKeys(row.original, EDITED_FUNCTION));
+  for (const row of form.logical_elements) setRow(res.logical_elements, row.key, extraKeys(row.original, EDITED_LOGICAL));
+  for (const row of form.allocations_arch) setRow(res.allocations_arch, row.key, extraKeys(row.original, EDITED_ARCH_ALLOC));
   return res;
 }
 
@@ -1414,6 +1624,24 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
       numeric("requirements", key, "tol", v.tol, false);
     }
   }
+  // Paso 7: arquitectura funcional y lógica. Una asignación sólo admite los dos pares de `kind`
+  // (función → elemento lógico, elemento lógico → nodo de producto); fuera de ellos cuenta como «obligatorio».
+  for (const { key, values: v } of form.functions) {
+    req("functions", key, "id", v.id);
+    req("functions", key, "nombre", v.nombre);
+  }
+  for (const { key, values: v } of form.logical_elements) {
+    req("logical_elements", key, "id", v.id);
+    req("logical_elements", key, "nombre", v.nombre);
+  }
+  for (const { key, values: v } of form.allocations_arch) {
+    req("allocations_arch", key, "id", v.id);
+    req("allocations_arch", key, "source_id", v.source_id);
+    req("allocations_arch", key, "target_id", v.target_id);
+    const target = Object.hasOwn(ARCH_TARGET_OF, v.source_kind) ? ARCH_TARGET_OF[v.source_kind] : undefined;
+    if (target === undefined) errs[fieldDomId("allocations_arch", key, "source_kind")] = "required";
+    else if (v.target_kind !== target) errs[fieldDomId("allocations_arch", key, "target_kind")] = "required";
+  }
   for (const { key, values: v } of form.interfaces) {
     req("interfaces", key, "id", v.id);
     req("interfaces", key, "from_node", v.from_node);
@@ -1443,7 +1671,7 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     req("verifications", key, "id", v.id);
     req("verifications", key, "metodo", v.metodo);
   }
-  // Paso 10: casos de validación.
+  // Paso 11: casos de validación.
   for (const { key, values: v } of form.validations) {
     req("validations", key, "id", v.id);
     oneOf("validations", key, "metodo", v.metodo, METHODS);
@@ -1487,6 +1715,9 @@ const SECTION_OF: Record<string, Exclude<FormSection, "general">> = {
   moes: "moes",
   scenarios: "scenarios",
   validations: "validations",
+  functions: "functions",
+  logical_elements: "logical_elements",
+  allocations_arch: "allocations_arch",
 };
 
 /** Campo editado de una fila (`head` de `tail`); `source` lleva a la cita si la fila tiene fuente. */
@@ -1575,7 +1806,7 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   }
 
   const m =
-    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations)(.*)$/.exec(
+    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations|functions|logical_elements|allocations_arch)(.*)$/.exec(
       c,
     );
   if (!m) return null;
@@ -1624,6 +1855,19 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   if (section === "validations") {
     const row = pick(form.validations, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_VALIDATION, false)) : null;
+  }
+  // Paso 7: un flujo (`entradas.N.function_id`…) lleva al campo de la lista; `mode_ids`, sólo a la fila.
+  if (section === "functions") {
+    const row = pick(form.functions, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_FUNCTION, false)) : null;
+  }
+  if (section === "logical_elements") {
+    const row = pick(form.logical_elements, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_LOGICAL, false)) : null;
+  }
+  if (section === "allocations_arch") {
+    const row = pick(form.allocations_arch, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_ARCH_ALLOC, false)) : null;
   }
   if (section === "verifications" || section === "decisions") {
     const [rows, edited] =
@@ -1682,7 +1926,7 @@ export function formDraftKey(form: SystemForm): string {
 }
 
 export function serializeDraft(form: SystemForm): string {
-  return JSON.stringify({ schema: 3, form });
+  return JSON.stringify({ schema: 4, form });
 }
 
 /**
@@ -1724,8 +1968,40 @@ function draftV2toV3(f: Obj): Obj {
   };
 }
 
+/**
+ * Formulario de un borrador `schema: 3` (anterior a la fase 21) con la forma del 4. Nada se pierde: en
+ * una copia de una baseline con arquitectura las tres secciones iban en `specExtras`, y de ahí salen las
+ * filas (como en `formFromSpec`, con `mode_ids` en la fila original); `function_ids` de un requisito lo
+ * pone `draftRows` desde su fila original. Las secciones de las fases 22–26 siguen en `specExtras`.
+ */
+function draftV3toV4(f: Obj): Obj {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const { functions, logical_elements, allocations_arch, ...specExtras } = extras;
+  return {
+    ...f,
+    specExtras: isObj(f.specExtras) ? specExtras : f.specExtras,
+    functions: functionRows(functions),
+    logical_elements: logicalElementRows(logical_elements),
+    allocations_arch: archAllocationRows(allocations_arch),
+  };
+}
+
 function isStrings(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+/**
+ * Flujos de una función del borrador (copiados), o `null` si alguno no es un objeto con `nombre` de
+ * texto: el diagrama normaliza `nombre` y un borrador manipulado no puede romperlo (T-21-18).
+ */
+function draftFlows(list: unknown): FunctionFlowJson[] | null {
+  if (!Array.isArray(list)) return null;
+  const out: FunctionFlowJson[] = [];
+  for (const f of list) {
+    if (!isObj(f) || typeof f.nombre !== "string") return null;
+    out.push({ ...f } as FunctionFlowJson);
+  }
+  return out;
 }
 
 /**
@@ -1763,9 +2039,9 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16, T-20-20). Un `schema: 1` o `2` se migra en cadena al leerlo (1 → 2 → 3). Un borrador es
- * siempre de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la
- * conversión no inventa contenido (D-394, D-411).
+ * (T-19-16, T-20-20, T-21-18). Un `schema: 1`, `2` o `3` se migra en cadena al leerlo (1 → 2 → 3 → 4).
+ * Un borrador es siempre de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en
+ * 2.0: la conversión no inventa contenido (D-394, D-411).
  */
 export function parseDraft(text: string): SystemForm | null {
   let data: unknown;
@@ -1774,9 +2050,13 @@ export function parseDraft(text: string): SystemForm | null {
   } catch {
     return null;
   }
-  if (!isObj(data) || (data.schema !== 1 && data.schema !== 2 && data.schema !== 3) || !isObj(data.form)) return null;
-  const f =
-    data.schema === 1 ? draftV2toV3(draftV1toV2(data.form)) : data.schema === 2 ? draftV2toV3(data.form) : data.form;
+  if (!isObj(data) || !isObj(data.form)) return null;
+  const schema = data.schema;
+  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4) return null;
+  let f: Obj = data.form;
+  if (schema === 1) f = draftV1toV2(f);
+  if (schema <= 2) f = draftV2toV3(f);
+  if (schema <= 3) f = draftV3toV4(f);
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -1805,6 +2085,11 @@ export function parseDraft(text: string): SystemForm | null {
   const scenarios = draftRows(f.scenarios, blankScenarioValues, scenarioValues);
   const validations = draftRows(f.validations, blankValidationCaseValues, validationCaseValues);
   if (!missionList || !stakeholders || !moes || !scenarios || !validations) return null;
+  // Fase 21: listas de filas; los flujos de una función son objetos, no textos.
+  const functions = draftRows(f.functions, blankFunctionValues, functionValues, { entradas: draftFlows, salidas: draftFlows });
+  const logical_elements = draftRows(f.logical_elements, blankLogicalElementValues, logicalElementValues);
+  const allocations_arch = draftRows(f.allocations_arch, blankArchAllocationValues, archAllocationValues);
+  if (!functions || !logical_elements || !allocations_arch) return null;
   return {
     registryName,
     version,
@@ -1823,6 +2108,9 @@ export function parseDraft(text: string): SystemForm | null {
     moes,
     scenarios,
     validations,
+    functions,
+    logical_elements,
+    allocations_arch,
     specExtras,
     specKeys,
   };
@@ -1862,7 +2150,16 @@ export interface DiffSectionRows {
 /** Secciones que sólo existen en 1.1: con las dos specs en 1.0 salen si traen cambios. */
 const SECTIONS_11: readonly string[] = ["needs", "verifications", "decisions"];
 /** Secciones que sólo existen en 2.0: sin ninguna spec 2.0 salen sólo si traen cambios. */
-const SECTIONS_20: readonly string[] = ["mission", "stakeholders", "moes", "scenarios", "validations"];
+const SECTIONS_20: readonly string[] = [
+  "mission",
+  "stakeholders",
+  "moes",
+  "scenarios",
+  "validations",
+  "functions",
+  "logical_elements",
+  "allocations_arch",
+];
 
 /**
  * Secciones del diff en el orden de los pasos. `mission` es un objeto: `qse_core.diff` lleva sus
@@ -1876,6 +2173,9 @@ const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "moes", key: "moes" },
   { section: "scenarios", key: "scenarios" },
   { section: "requirements", key: "requirements" },
+  { section: "functions", key: "functions" },
+  { section: "logical_elements", key: "logical_elements" },
+  { section: "allocations_arch", key: "allocations_arch" },
   { section: "interfaces", key: "interfaces" },
   { section: "budgets", key: "budgets" },
   { section: "verifications", key: "verifications" },
@@ -1894,6 +2194,8 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   const rows = rowsOf(spec ? (spec as Obj)[key] : null);
   const row = rows.find((r) => r.id === id) ?? rows.find((r) => r.nombre === id);
   if (!row) return "";
+  // Una asignación de arquitectura no tiene nombre: se nombra por sus extremos.
+  if (key === "allocations_arch") return `${str(row.source_id)} → ${str(row.target_id)}`;
   // `titulo` va antes que `texto`: una decisión tiene los dos. Un caso de validación no tiene nombre:
   // se nombra por su criterio.
   for (const k of ["nombre", "titulo", "texto", "parametro", "criterio", "descripcion"]) {

@@ -68,6 +68,10 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   moes: "systems.sections.moes",
   scenarios: "systems.sections.scenarios",
   validations: "systems.sections.validations",
+  // 2.0, fase 21
+  functions: "systems.sections.functions",
+  logical_elements: "systems.sections.logical_elements",
+  allocations_arch: "systems.sections.allocations_arch",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };
@@ -365,6 +369,9 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
               {is20 && <SectionCount label={t("systems.sections.moes")} n={form.moes.length} />}
               {is20 && <SectionCount label={t("systems.sections.scenarios")} n={form.scenarios.length} />}
               <li style={{ fontSize: 14 }}>{t("systems.review.countRequirements", { n: form.requirements.length })}</li>
+              {is20 && <SectionCount label={t("systems.sections.functions")} n={form.functions.length} />}
+              {is20 && <SectionCount label={t("systems.sections.logical_elements")} n={form.logical_elements.length} />}
+              {is20 && <SectionCount label={t("systems.sections.allocations_arch")} n={form.allocations_arch.length} />}
               <li style={{ fontSize: 14 }}>{t("systems.review.countInterfaces", { n: form.interfaces.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countBudgets", { n: form.budgets.length })}</li>
               <li style={{ fontSize: 14 }}>{t("systems.review.countVerifications", { n: form.verifications.length })}</li>

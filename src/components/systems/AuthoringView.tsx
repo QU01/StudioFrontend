@@ -14,11 +14,11 @@
 //     `draftKey(null, null)` (sistema nuevo) o `draftKey(name, versiónOrigen)` (copia), igual que
 //     `formDraftKey` de 17-11, que lo borra al publicar. Si al entrar hay un borrador válido se ofrece
 //     continuarlo o empezar de nuevo. Si `localStorage` falla, el formulario sigue en memoria.
-//   · Stepper único de 12 pasos (20-UI-SPEC §S2′, [C-8]): 1 árbol y datos generales, 2 misión e
-//     interesados (dos tarjetas), 3 necesidades, 4 MoE, 5 escenarios ConOps, 6 requisitos,
-//     7 interfaces, 8 presupuestos, 9 casos de verificación, 10 casos de validación, 11 decisiones.
-//     «Guardar y revisar» lleva al primer error de forma (y lo enfoca) o a la revisión. Paso 12
-//     (`REVIEW_STEP`): `ReviewView` con el formulario.
+//   · Stepper único de 13 pasos (20-UI-SPEC §S2′, [C-8]; fase 21): 1 árbol y datos generales, 2 misión
+//     e interesados (dos tarjetas), 3 necesidades, 4 MoE, 5 escenarios ConOps, 6 requisitos,
+//     7 arquitectura funcional y lógica (21-08), 8 interfaces, 9 presupuestos, 10 casos de
+//     verificación, 11 casos de validación, 12 decisiones. «Guardar y revisar» lleva al primer error de
+//     forma (y lo enfoca) o a la revisión. Paso 13 (`REVIEW_STEP`): `ReviewView` con el formulario.
 //   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
 //     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
 //   · Salir con cambios pide confirmar el descarte.
@@ -423,10 +423,11 @@ export function AuthoringView({
     </div>
   );
 
-  // Stepper de 12 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados), que
-  // apila dos con 20 px de hueco. El paso 12 (revisión) ya ha salido arriba.
+  // Stepper de 13 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados), que
+  // apila dos con 20 px de hueco. El paso 13 (revisión) ya ha salido arriba. El 7 (arquitectura
+  // funcional y lógica) monta su sección en 21-08; hasta entonces no tiene tarjeta.
   const card = (node: ReactNode) => <SysCard>{node}</SysCard>;
-  let cards: ReactNode;
+  let cards: ReactNode = null;
   switch (step) {
     case 1:
       cards = card(<FormTreeSection {...sectionProps} isNew={form.origin === null} />);
@@ -451,19 +452,19 @@ export function AuthoringView({
     case 6:
       cards = card(<FormRequirementsSection {...sectionProps} />);
       break;
-    case 7:
+    case 8:
       cards = card(<FormInterfacesSection {...sectionProps} />);
       break;
-    case 8:
+    case 9:
       cards = card(<FormBudgetsSection {...sectionProps} />);
       break;
-    case 9:
+    case 10:
       cards = card(<FormVerificationsSection {...sectionProps} />);
       break;
-    case 10:
+    case 11:
       cards = card(<FormValidationsSection {...sectionProps} />);
       break;
-    case 11:
+    case 12:
       cards = card(<FormDecisionsSection {...sectionProps} />);
       break;
   }

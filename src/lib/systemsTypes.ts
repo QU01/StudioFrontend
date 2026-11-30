@@ -382,13 +382,20 @@ export interface ArchitectureCoverageSummary {
   componentes_sin_funcion: ArchitectureNamedRef[];
 }
 
-/** Requisito → funciones → hojas → elementos lógicos → componentes (D-434). */
+/**
+ * Requisito → funciones → hojas → elementos lógicos → componentes (D-434). Cada lista llega con 100
+ * ids como mucho (`MAX_TRAZA_IDS`, BE-CR-01); si alguna se corta, `truncada` y los totales `n_*`.
+ */
 export interface ArchitectureRequirementTrace {
   requirement_id: string;
   function_ids: string[];
   leaf_function_ids: string[];
   logical_element_ids: string[];
   component_ids: string[];
+  truncada?: boolean;
+  n_leaf_function_ids?: number;
+  n_logical_element_ids?: number;
+  n_component_ids?: number;
 }
 
 /**
@@ -409,7 +416,10 @@ export interface ArchitectureViewResponse {
   logica?: { elementos: LogicalElementJson[] };
   fisica?: { nodos: ProductNodeJson[]; hojas: ProductNodeJson[] };
   asignaciones?: ArchitectureAllocationJson[];
+  /** Como mucho `MAX_CADENAS_VISTA` (5000) cadenas; el número real va en `cadenas_total` (BE-CR-01). */
   cadenas?: ArchitectureChainJson[];
+  cadenas_total?: number;
+  cadenas_truncadas?: boolean;
   cobertura_g2?: ArchitectureCoverageSummary | null;
   requisitos?: ArchitectureRequirementTrace[];
 }

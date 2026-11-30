@@ -10,10 +10,12 @@
 import assert from "node:assert/strict";
 import type {
   ArchitectureAllocationJson,
+  ArchitectureRequirementTrace,
   CampaignMonitor,
   CampaignStatus,
   Gate,
   LogicalElementJson,
+  ProductNodeJson,
   SystemFunctionJson,
   SystemSpecJson,
   TpmElement,
@@ -68,8 +70,11 @@ import {
   inspectLogicalElementSharing,
   resolveMatrixCell,
   setMatrixCellLogicalElement,
+  traceAllRequirements,
   traceRequirementToComponents,
   visibleFunctionsForTree,
+  ARCH_MAX_CHAINS,
+  ARCH_MAX_TRACE_IDS,
 } from "./systemsModel";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -1172,6 +1177,56 @@ const ids = (rows: { fn: SystemFunctionJson }[]) => rows.map((r) => r.fn.id);
   const cyc = conCompresor(...COMPRESOR_COMPLETO);
   (cyc.functions ?? [])[0].parent_id = "FUN-R";
   assert.ok(Array.isArray(traceRequirementToComponents(cyc.requirements[0], cyc).component_ids));
+  // Todos a la vez, con un solo índice: lo mismo que uno a uno.
+  const all = traceAllRequirements(spec);
+  assert.deepEqual([...all.keys()], ["REQ-SYS-1"]);
+  assert.deepEqual(all.get("REQ-SYS-1"), traceRequirementToComponents(spec.requirements[0], spec));
+  assert.equal(traceAllRequirements({ ...spec, sys_schema_version: "1.1" }).size, 0);
+  // Sin recorte no hay claves de totales.
+  assert.equal(all.get("REQ-SYS-1")?.truncada, undefined);
+  const cov = computeClientArchCoverage(spec);
+  assert.equal(cov.chains_total, cov.chains.length);
+  assert.equal(cov.chains_truncated, false);
+}
+
+// BE-CR-01: dos elementos lógicos compartidos por 1999 funciones hoja y ~500 componentes hoja dan
+// unos dos millones de cadenas; el cliente las cuenta sin materializarlas y recorta lo que enseña.
+{
+  const big = conCompresor();
+  const template = big.product_tree.find((n) => n.id === "rotor") as ProductNodeJson;
+  for (let i = big.product_tree.length; i < 500; i++) {
+    big.product_tree.push({ ...template, id: `hoja_${i}`, nombre: `Hoja ${i}` });
+  }
+  const compIds = big.product_tree.filter((n) => n.component).map((n) => n.id);
+  big.functions = [fun("FUN-RAIZ", "Raíz")];
+  for (let i = 0; i < 1999; i++) big.functions.push(fun(`FUN-${i}`, `Función ${i}`, { parent_id: "FUN-RAIZ" }));
+  big.logical_elements = [log("LOG-1", "Compartido 1"), log("LOG-2", "Compartido 2")];
+  big.allocations_arch = [];
+  for (const f of big.functions.slice(1)) {
+    for (const l of ["LOG-1", "LOG-2"]) big.allocations_arch.push(fl(`AA-${big.allocations_arch.length}`, f.id, l));
+  }
+  for (const l of ["LOG-1", "LOG-2"]) {
+    for (const c of compIds) big.allocations_arch.push(lp(`AA-${big.allocations_arch.length}`, l, c));
+  }
+  big.requirements = Array.from({ length: 2000 }, (_, i) => ({ id: `REQ-${i}`, texto: "t", function_ids: ["FUN-RAIZ"] }));
+
+  const start = Date.now();
+  const bigCov = computeClientArchCoverage(big);
+  const traces = traceAllRequirements(big);
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed < 5000, `cobertura y trazado de 2000 requisitos en ${elapsed} ms`);
+  assert.equal(bigCov.chains.length, ARCH_MAX_CHAINS);
+  assert.equal(bigCov.chains_total, 1999 * 2 * compIds.length);
+  assert.equal(bigCov.chains_truncated, true);
+  assert.deepEqual(bigCov.chains[0], { function_id: "FUN-0", logical_element_id: "LOG-1", component_id: compIds[0] });
+  assert.equal(bigCov.summary?.ok, true);
+  assert.equal(traces.size, 2000);
+  const tr = traces.get("REQ-0") as ArchitectureRequirementTrace;
+  assert.equal(tr.leaf_function_ids.length, ARCH_MAX_TRACE_IDS);
+  assert.equal(tr.component_ids.length, ARCH_MAX_TRACE_IDS);
+  assert.deepEqual(tr.logical_element_ids, ["LOG-1", "LOG-2"]);
+  assert.equal(tr.truncada, true);
+  assert.deepEqual([tr.n_leaf_function_ids, tr.n_logical_element_ids, tr.n_component_ids], [1999, 2, compIds.length]);
 }
 
 // causeTargets: las causas de G2 de la arquitectura abren la pestaña «Arquitectura».

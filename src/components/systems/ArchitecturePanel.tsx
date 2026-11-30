@@ -201,6 +201,17 @@ export function ArchitecturePanel({ name, version, spec, focus = null }: Archite
   }, [traces]);
 
   const fnName = useMemo(() => new Map(functions.map((f) => [f.id, f.nombre || f.id])), [functions]);
+  // Funciones vigentes con alguna hija vigente: un enlace a una de ellas se traza hasta sus hojas.
+  // No se deduce de `leaf_function_ids`, que llega recortado en trazas enormes (BE-CR-01).
+  const parentIds = useMemo(() => {
+    const active = new Set(functions.filter((f) => f.estado !== "retirado").map((f) => f.id));
+    const out = new Set<string>();
+    for (const f of functions) {
+      const p = f.parent_id;
+      if (f.estado !== "retirado" && p && p !== f.id && active.has(p)) out.add(p);
+    }
+    return out;
+  }, [functions]);
   const logName = useMemo(() => new Map(logicalElements.map((l) => [l.id, l.nombre || l.id])), [logicalElements]);
   const compName = useMemo(() => {
     const m = new Map((spec.product_tree ?? []).map((n) => [n.id, n.nombre || n.id]));
@@ -344,6 +355,14 @@ export function ArchitecturePanel({ name, version, spec, focus = null }: Archite
             <p style={hint}>{t("systems.arch.coverage.assemblyNote")}</p>
           </div>
         ) : null}
+        {data?.cadenas_truncadas ? (
+          <p style={hint}>
+            {t("systems.arch.coverage.chainsShown", {
+              shown: data.cadenas?.length ?? 0,
+              total: data.cadenas_total ?? data.cadenas?.length ?? 0,
+            })}
+          </p>
+        ) : null}
       </div>
     </SysCard>
   ) : null;
@@ -379,9 +398,13 @@ export function ArchitecturePanel({ name, version, spec, focus = null }: Archite
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
             {traces.map((tr) => {
               const selected = selectedReqId === tr.requirement_id;
-              const leafSet = new Set(tr.leaf_function_ids);
-              const viaParent = tr.function_ids.some((fid) => fnName.has(fid) && !leafSet.has(fid));
+              const viaParent = tr.function_ids.some((fid) => parentIds.has(fid));
               const base = selected ? (HL_ROW.background as string) : "var(--surface-2)";
+              // «mostrando N de M» de una lista que el servidor recortó (BE-CR-01).
+              const shown = (list: readonly string[], total: number | undefined) =>
+                tr.truncada && total !== undefined && total > list.length
+                  ? ` (${t("systems.arch.trace.shown", { shown: list.length, total })})`
+                  : "";
               return (
                 <li
                   key={tr.requirement_id}
@@ -438,6 +461,7 @@ export function ArchitecturePanel({ name, version, spec, focus = null }: Archite
                       <span style={hint}>
                         {t("systems.arch.trace.linkedToParent")} {t("systems.arch.trace.leaves")}:{" "}
                         {tr.leaf_function_ids.map((h) => fnName.get(h) ?? h).join(", ") || t("systems.common.none")}
+                        {shown(tr.leaf_function_ids, tr.n_leaf_function_ids)}
                       </span>
                     ) : null}
                   </div>
@@ -445,6 +469,7 @@ export function ArchitecturePanel({ name, version, spec, focus = null }: Archite
                     <span style={label}>{t("systems.arch.trace.logical")}</span>
                     <span style={{ fontSize: 12, lineHeight: 1.4, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>
                       {tr.logical_element_ids.map((l) => logName.get(l) ?? l).join(", ") || t("systems.common.none")}
+                      {shown(tr.logical_element_ids, tr.n_logical_element_ids)}
                     </span>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
@@ -465,6 +490,9 @@ export function ArchitecturePanel({ name, version, spec, focus = null }: Archite
                             {compName.get(cid) ?? cid}
                           </button>
                         ))}
+                        {shown(tr.component_ids, tr.n_component_ids) ? (
+                          <span style={hint}>{shown(tr.component_ids, tr.n_component_ids).trim()}</span>
+                        ) : null}
                       </div>
                     )}
                   </div>

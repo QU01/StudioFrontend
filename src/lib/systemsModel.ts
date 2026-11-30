@@ -20,6 +20,7 @@ import type {
   Gate,
   LogicalElementJson,
   NeedJson,
+  ProductNodeJson,
   QuantityJson,
   RequirementJson,
   SystemFunctionJson,
@@ -1340,10 +1341,25 @@ export function clearMatrixCell(
 }
 
 // ── Cobertura de G2 y trazado en el cliente (D-431..D-434) ───────────────────
+//
+// Coste acotado (BE-CR-01, como `architecture.py`): el número de cadenas crece como Σ_L |F→L|·|L→P|
+// y, dentro de los topes del esquema, llega a unos dos millones. La cobertura se calcula sobre las
+// aristas, el total de cadenas por suma, la lista se corta en `ARCH_MAX_CHAINS` y cada lista de un
+// trazado en `ARCH_MAX_TRACE_IDS`, con sus totales.
+
+/** Tope de cadenas de la cobertura del cliente (el mismo que `MAX_CADENAS_VISTA` del servidor). */
+export const ARCH_MAX_CHAINS = 5000;
+
+/** Tope de cada lista de ids de un trazado (el mismo que `MAX_TRAZA_IDS` del servidor). */
+export const ARCH_MAX_TRACE_IDS = 100;
 
 /** Mismas claves que `architecture.compute_coverage`, más el resumen de `coverage_summary`. */
 export interface ClientArchCoverage {
+  /** Como mucho `ARCH_MAX_CHAINS`, en el orden del servidor. */
   chains: ArchitectureChainJson[];
+  /** Número real de cadenas, aunque `chains` venga recortada. */
+  chains_total: number;
+  chains_truncated: boolean;
   leaf_function_ids: string[];
   leaf_component_ids: string[];
   funciones_sin_asignar: ArchitectureNamedRef[];
@@ -1358,6 +1374,8 @@ export interface ClientArchCoverage {
 function emptyCoverage(): ClientArchCoverage {
   return {
     chains: [],
+    chains_total: 0,
+    chains_truncated: false,
     leaf_function_ids: [],
     leaf_component_ids: [],
     funciones_sin_asignar: [],
@@ -1405,43 +1423,99 @@ function coveredAssemblies(spec: SystemSpecJson, leaves: ReadonlyMap<string, unk
  * `componente_sin_funcion` (asignar sólo al conjunto no la cubre); un padre o un conjunto quedan
  * cubiertos cuando lo están todas sus hojas. Fuera de 2.0 no hay arquitectura (todo vacío).
  */
-export function computeClientArchCoverage(spec: SystemSpecJson | null | undefined): ClientArchCoverage {
-  if (!spec || !isSpec20(spec)) return emptyCoverage();
+/**
+ * Índice de los dos saltos, en orden de declaración (como `_Grafo` del servidor): `fl` lleva por
+ * función sus elementos lógicos en el orden de la sección y sólo los que llegan a algún componente
+ * hoja; `lp`, por elemento, sus componentes hoja en el orden del árbol.
+ */
+interface ArchGraph {
+  tree: FunctionTree;
+  leaves: Map<string, ProductNodeJson>;
+  fl: Map<string, string[]>;
+  lp: Map<string, string[]>;
+}
+
+function buildArchGraph(spec: SystemSpecJson): ArchGraph {
   const tree = buildFunctionTree(spec.functions);
   const logical = firstById(spec.logical_elements, (l) => !isRetiredState(l));
   const leaves = firstById(spec.product_tree, (n) => n.component !== null && n.component !== undefined);
-  const fl = new Map<string, Set<string>>();
-  const lp = new Map<string, Set<string>>();
+  const flSets = new Map<string, Set<string>>();
+  const lpSets = new Map<string, Set<string>>();
   for (const a of spec.allocations_arch ?? []) {
     if (a.source_kind === "function" && a.target_kind === "logical_element") {
       if (tree.byId.has(a.source_id) && logical.has(a.target_id)) {
-        fl.set(a.source_id, (fl.get(a.source_id) ?? new Set<string>()).add(a.target_id));
+        flSets.set(a.source_id, (flSets.get(a.source_id) ?? new Set<string>()).add(a.target_id));
       }
     } else if (a.source_kind === "logical_element" && a.target_kind === "product_node") {
       if (logical.has(a.source_id) && leaves.has(a.target_id)) {
-        lp.set(a.source_id, (lp.get(a.source_id) ?? new Set<string>()).add(a.target_id));
+        lpSets.set(a.source_id, (lpSets.get(a.source_id) ?? new Set<string>()).add(a.target_id));
       }
     }
   }
+  const orderL = new Map([...logical.keys()].map((id, i) => [id, i] as const));
+  const orderP = new Map([...leaves.keys()].map((id, i) => [id, i] as const));
+  const lp = new Map<string, string[]>();
+  for (const [lid, comps] of lpSets) {
+    lp.set(lid, [...comps].sort((x, y) => (orderP.get(x) as number) - (orderP.get(y) as number)));
+  }
+  const fl = new Map<string, string[]>();
+  for (const [fid, lids] of flSets) {
+    fl.set(
+      fid,
+      [...lids].filter((lid) => lp.has(lid)).sort((x, y) => (orderL.get(x) as number) - (orderL.get(y) as number)),
+    );
+  }
+  return { tree, leaves, fl, lp };
+}
 
-  const chains: ArchitectureChainJson[] = [];
+/** Hojas vigentes de varias ramas con UN solo conjunto de visitados (como `hojas_bajo`). */
+function leavesUnder(tree: FunctionTree, fids: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const found = new Set<string>();
+  const stack: string[] = [];
+  for (const fid of fids) {
+    if (!tree.byId.has(fid)) continue;
+    if (tree.leafSet.has(fid)) found.add(fid);
+    else if (!seen.has(fid)) {
+      seen.add(fid);
+      stack.push(fid);
+    }
+  }
+  while (stack.length > 0) {
+    for (const kid of tree.children.get(stack.pop() as string) ?? []) {
+      if (seen.has(kid)) continue;
+      seen.add(kid);
+      if (tree.leafSet.has(kid)) found.add(kid);
+      else stack.push(kid);
+    }
+  }
+  return found;
+}
+
+export function computeClientArchCoverage(spec: SystemSpecJson | null | undefined): ClientArchCoverage {
+  if (!spec || !isSpec20(spec)) return emptyCoverage();
+  const { tree, leaves, fl, lp } = buildArchGraph(spec);
+
+  // Cobertura sobre las aristas: sólo cuentan las funciones HOJA (la asignación de una padre no cubre).
+  // Coste lineal en las asignaciones: las cadenas sólo se recorren hasta llenar el tope.
   const coveredFns = new Set<string>();
-  const coveredComps = new Set<string>();
+  const usedLogical = new Set<string>();
+  const chains: ArchitectureChainJson[] = [];
+  let chainsTotal = 0;
   for (const fid of tree.leaves) {
-    const targets = fl.get(fid);
-    if (!targets) continue;
-    for (const lid of logical.keys()) {
-      if (!targets.has(lid)) continue;
-      const comps = lp.get(lid);
-      if (!comps) continue;
-      for (const cid of leaves.keys()) {
-        if (!comps.has(cid)) continue;
+    for (const lid of fl.get(fid) ?? []) {
+      const comps = lp.get(lid) as string[];
+      coveredFns.add(fid);
+      usedLogical.add(lid);
+      chainsTotal += comps.length;
+      for (const cid of comps) {
+        if (chains.length >= ARCH_MAX_CHAINS) break;
         chains.push({ function_id: fid, logical_element_id: lid, component_id: cid });
-        coveredFns.add(fid);
-        coveredComps.add(cid);
       }
     }
   }
+  const coveredComps = new Set<string>();
+  for (const lid of usedLogical) for (const cid of lp.get(lid) as string[]) coveredComps.add(cid);
 
   const funcionesSinAsignar = tree.leaves
     .filter((fid) => !coveredFns.has(fid))
@@ -1452,6 +1526,8 @@ export function computeClientArchCoverage(spec: SystemSpecJson | null | undefine
   const coveredComponentIds = [...leaves.keys()].filter((cid) => coveredComps.has(cid));
   return {
     chains,
+    chains_total: chainsTotal,
+    chains_truncated: chains.length < chainsTotal,
     leaf_function_ids: [...tree.leaves],
     leaf_component_ids: [...leaves.keys()],
     funciones_sin_asignar: funcionesSinAsignar,
@@ -1475,34 +1551,72 @@ export function computeClientArchCoverage(spec: SystemSpecJson | null | undefine
 }
 
 /**
+ * Trazado de un requisito sobre un índice ya construido, sin recorrer sus cadenas (como `_traza`):
+ * hojas en el orden del árbol, de cada una sus elementos lógicos en el orden de la sección; la
+ * primera vez que aparece un elemento se añaden él y sus componentes aún no vistos. Da el mismo
+ * orden de primera aparición que las cadenas. Cada lista se corta en `ARCH_MAX_TRACE_IDS`; si alguna
+ * se corta, lleva `truncada` y los tres totales.
+ */
+function traceOnGraph(req: Pick<RequirementJson, "id" | "function_ids">, graph: ArchGraph): ArchitectureRequirementTrace {
+  const linked = [...new Set(req.function_ids ?? [])];
+  const under = leavesUnder(graph.tree, linked);
+  const leaves = graph.tree.leaves.filter((h) => under.has(h));
+  const logical = new Set<string>();
+  const comps = new Set<string>();
+  for (const h of leaves) {
+    for (const lid of graph.fl.get(h) ?? []) {
+      if (logical.has(lid)) continue;
+      logical.add(lid);
+      for (const cid of graph.lp.get(lid) as string[]) comps.add(cid);
+    }
+  }
+  const trace: ArchitectureRequirementTrace = {
+    requirement_id: req.id,
+    function_ids: linked,
+    leaf_function_ids: leaves.slice(0, ARCH_MAX_TRACE_IDS),
+    logical_element_ids: [...logical].slice(0, ARCH_MAX_TRACE_IDS),
+    component_ids: [...comps].slice(0, ARCH_MAX_TRACE_IDS),
+  };
+  if (Math.max(leaves.length, logical.size, comps.size) > ARCH_MAX_TRACE_IDS) {
+    trace.truncada = true;
+    trace.n_leaf_function_ids = leaves.length;
+    trace.n_logical_element_ids = logical.size;
+    trace.n_component_ids = comps.size;
+  }
+  return trace;
+}
+
+/**
  * Requisito → funciones → hojas → elementos lógicos → componentes (D-434), como
  * `architecture.requirement_trace`: desde cada función enlazada (puede ser la padre) se baja a sus
  * hojas vigentes y se siguen sus cadenas. Las funciones inexistentes o retiradas se conservan en
- * `function_ids` (sin repetir) y no aportan hojas.
+ * `function_ids` (sin repetir) y no aportan hojas. Para muchos requisitos, `traceAllRequirements`
+ * construye el índice una sola vez.
  */
 export function traceRequirementToComponents(
   req: Pick<RequirementJson, "id" | "function_ids">,
   spec: SystemSpecJson | null | undefined,
 ): ArchitectureRequirementTrace {
   const linked = [...new Set(req.function_ids ?? [])];
-  const empty: ArchitectureRequirementTrace = {
-    requirement_id: req.id,
-    function_ids: linked,
-    leaf_function_ids: [],
-    logical_element_ids: [],
-    component_ids: [],
-  };
-  if (!spec || !isSpec20(spec) || linked.length === 0) return empty;
-  const tree = buildFunctionTree(spec.functions);
-  const leaves = new Set<string>();
-  for (const fid of linked) for (const h of leavesOf(tree, fid)) leaves.add(h);
-  const own = computeClientArchCoverage(spec).chains.filter((c) => leaves.has(c.function_id));
-  return {
-    ...empty,
-    leaf_function_ids: tree.leaves.filter((h) => leaves.has(h)),
-    logical_element_ids: [...new Set(own.map((c) => c.logical_element_id))],
-    component_ids: [...new Set(own.map((c) => c.component_id))],
-  };
+  if (!spec || !isSpec20(spec) || linked.length === 0) {
+    return { requirement_id: req.id, function_ids: linked, leaf_function_ids: [], logical_element_ids: [], component_ids: [] };
+  }
+  return traceOnGraph(req, buildArchGraph(spec));
+}
+
+/**
+ * Trazado de cada requisito con `function_ids` (también los retirados, como pide la pestaña
+ * Requisitos; manda la primera aparición de cada id), con UN solo índice de aristas para toda la spec
+ * (BE-CR-01). Vacío fuera de 2.0.
+ */
+export function traceAllRequirements(spec: SystemSpecJson | null | undefined): Map<string, ArchitectureRequirementTrace> {
+  const out = new Map<string, ArchitectureRequirementTrace>();
+  if (!spec || !isSpec20(spec)) return out;
+  const graph = buildArchGraph(spec);
+  for (const r of spec.requirements ?? []) {
+    if ((r.function_ids ?? []).length > 0 && !out.has(r.id)) out.set(r.id, traceOnGraph(r, graph));
+  }
+  return out;
 }
 
 // ── Herencia de campaña (D-441, D-442) ───────────────────────────────────────

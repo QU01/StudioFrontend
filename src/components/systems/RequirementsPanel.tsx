@@ -14,7 +14,8 @@
 //   requisito, enlazadas a la pestaña Validación (sólo traza).
 // - En 2.0 (fase 21, D-434) la columna «Funciones enlazadas» enseña las `function_ids` del requisito
 //   (cada una abre la pestaña Arquitectura enfocando la función) y los componentes hoja que lo
-//   realizan, derivados con `traceRequirementToComponents` aunque el enlace sea a una función padre.
+//   realizan, derivados con `traceAllRequirements` aunque el enlace sea a una función padre (un solo
+//   índice para todos los requisitos; listas recortadas con «mostrando N de M», BE-CR-01).
 // - En una baseline 1.1 (fase 19, SYS-40) se añaden las necesidades que cubre cada requisito, su
 //   estado declarado y, bajo el texto, tipo, prioridad, estabilidad y responsable. La tabla de una 1.0
 //   no cambia.
@@ -29,12 +30,11 @@ import {
   isWaivedRequirement,
   requirementTrace,
   rowsForNode,
-  traceRequirementToComponents,
+  traceAllRequirements,
   vcrmResultKind,
   type TraceRow,
 } from "@/lib/systemsModel";
 import type {
-  ArchitectureRequirementTrace,
   Estabilidad,
   SystemSpecJson,
   TipoRequisito11,
@@ -108,15 +108,18 @@ export function RequirementsPanel({
     () => new Map((spec.functions ?? []).map((f) => [f.id, f.nombre || f.id])),
     [spec],
   );
-  // Trazado requisito → función → hojas → elementos lógicos → componentes (D-434), una vez por spec:
-  // cada llamada recalcula la cobertura entera, así que no se llama por fila al pintar.
-  const archTraces = useMemo(() => {
-    const m = new Map<string, ArchitectureRequirementTrace>();
-    if (!isSpec20(spec)) return m;
-    for (const r of spec.requirements ?? []) {
-      if ((r.function_ids ?? []).length > 0 && !m.has(r.id)) m.set(r.id, traceRequirementToComponents(r, spec));
+  // Trazado requisito → función → hojas → elementos lógicos → componentes (D-434), una vez por spec y
+  // con un solo índice de aristas para todos los requisitos (BE-CR-01), nunca por fila al pintar.
+  const archTraces = useMemo(() => traceAllRequirements(spec), [spec]);
+  const parentFunctionIds = useMemo(() => {
+    const fns = spec.functions ?? [];
+    const active = new Set(fns.filter((f) => f.estado !== "retirado").map((f) => f.id));
+    const out = new Set<string>();
+    for (const f of fns) {
+      const p = f.parent_id;
+      if (f.estado !== "retirado" && p && p !== f.id && active.has(p)) out.add(p);
     }
-    return m;
+    return out;
   }, [spec]);
   const nodeName = (id: string | null): string => (id ? (nodeNames.get(id) ?? id) : t("systems.common.none"));
 
@@ -327,8 +330,14 @@ export function RequirementsPanel({
   const functionsCell = (row: TraceRow) => {
     const trace = archTraces.get(row.id);
     if (!trace) return <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
-    const leafSet = new Set(trace.leaf_function_ids);
-    const viaParent = trace.function_ids.some((fid) => functionNames.has(fid) && !leafSet.has(fid));
+    // Un enlace a una función vigente con hijas vigentes; no se deduce de `leaf_function_ids`, que
+    // puede llegar recortado (BE-CR-01).
+    const viaParent = trace.function_ids.some((fid) => parentFunctionIds.has(fid));
+    const nComponents = trace.n_component_ids;
+    const componentsShown =
+      trace.truncada && nComponents !== undefined && nComponents > trace.component_ids.length
+        ? ` (${t("systems.arch.trace.shown", { shown: trace.component_ids.length, total: nComponents })})`
+        : "";
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -357,7 +366,10 @@ export function RequirementsPanel({
         <div style={{ fontSize: 12, lineHeight: 1.4 }}>
           <span style={{ color: "var(--ink-muted)" }}>{t("systems.arch.trace.components")}: </span>
           {trace.component_ids.length > 0 ? (
-            <span style={{ color: "var(--ink-primary)" }}>{trace.component_ids.map((cid) => nodeName(cid)).join(", ")}</span>
+            <span style={{ color: "var(--ink-primary)" }}>
+              {trace.component_ids.map((cid) => nodeName(cid)).join(", ")}
+              {componentsShown}
+            </span>
           ) : (
             <span style={{ color: "var(--ink-dim)" }}>{t("systems.arch.trace.none")}</span>
           )}

@@ -1184,6 +1184,7 @@ export const systemsEn = {
       parentRatio: "{covered}/{total} leaves",
       assemblyNote: "Allocating to an assembly does not cover its leaves: each leaf needs its own link.",
       uncoveredList: "Uncovered: {list}",
+      chainsShown: "Coverage chains: showing {shown} of {total}. Coverage counts all of them.",
     },
     trace: {
       title: "Requirement trace",
@@ -1194,6 +1195,7 @@ export const systemsEn = {
       none: "No component realizes it yet.",
       openFunction: "Open function {id} in Architecture",
       linkedToParent: "Linked to a parent function: traced down to all its leaves.",
+      shown: "showing {shown} of {total}",
     },
     crud: {
       functions: "Functions",
@@ -2419,6 +2421,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
       parentRatio: "{covered}/{total} hojas",
       assemblyNote: "Asignar a un conjunto no cubre sus hojas: cada hoja necesita su propio vínculo.",
       uncoveredList: "Sin cubrir: {list}",
+      chainsShown: "Cadenas de cobertura: mostrando {shown} de {total}. La cobertura las cuenta todas.",
     },
     trace: {
       title: "Trazado del requisito",
@@ -2429,6 +2432,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
       none: "Todavía no lo realiza ningún componente.",
       openFunction: "Abrir la función {id} en Arquitectura",
       linkedToParent: "Enlazado a una función padre: se traza hasta todas sus hojas.",
+      shown: "mostrando {shown} de {total}",
     },
     crud: {
       functions: "Funciones",

@@ -76,8 +76,10 @@ export interface RequirementJson {
   prioridad?: Prioridad | null;
   estabilidad?: Estabilidad | null;
   owner?: string | null;
-  // 2.0: medidas de efectividad enlazadas (`function_ids`, `mode_ids`… de fases 21–26 viajan por el índice).
+  // 2.0: medidas de efectividad enlazadas (`mode_ids`… de fases 22–26 viajan por el índice).
   moe_ids?: string[];
+  /** 2.0 (fase 21, D-434): funciones que lo cumplen; puede enlazarse a la función padre. */
+  function_ids?: string[];
   [key: string]: unknown;
 }
 
@@ -276,7 +278,240 @@ export interface SystemSpecJson {
   moes?: MoeJson[];
   scenarios?: ScenarioJson[];
   validations?: ValidationCaseJson[];
+  // 2.0, fase 21 (SYS-48, SYS-49): arquitectura funcional y lógica.
+  functions?: SystemFunctionJson[];
+  logical_elements?: LogicalElementJson[];
+  allocations_arch?: ArchitectureAllocationJson[];
   [key: string]: unknown;
+}
+
+// ── Arquitectura funcional y lógica (2.0, fase 21; espejo de qse_core/spec20.py) ──
+//
+// Cadena de dos saltos función → elemento lógico → nodo de producto (D-431, D-432). Sólo hay dos
+// pares de `kind` válidos (`VALID_ALLOC_KIND_PAIRS` de `app.systems.spec`); P2 exige que cada extremo
+// exista en la sección de su `kind`.
+
+export type TipoFlujo = "material" | "energia" | "informacion" | "mecanico" | "termico" | "electrico" | "otro";
+
+/** Entrada o salida de una función. `function_id` nulo = flujo con la frontera del sistema. */
+export interface FunctionFlowJson {
+  nombre: string;
+  flujo?: TipoFlujo | null;
+  unidad?: string | null;
+  function_id?: string | null;
+  descripcion?: string;
+  [key: string]: unknown;
+}
+
+export interface SystemFunctionJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  parent_id?: string | null;
+  entradas?: FunctionFlowJson[];
+  salidas?: FunctionFlowJson[];
+  /** Fase 23: hoy sólo se valida su forma (avisa `seccion_fase_inactiva`). */
+  mode_ids?: string[];
+  estado?: EstadoRequisito | null;
+  [key: string]: unknown;
+}
+
+export interface LogicalElementJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  parent_id?: string | null;
+  owner?: string | null;
+  estado?: EstadoRequisito | null;
+  [key: string]: unknown;
+}
+
+export type ArchAllocationSourceKind = "function" | "logical_element";
+export type ArchAllocationTargetKind = "logical_element" | "product_node";
+
+export interface ArchitectureAllocationJson {
+  id: string;
+  source_id: string;
+  source_kind: ArchAllocationSourceKind;
+  target_id: string;
+  target_kind: ArchAllocationTargetKind;
+  rationale?: string;
+  [key: string]: unknown;
+}
+
+/** Flujo interno canónico: una sola vez aunque se declare en los dos extremos (Pitfall 5). */
+export interface CanonicalFunctionFlowJson {
+  source_id: string;
+  target_id: string;
+  nombre: string;
+  flujo: TipoFlujo | null;
+  unidad: string | null;
+  descripcion: string;
+}
+
+/** Flujo con la frontera del sistema (`function_id` nulo en la declaración). */
+export interface BoundaryFunctionFlowJson {
+  function_id: string;
+  direccion: "entrada" | "salida";
+  nombre: string;
+  flujo: TipoFlujo | null;
+  unidad: string | null;
+  descripcion: string;
+}
+
+/** Cadena completa de una función hoja hasta un componente hoja. */
+export interface ArchitectureChainJson {
+  function_id: string;
+  logical_element_id: string;
+  component_id: string;
+}
+
+export interface ArchitectureNamedRef {
+  id: string;
+  nombre: string;
+}
+
+/** `architecture.coverage_summary` (G2, D-431..D-433). */
+export interface ArchitectureCoverageSummary {
+  ok: boolean;
+  n_funciones_hoja: number;
+  n_funciones_cubiertas: number;
+  n_componentes_hoja: number;
+  n_componentes_cubiertos: number;
+  funciones_sin_asignar: ArchitectureNamedRef[];
+  componentes_sin_funcion: ArchitectureNamedRef[];
+}
+
+/** Requisito → funciones → hojas → elementos lógicos → componentes (D-434). */
+export interface ArchitectureRequirementTrace {
+  requirement_id: string;
+  function_ids: string[];
+  leaf_function_ids: string[];
+  logical_element_ids: string[];
+  component_ids: string[];
+}
+
+/**
+ * `GET /api/systems/{name}/{version}/architecture`. En 1.0 y 1.1 llega `{ref, sys_schema_version,
+ * arquitectura: null, mensaje}`; en 2.0, las vistas funcional, lógica y física con cadenas,
+ * cobertura de G2 y trazado de requisitos (sólo los vigentes con `function_ids`).
+ */
+export interface ArchitectureViewResponse {
+  ref: string;
+  sys_schema_version: string;
+  arquitectura?: null;
+  mensaje?: string;
+  funcional?: {
+    funciones: SystemFunctionJson[];
+    flujos: CanonicalFunctionFlowJson[];
+    flujos_frontera: BoundaryFunctionFlowJson[];
+  };
+  logica?: { elementos: LogicalElementJson[] };
+  fisica?: { nodos: ProductNodeJson[]; hojas: ProductNodeJson[] };
+  asignaciones?: ArchitectureAllocationJson[];
+  cadenas?: ArchitectureChainJson[];
+  cobertura_g2?: ArchitectureCoverageSummary | null;
+  requisitos?: ArchitectureRequirementTrace[];
+}
+
+// ── Herencia de campaña ante cambios de arquitectura (D-439..D-442) ──────────
+//
+// `antes` y `despues` de entradas y diferencias son valores JSON crudos del servidor (cadenas,
+// números, objetos o `null`): se pintan con `inheritanceValueText` de `systemsModel.ts`, nunca como
+// HTML.
+
+export interface CampaignInheritanceComponentDiff {
+  node_id: string;
+  componente: string;
+  campo: string;
+  etiqueta: string;
+  antes: unknown;
+  despues: unknown;
+  unidad: string | null;
+}
+
+export interface CampaignInheritanceMissingDatum {
+  node_id: string;
+  componente: string;
+  /** Clave fija del dato que falta (`plan_hoja`, `huella`, `requisitos_hoja`…). */
+  dato: string;
+  motivo: string;
+}
+
+export interface CampaignInheritanceInput {
+  campo: string;
+  etiqueta: string;
+  antes: unknown;
+  despues: unknown;
+  unidad: string | null;
+  igual: boolean;
+}
+
+export interface CampaignInheritanceRequirement {
+  id: string;
+  etiqueta: string;
+  /** «p >= 1.2 …»; `null` si el requisito no existe en ese lado. */
+  antes: string | null;
+  despues: string | null;
+  unidad: string | null;
+  igual: boolean;
+}
+
+export interface CampaignInheritanceComponentRow {
+  node_id: string;
+  nombre: string;
+  coincide: boolean;
+  entradas: CampaignInheritanceInput[];
+  requisitos: CampaignInheritanceRequirement[];
+  diferencias: CampaignInheritanceComponentDiff[];
+  datos_ausentes: CampaignInheritanceMissingDatum[];
+}
+
+export interface CampaignInheritanceBlocker {
+  campo: string;
+  regla: string;
+  mensaje: string;
+}
+
+/** `herencia_campana` de `POST /api/systems/validate` (D-441, D-442). */
+export interface CampaignInheritancePreview {
+  procede: boolean;
+  campana_origen: { campaign_id: string; baseline: BaselineRef; rol: string } | null;
+  verificados: number;
+  total_componentes: number;
+  componentes: CampaignInheritanceComponentRow[];
+  bloqueos: CampaignInheritanceBlocker[];
+}
+
+// ── Revisión humana de una propuesta de arquitectura (D-443..D-446) ──────────
+
+/** Celda `(función, nodo)` cuyo conjunto de elementos lógicos cambia; el nodo puede ser un conjunto. */
+export interface HitlArchitectureCellDiff {
+  function_id: string;
+  function_nombre: string;
+  component_id: string;
+  component_nombre: string;
+  antes: string[];
+  despues: string[];
+}
+
+export interface HitlProposedDecision {
+  id: string;
+  titulo: string;
+  estado: string;
+  texto: string;
+  rationale: string;
+  ref_ids: string[];
+}
+
+/** `payload.arquitectura` de `system_propose_edit` (`architecture.hitl_summary`). */
+export interface HitlArchitectureSummary {
+  celdas_cambiadas: HitlArchitectureCellDiff[];
+  /** `null` si la spec propuesta no es 2.0. */
+  cobertura_g2: ArchitectureCoverageSummary | null;
+  /** `null` en un sistema nuevo o si la base no es 2.0. */
+  cobertura_g2_base: ArchitectureCoverageSummary | null;
+  decisiones_propuestas: HitlProposedDecision[];
 }
 
 // ── Hallazgos y diff ─────────────────────────────────────────────────────────
@@ -318,7 +553,11 @@ export type DiffSectionName =
   | "mission"
   | "moes"
   | "scenarios"
-  | "validations";
+  | "validations"
+  // 2.0, fase 21
+  | "functions"
+  | "logical_elements"
+  | "allocations_arch";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */
@@ -398,6 +637,8 @@ export interface ValidateResponse {
   /** El servidor lo da nulo si se valida sin destino; esta vista siempre manda `name` y `version`. */
   next_version: string;
   sys_schema_version: string;
+  /** Fase 21 (D-441, D-442): con destino, `base_version` y un borrador 2.0; si no, `null`. */
+  herencia_campana?: CampaignInheritancePreview | null;
 }
 
 export interface PublishSuccess {

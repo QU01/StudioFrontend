@@ -5,13 +5,24 @@
 // UI-SPEC (§Estados y glifos) deja al planner; el vocabulario y la precedencia son contrato.
 
 import type {
+  ArchitectureAllocationJson,
+  ArchitectureChainJson,
+  ArchitectureCoverageSummary,
+  ArchitectureNamedRef,
+  ArchitectureRequirementTrace,
+  BoundaryFunctionFlowJson,
   CampaignEstado,
   CampaignMonitor,
   CampaignStatus,
+  CanonicalFunctionFlowJson,
   Cause,
+  FunctionFlowJson,
   Gate,
+  LogicalElementJson,
   NeedJson,
   QuantityJson,
+  RequirementJson,
+  SystemFunctionJson,
   SystemSpecJson,
   TpmElement,
   VcrmCaseRow,
@@ -206,6 +217,14 @@ export const SYSTEM_RULES = [
   "validacion_de_alcance_cambiado",
   "necesidad_sin_validar",
   "sin_autor",
+  // Fase 21 (2.0): arquitectura funcional y lógica — G2 no dispensable y P2.
+  "funcion_sin_asignar",
+  "componente_sin_funcion",
+  "ciclo_jerarquia",
+  "parent_inexistente",
+  "flujo_autorreferencia",
+  "asignacion_tipo_invalido",
+  "asignacion_duplicada",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -430,6 +449,9 @@ export interface CauseContext {
   moeIds?: Set<string>;
   scenarioIds?: Set<string>;
   validationIds?: Set<string>;
+  // 2.0, fase 21.
+  functionIds?: Set<string>;
+  logicalElementIds?: Set<string>;
 }
 
 /**
@@ -438,11 +460,29 @@ export interface CauseContext {
  * `metadatos` y las secciones 2.0 no tienen destino: una 1.1 no las emite.
  */
 function isContext20(ctx: CauseContext): boolean {
-  return !!(ctx.stakeholderIds || ctx.moeIds || ctx.scenarioIds || ctx.validationIds);
+  return !!(
+    ctx.stakeholderIds ||
+    ctx.moeIds ||
+    ctx.scenarioIds ||
+    ctx.validationIds ||
+    ctx.functionIds ||
+    ctx.logicalElementIds
+  );
 }
 
-/** Sección 2.0 a abrir cuando la causa nombra la sección entera (`sin_interesados`, `sin_moes`…). */
-export type CauseSection20 = "mission" | "stakeholders" | "moes" | "scenarios" | "validations" | "metadatos";
+/**
+ * Sección 2.0 a abrir cuando la causa nombra la sección entera (`sin_interesados`, `sin_moes`…).
+ * `architecture` (fase 21) recoge `functions[..]`, `logical_elements[..]`, `allocations_arch[..]` y el
+ * `componente_sin_funcion` de G2 sobre `product_tree[..]`.
+ */
+export type CauseSection20 =
+  | "mission"
+  | "stakeholders"
+  | "moes"
+  | "scenarios"
+  | "validations"
+  | "metadatos"
+  | "architecture";
 
 export interface CauseTargets {
   requirementId?: string;
@@ -456,8 +496,12 @@ export interface CauseTargets {
   moeId?: string;
   scenarioId?: string;
   validationId?: string;
+  functionId?: string;
+  logicalElementId?: string;
   section?: CauseSection20;
 }
+
+const ARCH_SECTIONS_RE = /^(functions|logical_elements|allocations_arch)(?:\[([^\]]+)\])?(?:$|[.[])/;
 
 const SECTIONS_20: ReadonlySet<string> = new Set(["mission", "stakeholders", "moes", "scenarios", "validations", "metadatos"]);
 
@@ -465,6 +509,25 @@ const SECTIONS_20: ReadonlySet<string> = new Set(["mission", "stakeholders", "mo
 export function causeTargets(cause: Pick<Cause, "campo"> & Partial<Cause>, ctx: CauseContext): CauseTargets {
   const campo = cause.campo ?? "";
   if (isContext20(ctx)) {
+    // Fase 21: lo de la arquitectura abre su pestaña, con la fila si existe.
+    const arch = ARCH_SECTIONS_RE.exec(campo);
+    if (arch) {
+      const [, kindA, idA] = arch;
+      const t: CauseTargets = { section: "architecture" };
+      if (kindA === "functions" && idA !== undefined && ctx.functionIds?.has(idA)) t.functionId = idA;
+      if (kindA === "logical_elements" && idA !== undefined && ctx.logicalElementIds?.has(idA)) {
+        t.logicalElementId = idA;
+      }
+      return t;
+    }
+    if (cause.regla === "componente_sin_funcion") {
+      const leaf = /^product_tree\[([^\]]+)\]/.exec(campo);
+      if (leaf) {
+        const t: CauseTargets = { section: "architecture" };
+        if (ctx.nodeIds.has(leaf[1])) t.nodeId = leaf[1];
+        return t;
+      }
+    }
     // `mission`, `mission.source`, `stakeholders`, `metadatos`… : la sección entera.
     const head = /^([a-z_]+)(?:$|\.)/.exec(campo);
     if (head && SECTIONS_20.has(head[1])) return { section: head[1] as CauseSection20 };
@@ -749,4 +812,709 @@ export function quantityText(q: QuantityJson | null | undefined, locale: "es" | 
 export function residualTone(r: number | null | undefined): "warning" | "success" | "neutral" {
   if (r === null || r === undefined || !Number.isFinite(r)) return "neutral";
   return r > 1 ? "warning" : "success";
+}
+
+// ── Arquitectura funcional y lógica (fase 21; SYS-48..SYS-50, D-431..D-438) ──
+//
+// Espejo en el cliente de `backend/app/services/systems/architecture.py`, para que el borrador
+// enseñe lo mismo que dirá el servidor antes de validar:
+// - funciones y elementos lógicos vigentes: sin `estado: "retirado"`; ante ids repetidos manda la
+//   primera aparición (después de quitar los retirados);
+// - un `parent_id` propio, inexistente o retirado cuenta como sin padre (raíz);
+// - hoja funcional = función vigente sin hijas vigentes; hoja física = nodo con `component`;
+// - sólo cubren las cadenas `function → logical_element → product_node` con el mismo elemento
+//   lógico y el nodo hoja: asignar a un conjunto no cubre sus hojas (D-432).
+// Todos los recorridos son iterativos con conjunto de visitados (T-21-16): un borrador puede traer
+// ciclos de `parent_id` y no puede tumbar la pestaña con un desbordamiento de pila. Nada muta sus
+// entradas.
+
+function isRetiredState(x: { estado?: string | null }): boolean {
+  return x.estado === "retirado";
+}
+
+function firstById<T extends { id: string }>(
+  items: readonly T[] | null | undefined,
+  keep: (x: T) => boolean = () => true,
+): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const it of items ?? []) {
+    if (keep(it) && !out.has(it.id)) out.set(it.id, it);
+  }
+  return out;
+}
+
+function normFlowName(nombre: string): string {
+  return nombre.trim().toLowerCase();
+}
+
+interface FunctionTree {
+  byId: Map<string, SystemFunctionJson>;
+  children: Map<string, string[]>;
+  leaves: string[];
+  leafSet: Set<string>;
+}
+
+function buildFunctionTree(functions: readonly SystemFunctionJson[] | null | undefined): FunctionTree {
+  const byId = firstById(functions, (f) => !isRetiredState(f));
+  const children = new Map<string, string[]>();
+  for (const [id, f] of byId) {
+    const p = f.parent_id;
+    if (p !== null && p !== undefined && p !== id && byId.has(p)) {
+      const list = children.get(p) ?? [];
+      list.push(id);
+      children.set(p, list);
+    }
+  }
+  const leaves = [...byId.keys()].filter((id) => !children.has(id));
+  return { byId, children, leaves, leafSet: new Set(leaves) };
+}
+
+function validParent(tree: FunctionTree, id: string): string | null {
+  const p = tree.byId.get(id)?.parent_id;
+  return p !== null && p !== undefined && p !== id && tree.byId.has(p) ? p : null;
+}
+
+/** Hojas vigentes de la rama de `fid` (`[fid]` si es hoja), en orden de declaración. */
+function leavesOf(tree: FunctionTree, fid: string): string[] {
+  if (!tree.byId.has(fid)) return [];
+  if (tree.leafSet.has(fid)) return [fid];
+  const seen = new Set([fid]);
+  const found = new Set<string>();
+  const stack = [fid];
+  while (stack.length > 0) {
+    const cur = stack.pop() as string;
+    for (const kid of tree.children.get(cur) ?? []) {
+      if (seen.has(kid)) continue;
+      seen.add(kid);
+      if (tree.leafSet.has(kid)) found.add(kid);
+      else stack.push(kid);
+    }
+  }
+  return tree.leaves.filter((h) => found.has(h));
+}
+
+/** Fila del árbol funcional que comparten el diagrama y la matriz (D-435, D-438). */
+export interface FunctionTreeRow {
+  fn: SystemFunctionJson;
+  depth: number;
+  hasChildren: boolean;
+  expanded: boolean;
+}
+
+/**
+ * Funciones visibles en orden DFS (D-438): sin nada expandido, sólo las de primer nivel; expandir una
+ * rama enseña sus hijas directas y conserva el estado de las demás. Son raíz las funciones vigentes
+ * sin padre válido; los miembros de un ciclo de `parent_id` guardado (que no cuelgan de ninguna raíz)
+ * salen también como raíz, para que el borrador se pueda ver y arreglar.
+ */
+export function visibleFunctionsForTree(
+  functions: readonly SystemFunctionJson[] | null | undefined,
+  expandedIds: ReadonlySet<string>,
+): FunctionTreeRow[] {
+  const tree = buildFunctionTree(functions);
+  const order = [...tree.byId.keys()];
+  const reached = new Set<string>();
+  const mark = (rootId: string) => {
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const id = stack.pop() as string;
+      if (reached.has(id)) continue;
+      reached.add(id);
+      stack.push(...(tree.children.get(id) ?? []));
+    }
+  };
+  const roots = new Set<string>();
+  for (const id of order) {
+    if (validParent(tree, id) === null) {
+      roots.add(id);
+      mark(id);
+    }
+  }
+  for (const id of order) {
+    if (!reached.has(id)) {
+      roots.add(id);
+      mark(id);
+    }
+  }
+
+  const rows: FunctionTreeRow[] = [];
+  const visited = new Set<string>();
+  for (const rootId of order) {
+    if (!roots.has(rootId) || visited.has(rootId)) continue;
+    const stack: Array<[string, number]> = [[rootId, 0]];
+    while (stack.length > 0) {
+      const [id, depth] = stack.pop() as [string, number];
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const kids = tree.children.get(id) ?? [];
+      const expanded = kids.length > 0 && expandedIds.has(id);
+      rows.push({ fn: tree.byId.get(id) as SystemFunctionJson, depth, hasChildren: kids.length > 0, expanded });
+      if (expanded) {
+        for (let i = kids.length - 1; i >= 0; i--) {
+          if (!visited.has(kids[i])) stack.push([kids[i], depth + 1]);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+/** Descendientes vigentes de `rootId` (sin incluirlo), a prueba de ciclos. */
+export function functionDescendants(
+  functions: readonly SystemFunctionJson[] | null | undefined,
+  rootId: string,
+): Set<string> {
+  const tree = buildFunctionTree(functions);
+  const out = new Set<string>();
+  const stack = [...(tree.children.get(rootId) ?? [])];
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (id === rootId || out.has(id)) continue;
+    out.add(id);
+    stack.push(...(tree.children.get(id) ?? []));
+  }
+  return out;
+}
+
+/** Hojas vigentes de la rama de `functionId` (`[functionId]` si es hoja; `[]` si no es vigente). */
+export function functionLeafIds(
+  functions: readonly SystemFunctionJson[] | null | undefined,
+  functionId: string,
+): string[] {
+  return leavesOf(buildFunctionTree(functions), functionId);
+}
+
+/** Flujo interno para el diagrama; `rolledUp` = viene de una rama plegada (no se borra desde aquí). */
+export interface ClientFunctionFlow extends CanonicalFunctionFlowJson {
+  rolledUp: boolean;
+}
+
+export interface ClientBoundaryFlow extends BoundaryFunctionFlowJson {
+  rolledUp: boolean;
+}
+
+export interface ClientCanonicalFlows {
+  flujos: ClientFunctionFlow[];
+  flujos_frontera: ClientBoundaryFlow[];
+}
+
+function flowFields(flow: FunctionFlowJson) {
+  return {
+    nombre: flow.nombre,
+    flujo: flow.flujo ?? null,
+    unidad: flow.unidad ?? null,
+    descripcion: flow.descripcion ?? "",
+  };
+}
+
+type FlowGapFields = Pick<CanonicalFunctionFlowJson, "flujo" | "unidad" | "descripcion">;
+
+function fillFlowGaps(prev: FlowGapFields, next: FlowGapFields): void {
+  if (!prev.flujo && next.flujo) prev.flujo = next.flujo;
+  if (!prev.unidad && next.unidad) prev.unidad = next.unidad;
+  if (!prev.descripcion && next.descripcion) prev.descripcion = next.descripcion;
+}
+
+/**
+ * Flujos canónicos (D-437, Pitfall 5), como `architecture.canonical_flows`: la arista dirigida
+ * `(origen, destino, nombre sin espacios en minúsculas)` sale una vez aunque se declare en
+ * `A.salidas` y en `B.entradas`, lo declarado en un solo lado cuenta y lo que falte en una
+ * declaración se completa con la otra. Sólo entre funciones vigentes distintas; los de frontera
+ * (`function_id` nulo) van aparte con su `direccion`.
+ *
+ * Con `expandedIds`, cada extremo sube a su antepasado visible más cercano (el de
+ * `visibleFunctionsForTree`): los flujos internos de una rama plegada desaparecen y los que salen de
+ * ella se agregan en la función plegada con `rolledUp: true`. Sin `expandedIds`, todo es visible.
+ */
+export function canonicalFunctionFlows(
+  functions: readonly SystemFunctionJson[] | null | undefined,
+  expandedIds?: ReadonlySet<string>,
+): ClientCanonicalFlows {
+  const tree = buildFunctionTree(functions);
+  const internal = new Map<string, ClientFunctionFlow>();
+  const boundary: ClientBoundaryFlow[] = [];
+  const add = (source: string, target: string, flow: FunctionFlowJson) => {
+    if (source === target || !tree.byId.has(source) || !tree.byId.has(target)) return;
+    const key = `${source}\u0000${target}\u0000${normFlowName(flow.nombre)}`;
+    const fields = flowFields(flow);
+    const prev = internal.get(key);
+    if (prev) fillFlowGaps(prev, fields);
+    else internal.set(key, { source_id: source, target_id: target, ...fields, rolledUp: false });
+  };
+  for (const [fid, f] of tree.byId) {
+    for (const flow of f.salidas ?? []) {
+      if (flow.function_id === null || flow.function_id === undefined) {
+        boundary.push({ function_id: fid, direccion: "salida", ...flowFields(flow), rolledUp: false });
+      } else add(fid, flow.function_id, flow);
+    }
+    for (const flow of f.entradas ?? []) {
+      if (flow.function_id === null || flow.function_id === undefined) {
+        boundary.push({ function_id: fid, direccion: "entrada", ...flowFields(flow), rolledUp: false });
+      } else add(flow.function_id, fid, flow);
+    }
+  }
+  if (expandedIds === undefined) return { flujos: [...internal.values()], flujos_frontera: boundary };
+
+  const visible = new Set(visibleFunctionsForTree(functions, expandedIds).map((r) => r.fn.id));
+  const repCache = new Map<string, string | null>();
+  const rep = (id: string): string | null => {
+    const cached = repCache.get(id);
+    if (cached !== undefined) return cached;
+    const seen = new Set<string>();
+    let cur: string | null = id;
+    while (cur !== null && !visible.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = validParent(tree, cur);
+    }
+    const out = cur !== null && visible.has(cur) ? cur : null;
+    repCache.set(id, out);
+    return out;
+  };
+
+  const folded = new Map<string, ClientFunctionFlow>();
+  for (const f of internal.values()) {
+    const rs = rep(f.source_id);
+    const rt = rep(f.target_id);
+    if (rs === null || rt === null || rs === rt) continue;
+    const rolled = rs !== f.source_id || rt !== f.target_id;
+    const key = `${rs}\u0000${rt}\u0000${normFlowName(f.nombre)}`;
+    const prev = folded.get(key);
+    if (prev) {
+      prev.rolledUp = prev.rolledUp || rolled;
+      fillFlowGaps(prev, f);
+    } else folded.set(key, { ...f, source_id: rs, target_id: rt, rolledUp: rolled });
+  }
+  const foldedBoundary: ClientBoundaryFlow[] = [];
+  const rolledBoundary = new Map<string, ClientBoundaryFlow>();
+  for (const b of boundary) {
+    const r = rep(b.function_id);
+    if (r === null) continue;
+    if (r === b.function_id) {
+      foldedBoundary.push({ ...b });
+      continue;
+    }
+    const key = `${r}\u0000${b.direccion}\u0000${normFlowName(b.nombre)}`;
+    const prev = rolledBoundary.get(key);
+    if (prev) fillFlowGaps(prev, b);
+    else {
+      const row = { ...b, function_id: r, rolledUp: true };
+      rolledBoundary.set(key, row);
+      foldedBoundary.push(row);
+    }
+  }
+  return { flujos: [...folded.values()], flujos_frontera: foldedBoundary };
+}
+
+// ── Matriz de asignación bipartita F → L → C (D-436, Pitfall 3) ─────────────
+//
+// Una celda `(función, componente)` existe cuando hay `F → L` y `L → C` con el mismo elemento lógico.
+// Como `L` es compartible, añadir o quitar una arista puede crear o borrar OTRAS celdas: estas
+// funciones lo dicen siempre (`affectedCells`) y `clearMatrixCell` nunca decide por su cuenta cuando
+// `L` enlaza varias funciones y varios componentes.
+
+export interface MatrixCellRef {
+  function_id: string;
+  component_id: string;
+}
+
+function isFL(a: ArchitectureAllocationJson, fid: string, lid: string): boolean {
+  return a.source_kind === "function" && a.target_kind === "logical_element" && a.source_id === fid && a.target_id === lid;
+}
+
+function isLP(a: ArchitectureAllocationJson, lid: string, cid: string): boolean {
+  return (
+    a.source_kind === "logical_element" && a.target_kind === "product_node" && a.source_id === lid && a.target_id === cid
+  );
+}
+
+/** Elementos lógicos vigentes que realizan `functionId` en `componentId`, en orden de su sección. */
+export function resolveMatrixCell(
+  functionId: string,
+  componentId: string,
+  allocations: readonly ArchitectureAllocationJson[] | null | undefined,
+  logicalElements: readonly LogicalElementJson[] | null | undefined,
+): LogicalElementJson[] {
+  const allocs = allocations ?? [];
+  const out: LogicalElementJson[] = [];
+  for (const [lid, le] of firstById(logicalElements, (l) => !isRetiredState(l))) {
+    if (allocs.some((a) => isFL(a, functionId, lid)) && allocs.some((a) => isLP(a, lid, componentId))) out.push(le);
+  }
+  return out;
+}
+
+export type LogicalSharingMode = "clean" | "shared_functions" | "shared_components" | "shared_both";
+
+export interface LogicalElementSharing {
+  logicalElementId: string;
+  mode: LogicalSharingMode;
+  /** ¿Ya existe la celda con este elemento (las dos aristas)? */
+  realized: boolean;
+  /** Todas las funciones y nodos (también conjuntos) enlazados con el elemento, en orden de asignación. */
+  functionIds: string[];
+  componentIds: string[];
+  otherFunctionIds: string[];
+  otherComponentIds: string[];
+  /** Otras celdas que se crean al asignar el elemento a esta celda. */
+  selectAffectedCells: MatrixCellRef[];
+  /** Otras celdas que se borran al desvincular la función del elemento (`F → L`). */
+  unlinkFunctionCells: MatrixCellRef[];
+  /** Otras celdas que se borran al desvincular el elemento del componente (`L → C`). */
+  unlinkComponentCells: MatrixCellRef[];
+}
+
+/** ¿Qué otras celdas arrastra usar o quitar `logicalElementId` en `(functionId, componentId)`? */
+export function inspectLogicalElementSharing(
+  logicalElementId: string,
+  functionId: string,
+  componentId: string,
+  allocations: readonly ArchitectureAllocationJson[] | null | undefined,
+): LogicalElementSharing {
+  const fnSet = new Set<string>();
+  const compSet = new Set<string>();
+  for (const a of allocations ?? []) {
+    if (a.source_kind === "function" && a.target_kind === "logical_element" && a.target_id === logicalElementId) {
+      fnSet.add(a.source_id);
+    } else if (
+      a.source_kind === "logical_element" &&
+      a.target_kind === "product_node" &&
+      a.source_id === logicalElementId
+    ) {
+      compSet.add(a.target_id);
+    }
+  }
+  const functionIds = [...fnSet];
+  const componentIds = [...compSet];
+  const otherFunctionIds = functionIds.filter((f) => f !== functionId);
+  const otherComponentIds = componentIds.filter((c) => c !== componentId);
+  const hasFL = fnSet.has(functionId);
+  const hasLP = compSet.has(componentId);
+  const mode: LogicalSharingMode =
+    otherFunctionIds.length > 0 && otherComponentIds.length > 0
+      ? "shared_both"
+      : otherFunctionIds.length > 0
+        ? "shared_functions"
+        : otherComponentIds.length > 0
+          ? "shared_components"
+          : "clean";
+  return {
+    logicalElementId,
+    mode,
+    realized: hasFL && hasLP,
+    functionIds,
+    componentIds,
+    otherFunctionIds,
+    otherComponentIds,
+    selectAffectedCells: [
+      ...(hasFL ? [] : otherComponentIds.map((c) => ({ function_id: functionId, component_id: c }))),
+      ...(hasLP ? [] : otherFunctionIds.map((f) => ({ function_id: f, component_id: componentId }))),
+    ],
+    unlinkFunctionCells: hasFL ? otherComponentIds.map((c) => ({ function_id: functionId, component_id: c })) : [],
+    unlinkComponentCells: hasLP ? otherFunctionIds.map((f) => ({ function_id: f, component_id: componentId })) : [],
+  };
+}
+
+/** Resultado de editar una celda: asignaciones nuevas (copia) y qué cambió. */
+export interface MatrixEditResult {
+  allocations: ArchitectureAllocationJson[];
+  changed: boolean;
+  /** `clearMatrixCell(..., "auto")` con un elemento compartido por filas y columnas: hay que elegir. */
+  requiresChoice: boolean;
+  added: ArchitectureAllocationJson[];
+  removed: ArchitectureAllocationJson[];
+  /** Otras celdas que aparecen o desaparecen con el cambio. */
+  affectedCells: MatrixCellRef[];
+}
+
+/** Primer id libre `AA-NNN` (convención de los ejemplos y de las pruebas del servidor). */
+export function nextArchAllocationId(
+  allocations: readonly ArchitectureAllocationJson[] | null | undefined,
+  taken: ReadonlySet<string> = new Set(),
+): string {
+  const used = new Set([...(allocations ?? []).map((a) => a.id), ...taken]);
+  for (let n = 1; ; n++) {
+    const id = `AA-${String(n).padStart(3, "0")}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+/**
+ * Pone `logicalElementId` en la celda: añade `F → L` y `L → C` si faltan, sin duplicar el par
+ * `(kind, source, kind, target)` (lo que P2 llama `asignacion_duplicada`). Nunca quita nada; si el
+ * elemento es compartido, `affectedCells` lista las otras celdas que también aparecen.
+ */
+export function setMatrixCellLogicalElement(
+  functionId: string,
+  componentId: string,
+  logicalElementId: string,
+  allocations: readonly ArchitectureAllocationJson[] | null | undefined,
+): MatrixEditResult {
+  const base = [...(allocations ?? [])];
+  const info = inspectLogicalElementSharing(logicalElementId, functionId, componentId, base);
+  const added: ArchitectureAllocationJson[] = [];
+  const taken = new Set<string>();
+  if (!base.some((a) => isFL(a, functionId, logicalElementId))) {
+    const id = nextArchAllocationId(base, taken);
+    taken.add(id);
+    added.push({
+      id,
+      source_id: functionId,
+      source_kind: "function",
+      target_id: logicalElementId,
+      target_kind: "logical_element",
+    });
+  }
+  if (!base.some((a) => isLP(a, logicalElementId, componentId))) {
+    const id = nextArchAllocationId(base, taken);
+    taken.add(id);
+    added.push({
+      id,
+      source_id: logicalElementId,
+      source_kind: "logical_element",
+      target_id: componentId,
+      target_kind: "product_node",
+    });
+  }
+  return {
+    allocations: [...base, ...added],
+    changed: added.length > 0,
+    requiresChoice: false,
+    added,
+    removed: [],
+    affectedCells: added.length > 0 ? info.selectAffectedCells : [],
+  };
+}
+
+export type ClearMatrixMode = "unlink_function" | "unlink_component" | "auto";
+
+/**
+ * Quita `logicalElementId` de la celda:
+ * - `unlink_function`: borra `F → L` (y con ello la función en todos los componentes del elemento);
+ * - `unlink_component`: borra `L → C` (y con ello el componente en todas las funciones del elemento);
+ * - `auto`: sólo si es seguro — elemento limpio (borra las dos aristas), compartido sólo entre
+ *   funciones (borra `F → L`) o sólo entre componentes (borra `L → C`). Compartido por filas y
+ *   columnas no toca nada y devuelve `requiresChoice: true`.
+ * Los duplicados guardados del mismo par se quitan todos. `affectedCells` dice qué otras celdas caen.
+ */
+export function clearMatrixCell(
+  functionId: string,
+  componentId: string,
+  logicalElementId: string,
+  allocations: readonly ArchitectureAllocationJson[] | null | undefined,
+  mode: ClearMatrixMode,
+): MatrixEditResult {
+  const base = [...(allocations ?? [])];
+  const info = inspectLogicalElementSharing(logicalElementId, functionId, componentId, base);
+  const unchanged = (requiresChoice: boolean): MatrixEditResult => ({
+    allocations: base,
+    changed: false,
+    requiresChoice,
+    added: [],
+    removed: [],
+    affectedCells: [],
+  });
+  let dropFL = mode === "unlink_function";
+  let dropLP = mode === "unlink_component";
+  if (mode === "auto") {
+    if (!info.realized) return unchanged(false);
+    if (info.mode === "shared_both") return unchanged(true);
+    dropFL = info.mode === "clean" || info.mode === "shared_functions";
+    dropLP = info.mode === "clean" || info.mode === "shared_components";
+  }
+  const drop = (a: ArchitectureAllocationJson) =>
+    (dropFL && isFL(a, functionId, logicalElementId)) || (dropLP && isLP(a, logicalElementId, componentId));
+  const removed = base.filter(drop);
+  if (removed.length === 0) return unchanged(false);
+  const removedFL = removed.some((a) => isFL(a, functionId, logicalElementId));
+  const removedLP = removed.some((a) => isLP(a, logicalElementId, componentId));
+  return {
+    allocations: base.filter((a) => !drop(a)),
+    changed: true,
+    requiresChoice: false,
+    added: [],
+    removed,
+    affectedCells: [
+      ...(removedFL ? info.unlinkFunctionCells : []),
+      ...(removedLP ? info.unlinkComponentCells : []),
+    ],
+  };
+}
+
+// ── Cobertura de G2 y trazado en el cliente (D-431..D-434) ───────────────────
+
+/** Mismas claves que `architecture.compute_coverage`, más el resumen de `coverage_summary`. */
+export interface ClientArchCoverage {
+  chains: ArchitectureChainJson[];
+  leaf_function_ids: string[];
+  leaf_component_ids: string[];
+  funciones_sin_asignar: ArchitectureNamedRef[];
+  componentes_sin_funcion: ArchitectureNamedRef[];
+  covered_function_ids: string[];
+  covered_component_ids: string[];
+  covered_assembly_ids: string[];
+  /** `null` fuera de 2.0 (como `coverage_summary` → `None`). */
+  summary: ArchitectureCoverageSummary | null;
+}
+
+function emptyCoverage(): ClientArchCoverage {
+  return {
+    chains: [],
+    leaf_function_ids: [],
+    leaf_component_ids: [],
+    funciones_sin_asignar: [],
+    componentes_sin_funcion: [],
+    covered_function_ids: [],
+    covered_component_ids: [],
+    covered_assembly_ids: [],
+    summary: null,
+  };
+}
+
+function coveredAssemblies(spec: SystemSpecJson, leaves: ReadonlyMap<string, unknown>, covered: Set<string>): string[] {
+  const nodes = firstById(spec.product_tree);
+  const children = new Map<string, string[]>();
+  for (const [nid, n] of nodes) {
+    const p = n.parent_id;
+    if (p !== null && p !== undefined && p !== nid && nodes.has(p)) {
+      const list = children.get(p) ?? [];
+      list.push(nid);
+      children.set(p, list);
+    }
+  }
+  const out: string[] = [];
+  for (const nid of nodes.keys()) {
+    if (leaves.has(nid) || !children.has(nid)) continue;
+    const seen = new Set([nid]);
+    const stack = [nid];
+    const below: string[] = [];
+    while (stack.length > 0) {
+      for (const kid of children.get(stack.pop() as string) ?? []) {
+        if (seen.has(kid)) continue;
+        seen.add(kid);
+        if (leaves.has(kid)) below.push(kid);
+        stack.push(kid);
+      }
+    }
+    if (below.length > 0 && below.every((h) => covered.has(h))) out.push(nid);
+  }
+  return out;
+}
+
+/**
+ * Cobertura de G2 del borrador (D-431..D-433), con el mismo orden y las mismas reglas que el
+ * servidor: una hoja funcional sin cadena da `funcion_sin_asignar`; una hoja física sin cadena da
+ * `componente_sin_funcion` (asignar sólo al conjunto no la cubre); un padre o un conjunto quedan
+ * cubiertos cuando lo están todas sus hojas. Fuera de 2.0 no hay arquitectura (todo vacío).
+ */
+export function computeClientArchCoverage(spec: SystemSpecJson | null | undefined): ClientArchCoverage {
+  if (!spec || !isSpec20(spec)) return emptyCoverage();
+  const tree = buildFunctionTree(spec.functions);
+  const logical = firstById(spec.logical_elements, (l) => !isRetiredState(l));
+  const leaves = firstById(spec.product_tree, (n) => n.component !== null && n.component !== undefined);
+  const fl = new Map<string, Set<string>>();
+  const lp = new Map<string, Set<string>>();
+  for (const a of spec.allocations_arch ?? []) {
+    if (a.source_kind === "function" && a.target_kind === "logical_element") {
+      if (tree.byId.has(a.source_id) && logical.has(a.target_id)) {
+        fl.set(a.source_id, (fl.get(a.source_id) ?? new Set<string>()).add(a.target_id));
+      }
+    } else if (a.source_kind === "logical_element" && a.target_kind === "product_node") {
+      if (logical.has(a.source_id) && leaves.has(a.target_id)) {
+        lp.set(a.source_id, (lp.get(a.source_id) ?? new Set<string>()).add(a.target_id));
+      }
+    }
+  }
+
+  const chains: ArchitectureChainJson[] = [];
+  const coveredFns = new Set<string>();
+  const coveredComps = new Set<string>();
+  for (const fid of tree.leaves) {
+    const targets = fl.get(fid);
+    if (!targets) continue;
+    for (const lid of logical.keys()) {
+      if (!targets.has(lid)) continue;
+      const comps = lp.get(lid);
+      if (!comps) continue;
+      for (const cid of leaves.keys()) {
+        if (!comps.has(cid)) continue;
+        chains.push({ function_id: fid, logical_element_id: lid, component_id: cid });
+        coveredFns.add(fid);
+        coveredComps.add(cid);
+      }
+    }
+  }
+
+  const funcionesSinAsignar = tree.leaves
+    .filter((fid) => !coveredFns.has(fid))
+    .map((fid) => ({ id: fid, nombre: (tree.byId.get(fid) as SystemFunctionJson).nombre }));
+  const componentesSinFuncion = [...leaves.entries()]
+    .filter(([cid]) => !coveredComps.has(cid))
+    .map(([cid, n]) => ({ id: cid, nombre: n.nombre }));
+  const coveredComponentIds = [...leaves.keys()].filter((cid) => coveredComps.has(cid));
+  return {
+    chains,
+    leaf_function_ids: [...tree.leaves],
+    leaf_component_ids: [...leaves.keys()],
+    funciones_sin_asignar: funcionesSinAsignar,
+    componentes_sin_funcion: componentesSinFuncion,
+    covered_function_ids: [...tree.byId.keys()].filter((fid) => {
+      const branch = leavesOf(tree, fid);
+      return branch.length > 0 && branch.every((h) => coveredFns.has(h));
+    }),
+    covered_component_ids: coveredComponentIds,
+    covered_assembly_ids: coveredAssemblies(spec, leaves, coveredComps),
+    summary: {
+      ok: funcionesSinAsignar.length === 0 && componentesSinFuncion.length === 0,
+      n_funciones_hoja: tree.leaves.length,
+      n_funciones_cubiertas: tree.leaves.length - funcionesSinAsignar.length,
+      n_componentes_hoja: leaves.size,
+      n_componentes_cubiertos: coveredComponentIds.length,
+      funciones_sin_asignar: funcionesSinAsignar,
+      componentes_sin_funcion: componentesSinFuncion,
+    },
+  };
+}
+
+/**
+ * Requisito → funciones → hojas → elementos lógicos → componentes (D-434), como
+ * `architecture.requirement_trace`: desde cada función enlazada (puede ser la padre) se baja a sus
+ * hojas vigentes y se siguen sus cadenas. Las funciones inexistentes o retiradas se conservan en
+ * `function_ids` (sin repetir) y no aportan hojas.
+ */
+export function traceRequirementToComponents(
+  req: Pick<RequirementJson, "id" | "function_ids">,
+  spec: SystemSpecJson | null | undefined,
+): ArchitectureRequirementTrace {
+  const linked = [...new Set(req.function_ids ?? [])];
+  const empty: ArchitectureRequirementTrace = {
+    requirement_id: req.id,
+    function_ids: linked,
+    leaf_function_ids: [],
+    logical_element_ids: [],
+    component_ids: [],
+  };
+  if (!spec || !isSpec20(spec) || linked.length === 0) return empty;
+  const tree = buildFunctionTree(spec.functions);
+  const leaves = new Set<string>();
+  for (const fid of linked) for (const h of leavesOf(tree, fid)) leaves.add(h);
+  const own = computeClientArchCoverage(spec).chains.filter((c) => leaves.has(c.function_id));
+  return {
+    ...empty,
+    leaf_function_ids: tree.leaves.filter((h) => leaves.has(h)),
+    logical_element_ids: [...new Set(own.map((c) => c.logical_element_id))],
+    component_ids: [...new Set(own.map((c) => c.component_id))],
+  };
+}
+
+// ── Herencia de campaña (D-441, D-442) ───────────────────────────────────────
+
+/** Valor crudo de `herencia_campana` (`antes`/`despues`) como texto plano; «—» si no hay. */
+export function inheritanceValueText(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
 }

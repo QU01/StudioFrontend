@@ -15,6 +15,7 @@ import { API_BASE } from "./api";
 import type {
   AllocationRow,
   ApprovalEntry,
+  ArchitectureViewResponse,
   ApprovalStatus,
   CampaignMonitor,
   CampaignPlan,
@@ -192,6 +193,14 @@ export function getSystemVersion(name: string, version: string): Promise<SystemV
 
 export function getSystemN2(name: string, version: string): Promise<N2Response | null> {
   return getJson<N2Response>(`${versionUrl(name, version)}/n2`);
+}
+
+/**
+ * Arquitectura funcional, lógica y física con cadenas, cobertura de G2 y trazado (fase 21, SYS-48..
+ * SYS-50). En 1.0 y 1.1 llega `arquitectura: null` con `mensaje`. `null` si no hay sesión o falla.
+ */
+export function getSystemArchitecture(name: string, version: string): Promise<ArchitectureViewResponse | null> {
+  return getJson<ArchitectureViewResponse>(`${versionUrl(name, version)}/architecture`);
 }
 
 // ── Validación y publicación ─────────────────────────────────────────────────

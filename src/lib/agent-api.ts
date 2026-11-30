@@ -423,6 +423,11 @@ export interface SendMessageOptions {
    * del JWT del handshake, no de este campo ni de ningún otro del cliente.
    */
   pipeline_target?: PipelineTurnTarget | null;
+  /**
+   * CV-6: selección y vista del editor CAD (`lib/cadQuo.cadContext`). Es un DATO del cliente: el
+   * backend lo valida contra el borrador antes de añadirlo al turno; nunca lleva índices.
+   */
+  cad_context?: Record<string, unknown> | null;
 }
 
 export interface AgentWebSocket {
@@ -520,6 +525,7 @@ export function createAgentWebSocket(
         message_.attachment_ids = opts.attachment_ids;
       }
       if (opts?.attachments_mode === "text") message_.attachments_mode = "text";
+      if (opts?.cad_context && typeof opts.cad_context === "object") message_.cad_context = opts.cad_context;
       // Lista permitida: sólo estos dos campos del binding viajan, y nunca owner ni origen.
       if (typeof opts?.client_message_id === "string") message_.client_message_id = opts.client_message_id;
       if (opts?.pipeline_target !== undefined) {

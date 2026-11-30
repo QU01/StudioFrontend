@@ -439,6 +439,66 @@ function BodyRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProp
   );
 }
 
+// CV-5: pasos del documento como campo (patrones y simetría de operaciones, puntos de un boceto).
+// Ops que no se copian con un patrón de operaciones (espejo de `_NOT_PATTERNABLE` del backend, que
+// es quien valida: aquí sólo se filtran las opciones).
+const NOT_PATTERNABLE = new Set(["workplane", "rect", "circle", "polygon", "polyline", "profile", "sketch", "slot",
+  "spline", "rarray", "polar_array", "script"]);
+
+function previousSteps(doc: CadDocument, stepId: string): CadStep[] {
+  const loc = findStep(doc.tree, stepId);
+  return loc ? loc.body.steps.slice(0, loc.index).filter((s) => s.enabled !== false) : [];
+}
+
+function StepsField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProps) {
+  const raw = step[field.name];
+  const chosen: string[] = Array.isArray(raw) ? (raw as string[]) : [];
+  const options = previousSteps(doc, step.step_id).filter((s) => !NOT_PATTERNABLE.has(s.op));
+  const toggle = (id: string) =>
+    onUpdateStep(step.step_id, { [field.name]: chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id] });
+  return (
+    <fieldset className="flex flex-col gap-1" style={{ border: 0, padding: 0, margin: 0 }}>
+      <legend style={microLabel}>{field.name}</legend>
+      {options.length === 0 ? <span style={microLabel}>{t("cad.params.noSteps")}</span> : null}
+      {options.map((s) => (
+        <label key={s.step_id} className="flex items-center gap-2" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-primary)" }}>
+          <input type="checkbox" checked={chosen.includes(s.step_id)} disabled={readOnly} onChange={() => toggle(s.step_id)} />
+          {s.step_id} · {s.op}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function StepRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProps) {
+  const options = previousSteps(doc, step.step_id).filter((s) => s.op === "sketch").map((s) => s.step_id);
+  const value = typeof step[field.name] === "string" ? String(step[field.name]) : "";
+  const id = `${step.step_id}-${field.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} style={microLabel}>
+        {field.name}
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={readOnly}
+        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.value || null })}
+        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        style={monoInput}
+      >
+        <option value="">{options.length ? "—" : t("cad.params.noSketch")}</option>
+        {value && !options.includes(value) ? <option value={value}>{value}</option> : null}
+        {options.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function PointsField({ t, step, field, readOnly, onUpdateStep }: FieldProps) {
   const raw = step[field.name];
   const points: number[][] = Array.isArray(raw) ? (raw as number[][]) : [];
@@ -770,6 +830,12 @@ export function ParamPanel({
         ) : (
           <div className="flex flex-col gap-3.5" style={readOnly ? { opacity: 0.55 } : undefined}>
             {fields.map((field) => {
+              // CV-3: las referencias se eligen en el visor (`shell/RefSlots`), no se escriben; el
+              // selector textual sólo se muestra si el paso lo usa (1.0 o QUO) como detalle avanzado.
+              if (field.type === "ref" || field.type === "refs") return null;
+              if (field.type === "selector" && Array.isArray(step.refs)) return null;
+              if (step.op === "workplane" && field.name === "plane" && (step.face_ref !== undefined || Array.isArray(step.points_refs) || step.plane === null)) return null;
+              if (step.op === "workplane" && field.name === "angle" && !("axis_ref" in step) && typeof step.angle !== "number") return null;
               switch (field.type) {
                 case "number":
                 case "integer":
@@ -817,6 +883,10 @@ export function ParamPanel({
                   return <VectorField key={field.name} {...fieldProps(field)} />;
                 case "body_ref":
                   return <BodyRefField key={field.name} {...fieldProps(field)} />;
+                case "steps":
+                  return <StepsField key={field.name} {...fieldProps(field)} />;
+                case "step_ref":
+                  return <StepRefField key={field.name} {...fieldProps(field)} />;
                 case "points":
                   return <PointsField key={field.name} {...fieldProps(field)} />;
                 case "point":

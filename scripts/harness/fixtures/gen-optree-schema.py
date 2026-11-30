@@ -32,6 +32,8 @@ payload = {
     "cqgen_schema": cad_generator_json_schema(),
     "cqgen_schema_version": CURRENT_CQGEN_SCHEMA_VERSION,
     "catalog": schema["x-cad-catalog"],
+    # CV-2: registro hermano de comandos de interfaz (también dentro de ``optree_schema``).
+    "x-cad-ui-commands": schema["x-cad-ui-commands"],
 }
 
 out = Path(__file__).resolve().parent / "optree-schema.json"

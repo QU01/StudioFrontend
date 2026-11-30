@@ -16,6 +16,9 @@ import { primeRadiantEs } from "./primeRadiant";
 import { world4Es } from "./world4";
 import { cfdEs } from "./cfd";
 import { cadDrawEs } from "./cadDraw";
+import { cadShellEs } from "./cadShell";
+import { cadRefsEs } from "./cadRefs";
+import { cadSketchEditorEs } from "./cadSketchEditor";
 import { designSimEs } from "./designSim";
 import { domainModelsLayoutEs } from "./domainModelsLayout";
 import { designLayoutEs } from "./designLayout";
@@ -757,6 +760,12 @@ export const es: Dictionary = {
     cfd: cfdEs,
     // Dibujo libre con líneas (src/lib/i18n/cadDraw.ts).
     sketch: cadDrawEs,
+    // Carcasa del CAD convencional (CV-1, src/lib/i18n/cadShell.ts).
+    ...cadShellEs,
+    // Referencias y selección directa (CV-3, src/lib/i18n/cadRefs.ts).
+    ...cadRefsEs,
+    // Boceto en el visor (CV-4, src/lib/i18n/cadSketchEditor.ts).
+    ...cadSketchEditorEs,
     turbo: turboEs,
     // CFD de turbomaquinaria con ANSYS CFX (components/cad/cfd/CfxWorkspace.tsx).
     cfx: {
@@ -1110,6 +1119,10 @@ export const es: Dictionary = {
       profile: "Contorno (líneas y curvas)",
       slot: "Ranura",
       extrude: "Extruir",
+      extrude_cut: "Extruir corte",
+      plane_offset: "Plano desplazado",
+      plane_three_points: "Plano por tres puntos",
+      plane_angle: "Plano a un ángulo",
       revolve: "Revolucionar",
       cut: "Restar",
       union: "Unir",
@@ -1125,6 +1138,22 @@ export const es: Dictionary = {
       loft: "Loft",
       spline: "Spline",
       thread: "Rosca",
+      // optree/1.1 (CV-2): bloque de script como paso del árbol.
+      script: "Script",
+      // optree/1.1 (CV-4): boceto dibujado en el visor.
+      sketch: "Boceto",
+      // optree/1.1 (CV-5): amplitud de herramientas.
+      hole: "Taladro",
+      pattern_linear: "Patrón lineal",
+      pattern_circular: "Patrón circular",
+      mirror_features: "Simetría de operaciones",
+      split: "Partir cuerpo",
+      move_face: "Mover cara",
+      rib: "Nervio",
+      extrude_through: "Extruir pasante",
+      extrude_to_face: "Extruir hasta cara",
+      extrude_symmetric: "Extruir simétrica",
+      extrude_thin: "Extruir pared delgada",
     },
     categories: {
       workplane: "Plano de trabajo",
@@ -1134,6 +1163,7 @@ export const es: Dictionary = {
       boolean: "Booleana",
       pattern: "Patrón",
       advanced: "Avanzado",
+      script: "Script",
     },
     params: {
       opTitle: "Operación · paso {n} · {label}",
@@ -1164,6 +1194,8 @@ export const es: Dictionary = {
       pointsCount: "{n} puntos",
       bodyRef: "cuerpo",
       noOtherBody: "— sin otro cuerpo —",
+      noSteps: "No hay operaciones anteriores de este cuerpo que se puedan copiar",
+      noSketch: "— sin boceto anterior —",
       readOnly: "Sólo lectura",
       // 09-28 (rediseño): cabecera de la operación, interruptores y sección de la spec.
       noStepTitle: "Sin paso seleccionado",
@@ -1273,6 +1305,12 @@ export const es: Dictionary = {
       run: "Ejecutar script",
       running: "ejecutando script… ({t} s)",
       runFailed: "{code} — {message}",
+      toOps: {
+        busy: "Convirtiendo en operaciones: se compara el sólido en el worker…",
+        done: "Script convertido en {n} operaciones con el mismo sólido. Deshacer (Ctrl+Z) lo revierte.",
+        failed: "No se convierte y el script queda como está: {reason}",
+        stale: "El árbol cambió mientras se comparaba: vuelve a pulsar «Convertir en operaciones».",
+      },
       stderr: "stderr",
       headerInfo: "La primera línea (# generado por Quasar Studio · …) es informativa: registra el hash del árbol en el momento de la conversión y ya no sigue tus ediciones.",
       collapse: "Colapsar el panel de script",
@@ -1455,6 +1493,29 @@ export const es: Dictionary = {
       newChat: "Chat global nuevo abierto: «{name}». Las siguientes peticiones de este panel siguen ahí.",
       sessionTitle: "CAD · {name}",
       newChatFailed: "No se pudo abrir un chat nuevo: la petición va al chat actual.",
+      impact: {
+        title: "Operaciones posteriores",
+        verdict: {
+          conserva: "referencia conservada",
+          aproximada: "por revisar",
+          perdida: "referencia perdida",
+          sin_evaluar: "sin evaluar",
+          por_selector: "por selector, sin comparar",
+        },
+        moved: "se desplaza {mm} mm",
+        ambiguous: "ambigua",
+        stepFails: "la operación falla o no hace nada ({status})",
+        repick: "Volver a elegir tras aceptar: {steps}",
+        footer: "Aceptar no se bloquea: lo perdido queda marcado para «Volver a elegir».",
+        notComputed: "No se comprobaron las referencias posteriores: {reason}",
+      },
+      attach: {
+        selection: "Adjuntar selección",
+        selectionNone: "No hay nada seleccionado en el visor",
+        view: "Adjuntar vista",
+        viewHint: "Viaja la posición de la cámara; no se adjunta imagen.",
+        selectionFailed: "No se pudo traducir la selección: el mensaje salió sin ella.",
+      },
     },
     fromRun: {
       title: "CAD paramétrico",

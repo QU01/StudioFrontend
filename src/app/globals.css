@@ -219,6 +219,35 @@
   /* ── Border radii ── */
   --radius-sm: 4px;  --radius-md: 8px;  --radius-lg: 12px;
 
+  /* ── CAD convencional (CV-1; CV-0-CONTRATO-VISUAL §2.2/§2.3) ──
+     Colores del lienzo aprobado que no tenían token. Los componentes del CAD sólo los
+     leen por var(--…) (gate hex); el visor three.js los lee con getComputedStyle. */
+  --radius-control: 6px;  --radius-xs: 3px;
+  --script:        #5EEAD4;  /* turquesa de script y QUO (no es --cyan) */
+  --script-border: #1F6F68;
+  --script-bg:     #10262A;
+  --selection-bg:  #13283F;  /* fila en edición, botón pulsado, chip activo */
+  --border-strong: #2E3948;  /* campos, secundarios, kbd, barra flotante */
+  --cad-viewport:  #10151C;
+  --cad-code-bg:   #0D1117;
+  --cad-line:        #4A5665;
+  --cad-line-muted:  #3A4654;
+  --cad-grid:        #18202A;
+  --cad-grid-fine:   #1B2530;
+  --cad-grid-major:  #2A3847;
+  --cad-plane-stroke: #47627F;
+  --cad-select-face:  #5BA8F2;
+  --cad-model:        #A7B2BF;
+  --cad-model-cavity: #1B222B;
+  --axis-x: #E0645C;  --axis-x-dim: #8E4640;  --axis-x-ink: #EF8A83;
+  --axis-y: #46B37E;  --axis-y-dim: #32694B;  --axis-y-ink: #6FCF9B;
+  --axis-z: #6F9BF2;  --axis-z-dim: #3B5A99;  --axis-z-ink: #8FB1F5;
+  --warning-bg: #241B0B;  --warning-border: #7A5410;  --warning-ink: #E7D3A8;
+  --diff-del-bg: #33191C;  --diff-del-ink: #F5A3A3;
+  --diff-add-bg: #12301F;  --diff-add-ink: #86EFAC;
+  --code-string: #9BD3C8;  --code-number: #F5C26B;
+  --cad-shadow-float: 0 8px 24px rgba(0, 0, 0, 0.45);
+
   /* ── Barra de título propia (Electron en Windows, Window Controls Overlay) ──
      Electron rellena env(titlebar-area-*); en el navegador y a pantalla completa no
      existen y todo vale 0, así que la web se ve igual que siempre. */

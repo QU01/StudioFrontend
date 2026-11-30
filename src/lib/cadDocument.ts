@@ -814,5 +814,29 @@ export function stepsSummary(doc: CadDocument, schema: CadSchemaResponse | null 
 
 /** Cuerpo del autoguardado (`saveCadDraft(id, toPatch(doc), rev)`): copia del árbol. */
 export function toPatch(doc: CadDocument): { optree: OpTree } {
-  return { optree: clone(doc.tree) };
+  return { optree: withRequiredVersion(clone(doc.tree)) };
+}
+
+const V11_STEP_FIELDS = ["refs", "face_ref", "points_refs", "axis_ref", "solid_ref", "label"] as const;
+
+/**
+ * CV-4 · Versión MÍNIMA que expresa el árbol (CV-0-ESQUEMA-OPTREE-1.1 §1): `1.1` si usa un paso
+ * `script` o `sketch` o un campo de 1.1 (referencias, plano sobre cara o con nombre, sólido objetivo).
+ */
+export function requiredVersion(tree: OpTree): "1.0" | "1.1" {
+  for (const b of tree.bodies)
+    for (const s of b.steps) {
+      if (s.op === "script" || s.op === "sketch") return "1.1";
+      for (const k of V11_STEP_FIELDS) if (s[k] !== undefined && s[k] !== null) return "1.1";
+    }
+  return "1.0";
+}
+
+/**
+ * El árbol tal como sale del cliente: si declara `1.0` y usa piezas de 1.1 se sube a `1.1` (el
+ * backend rechaza lo contrario con `requiere_optree_1_1`). Un árbol sin piezas nuevas no se toca; el
+ * backend vuelve a escribir la versión mínima al guardar, así que un 1.0 sigue byte a byte.
+ */
+export function withRequiredVersion(tree: OpTree): OpTree {
+  return tree.optree_schema_version === "1.0" && requiredVersion(tree) === "1.1" ? { ...tree, optree_schema_version: "1.1" } : tree;
 }

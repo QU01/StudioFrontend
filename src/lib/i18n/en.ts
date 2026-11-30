@@ -20,6 +20,9 @@ import { primeRadiantEn } from "./primeRadiant";
 import { world4En } from "./world4";
 import { cfdEn } from "./cfd";
 import { cadDrawEn } from "./cadDraw";
+import { cadShellEn } from "./cadShell";
+import { cadRefsEn } from "./cadRefs";
+import { cadSketchEditorEn } from "./cadSketchEditor";
 import { designSimEn } from "./designSim";
 import { domainModelsLayoutEn } from "./domainModelsLayout";
 import { designLayoutEn } from "./designLayout";
@@ -762,6 +765,12 @@ export const en = {
     cfd: cfdEn,
     // Dibujo libre con líneas (src/lib/i18n/cadDraw.ts).
     sketch: cadDrawEn,
+    // Carcasa del CAD convencional (CV-1, src/lib/i18n/cadShell.ts): shell/ui/help/kw/disabled/slots/ribbon.
+    ...cadShellEn,
+    // Referencias y selección directa (CV-3, src/lib/i18n/cadRefs.ts): cad.refs.*.
+    ...cadRefsEn,
+    // Boceto en el visor (CV-4, src/lib/i18n/cadSketchEditor.ts): cad.sk.* y cad.skEditor.*.
+    ...cadSketchEditorEn,
     turbo: turboEn,
     // CFD de turbomaquinaria con ANSYS CFX (components/cad/cfd/CfxWorkspace.tsx).
     cfx: {
@@ -1120,6 +1129,10 @@ export const en = {
       profile: "Profile (lines and curves)",
       slot: "Slot",
       extrude: "Extrude",
+      extrude_cut: "Extrude cut",
+      plane_offset: "Offset plane",
+      plane_three_points: "Plane through three points",
+      plane_angle: "Plane at an angle",
       revolve: "Revolve",
       cut: "Cut",
       union: "Union",
@@ -1135,6 +1148,22 @@ export const en = {
       loft: "Loft",
       spline: "Spline",
       thread: "Thread",
+      // optree/1.1 (CV-2): script block as a step of the tree.
+      script: "Script",
+      // optree/1.1 (CV-4): sketch drawn in the viewer.
+      sketch: "Sketch",
+      // optree/1.1 (CV-5): tool breadth.
+      hole: "Hole",
+      pattern_linear: "Linear pattern",
+      pattern_circular: "Circular pattern",
+      mirror_features: "Mirror features",
+      split: "Split body",
+      move_face: "Move face",
+      rib: "Rib",
+      extrude_through: "Extrude through all",
+      extrude_to_face: "Extrude to face",
+      extrude_symmetric: "Symmetric extrude",
+      extrude_thin: "Thin extrude",
     },
     categories: {
       workplane: "Workplane",
@@ -1144,6 +1173,7 @@ export const en = {
       boolean: "Boolean",
       pattern: "Pattern",
       advanced: "Advanced",
+      script: "Script",
     },
     // S2.3 · parameter panel (09-15, D-148).
     params: {
@@ -1175,6 +1205,8 @@ export const en = {
       pointsCount: "{n} points",
       bodyRef: "body",
       noOtherBody: "— no other body —",
+      noSteps: "No earlier operation in this body can be copied",
+      noSketch: "— no earlier sketch —",
       readOnly: "Read-only",
       // 09-28 (redesign): operation header, switches and spec section.
       noStepTitle: "No step selected",
@@ -1288,6 +1320,12 @@ export const en = {
       run: "Run script",
       running: "running script… ({t} s)",
       runFailed: "{code} — {message}",
+      toOps: {
+        busy: "Converting to operations: comparing the solid in the worker…",
+        done: "Script converted into {n} operations with the same solid. Undo (Ctrl+Z) reverts it.",
+        failed: "Not converted; the script stays as it is: {reason}",
+        stale: "The tree changed while comparing: press «Convert to operations» again.",
+      },
       stderr: "stderr",
       headerInfo: "The first line (# generado por Quasar Studio · …) is informational: it records the tree hash at the time of conversion and no longer tracks your edits.",
       collapse: "Collapse the script pane",
@@ -1470,6 +1508,29 @@ export const en = {
       newChat: "New global chat opened: «{name}». Further requests from this panel go there.",
       sessionTitle: "CAD · {name}",
       newChatFailed: "A new chat could not be opened: the request goes to the current chat.",
+      impact: {
+        title: "Later operations",
+        verdict: {
+          conserva: "reference kept",
+          aproximada: "to review",
+          perdida: "reference lost",
+          sin_evaluar: "not evaluated",
+          por_selector: "by selector, not compared",
+        },
+        moved: "moves {mm} mm",
+        ambiguous: "ambiguous",
+        stepFails: "the operation fails or does nothing ({status})",
+        repick: "Pick again after accepting: {steps}",
+        footer: "Accepting is not blocked: what is lost stays marked for «Pick again».",
+        notComputed: "Later references were not checked: {reason}",
+      },
+      attach: {
+        selection: "Attach selection",
+        selectionNone: "Nothing is selected in the viewer",
+        view: "Attach view",
+        viewHint: "The camera position travels; no image is attached.",
+        selectionFailed: "The selection could not be translated: the message went without it.",
+      },
     },
     fromRun: {
       title: "Parametric CAD",

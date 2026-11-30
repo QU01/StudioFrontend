@@ -45,17 +45,24 @@
 // se conserva (CAD-19, H-7). Un fallo de carga reporta su motivo (`CadBlobFailure` | "parse").
 // Todo ello lo fija `scripts/harness/cad-viewer-fit.mts` (`scripts/check-cad-harness.sh`).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+// CV-1 (CAD convencional): el HUD salió a `CadViewerHud.tsx`; preajustes de ratón, ortográfica,
+// modos de visualización y «Mirar de frente» viven en `viewer/cadViewerModes.ts`. Con
+// `chrome="cad"` el editor pinta su propia barra de navegación y controla los planos de origen
+// (`originPlanes`), y maneja el visor por `apiRef` (`CadViewerApi`).
+
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { computeStlNormals } from "@/lib/stlNormals";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Maximize2, Scissors } from "lucide-react";
 import { ViewCube, type CubeView, type Quat } from "./ViewCube";
 import { buildSectionGroup, capSources, disposeSectionGroup, sectionCoordinate, sectionPlane, DEFAULT_SECTION, type CadSection } from "./cadSection";
-import { SectionControls } from "./SectionControls";
+import { CadViewerHud, HUD_PLANES, type HudPlane } from "./CadViewerHud";
+import { sketchFillMesh } from "./viewer/sketchFill";
+import { applyDisplay, applyNavigation, disposeModes, faceNormal, flyAlong, flyToPlane, setProjection, syncOrtho, viewCamera } from "./viewer/cadViewerModes";
+import { mouseMapping, type DisplayMode, type NavPreset, type LeftDrag, type Projection } from "@/lib/cadNavigation";
 import type { SketchWire } from "@/lib/cadSketch";
-import { Badge, Notice } from "@/components/phy/ui";
+import { Notice } from "@/components/phy/ui";
 import { type CadBlobFailure, type CadWorkplane, fetchCadBlob, fetchCadJsonWithAuth } from "@/lib/cadGenerators";
 import { useT } from "@/lib/i18n";
 
@@ -129,6 +136,43 @@ export interface CadViewerProps {
   onSolidClick?: (solid: number | null) => void;
   /** Encuadrar una caja `[min, max]` (mm); cada `seq` nuevo dispara un vuelo de cámara. */
   frameRequest?: CadFrameRequest | null;
+  /** `hud` (por defecto) = HUD completo; `cad` = el editor pinta su barra de navegación (CV-1). */
+  chrome?: "hud" | "cad";
+  /** Planos de origen visibles, controlados desde fuera (el ojo del árbol, CV-1). */
+  originPlanes?: Record<HudPlane, boolean>;
+  /** Preajuste de ratón, proyección y modo de visualización (CV-1; por defecto los de siempre). */
+  viewMode?: { preset: NavPreset; leftDrag: LeftDrag; projection: Projection; display: DisplayMode };
+  /** Mando del visor para la carcasa del editor (vistas, encuadre, sección, «qué hay bajo el cursor»). */
+  apiRef?: MutableRefObject<CadViewerApi | null>;
+  /** Avisa de si hay sección y de si se puede cortar (malla cargada). */
+  onSectionState?: (on: boolean, available: boolean) => void;
+}
+
+export interface CadViewerApi {
+  fit: () => void;
+  view: (v: CubeView | "iso") => void;
+  /** Mira de frente la cara `face` del `mesh_index` vigente; false si no se pudo. */
+  normalTo: (face: number) => boolean;
+  toggleSection: () => void;
+  /** Cara y sólido bajo un punto de la pantalla (coordenadas de cliente), o null. */
+  hitTest: (clientX: number, clientY: number) => { face: number; entry: CadMeshIndexEntry | null; solid: number | null } | null;
+  /** CV-3: escena viva para el picking de aristas y vértices (`viewer/useEntityPicking`); null sin escena. */
+  internals: () => CadViewerInternals | null;
+  /** CV-4: mira de frente el plano de un boceto (centro en mm del modelo, normal, tamaño a encuadrar). */
+  lookAtPlane?: (center: readonly number[], normal: readonly number[], size: number) => void;
+  /** CV-4: el boceto se cerró; los encuadres automáticos vuelven a mandar sobre la cámara. */
+  releasePose?: () => void;
+}
+
+/** Lo que el picking de `viewer/` necesita de la escena (sin copiar la malla). */
+export interface CadViewerInternals {
+  scene: THREE.Scene;
+  camera: THREE.Camera;
+  canvas: HTMLCanvasElement;
+  mesh: THREE.Mesh | null;
+  meshIndex: CadMeshIndexEntry[] | null;
+  sectionPlane: THREE.Plane | null;
+  hiddenSolids: ReadonlySet<number>;
 }
 
 export interface CadFrameRequest {
@@ -175,12 +219,8 @@ const GHOST_OPACITY = 0.1;
  *  triángulos un raycast cuesta decenas de ms. */
 const HOVER_THROTTLE_MS = 90;
 
-const WORK_PLANES = [
-  { name: "XY", token: "--electric", fallback: "dodgerblue" },
-  { name: "XZ", token: "--success", fallback: "seagreen" },
-  { name: "YZ", token: "--warning", fallback: "orange" },
-] as const;
-type WorkPlaneName = (typeof WORK_PLANES)[number]["name"];
+const WORK_PLANES = HUD_PLANES.map((p) => ({ ...p, fallback: ({ XY: "dodgerblue", XZ: "seagreen", YZ: "orange" } as const)[p.name] }));
+type WorkPlaneName = HudPlane;
 const NO_WORKPLANES: CadWorkplane[] = [];
 const NO_SKETCHES: SketchWire[] = [];
 const IDENTITY_QUAT: Quat = [0, 0, 0, 1];
@@ -271,7 +311,7 @@ function updateDesignPlanes(st: SceneState, workplanes: CadWorkplane[]): void {
   st.scene.add(group);
   resizeWorkPlanes(st);
   // With no solid yet, fit the workplanes so translated sketches are visible.
-  if (!st.mesh && group.children.length > 0) fitCamera(st);
+  if (!st.mesh && group.children.length > 0 && !st.holdPose) fitCamera(st);
 }
 
 /** Keep the origin fixed, including when the model is translated away from it. */
@@ -356,6 +396,13 @@ export interface SceneState {
    * cámara salvo que la malla nueva la englobe (`cameraInsideMesh`).
    */
   fitted: boolean;
+  /**
+   * true mientras un boceto tiene la cámara de frente a su plano (`lookAtPlane`): los encuadres
+   * AUTOMÁTICOS (planos sin sólido, STL vacío, primera malla) no tocan la pose. Abrir un boceto
+   * añade un plano de trabajo y regenera; sin esto, esa regeneración devolvía la vista a la
+   * perspectiva inicial justo después de ponerla de frente. Lo suelta `releasePose`.
+   */
+  holdPose: boolean;
   /** Token de carga: una carga vieja que termina tarde se descarta (`cancelled`). */
   loadToken: number;
   /** URL vigente, para cargarla si la escena nace después de recibirla (vista oculta). */
@@ -409,6 +456,7 @@ export function emptyScene(): SceneState {
     observer: null,
     raf: 0,
     fitted: false,
+    holdPose: false,
     loadToken: 0,
     url: null,
     highlight: null,
@@ -580,7 +628,7 @@ function loadMeshFromBlob(
         geom.dispose();
         removeMesh(st);
         resizeWorkPlanes(st);
-        fitCamera(st);
+        if (!st.holdPose) fitCamera(st);
         st.fitted = false;
         onDone(true, url);
         return;
@@ -604,7 +652,8 @@ function loadMeshFromBlob(
       // Primera malla real ⇒ encuadre; malla que engloba la cámara ⇒ re-encuadre; en
       // cualquier otro caso la pose se conserva (CAD-19, H-7). `fitted` sólo queda true
       // cuando `fitCamera` encuadró un bbox real (CR-03).
-      if (!st.fitted || cameraInsideMesh(st)) st.fitted = fitCamera(st);
+      // Con un boceto abierto la pose es suya; `fitted` sigue false y la próxima carga encuadra.
+      if (!st.holdPose && (!st.fitted || cameraInsideMesh(st))) st.fitted = fitCamera(st);
       const bb = geom.boundingBox;
       onDone(true, url, undefined, bb ? [[bb.min.x, bb.min.y, bb.min.z], [bb.max.x, bb.max.y, bb.max.z]] : null);
     },
@@ -711,7 +760,7 @@ export function pickFaceAt(
     ((clientX - rect.left) / rect.width) * 2 - 1,
     -((clientY - rect.top) / rect.height) * 2 + 1,
   );
-  raycaster.setFromCamera(ndc, camera);
+  raycaster.setFromCamera(ndc, viewCamera(st) ?? camera);
   // El raycast de three.js ignora el clipping y los grupos invisibles: se descartan aquí los
   // impactos en la parte cortada por la sección y en caras de sólidos ocultos.
   for (const hit of raycaster.intersectObject(mesh, false)) {
@@ -870,7 +919,7 @@ function disposeSketches(st: SceneState): void {
   if (!group) return;
   st.scene?.remove(group);
   group.traverse((obj) => {
-    if (obj instanceof THREE.Line || obj instanceof THREE.Points) {
+    if (obj instanceof THREE.Line || obj instanceof THREE.Points || obj instanceof THREE.Mesh) {
       obj.geometry.dispose();
       (obj.material as THREE.Material).dispose();
     }
@@ -912,6 +961,9 @@ export function paintSketches(st: SceneState, sketches: SketchWire[]): void {
     const line = wire.closed ? new THREE.LineLoop(geom, mat) : new THREE.Line(geom, mat);
     line.renderOrder = selected ? 3 : 2;
     group.add(line);
+    // CV-4: el perfil cerrado de un paso `sketch`, sombreado sobre su plano (viewer/sketchFill).
+    const fill = wire.fill ? sketchFillMesh(wire.fill, electric) : null;
+    if (fill) group.add(fill);
     if (selected && wire.points.length <= 64) {
       const pts = new THREE.Points(
         geom.clone(),
@@ -1019,6 +1071,11 @@ export function CadViewer({
   solidNames,
   onSolidClick,
   frameRequest = null,
+  chrome = "hud",
+  originPlanes,
+  viewMode,
+  apiRef,
+  onSectionState,
 }: CadViewerProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
@@ -1031,7 +1088,8 @@ export function CadViewer({
   const [failed, setFailed] = useState<LoadFailure | null>(null);
   const [meshIndex, setMeshIndex] = useState<CadMeshIndexEntry[] | null>(null);
   const [showWorkplanes, setShowWorkplanes] = useState(true);
-  const [visiblePlanes, setVisiblePlanes] = useState<Record<WorkPlaneName, boolean>>({ XY: true, XZ: true, YZ: true });
+  const [ownPlanes, setVisiblePlanes] = useState<Record<WorkPlaneName, boolean>>({ XY: true, XZ: true, YZ: true });
+  const visiblePlanes = originPlanes ?? ownPlanes;
   // 09-28: orientación de la cámara para el cubo (se escribe desde el bucle de render, throttled por giro real).
   const [cubeQuat, setCubeQuat] = useState<Quat>(IDENTITY_QUAT);
   // Vista de sección (estado del visor, no del documento): null ⇒ sin corte.
@@ -1115,7 +1173,8 @@ export function CadViewer({
       st.raf = requestAnimationFrame(animate);
       stepCameraFlight(st);
       controls.update();
-      renderer.render(scene, camera);
+      syncOrtho(st);
+      renderer.render(scene, viewCamera(st) ?? camera);
       // Cubo de orientación: sólo se re-renderiza cuando la cámara giró de verdad.
       if (lastQuat.angleTo(camera.quaternion) > 1e-4) {
         lastQuat.copy(camera.quaternion);
@@ -1138,6 +1197,7 @@ export function CadViewer({
     return () => {
       st.loadToken += 1;
       cancelAnimationFrame(st.raf);
+      disposeModes(st);
       st.observer?.disconnect();
       st.controls?.dispose();
       const mesh = st.mesh;
@@ -1378,6 +1438,63 @@ export function CadViewer({
     onFit?.();
   }, [onFit]);
 
+  // ── CV-1: modos del visor (viewer/cadViewerModes) y mando para la carcasa del editor ──
+  const preset = viewMode?.preset ?? null;
+  const leftDrag = viewMode?.leftDrag ?? "orbit";
+  const projection = viewMode?.projection ?? "perspective";
+  const display = viewMode?.display ?? "shaded";
+  useEffect(() => {
+    if (preset) applyNavigation(stRef.current, mouseMapping(preset, leftDrag));
+  }, [preset, leftDrag, active]);
+  useEffect(() => {
+    setProjection(stRef.current, projection);
+  }, [projection]);
+  useEffect(() => {
+    applyDisplay(stRef.current, display);
+  }, [display, meshVersion, section, active]);
+  const hasMeshNow = url !== null && loaded !== null;
+  useEffect(() => {
+    onSectionState?.(section !== null, hasMeshNow);
+  }, [section, hasMeshNow, onSectionState]);
+  useEffect(() => {
+    if (!apiRef) return;
+    const st = stRef.current;
+    apiRef.current = {
+      fit: handleFit,
+      view: (v) => (v === "iso" ? flyHome(st) : flyToView(st, v)),
+      normalTo: (face) => {
+        const n = faceNormal(st, face);
+        if (n) flyAlong(st, n);
+        return n !== null;
+      },
+      toggleSection: () => setSection((s) => (s ? null : DEFAULT_SECTION)),
+      hitTest: (x, y) => {
+        const canvas = st.renderer?.domElement;
+        if (!canvas) return null;
+        const face = pickFaceAt(st, new THREE.Raycaster(), x, y, canvas.getBoundingClientRect());
+        if (face === null) return null;
+        const entry = st.meshIndex?.find((e) => e.face === face) ?? null;
+        return { face, entry, solid: entry && typeof entry.solid === "number" ? entry.solid : null };
+      },
+      lookAtPlane: (c, n, size) => {
+        st.holdPose = true;
+        flyToPlane(st, new THREE.Vector3(c[0], c[1], c[2]), new THREE.Vector3(n[0], n[1], n[2]), size);
+      },
+      releasePose: () => {
+        st.holdPose = false;
+      },
+      internals: () => {
+        const camera = viewCamera(st) ?? st.camera;
+        if (!st.scene || !camera || !st.renderer) return null;
+        return { scene: st.scene, camera, canvas: st.renderer.domElement, mesh: st.mesh, meshIndex: st.meshIndex,
+                 sectionPlane: st.sectionPlane, hiddenSolids: st.hiddenSolids };
+      },
+    };
+    return () => {
+      apiRef.current = null;
+    };
+  }, [apiRef, handleFit]);
+
   // ── 09-28: bocetos como wires (se repintan con la malla nueva: misma escena, otro grupo) ──
   useEffect(() => {
     paintSketches(stRef.current, sketches);
@@ -1497,90 +1614,26 @@ export function CadViewer({
         </div>
       ) : null}
 
-      {/* HUD (abajo a la izquierda): unidad · triángulos/tolerancia · estados · planos · Ajustar vista. */}
-      <div className="absolute flex items-center gap-2 flex-wrap" style={{ left: "16px", bottom: "16px", right: "168px" }}>
-        {/* Controles de la vista de sección: primera fila del HUD (siempre encima, aunque el HUD se parta). */}
-        {section && hasMesh ? (
-          <div className="w-full">
-            <SectionControls section={section} coordinateMm={sectionMm} onChange={setSection} onClose={() => setSection(null)} />
-          </div>
-        ) : null}
-        <span style={hudPillStyle}>
-          <span style={{ color: "var(--electric-bright)" }}>{t("cad.viewer.unit")}</span>
-        </span>
-        <span style={hudPillStyle}>
-          {t("cad.viewer.stats", {
-            n: triangles != null ? fmtInt(triangles) : "—",
-            tol: toleranceMm != null ? String(toleranceMm) : "—",
-          })}
-        </span>
-        {slow ? <Badge tone="warn">{t("cad.viewer.slow", { t: Math.round(elapsedS) })}</Badge> : null}
-        {stale && !regenerating ? <Badge tone="warn">{t("cad.viewer.stale")}</Badge> : null}
-        {degraded ? <Badge tone="err">{t("cad.degraded.viewerBadge")}</Badge> : null}
-        <div role="group" aria-label={t("cad.viewer.workPlanes")} className="flex items-center gap-1" style={{ ...hudPillStyle, padding: "0 6px 0 10px" }}>
-          <span style={{ color: "var(--ink-dim)", marginRight: "4px" }}>{t("cad.viewer.workPlanes")}</span>
-          {WORK_PLANES.map(({ name, token }) => (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={visiblePlanes[name]}
-              aria-label={t(visiblePlanes[name] ? "cad.viewer.hidePlane" : "cad.viewer.showPlane", { plane: name })}
-              title={t(visiblePlanes[name] ? "cad.viewer.hidePlane" : "cad.viewer.showPlane", { plane: name })}
-              onClick={() => setVisiblePlanes((prev) => ({ ...prev, [name]: !prev[name] }))}
-              className="h-6 rounded-md px-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-              style={{
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "11px",
-                color: visiblePlanes[name] ? `var(${token})` : "var(--ink-dim)",
-                background: visiblePlanes[name] ? "var(--surface-2)" : "transparent",
-                border: `1px solid ${visiblePlanes[name] ? `var(${token})` : "var(--surface-3)"}`,
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          aria-pressed={showWorkplanes}
-          aria-label={t(showWorkplanes ? "cad.viewer.hideWorkplanes" : "cad.viewer.showWorkplanes")}
-          title={t("cad.viewer.workplanesHint")}
-          onClick={() => setShowWorkplanes((v) => !v)}
-          className="transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-          style={{
-            ...hudPillStyle,
-            cursor: "pointer",
-            color: showWorkplanes ? "var(--electric-bright)" : "var(--ink-dim)",
-          }}
-        >
-          {t("cad.viewer.designWorkplanes", { n: workplanes.length })}
-        </button>
-        <button
-          type="button"
-          aria-pressed={section !== null}
-          onClick={() => setSection((s) => (s ? null : DEFAULT_SECTION))}
-          disabled={!hasMesh}
-          aria-label={t(section ? "cad.viewer.sectionOff" : "cad.viewer.sectionOn")}
-          title={t(section ? "cad.viewer.sectionOff" : "cad.viewer.sectionOn")}
-          className="transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ ...hudPillStyle, cursor: "pointer", gap: "8px", color: section ? "var(--electric-bright)" : "var(--ink-muted)", border: section ? "1px solid var(--electric)" : hudPillStyle.border }}
-        >
-          <Scissors size={14} aria-hidden="true" />
-          {t("cad.viewer.section")}
-        </button>
-        <button
-          type="button"
-          onClick={handleFit}
-          disabled={!canFit}
-          aria-label={t("cad.viewer.fit")}
-          title={t("cad.viewer.fit")}
-          className="transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ ...hudPillStyle, cursor: "pointer", gap: "8px" }}
-        >
-          <Maximize2 size={14} aria-hidden="true" />
-          {t("cad.viewer.fit")}
-        </button>
-      </div>
+      <CadViewerHud
+        chrome={chrome}
+        section={section}
+        hasMesh={hasMesh}
+        sectionMm={sectionMm}
+        onSection={setSection}
+        onToggleSection={() => setSection((s) => (s ? null : DEFAULT_SECTION))}
+        triangles={triangles != null ? fmtInt(triangles) : "—"}
+        tolerance={toleranceMm != null ? String(toleranceMm) : "—"}
+        slowSeconds={slow ? Math.round(elapsedS) : null}
+        stale={stale && !regenerating}
+        degraded={degraded}
+        visiblePlanes={visiblePlanes}
+        onTogglePlane={(name) => setVisiblePlanes((prev) => ({ ...prev, [name]: !prev[name] }))}
+        showWorkplanes={showWorkplanes}
+        onToggleWorkplanes={() => setShowWorkplanes((v) => !v)}
+        workplaneCount={workplanes.length}
+        canFit={canFit}
+        onFit={handleFit}
+      />
 
       {/* Etiqueta del sólido bajo el puntero. */}
       {hoverSolid && hoverEnabled && solidNames?.[hoverSolid.solid] ? (
@@ -1605,27 +1658,12 @@ export function CadViewer({
         </div>
       ) : null}
 
-      {/* Cubo de orientación (abajo a la derecha). */}
-      <div className="absolute" style={{ right: "16px", bottom: "16px" }}>
+      {/* Cubo de orientación (abajo a la derecha; arriba a la derecha en el editor CAD, CV-1). */}
+      <div className="absolute" style={chrome === "cad" ? { right: "16px", top: "14px" } : { right: "16px", bottom: "16px" }}>
         <ViewCube quaternion={cubeQuat} onView={onCubeView} onHome={handleFit} />
       </div>
     </div>
   );
 }
-
-/** Pill del HUD del visor: mono 11 sobre superficie translúcida (sin hex, RQ-G-5). */
-const hudPillStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  height: "30px",
-  padding: "0 10px",
-  borderRadius: "8px",
-  background: "rgba(24,29,35,0.92)",
-  border: "1px solid rgba(255,255,255,0.12)",
-  fontFamily: "var(--quasar-font-mono)",
-  fontSize: "11px",
-  color: "var(--ink-muted)",
-  whiteSpace: "nowrap",
-};
 
 export default CadViewer;

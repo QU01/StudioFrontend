@@ -19,6 +19,7 @@ import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
 import type { ValidationError } from "./designers";
 import { artifactFilename } from "./geometry";
+import type { CadFingerprint, CadRef, CadRefRow } from "./cadRefs";
 
 const CAD_BASE = `${API_BASE}/api/cad-generators`;
 const DESIGNERS_BASE = `${API_BASE}/api/designers`;
@@ -114,6 +115,10 @@ export interface CadProposal {
   resolved_at?: string | null;
   /** `rev` resultante cuando `status === "accepted"` (el editor converge con ella). */
   applied_rev?: number | null;
+  /** CV-6: qué operaciones posteriores conservan su referencia (dato del backend; se valida al pintar). */
+  ref_impact?: unknown;
+  /** CV-6: bocetos vaciados porque QUO cambió los contornos sin sus entidades. */
+  sketch_notes?: string[];
 }
 
 /** Entrada del índice del registry (GET /cad-generators/). */
@@ -275,6 +280,20 @@ export interface CadPreviewResult {
   params?: Record<string, number>;
   /** Inventario de sólidos del resultado (volumen, c.d.m., inercia con densidad 1, caja). */
   solids?: CadSolidInfo[];
+  /** CV-2 (optree/1.1): estado del retroceso pedido con `preview_until`. */
+  until?: { step_id: string; status: "ok" | "not_reached" | string; solid_fallback: boolean } | null;
+  /** CV-2: tramos de los pasos de script en el script derivado (líneas 1-based). */
+  source_map?: Array<{ step_id: string; kind: string; mode: string; first_line: number; last_line: number; marks: Array<{ mark: string; line: number }> }>;
+  /** CV-2: sólido objetivo resuelto por cada operación detrás de un script de varios sólidos. */
+  solid_targets?: Array<{ step_id: string; status: string; ambigua?: boolean; n_solids?: number }>;
+  /** CV-2: aciertos de la caché del resultado de cada paso de script. */
+  block_cache?: Array<{ step_id: string; hit: boolean }>;
+  /** CV-3: aristas con identidad y vértices de la malla (`mesh_edges.json`). */
+  mesh_edges_name?: string | null;
+  /** CV-3: estado de cada referencia resuelta en el worker. */
+  refs?: CadRefRow[];
+  /** Resumen geométrico del resultado (sólidos, caja, volumen). */
+  summary?: { n_solids: number; bbox: { min: number[]; max: number[] }; volume_mm3: number } | null;
 }
 
 export interface CadSelectionResult {
@@ -297,6 +316,8 @@ export interface PreviewCadDraftBody {
   source: CadSourceSpec;
   params?: Record<string, number>;
   nonce?: string | null;
+  /** CV-2: retroceso hasta `<step_id>` o `<step_id>:<marca>` (marca de un paso de script). */
+  preview_until?: string | null;
 }
 
 export interface SelectInDraftBody extends PreviewCadDraftBody {
@@ -308,7 +329,10 @@ export interface SelectInDraftBody extends PreviewCadDraftBody {
 export interface TranslateSelectionBody extends PreviewCadDraftBody {
   step_id: string;
   /** Índice de cara (`face` del mesh_index) del preview del MISMO estado (`source` + `step_id`). */
-  face_index: number;
+  face_index?: number;
+  /** CV-3: tipo de entidad e índice (`edge`/`vertex` de `mesh_edges.json`, `face` del mesh_index). */
+  kind?: "face" | "edge" | "vertex";
+  index?: number;
 }
 
 /** Espejo de `translate_in_draft`: el selector textual verificado o `null` con el motivo. */
@@ -320,6 +344,13 @@ export interface CadTranslationResult {
   nonce: string;
   step_id?: string;
   status?: string;
+  /** CV-3: la referencia que entra al paso (regla fija del ADR §5 aplicada por el backend). */
+  ref?: CadRef | null;
+  ref_reason?: string | null;
+  kind?: string;
+  scope?: "shape" | "solid";
+  /** CV-5: huella medida de la entidad (aunque la referencia sea un selector); la usa Medir. */
+  fp?: CadFingerprint | null;
 }
 
 // ── Ejecución suelta (09-08) ──────────────────────────────────────────────────
@@ -809,6 +840,30 @@ export async function deleteCadDraft(draftId: string): Promise<boolean> {
   }
 }
 
+/**
+ * CV-2 (optree/1.1): borrador de script libre → árbol con un único paso `script` (idempotente: un
+ * árbol vuelve tal cual). 422 ⇒ el script no cumple las reglas del paso y sigue en modo script.
+ */
+export async function migrateCadDraft(
+  draftId: string,
+  expectedRev?: number,
+): Promise<CadDraftWriteOutcome<CadDraft>> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${CAD_BASE}/drafts/${encodeURIComponent(draftId)}/migrate`,
+      jsonInit("POST", expectedRev ? { expected_rev: expectedRev } : {}),
+    );
+  } catch {
+    return { error: NETWORK_ERROR };
+  }
+  const data = await readJson(res);
+  if (res.status === 409) return { conflict: true, errors: structuredErrors(data) };
+  if (res.status === 422) return { errors: structuredErrors(data) };
+  if (!res.ok) return { error: detailMessage(data, "No se pudo abrir el script como árbol.") };
+  return { ok: true, value: data as unknown as CadDraft };
+}
+
 /** Árbol → script libre. IRREVERSIBLE (D-147). 409 ⇒ {conflict}. */
 export async function convertDraftToScript(
   draftId: string,
@@ -1069,6 +1124,50 @@ export async function translateSelection(
       reason: selector ? null : (typeof value?.reason === "string" ? value.reason : "sin_traduccion_unica"),
     },
   };
+}
+
+/** CV-6 (criterio 3): resultado de «Convertir en operaciones» (no guarda nada). */
+export interface CadScriptToOps {
+  status: "ok";
+  optree: OpTree;
+  steps: string[];
+  last_step: string;
+  mapping: Record<string, string>;
+  verification: { same: boolean; checks: Array<{ what: string; same: boolean; motivo: string | null }> };
+}
+
+export type CadScriptToOpsOutcome =
+  | { ok: true; value: CadScriptToOps }
+  | { unavailable: { reason: string; remedy: string | null } }
+  | { errors: ValidationError[] }
+  | { aborted: true }
+  | { error: string };
+
+/**
+ * POST /drafts/{id}/script-steps/{step}/to-ops — reconoce el bloque por AST, construye el árbol
+ * convertido y lo compara con el actual en el worker. 422 si no se reconoce o no da el mismo sólido.
+ */
+export async function scriptStepToOps(
+  draftId: string,
+  stepId: string,
+  body: { session_id: string; optree: OpTree },
+  signal?: AbortSignal,
+): Promise<CadScriptToOpsOutcome> {
+  let res: Response;
+  try {
+    res = await fetchWithAuth(
+      `${CAD_BASE}/drafts/${encodeURIComponent(draftId)}/script-steps/${encodeURIComponent(stepId)}/to-ops`,
+      jsonInit("POST", body, signal),
+    );
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) return { aborted: true };
+    return { error: NETWORK_ERROR };
+  }
+  const data = await readJson(res);
+  if (res.status === 503) return { unavailable: unavailableFrom(data) };
+  if (res.status === 422) return { errors: structuredErrors(data) };
+  if (!res.ok) return { error: detailMessage(data, "No se pudo convertir el script.") };
+  return { ok: true, value: data as unknown as CadScriptToOps };
 }
 
 /** URL del STL / mesh_index del preview `<nonce>` (guard server-side, D-104). */

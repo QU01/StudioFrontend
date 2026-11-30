@@ -293,8 +293,11 @@ function autoRelations(c0: Contour, dims: Dim[], scale: number): Residual[] {
   return out;
 }
 
-/** Resuelve A·y = b (A cuadrada) por eliminación gaussiana con pivoteo parcial; null si es singular. */
-function solveLinear(A: number[][], b: number[]): number[] | null {
+/**
+ * Resuelve A·y = b (A cuadrada) por eliminación gaussiana con pivoteo parcial; null si es singular.
+ * CV-4: lo reutiliza el solver del boceto en el visor (`cadSketchSolver.ts`), que amplía este.
+ */
+export function solveLinear(A: number[][], b: number[]): number[] | null {
   const n = b.length;
   const M = A.map((row, i) => [...row, b[i]]);
   for (let col = 0; col < n; col++) {

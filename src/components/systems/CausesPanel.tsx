@@ -15,6 +15,10 @@
 // - En 2.0 (fase 20, §S9′, D-416, D-417, D-423) los avisos de G1 enlazan a la misión, los interesados,
 //   los escenarios o las MoE que nombra `causeTargets`; `necesidad_sin_validar` (G6) enlaza a la
 //   necesidad y a su fila de Validación y ofrece «Registrar validación», nunca dispensa ni evidencia.
+// - En 2.0 (fase 21) las causas de la arquitectura (`funcion_sin_asignar`, `componente_sin_funcion` y
+//   las de `functions`, `logical_elements` y `allocations_arch`) enlazan a la pestaña Arquitectura con la
+//   función o el componente enfocado. Las dos reglas de G2 nunca ofrecen dispensa (no están en
+//   `REGLAS_DISPENSABLES_G2` del servidor; aquí se excluyen también aunque llegase un `aviso`).
 // - Esc cierra el panel y el espacio de trabajo devuelve el foco al gate.
 // - Reglas y mensajes del servidor como nodos de texto (T-17-34).
 
@@ -27,6 +31,12 @@ import { isWaivableCause, type WaivableCause } from "./VcrmPanel";
 import { FOCUS_RING, StatusGlyph, SysButton, TONES } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
+
+/** Reglas de cobertura de G2 de la fase 21: bloquean siempre, nunca se dispensan (T-21-23). */
+const NON_WAIVABLE_ARCH_RULES: ReadonlySet<string> = new Set(["funcion_sin_asignar", "componente_sin_funcion"]);
+
+/** Destino en la pestaña Arquitectura; `null` abre la pestaña sin enfocar nada. */
+export type ArchitectureCauseTarget = { kind: "function" | "component"; id: string } | null;
 
 export function CausesPanel({
   gate,
@@ -49,6 +59,7 @@ export function CausesPanel({
   onViewValidation,
   onRecordValidationForNeed,
   canRecordValidation = false,
+  onOpenArchitecture,
 }: {
   /** Id del gate abierto (G1–G6). */
   gate: string;
@@ -80,6 +91,8 @@ export function CausesPanel({
   onRecordValidationForNeed?: (needId: string) => void;
   /** ¿Hay campaña evaluada que citar? Sin ella no se puede registrar una validación. */
   canRecordValidation?: boolean;
+  /** «Abrir en Arquitectura» (fase 21): la función o el componente que nombra la causa, si existe. */
+  onOpenArchitecture?: (target: ArchitectureCauseTarget) => void;
 }) {
   const t = useT();
   const uid = useId();
@@ -102,6 +115,8 @@ export function CausesPanel({
             moeIds: new Set((spec.moes ?? []).map((m) => m.id)),
             scenarioIds: new Set((spec.scenarios ?? []).map((s) => s.id)),
             validationIds: new Set((spec.validations ?? []).map((v) => v.id)),
+            functionIds: new Set((spec.functions ?? []).map((f) => f.id)),
+            logicalElementIds: new Set((spec.logical_elements ?? []).map((l) => l.id)),
           }
         : {}),
     }),
@@ -273,6 +288,20 @@ export function CausesPanel({
                 open: () => onViewValidation("validation", validationId),
               });
             }
+            // Fase 21: la arquitectura abre su pestaña con la función o el componente hoja descubierto.
+            if (section === "architecture" && onOpenArchitecture) {
+              const { functionId, nodeId } = target;
+              const archTarget: ArchitectureCauseTarget = functionId
+                ? { kind: "function", id: functionId }
+                : nodeId
+                  ? { kind: "component", id: nodeId }
+                  : null;
+              links.push({
+                key: "architecture",
+                label: t("systems.causes.openArchitecture"),
+                open: () => onOpenArchitecture(archTarget),
+              });
+            }
             // G6 `necesidad_sin_validar` (D-424): no es dispensable ni admite evidencia humana.
             const unvalidatedNeed = cause.regla === "necesidad_sin_validar" && needId ? needId : null;
             if (unvalidatedNeed && onViewValidation) {
@@ -285,7 +314,10 @@ export function CausesPanel({
             const ruleKey = ruleCopyKey(cause.regla);
             const recordId = reqTarget ?? verificationId ?? null;
             const canRecord = unvalidatedNeed === null && recordId !== null && canRecordFor(recordId);
-            const waivable = unvalidatedNeed === null && isWaivableCause(g.gate, cause) ? cause : null;
+            const waivable =
+              unvalidatedNeed === null && !NON_WAIVABLE_ARCH_RULES.has(cause.regla) && isWaivableCause(g.gate, cause)
+                ? cause
+                : null;
             const recordValidation = unvalidatedNeed !== null && onRecordValidationForNeed ? unvalidatedNeed : null;
             const noCampaignId = `${uid}-no-campaign-${i}`;
             return (

@@ -12,6 +12,9 @@
 //   veredicto, «—». Textos del servidor como nodos de texto de React (T-17-17).
 // - En una baseline 2.0 (fase 20, §S5′) se añade al final la columna «MoE» con las `moe_ids` del
 //   requisito, enlazadas a la pestaña Validación (sólo traza).
+// - En 2.0 (fase 21, D-434) la columna «Funciones enlazadas» enseña las `function_ids` del requisito
+//   (cada una abre la pestaña Arquitectura enfocando la función) y los componentes hoja que lo
+//   realizan, derivados con `traceRequirementToComponents` aunque el enlace sea a una función padre.
 // - En una baseline 1.1 (fase 19, SYS-40) se añaden las necesidades que cubre cada requisito, su
 //   estado declarado y, bajo el texto, tipo, prioridad, estabilidad y responsable. La tabla de una 1.0
 //   no cambia.
@@ -26,10 +29,17 @@ import {
   isWaivedRequirement,
   requirementTrace,
   rowsForNode,
+  traceRequirementToComponents,
   vcrmResultKind,
   type TraceRow,
 } from "@/lib/systemsModel";
-import type { Estabilidad, SystemSpecJson, TipoRequisito11, Verdict } from "@/lib/systemsTypes";
+import type {
+  ArchitectureRequirementTrace,
+  Estabilidad,
+  SystemSpecJson,
+  TipoRequisito11,
+  Verdict,
+} from "@/lib/systemsTypes";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EstadoChip, prioridadText } from "./NeedsPanel";
@@ -66,6 +76,7 @@ export function RequirementsPanel({
   focusRequest,
   onOpenNeed,
   onOpenMoe,
+  onOpenFunction,
 }: {
   spec: SystemSpecJson;
   /** Veredicto con la campaña evaluada; `null` si carga o falló. */
@@ -79,6 +90,8 @@ export function RequirementsPanel({
   onOpenNeed?: (needId: string) => void;
   /** Abre una MoE en la pestaña Validación (sólo 2.0); sin él, los ids salen como texto. */
   onOpenMoe?: (moeId: string) => void;
+  /** Abre una función en la pestaña Arquitectura (sólo 2.0); sin él, las funciones salen como texto. */
+  onOpenFunction?: (funcId: string) => void;
 }) {
   const t = useT();
   const trace = useMemo(() => requirementTrace(spec, verdict?.vcrm?.filas ?? null), [spec, verdict]);
@@ -91,6 +104,20 @@ export function RequirementsPanel({
   const reqById = useMemo(() => new Map((spec.requirements ?? []).map((r) => [r.id, r])), [spec]);
   const needIds = useMemo(() => new Set((spec.needs ?? []).map((n) => n.id)), [spec]);
   const moeIds = useMemo(() => new Set((spec.moes ?? []).map((m) => m.id)), [spec]);
+  const functionNames = useMemo(
+    () => new Map((spec.functions ?? []).map((f) => [f.id, f.nombre || f.id])),
+    [spec],
+  );
+  // Trazado requisito → función → hojas → elementos lógicos → componentes (D-434), una vez por spec:
+  // cada llamada recalcula la cobertura entera, así que no se llama por fila al pintar.
+  const archTraces = useMemo(() => {
+    const m = new Map<string, ArchitectureRequirementTrace>();
+    if (!isSpec20(spec)) return m;
+    for (const r of spec.requirements ?? []) {
+      if ((r.function_ids ?? []).length > 0 && !m.has(r.id)) m.set(r.id, traceRequirementToComponents(r, spec));
+    }
+    return m;
+  }, [spec]);
   const nodeName = (id: string | null): string => (id ? (nodeNames.get(id) ?? id) : t("systems.common.none"));
 
   // «Ver todos» sólo vale para el nodo en el que se pulsó: al cambiar de nodo vuelve el filtro.
@@ -293,6 +320,52 @@ export function RequirementsPanel({
     );
   };
 
+  /**
+   * Funciones enlazadas al requisito y componentes hoja que lo realizan (2.0, D-434). Un enlace a una
+   * función padre se traza hasta todas sus hojas (p. ej. «comprimir aire» → rotor y estator).
+   */
+  const functionsCell = (row: TraceRow) => {
+    const trace = archTraces.get(row.id);
+    if (!trace) return <span style={{ color: "var(--ink-dim)" }}>{t("systems.common.none")}</span>;
+    const leafSet = new Set(trace.leaf_function_ids);
+    const viaParent = trace.function_ids.some((fid) => functionNames.has(fid) && !leafSet.has(fid));
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+          {trace.function_ids.map((fid) => (
+            <li key={fid}>
+              {onOpenFunction && functionNames.has(fid) ? (
+                <button
+                  type="button"
+                  className={`hover:underline ${FOCUS_RING}`}
+                  style={linkStyle}
+                  aria-label={t("systems.arch.trace.openFunction", { id: fid })}
+                  title={t("systems.arch.trace.openFunction", { id: fid })}
+                  onClick={() => onOpenFunction(fid)}
+                >
+                  {fid} · {functionNames.get(fid)}
+                </button>
+              ) : (
+                <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-muted)" }}>
+                  {functionNames.has(fid) ? `${fid} · ${functionNames.get(fid)}` : fid}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+        {viaParent ? <span style={homeStyle}>{t("systems.arch.trace.linkedToParent")}</span> : null}
+        <div style={{ fontSize: 12, lineHeight: 1.4 }}>
+          <span style={{ color: "var(--ink-muted)" }}>{t("systems.arch.trace.components")}: </span>
+          {trace.component_ids.length > 0 ? (
+            <span style={{ color: "var(--ink-primary)" }}>{trace.component_ids.map((cid) => nodeName(cid)).join(", ")}</span>
+          ) : (
+            <span style={{ color: "var(--ink-dim)" }}>{t("systems.arch.trace.none")}</span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   /** Tipo, prioridad, estabilidad y responsable declarados (1.1); lo que falta no se enseña. */
   const metaLine = (row: TraceRow): string | null => {
     const req = reqById.get(row.id);
@@ -392,7 +465,7 @@ export function RequirementsPanel({
         </SysCard>
       ) : (
         <SysCard padding={0} style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", minWidth: is20 ? 1180 : is11 ? 1080 : 820, borderCollapse: "collapse" }}>
+          <table style={{ width: "100%", minWidth: is20 ? 1420 : is11 ? 1080 : 820, borderCollapse: "collapse" }}>
             <thead>
               <tr>
                 <th style={th}>{t("systems.req.cols.id")}</th>
@@ -408,6 +481,7 @@ export function RequirementsPanel({
                 <th style={th}>{t("systems.req.cols.parent")}</th>
                 <th style={th}>{t("systems.req.cols.children")}</th>
                 {is20 ? <th style={th}>{t("systems.req.cols.moes")}</th> : null}
+                {is20 ? <th style={th}>{t("systems.arch.trace.functions")}</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -460,6 +534,7 @@ export function RequirementsPanel({
                     </td>
                     <td style={td}>{childrenCell(row)}</td>
                     {is20 ? <td style={td}>{moesCell(row)}</td> : null}
+                    {is20 ? <td style={{ ...td, minWidth: 220 }}>{functionsCell(row)}</td> : null}
                   </tr>
                 );
               })}

@@ -22,6 +22,9 @@
 //   matriz es `verdict.validacion`, la misma evaluación que decide G6 en el rail. Registrar o revocar
 //   una validación recalcula el veredicto y resalta la fila 2 s. Una 1.1 conserva sus siete pestañas
 //   y una 1.0 sus cinco, sin ningún control de esta fase.
+// - Fase 21 (SYS-48..50): una 2.0 suma la décima pestaña «Arquitectura» tras «Requisitos» (sólo lectura:
+//   diagrama de flujo funcional + matriz de asignación + cobertura G2 + trazado). Requisitos y las causas
+//   de G2 llegan a ella enfocando la función o el componente (`archFocus`). 1.0 y 1.1 no cambian.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -54,11 +57,12 @@ import type {
   Verdict,
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ArchitecturePanel, type ArchitectureFocus } from "./ArchitecturePanel";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
 import { CampaignsPanel } from "./CampaignsPanel";
-import { CausesPanel } from "./CausesPanel";
+import { CausesPanel, type ArchitectureCauseTarget } from "./CausesPanel";
 import { DecisionsPanel } from "./DecisionsPanel";
 import { N2Panel } from "./N2Panel";
 import { MissionPanel, type MissionFocus } from "./MissionPanel";
@@ -78,6 +82,7 @@ export type WorkspaceTab =
   | "mission"
   | "needs"
   | "requirements"
+  | "architecture"
   | "interfaces"
   | "budgets"
   | "campaigns"
@@ -101,10 +106,15 @@ const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
 /**
  * Pestañas de una baseline 2.0 en el orden del ciclo de la misión a la validación [C-3]; «Validación»
  * va justo detrás de «Verificación (VCRM)». Las dos nuevas ocultan el árbol (20-UI-SPEC §S4′).
+ * «Arquitectura» (fase 21) va justo detrás de «Requisitos» y también oculta el árbol: 10 pestañas.
  */
 const TABS_2_0: typeof TABS = [
   { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
-  ...TABS.filter((x) => x.id !== "decisions"),
+  ...TABS.filter((x) => x.id !== "decisions").flatMap((x) =>
+    x.id === "requirements"
+      ? [x, { id: "architecture" as const, labelKey: "systems.ws.tabs.architecture", tree: false }]
+      : [x],
+  ),
   { id: "validation", labelKey: "systems.ws.tabs.validation", tree: false },
   ...TABS.filter((x) => x.id === "decisions"),
 ];
@@ -182,6 +192,7 @@ export function WorkspaceView({
   // 2.0: foco en Misión y ConOps y en Validación; diálogos humanos de validación (D-422, D-425).
   const [missionFocus, setMissionFocus] = useState<MissionFocus | null>(null);
   const [validationFocus, setValidationFocus] = useState<ValidationFocus | null>(null);
+  const [archFocus, setArchFocus] = useState<ArchitectureFocus | null>(null);
   const [validationTarget, setValidationTarget] = useState<ValidationTarget | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<RevokeTarget | null>(null);
   // Registros humanos (D-345): se remontan en cada apertura para empezar limpios.
@@ -333,6 +344,7 @@ export function WorkspaceView({
     setDecisionRequest(null);
     setMissionFocus(null);
     setValidationFocus(null);
+    setArchFocus(null);
   };
   /** «Abrir requisito»: Requisitos con el nodo del requisito seleccionado y su fila resaltada. */
   const onOpenRequirement = (reqId: string) => {
@@ -406,6 +418,19 @@ export function WorkspaceView({
     nonceRef.current += 1;
     setValidationFocus({ kind, id, nonce: nonceRef.current });
     onTabChange("validation");
+  }
+  // ── 2.0 (fase 21) ──────────────────────────────────────────────────────────
+  /**
+   * Abre Arquitectura enfocando una función (expande sus antepasados y la selecciona), un componente
+   * hoja (resalta su columna) o un requisito (su fila del trazado); sin destino, sólo la pestaña.
+   */
+  function openArchitecture(kind: ArchitectureFocus["kind"] | null, id = "") {
+    clearRequests();
+    if (kind !== null && id) {
+      nonceRef.current += 1;
+      setArchFocus({ kind, id, nonce: nonceRef.current });
+    }
+    onTabChange("architecture");
   }
   /** Fila de la matriz por necesidad, si la necesidad está en la matriz del servidor. */
   const validationNeedRow = (needId: string) => verdict?.validacion?.necesidades?.find((n) => n.id === needId) ?? null;
@@ -930,7 +955,10 @@ export function WorkspaceView({
               focusRequest={focusRequest}
               onOpenNeed={onOpenNeed}
               onOpenMoe={is20 ? (id) => openValidation("moe", id) : undefined}
+              onOpenFunction={is20 ? (funcId) => openArchitecture("function", funcId) : undefined}
             />
+          ) : currentTab === "architecture" && is20 ? (
+            <ArchitecturePanel name={name} version={version} spec={spec} focus={archFocus} />
           ) : currentTab === "interfaces" ? (
             <N2Panel
               name={name}
@@ -1015,6 +1043,8 @@ export function WorkspaceView({
                         onViewValidation: (kind: "need" | "validation", id: string) => openValidation(kind, id),
                         onRecordValidationForNeed: recordValidationForNeed,
                         canRecordValidation: verdict?.campana != null,
+                        onOpenArchitecture: (target: ArchitectureCauseTarget) =>
+                          target ? openArchitecture(target.kind, target.id) : openArchitecture(null),
                       }
                     : {})}
                 />

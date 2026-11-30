@@ -759,6 +759,7 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
       return parts.join(" · ");
     }
     case "loft": {
+      if (s.profile_kind === "sketches") return s.ruled === true ? "sketches · ruled" : "sketches";
       const parts = [`${s.offset !== undefined && Number(s.offset) > 0 ? "+" : ""}${qty(schema, s, "offset")}`];
       if (s.profile_kind === "circle") parts.push(`Ø ${fmtNum(Number(s.radius ?? 0) * 2)} ${unitOf(schema, s.op, "radius") || "mm"}`);
       else if (s.profile_kind === "polygon") parts.push(`n ${fmtNum(s.n_sides)} · Ø ${qty(schema, s, "diameter")}`);

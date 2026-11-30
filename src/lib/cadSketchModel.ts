@@ -12,7 +12,7 @@
 // Coordenadas (u, v) locales del plano del boceto, en mm. Un arco va de `a` a `b` en sentido
 // antihorario alrededor de `c` (|a−c| = |b−c| lo impone el solver como restricción implícita).
 
-import { circleThrough, endTangent, pathSelfIntersects, samePoint, segmentsIntersect, tangentArc, type Contour, type Pt } from "./cadDraw";
+import { circleThrough, endTangent, samePoint, segmentsIntersect, tangentArc, type Contour, type Pt } from "./cadDraw";
 import { contourPoints, segEnds } from "./cadDimensions";
 
 export type P2 = [number, number];
@@ -32,6 +32,38 @@ export interface SkEntity {
   pts?: P2[];
   /** Arista del modelo de la que sale una proyección (`{selector}` o `{fp}`, nunca un índice). */
   ref?: Record<string, unknown>;
+  /**
+   * Parte de una curva insertada (perfil NACA o fichero, `lib/cadCurves`). Va en la entidad, no en
+   * el modelo, para que sobreviva a cualquier edición que copie entidades; al guardar se agrupa en
+   * `curves` del paso (`sketchStepFields`) y la entidad sale sin ella.
+   */
+  curve?: CurveTag;
+}
+
+/** Cómo se colocó una curva insertada (lo que guarda `curves[]` del paso, salvo `entities`). */
+export interface CurveMeta {
+  source: "naca" | "file";
+  /** Designación NACA (`2412`) o nombre del fichero. */
+  name: string;
+  /** Cuerda (perfil) o tamaño (curva genérica), mm. */
+  chord: number;
+  /** Punto de inserción: borde de ataque del perfil, primer punto de una curva genérica. */
+  origin: P2;
+  /** Giro en grados, antihorario. */
+  angle: number;
+  /** Simetría respecto a la cuerda antes de girar. */
+  mirror: boolean;
+  trailing_edge?: "blunt" | "closed";
+  points?: number;
+}
+
+/** Etiqueta de entidad: grupo (una curva), parte (0 extradós o curva, 1 intradós, 2 borde de salida) y, en la parte 0, la colocación. */
+export interface CurveTag {
+  group: string;
+  part: number;
+  /** Partes que forman la curva (para no guardar una curva a medias). */
+  parts: number;
+  meta?: CurveMeta;
 }
 
 export type ConstraintKind =
@@ -57,6 +89,12 @@ export interface SkDimension {
   value: number;
   /** Parámetro promovido al teclear `nombre = valor` (parámetro del editor: ver CV-4-RESUMEN §5.4). */
   param?: string;
+  /**
+   * Parámetro EXISTENTE al que la cota sigue (un promovido, uno de un bloque de script o la cota
+   * con nombre de un boceto): `value` es su valor y el editor recalcula el boceto cuando cambia
+   * (`lib/cadSketchLinks`). Excluye a `param`.
+   */
+  link?: string;
 }
 
 export interface SketchModel {
@@ -115,8 +153,14 @@ export function arcContainsAngle(e: SkEntity, t: number): boolean {
   return d <= arcSweep(e) + 1e-9;
 }
 
-/** Catmull-Rom centrípeto por los puntos (muestras incluidas las de los extremos). */
-export function splineSamples(pts: P2[], perSpan = 12): P2[] {
+/**
+ * Catmull-Rom centrípeto por los puntos (muestras incluidas las de los extremos). Sin `perSpan`,
+ * 12 muestras por vano hasta 20 vanos y menos a partir de ahí (mínimo 3): una curva insertada de
+ * cientos de puntos (perfil NACA) ya es densa, y 12 por vano hacía miles de vértices en cada
+ * contorno, cruce y selección.
+ */
+export function splineSamples(pts: P2[], perSpan?: number): P2[] {
+  if (perSpan === undefined) perSpan = Math.max(3, Math.min(12, Math.ceil(240 / Math.max(1, pts.length - 1))));
   if (pts.length < 3) return pts.map((p) => [p[0], p[1]] as P2);
   const first = pts[0];
   const last = pts[pts.length - 1];
@@ -603,7 +647,7 @@ export function sketchContours(m: SketchModel): { contours: SketchContourOut[]; 
   // Cruces y anidación (sobre polilíneas muestreadas).
   const polys = contours.map(contourPolygon);
   polys.forEach((poly, i) => {
-    if (pathSelfIntersects(poly as Pt[], true)) problems.push({ kind: "cruce", at: poly[0], entities: owners[i] });
+    if (polySelfIntersects(poly)) problems.push({ kind: "cruce", at: poly[0], entities: owners[i] });
   });
   for (let i = 0; i < polys.length; i++) {
     for (let j = i + 1; j < polys.length; j++) {
@@ -653,17 +697,64 @@ function openLineChains(open: SkEntity[], ends: CurveEnd[], node: number[], degr
   return used.size === open.length ? out : null;
 }
 
-function polysCross(a: P2[], b: P2[]): P2 | null {
-  for (let i = 0; i < a.length; i++) {
-    const a0 = a[i];
-    const a1 = a[(i + 1) % a.length];
-    for (let j = 0; j < b.length; j++) {
-      const b0 = b[j];
-      const b1 = b[(j + 1) % b.length];
-      if (segmentsIntersect(a0 as Pt, a1 as Pt, b0 as Pt, b1 as Pt)) return a0;
+interface SweepSeg {
+  /** Polígono (0 o 1) e índice del lado. */
+  poly: number;
+  i: number;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+function sweepSegs(poly: P2[], tag: number): SweepSeg[] {
+  return poly.map((p, i) => {
+    const q = poly[(i + 1) % poly.length];
+    return { poly: tag, i, x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0: Math.min(p[1], q[1]), y1: Math.max(p[1], q[1]) };
+  });
+}
+
+/**
+ * Pares de lados cuyas cajas se solapan (barrido en x): las mismas parejas que el doble bucle, sin
+ * mirar las que no pueden cortarse. Con perfiles NACA de cientos de puntos el doble bucle de cada
+ * contorno y de cada par de contornos costaba decenas de ms en cada movimiento del boceto.
+ */
+function sweepPairs(segs: SweepSeg[], visit: (a: SweepSeg, b: SweepSeg) => boolean): boolean {
+  const s = [...segs].sort((a, b) => a.x0 - b.x0);
+  for (let k = 0; k < s.length; k++) {
+    const a = s[k];
+    for (let l = k + 1; l < s.length && s[l].x0 <= a.x1; l++) {
+      const b = s[l];
+      if (b.y0 > a.y1 || b.y1 < a.y0) continue;
+      if (visit(a, b)) return true;
     }
   }
-  return null;
+  return false;
+}
+
+/** ¿Se corta el polígono cerrado consigo mismo? (lo de `cadDraw.pathSelfIntersects(pts, true)`, por barrido). */
+function polySelfIntersects(poly: P2[]): boolean {
+  const n = poly.length;
+  return sweepPairs(sweepSegs(poly, 0), (a, b) => {
+    const i = Math.min(a.i, b.i);
+    const j = Math.max(a.i, b.i);
+    if (j - i < 2 || (i === 0 && j === n - 1)) return false; // lados vecinos
+    return segmentsIntersect(poly[i] as Pt, poly[(i + 1) % n] as Pt, poly[j] as Pt, poly[(j + 1) % n] as Pt);
+  });
+}
+
+function polysCross(a: P2[], b: P2[]): P2 | null {
+  let hit: P2 | null = null;
+  sweepPairs([...sweepSegs(a, 0), ...sweepSegs(b, 1)], (s, t) => {
+    if (s.poly === t.poly) return false;
+    const [sa, sb] = s.poly === 0 ? [s, t] : [t, s];
+    if (segmentsIntersect(a[sa.i] as Pt, a[(sa.i + 1) % a.length] as Pt, b[sb.i] as Pt, b[(sb.i + 1) % b.length] as Pt)) {
+      hit = a[sa.i];
+      return true;
+    }
+    return false;
+  });
+  return hit;
 }
 
 // ── Paso ⇄ modelo ────────────────────────────────────────────────────────────────
@@ -706,9 +797,52 @@ export function sketchFromStep(step: Record<string, unknown>): SketchModel | nul
     if (!raw || !DIM_KINDS.includes(raw.kind as DimKind) || !Array.isArray(raw.refs) || !raw.refs.every(refOk) || !isNum(raw.value)) continue;
     const d: SkDimension = { kind: raw.kind as DimKind, refs: [...(raw.refs as string[])], value: raw.value };
     if (typeof raw.param === "string") d.param = raw.param;
+    else if (typeof raw.link === "string") d.link = raw.link;
     dimensions.push(d);
   }
+  // Curvas insertadas: la colocación vuelve a sus entidades (una curva con una entidad que no está,
+  // o que ya es de otra curva, se descarta: sus entidades quedan como geometría normal).
+  const byId = new Map(entities.map((e) => [e.id, e]));
+  let g = 0;
+  for (const raw of Array.isArray(step.curves) ? (step.curves as Array<Record<string, unknown>>) : []) {
+    const meta = curveMetaOf(raw);
+    const ids = Array.isArray(raw?.entities) ? (raw.entities as unknown[]) : [];
+    if (!meta || !ids.length || ids.length > 3 || !ids.every((id) => typeof id === "string" && byId.has(id) && !byId.get(id)!.curve)) continue;
+    const group = `cv${++g}`;
+    ids.forEach((id, part) => {
+      const e = byId.get(id as string)!;
+      e.curve = { group, part, parts: ids.length, ...(part === 0 ? { meta } : {}) };
+    });
+  }
   return { entities, constraints, dimensions };
+}
+
+function curveMetaOf(raw: Record<string, unknown> | null | undefined): CurveMeta | null {
+  if (!raw || (raw.source !== "naca" && raw.source !== "file") || typeof raw.name !== "string" || !isNum(raw.chord) || !(raw.chord > 0) || !isP2(raw.origin)) return null;
+  const meta: CurveMeta = { source: raw.source, name: raw.name, chord: raw.chord, origin: [raw.origin[0], raw.origin[1]], angle: isNum(raw.angle) ? raw.angle : 0, mirror: raw.mirror === true };
+  if (raw.trailing_edge === "blunt" || raw.trailing_edge === "closed") meta.trailing_edge = raw.trailing_edge;
+  if (isNum(raw.points)) meta.points = raw.points;
+  return meta;
+}
+
+/**
+ * `curves` del paso desde las etiquetas de las entidades: sólo las curvas completas (todas sus
+ * partes, una vez cada una, siguen en el boceto); las que perdieron una parte (borrada, recortada)
+ * o se duplicaron (simetría de una copia) dejan de ser reeditables y sus entidades se quedan.
+ */
+export function curvesOfModel(m: SketchModel): Array<CurveMeta & { entities: string[] }> {
+  const groups = new Map<string, SkEntity[]>();
+  for (const e of m.entities) if (e.curve) groups.set(e.curve.group, [...(groups.get(e.curve.group) ?? []), e]);
+  const out: Array<CurveMeta & { entities: string[] }> = [];
+  for (const list of groups.values()) {
+    const parts = list[0].curve!.parts;
+    const sorted = [...list].sort((a, b) => a.curve!.part - b.curve!.part);
+    const complete = sorted.length === parts && sorted.every((e, i) => e.curve!.part === i && e.curve!.parts === parts);
+    const meta = sorted[0].curve!.meta;
+    if (!complete || !meta || !sorted.some((e) => e.kind === "spline") || sorted.some((e) => e.kind !== "spline" && e.kind !== "line")) continue;
+    out.push({ ...meta, origin: r6(meta.origin), chord: round6(meta.chord), angle: round6(meta.angle), entities: sorted.map((e) => e.id) });
+  }
+  return out;
 }
 
 /**
@@ -816,13 +950,21 @@ export function sketchStepFields(m: SketchModel, contours: SketchContourOut[], d
     if (e.ref) o.ref = e.ref;
     return o;
   });
+  // Curvas insertadas (sin campo si no hay ninguna: un boceto sin curvas guarda la forma de siempre).
+  const curves = curvesOfModel(m).map(({ source, name, entities, chord, origin, angle, mirror, trailing_edge, points }) => ({
+    source, name, entities, chord, origin, angle,
+    ...(mirror ? { mirror: true } : {}),
+    ...(trailing_edge ? { trailing_edge } : {}),
+    ...(points !== undefined ? { points } : {}),
+  }));
   return {
     op: "sketch",
     contours: contours.map((c) => (c.kind === "circle" ? { ...c } : { ...c, segments: c.segments.map((s) => ({ ...s })) })),
     entities: ent,
     constraints: m.constraints.map((c) => ({ kind: c.kind, refs: [...c.refs], ...(c.value !== undefined ? { value: c.value } : {}) })),
-    dimensions: m.dimensions.map((d) => ({ kind: d.kind, refs: [...d.refs], value: round6(d.value), ...(d.param ? { param: d.param } : {}) })),
+    dimensions: m.dimensions.map((d) => ({ kind: d.kind, refs: [...d.refs], value: round6(d.value), ...(d.param ? { param: d.param } : d.link ? { link: d.link } : {}) })),
     ...(dof !== null ? { dof } : {}),
+    ...(curves.length ? { curves } : {}),
   };
 }
 
@@ -835,6 +977,16 @@ const PY_KEYWORDS = new Set([
 ]);
 
 export type ValueInputError = "vacio" | "numero" | "nombre" | "negativo";
+
+/**
+ * Si lo tecleado es SÓLO un nombre (`ancho`), ese nombre: la cota se liga a un parámetro que ya
+ * existe. null para un número, `nombre = valor` o cualquier otra cosa (lo trata `parseValueInput`).
+ */
+export function parseLinkInput(text: string): string | null {
+  const t = text.trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(t) || PY_KEYWORDS.has(t) || t.startsWith("qs_") || t.startsWith("__")) return null;
+  return t;
+}
 
 /**
  * Lo tecleado en la caja de valor. Número (con `,` o `.` decimal y unidad opcional `mm`/`°`) o

@@ -9,6 +9,7 @@
 import type { ReactNode } from "react";
 import { dimensionAnchor, measureDimension, splitRef, type SkConstraint, type SkDimension } from "@/lib/cadSketchModel";
 import type { PlaneFrame } from "@/lib/cadSketch";
+import { curveLabel } from "@/lib/cadCurves";
 import type { Owner } from "@/lib/cadSketchSolver";
 import { useT, type Translate } from "@/lib/i18n";
 import { CadIcon } from "../shell/CadIcon";
@@ -101,6 +102,18 @@ export function SketchPanel({ ed, frame, planeLabel }: { ed: Editor; frame: Plan
                   );
                 })}
               </ul>
+              {(() => {
+                // Curva insertada seleccionada: se recoloca desde el panel «Curvas».
+                const sel = new Set(ed.selection.map((r) => splitRef(r).id));
+                const tag = model.entities.find((e) => sel.has(e.id) && e.curve)?.curve;
+                const meta = tag ? model.entities.find((e) => e.curve?.group === tag.group && e.curve.meta)?.curve?.meta : undefined;
+                return meta ? (
+                  <button type="button" onClick={ed.openCurves} className={`flex items-center ${focusRing}`} style={{ ...secondaryButton(), gap: 6, alignSelf: "flex-start", height: 26 }}>
+                    <CadIcon name="curves" />
+                    {t("cad.skCurves.editButton", { name: curveLabel(meta) })}
+                  </button>
+                ) : null;
+              })()}
             </section>
           );
         })()}
@@ -251,6 +264,11 @@ function DimensionRow({ d, measured, conflict, onEdit, onRemove, t }: { d: SkDim
           <CadIcon name="new-param" size={14} />
           <span>{t("cad.skEditor.param.badge", { name: d.param })}</span>
           <span style={{ color: "var(--ink-dim)" }}>· {t("cad.skEditor.param.notCampaign")}</span>
+        </span>
+      ) : d.link ? (
+        <span className="flex items-center" title={t("cad.skEditor.param.linkedNote", { name: d.link })} style={{ gap: 4, marginTop: 2, fontSize: 11, color: "var(--script)" }}>
+          <CadIcon name="new-param" size={14} />
+          <span>{t("cad.skEditor.param.linked", { name: d.link })}</span>
         </span>
       ) : null}
     </RowShell>

@@ -31,8 +31,9 @@ import type { EntityState } from "@/lib/cadSketchSolver";
 import { useT, type Translate } from "@/lib/i18n";
 import type { CadViewerApi } from "../CadViewer";
 import { CadIcon } from "../shell/CadIcon";
-import { focusRing } from "../shell/shellUi";
+import { floatBox, focusRing, primaryButton, secondaryButton } from "../shell/shellUi";
 import { makeProjection } from "./sketchProjection";
+import { SketchCurvesPanel } from "./SketchCurvesPanel";
 import { fmt, niceStep, type useSketchEditor } from "./useSketchEditor";
 
 type Editor = ReturnType<typeof useSketchEditor>;
@@ -277,7 +278,7 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
     }
     const unit = d.kind === "angle" || d.kind === "angle_to_axis" ? t("cad.skEditor.unit.deg") : "";
     const prefix = d.kind === "diameter" ? t("cad.skEditor.unit.dia") : d.kind === "radius" ? t("cad.skEditor.unit.rad") : "";
-    const text = `${d.param ? `${d.param} = ` : ""}${prefix}${fmt(d.value)}${unit}`;
+    const text = `${d.param ? `${d.param} = ` : d.link ? `${d.link}: ` : ""}${prefix}${fmt(d.value)}${unit}`;
     return { i, sa, sb, la, lb, label, text, conflict, anchor: at };
   });
 
@@ -409,7 +410,7 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
           const b = proj.toScreen(g.to);
           return a && b ? <line key={`g${k}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="var(--electric-dim)" strokeWidth={1} strokeDasharray="3 3" aria-hidden="true" /> : null;
         })}
-        {ed.cursor && ed.cursor.snap.kind !== "free" && ed.tool.name !== "select" ? (() => {
+        {ed.cursor && ed.cursor.snap.kind !== "free" && (ed.tool.name !== "select" || ed.picking) ? (() => {
           const sp = proj.toScreen(ed.cursor.snap.p);
           if (!sp) return null;
           return (
@@ -467,6 +468,43 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
           style={{ left: "50%", top: 12, transform: "translateX(-50%)", padding: "4px 10px", borderRadius: 6, background: "var(--surface-1)", border: "1px solid var(--border)", color: "var(--ink-muted)", fontSize: 12, whiteSpace: "nowrap" }}
         >
           {promptKey}
+        </div>
+      ) : null}
+      {ed.curves ? <SketchCurvesPanel key={ed.curves.edit?.group ?? "new"} ed={ed} toScreen={pts} /> : null}
+      {ed.confirmExit ? (
+        // Fondo que recoge los clics: con la pregunta abierta no se dibuja ni se orbita.
+        <div className="pointer-events-auto absolute inset-0 flex items-center justify-center" style={{ background: "color-mix(in srgb, var(--surface-0) 55%, transparent)", zIndex: 2 }}>
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sk-exit-title"
+            aria-describedby="sk-exit-body"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                ed.keepEditing();
+              }
+            }}
+            style={{ ...floatBox, width: 340, maxWidth: "calc(100% - 32px)", padding: 16, display: "flex", flexDirection: "column", gap: 10 }}
+          >
+            <div id="sk-exit-title" style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-primary)" }}>{t("cad.skEditor.exit.title")}</div>
+            <div id="sk-exit-body" style={{ fontSize: 12.5, lineHeight: 1.45, color: "var(--ink-muted)" }}>{t("cad.skEditor.exit.body")}</div>
+            {ed.blockReason ? <div style={{ fontSize: 12, color: "var(--warning-ink)" }}>{t("cad.skEditor.cannotFinish", { reason: ed.blockReason })}</div> : null}
+            <div className="flex flex-wrap justify-end" style={{ gap: 8, marginTop: 4 }}>
+              <button type="button" onClick={ed.discard} className={focusRing} style={{ ...secondaryButton(), color: "var(--error)" }}>
+                {t("cad.skEditor.exit.discard")}
+              </button>
+              {ed.blockReason ? null : (
+                <button type="button" onClick={ed.finishFromConfirm} className={focusRing} style={secondaryButton()}>
+                  {t("cad.skEditor.finish")}
+                </button>
+              )}
+              <button type="button" autoFocus onClick={ed.keepEditing} className={focusRing} style={primaryButton()}>
+                {t("cad.skEditor.exit.keep")}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
       {ed.notice ? (
@@ -581,6 +619,7 @@ function distSeg(p: P2, a: P2, b: P2): number {
 
 /** Texto de la indicación de la herramienta en curso. */
 function promptText(t: Translate, ed: Editor): string {
+  if (ed.picking) return t("cad.skCurves.prompt");
   const n = ed.tool.name;
   const k = ed.tool.pts.length;
   if (n.startsWith("c:")) {

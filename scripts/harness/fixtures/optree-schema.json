@@ -1751,7 +1751,7 @@
         }
       },
       "loft": {
-        "description": "``loft``: une el boceto actual con un segundo perfil en un plano paralelo a ``offset``.\n\nReceta verificada: ``circle(20).workplane(offset=30).rect(20, 20).loft()``. El segundo\nperfil se describe aplanado: ``profile_kind`` elige rect|circle|polygon y sólo se emiten\nlas magnitudes de ese perfil (las demás conservan su default y no llegan al script).",
+        "description": "``loft``: une el boceto actual con un segundo perfil en un plano paralelo a ``offset``.\n\nReceta verificada: ``circle(20).workplane(offset=30).rect(20, 20).loft()``. El segundo\nperfil se describe aplanado: ``profile_kind`` elige rect|circle|polygon y sólo se emiten\nlas magnitudes de ese perfil (las demás conservan su default y no llegan al script).\n\n``profile_kind=\"sketches\"`` (optree/1.1) es el loft de un CAD convencional: une TODOS los\nbocetos pendientes del cuerpo, en orden (dos o más, cada uno en su plano: un álabe entre un\nperfil de raíz y otro de punta). ``offset`` y las magnitudes del segundo perfil no se usan.",
         "properties": {
           "step_id": {
             "description": "Identificador único del paso en el documento",
@@ -1808,11 +1808,12 @@
           },
           "profile_kind": {
             "default": "rect",
-            "description": "Forma del segundo perfil",
+            "description": "Forma del segundo perfil; sketches = unir los bocetos pendientes del cuerpo",
             "enum": [
               "rect",
               "circle",
-              "polygon"
+              "polygon",
+              "sketches"
             ],
             "title": "Profile Kind",
             "type": "string"
@@ -1887,7 +1888,17 @@
             "shortcut": null,
             "shortcut_scope": null,
             "shortcuts_alt": [],
-            "tab": "solid"
+            "tab": "solid",
+            "variants": [
+              {
+                "icon": "loft",
+                "id": "op.loft.sketches",
+                "label_key": "cad.ops.loft_sketches",
+                "preset": {
+                  "profile_kind": "sketches"
+                }
+              }
+            ]
           },
           "enabled_when": [
             {
@@ -1910,7 +1921,8 @@
               "choices": [
                 "rect",
                 "circle",
-                "polygon"
+                "polygon",
+                "sketches"
               ],
               "default": "rect",
               "name": "profile_kind",
@@ -4749,6 +4761,106 @@
         "title": "SketchContour",
         "type": "object"
       },
+      "SketchCurve": {
+        "additionalProperties": false,
+        "description": "Curva insertada en el boceto (dato del EDITOR: no se compila; lo que se compila son los\ncontornos que forman sus entidades).\n\nGuarda cómo se colocó para volver a editarla: ``source`` (``naca`` = perfil generado con las\nfórmulas públicas de la serie; ``file`` = coordenadas importadas de un fichero del usuario),\n``name`` (designación NACA o nombre del fichero), ``entities`` (ids de las entidades del boceto\nque la forman: extradós, intradós y, con borde de salida romo, la recta que lo cierra), cuerda\nen mm, punto de inserción (borde de ataque), giro en grados (antihorario) y espejo (simetría\nrespecto a la cuerda antes de girar). Los NACA llevan además el borde de salida y los puntos por\ncara con que se generaron; las importadas no (sus puntos normalizados se recuperan deshaciendo\nla colocación sobre las entidades: no se guarda el fichero).",
+        "properties": {
+          "source": {
+            "enum": [
+              "naca",
+              "file"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Entities",
+            "type": "array"
+          },
+          "chord": {
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Chord",
+            "type": "number"
+          },
+          "origin": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Origin",
+            "type": "array"
+          },
+          "angle": {
+            "default": 0.0,
+            "maximum": 360,
+            "minimum": -360,
+            "title": "Angle",
+            "type": "number"
+          },
+          "mirror": {
+            "default": false,
+            "title": "Mirror",
+            "type": "boolean"
+          },
+          "trailing_edge": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blunt",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Trailing Edge"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "maximum": 200,
+                "minimum": 10,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Points"
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "entities",
+          "chord",
+          "origin"
+        ],
+        "title": "SketchCurve",
+        "type": "object"
+      },
       "SketchDimension": {
         "additionalProperties": false,
         "description": "Cota del dibujo libre (``polyline``/``profile``): metadato del lienzo, no geometría.\n\nEl editor la resuelve moviendo los puntos y guarda la geometría ya acotada; el compilador\nno la lee. ``refs`` son índices de puntos (``distance``/``horizontal``/``vertical``: dos\npuntos) o de tramos (``radius``: un arco; ``angle``: dos rectas). Los puntos se numeran en\nel orden del contorno: ``start`` (o ``points[0]``), y por cada tramo su ``through``, sus\n``via`` y su ``to`` — salvo el ``to`` del tramo que cierra en ``start``. En las cotas de\npuntos, ``-1`` es el origen (0, 0) del plano (posición del dibujo). Los índices fuera de\nrango no invalidan el paso (el panel puede quitar vértices): el editor los descarta.",
@@ -4832,6 +4944,18 @@
             ],
             "default": null,
             "title": "Param"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Link"
           }
         },
         "required": [
@@ -5108,6 +5232,22 @@
             "default": null,
             "description": "Grados de libertad que calculó el cliente al guardar",
             "title": "Dof"
+          },
+          "curves": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/SketchCurve"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Curves"
           }
         },
         "required": [
@@ -9298,6 +9438,32 @@
       },
       {
         "kind": "ui",
+        "id": "sk.curves",
+        "action": "sk.curves",
+        "icon": "curves",
+        "tab": "sketch",
+        "group": "reference",
+        "order": 20,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.curves",
+        "help_key": "cad.help.sk.curves",
+        "keywords_key": "cad.kw.sk.curves",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": []
+      },
+      {
+        "kind": "ui",
         "id": "sk.finish",
         "action": "sk.finish",
         "icon": "finish",
@@ -12229,6 +12395,32 @@
       "label_key": "cad.sk.project",
       "help_key": "cad.help.sk.project",
       "keywords_key": "cad.kw.sk.project",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": []
+    },
+    {
+      "kind": "ui",
+      "id": "sk.curves",
+      "action": "sk.curves",
+      "icon": "curves",
+      "tab": "sketch",
+      "group": "reference",
+      "order": 20,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.curves",
+      "help_key": "cad.help.sk.curves",
+      "keywords_key": "cad.kw.sk.curves",
       "in_ribbon": true,
       "overflow": false,
       "contexts": [],

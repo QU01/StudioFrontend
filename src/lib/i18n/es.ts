@@ -1154,6 +1154,7 @@ export const es: Dictionary = {
       extrude_to_face: "Extruir hasta cara",
       extrude_symmetric: "Extruir simétrica",
       extrude_thin: "Extruir pared delgada",
+      loft_sketches: "Solevar entre bocetos",
     },
     categories: {
       workplane: "Plano de trabajo",

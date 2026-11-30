@@ -23,6 +23,7 @@ import {
 import {
   EMPTY_SKETCH,
   measureDimension,
+  parseLinkInput,
   parseValueInput,
   pointOf,
   sketchContours,
@@ -33,6 +34,7 @@ import {
   type SketchModel,
 } from "./cadSketchModel";
 import { dragPoint, isRedundant, sketchStatus, solveSketch } from "./cadSketchSolver";
+import { applyLinks, isLinkTarget, sketchLinkValues, syncSketchLinks, type LinkTree } from "./cadSketchLinks";
 
 let checks = 0;
 const ok = (cond: unknown, msg: string) => {
@@ -313,5 +315,53 @@ ok(dimensionFor(fixedRect, [`${l1}.start`, `${l2}.end`], [20, 40])?.kind === "ho
 ok(dimensionFor(fixedRect, [`${l1}.start`, `${l2}.end`], [60, 10])?.kind === "vertical", "cota de dos puntos con la etiqueta al lado: vertical");
 ok(dimensionFor(fixedRect, [l1, rect.ids[2]])?.kind === "distance", "cota de dos paralelas: distancia");
 ok(dimensionFor(fixedRect, [l1, l2])?.kind === "angle", "cota de dos rectas que se cortan: ángulo");
+
+// 14. Cotas ligadas a un parámetro existente (`dimensions[].link`, lib/cadSketchLinks).
+ok(parseLinkInput("ancho") === "ancho" && parseLinkInput(" ancho ") === "ancho", "ligar: sólo un nombre es un enlace");
+ok(parseLinkInput("ancho = 20") === null && parseLinkInput("20") === null && parseLinkInput("for") === null && parseLinkInput("qs_x") === null, "ligar: número, nombre = valor y reservadas no son un enlace");
+const lkRect = addRect(EMPTY_SKETCH, [0, 0], [20, 10]);
+const lkLine = lkRect.ids[0];
+const lkBase: SketchModel = {
+  ...lkRect.model,
+  constraints: [...lkRect.model.constraints, { kind: "coincident", refs: [`${lkLine}.start`, "origin"] }],
+  dimensions: [{ kind: "distance", refs: [`${lkLine}.start`, `${lkLine}.end`], value: 20, link: "ancho" }],
+};
+const lkSolved = solveSketch(lkBase);
+ok(lkSolved.status.ok, "ligar: el boceto de partida es coherente");
+const lkStepOf = (m: SketchModel) => ({ ...sketchStepFields(m, sketchContours(m).contours, 0), step_id: "sk" });
+const lkTreeOf = (m: SketchModel, distance: number): LinkTree =>
+  ({
+    optree_schema_version: "1.1",
+    result_body: "part",
+    bodies: [{ name: "part", steps: [{ op: "workplane", step_id: "wp", plane: "XY" }, lkStepOf(m), { op: "extrude", step_id: "ex", distance, promotions: { distance: "ancho" } }] }],
+  }) as unknown as LinkTree;
+const lkLen = (tree: LinkTree) => {
+  const m = sketchFromStep(tree.bodies[0].steps[1] as unknown as Record<string, unknown>)!;
+  const e = m.entities.find((x) => x.id === lkLine)!;
+  return Math.hypot(e.b![0] - e.a![0], e.b![1] - e.a![1]);
+};
+const lkDim = (tree: LinkTree) => (tree.bodies[0].steps[1] as unknown as { dimensions: Array<{ value: number; link?: string }> }).dimensions[0];
+const lkTree = lkTreeOf(lkSolved.model, 20);
+ok(sketchFromStep(lkTree.bodies[0].steps[1] as unknown as Record<string, unknown>)!.dimensions[0].link === "ancho", "ligar: el enlace viaja en el paso y vuelve al modelo");
+ok(sketchLinkValues(lkTree, { ancho: 20 }).ancho === 20, "ligar: los promovidos son valores a los que ligarse");
+const lkSame = syncSketchLinks(lkTree, { ancho: 20 });
+ok(lkSame.tree === lkTree && lkSame.failed.length === 0, "ligar: con el parámetro sin cambiar no se toca el árbol");
+const lkMoved = syncSketchLinks(lkTreeOf(lkSolved.model, 30), { ancho: 30 });
+ok(lkMoved.failed.length === 0 && Math.abs(lkDim(lkMoved.tree).value - 30) < 1e-9 && Math.abs(lkLen(lkMoved.tree) - 30) < 1e-6, "ligar: al cambiar el parámetro el boceto se recalcula (cota y geometría a 30)");
+const lkContour = (lkMoved.tree.bodies[0].steps[1] as unknown as { contours: Array<{ segments: Array<{ to: [number, number] }> }> }).contours[0];
+ok(lkContour.segments.some((s) => Math.abs(Math.abs(s.to[0]) - 30) < 1e-6), "ligar: los contornos que compila el backend llevan el ancho nuevo");
+// Un boceto que no admite el valor (otra cota fija la misma recta a 20) no se toca y se avisa.
+const lkTight: SketchModel = { ...lkSolved.model, dimensions: [...lkSolved.model.dimensions, { kind: "distance", refs: [`${lkLine}.start`, `${lkLine}.end`], value: 20 }] };
+const lkStuckTree = lkTreeOf(lkTight, 30);
+const lkStuck = syncSketchLinks(lkStuckTree, { ancho: 30 });
+ok(lkStuck.failed.length === 1 && lkStuck.failed[0].stepId === "sk" && lkStuck.failed[0].param === "ancho" && lkStuck.tree === lkStuckTree, "ligar: sin solución, el boceto queda como estaba y sale en `failed`");
+// El parámetro desaparece (se despromueve): la cota conserva su valor y deja de estar ligada.
+const lkGone = syncSketchLinks(lkTree, {});
+ok(lkGone.failed.length === 0 && lkGone.tree !== lkTree && lkDim(lkGone.tree).link === undefined && lkDim(lkGone.tree).value === 20, "ligar: si el parámetro ya no existe la cota se suelta sin cambiar la geometría");
+// Dentro de un boceto: la cota con nombre arrastra a la que la sigue.
+const lkOwn: SketchModel = { ...lkSolved.model, dimensions: [{ kind: "distance", refs: [`${lkLine}.start`, `${lkLine}.end`], value: 25, param: "base" }, { kind: "distance", refs: [`${lkRect.ids[1]}.start`, `${lkRect.ids[1]}.end`], value: 10, link: "base" }] };
+const lkApplied = applyLinks(lkOwn, {});
+ok(lkApplied.changed && lkApplied.model.dimensions[1].value === 25 && lkApplied.unlinked.length === 0, "ligar: una cota con nombre del boceto mueve a la que la sigue");
+ok(isLinkTarget(lkTree, "ancho") && !isLinkTarget(lkTree, "ancho", "sk") && !isLinkTarget(lkTree, "otro"), "ligar: se sabe quién sigue a un parámetro");
 
 console.log(`cad-sketch: OK (${checks} comprobaciones) · resolver 100 entidades ${tFull.toFixed(1)} ms · arrastre ${tDrag.toFixed(1)} ms`);

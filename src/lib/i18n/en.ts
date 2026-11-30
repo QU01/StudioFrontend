@@ -1164,6 +1164,7 @@ export const en = {
       extrude_to_face: "Extrude to face",
       extrude_symmetric: "Symmetric extrude",
       extrude_thin: "Thin extrude",
+      loft_sketches: "Loft between sketches",
     },
     categories: {
       workplane: "Workplane",

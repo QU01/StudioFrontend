@@ -70,6 +70,8 @@ export const CAD_ICONS: Readonly<Record<string, readonly IconShape[]>> = {
   parallel: [p("M6 20l6-16M12 20l6-16")],
   equal: [p("M5 9h14M5 15h14")],
   project: [p("M12 3v10M8 9l4 4 4-4M4 17l8 4 8-4")],
+  // Curvas: perfil alar (borde de ataque redondo a la izquierda, de salida afilado) y un «+» de insertar.
+  curves: [p("M2.5 10c1.4-3.6 7.6-4.6 18.5-1.2C12.5 11.6 5.2 12.6 2.5 10z"), p("M17 15v6M14 18h6")],
   finish: [p("M5 12l5 5 9-10")],
   cancel: [p("M6 6l12 12M18 6L6 18")],
   // ── Construir / árbol (lienzo Planos) ──

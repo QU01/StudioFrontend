@@ -130,6 +130,7 @@ import {
   updateStep,
   type CadDocument,
   type CadParamMeta, withRequiredVersion } from "@/lib/cadDocument";
+import { syncSketchLinks } from "@/lib/cadSketchLinks";
 import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { sketchWires, type SketchWire } from "@/lib/cadSketch";
 import { scriptErrorHintKey, splitStateId } from "@/lib/cadScript";
@@ -734,6 +735,16 @@ export function CadEditor({
       return false;
     }
     if (next === before) return true;
+    // Cotas de boceto ligadas a un parámetro: si la edición lo cambió, sus bocetos se recalculan
+    // aquí; si alguno no admite el valor nuevo, la edición no se aplica (y se dice cuál).
+    if (next.tree !== before.tree) {
+      const synced = syncSketchLinks(next.tree, paramValues(next));
+      if (synced.failed.length) {
+        setActionError(t("cad.skEditor.link.blocked", { param: synced.failed[0].param, step: synced.failed[0].stepId }));
+        return false;
+      }
+      if (synced.tree !== next.tree) next = { ...next, tree: synced.tree };
+    }
     const now = Date.now();
     if (key && lastEdit.current && lastEdit.current.key === key && now - lastEdit.current.at < COALESCE_MS && next.history.length > before.history.length) {
       // Misma ráfaga sobre el mismo campo: no se apila otra entrada de historia.
@@ -747,15 +758,20 @@ export function CadEditor({
       setEditSeq(editSeqRef.current);
     }
     return true;
-  }, []);
+  }, [t]);
 
   /** Devuelve la clave de error (para que los paneles la traduzcan) o null si aplicó. */
   const tryEdit = useCallback(
     (fn: (d: CadDocument) => CadDocument): string | null => {
       try {
         const before = docRef.current;
-        const next = fn(before);
+        let next = fn(before);
         if (next === before) return null;
+        if (next.tree !== before.tree) {
+          const synced = syncSketchLinks(next.tree, paramValues(next));
+          if (synced.failed.length) return "cad.skEditor.link.blockedShort";
+          if (synced.tree !== next.tree) next = { ...next, tree: synced.tree };
+        }
         lastEdit.current = null;
         setDoc(next);
         setActionError(null);
@@ -771,8 +787,15 @@ export function CadEditor({
     [],
   );
   /** Sustituye el documento tal cual (Aceptar / Cancelar de la herramienta, CV-1). */
-  const setDocument = useCallback((next: CadDocument) => {
+  const setDocument = useCallback((incoming: CadDocument) => {
     const before = docRef.current;
+    let next = incoming;
+    if (next.tree !== before.tree) {
+      // Sin veto: un boceto ligado que no admita el valor queda como estaba y la guarda del
+      // backend lo dice al regenerar.
+      const synced = syncSketchLinks(next.tree, paramValues(next));
+      if (synced.tree !== next.tree) next = { ...next, tree: synced.tree };
+    }
     lastEdit.current = null;
     setDoc(next);
     if (next.tree !== before.tree) {

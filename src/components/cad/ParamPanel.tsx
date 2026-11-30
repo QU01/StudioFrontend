@@ -442,6 +442,8 @@ function BodyRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProp
 // CV-5: pasos del documento como campo (patrones y simetría de operaciones, puntos de un boceto).
 // Ops que no se copian con un patrón de operaciones (espejo de `_NOT_PATTERNABLE` del backend, que
 // es quien valida: aquí sólo se filtran las opciones).
+/** Campos del loft que describen el segundo perfil generado (sin uso al unir bocetos). */
+const LOFT_SECOND_PROFILE_FIELDS = new Set(["offset", "x_len", "y_len", "radius", "n_sides", "diameter"]);
 const NOT_PATTERNABLE = new Set(["workplane", "rect", "circle", "polygon", "polyline", "profile", "sketch", "slot",
   "spline", "rarray", "polar_array", "script"]);
 
@@ -834,6 +836,8 @@ export function ParamPanel({
               // selector textual sólo se muestra si el paso lo usa (1.0 o QUO) como detalle avanzado.
               if (field.type === "ref" || field.type === "refs") return null;
               if (field.type === "selector" && Array.isArray(step.refs)) return null;
+              // Loft entre bocetos: no hay segundo perfil que describir ni distancia que dar.
+              if (step.op === "loft" && step.profile_kind === "sketches" && LOFT_SECOND_PROFILE_FIELDS.has(field.name)) return null;
               if (step.op === "workplane" && field.name === "plane" && (step.face_ref !== undefined || Array.isArray(step.points_refs) || step.plane === null)) return null;
               if (step.op === "workplane" && field.name === "angle" && !("axis_ref" in step) && typeof step.angle !== "number") return null;
               switch (field.type) {

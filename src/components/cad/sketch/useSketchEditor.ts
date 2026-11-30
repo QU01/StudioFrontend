@@ -49,6 +49,7 @@ import {
   EMPTY_SKETCH,
   entityById,
   isLineRef,
+  parseLinkInput,
   parseValueInput,
   pointOf,
   sketchContours,
@@ -62,8 +63,11 @@ import {
   type SkDimension,
   type SketchModel,
 } from "@/lib/cadSketchModel";
+import { applyLinks, isLinkTarget, sketchLinkValues } from "@/lib/cadSketchLinks";
 import { dragPoint, isRedundant, sketchStatus, solveSketch, type SketchStatus } from "@/lib/cadSketchSolver";
 import { needsRebuild, sketchFromContours } from "@/lib/cadSketchRebuild";
+import { contourPointTotal, curveAt, insertCurve, MAX_CONTOUR_POINTS, replaceCurve, type CurveShape, type Placement } from "@/lib/cadCurves";
+import type { CurveMeta } from "@/lib/cadSketchModel";
 import type { Translate } from "@/lib/i18n";
 import type { CadViewerApi } from "../CadViewer";
 import type { CadRefsBridge } from "../shell/useCadRefs";
@@ -155,6 +159,11 @@ export interface SketchEditorOptions {
   paramValues: (d: CadDocument) => Record<string, number>;
 }
 
+/** Panel «Curvas» abierto: insertar una nueva o recolocar la curva seleccionada (`edit`). */
+export interface CurvesOpen {
+  edit: ReturnType<typeof curveAt>;
+}
+
 const BLOCKING = new Set(["abierto", "ramificado", "cruce", "isla", "vacio", "demasiados"]);
 const HISTORY_MAX = 100;
 
@@ -201,6 +210,7 @@ function docParamNames(tree: OpTree, exceptStep: string | null): Set<string> {
 
 export function useSketchEditor(o: SketchEditorOptions) {
   const { t, docRef, readOnly, shellRef, refsBridge, viewerApi, session, setSession } = o;
+  const paramValuesOf = o.paramValues;
   const [tool, setToolState] = useState<ToolState>({ name: "select", pts: [], snaps: [], chainFrom: null, picks: [] });
   const [selection, setSelection] = useState<string[]>([]);
   const [hover, setHover] = useState<Hit>({ point: null, entity: null });
@@ -210,8 +220,15 @@ export function useSketchEditor(o: SketchEditorOptions) {
   const [drag, setDrag] = useState<{ ref: string; base: SketchModel } | null>(null);
   // Equidistancia: hacia qué lado sale la copia (`toward` = cursor; un clic lo fija) y el texto
   // tecleado en la caja, para que la vista previa enseñe lo que se va a crear.
+  // Confirmación de «salir sin guardar» abierta (Esc o Cancelar con cambios en el boceto).
+  const [confirmExit, setConfirmExit] = useState(false);
   const [offsetAim, setOffsetAim] = useState<{ toward: P2 | null; locked: boolean; text: string | null }>({ toward: null, locked: false, text: null });
   const [pendingFace, setPendingFace] = useState(false);
+  // Curvas: panel abierto y punto de inserción elegido con un clic (`picked.n` cambia en cada clic
+  // para que el panel lo recoja una vez). La vista previa la pinta el propio panel.
+  const [curves, setCurves] = useState<CurvesOpen | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<{ p: P2; n: number } | null>(null);
   const sessionRef = useRef(session);
   useEffect(() => {
     sessionRef.current = session;
@@ -265,6 +282,8 @@ export function useSketchEditor(o: SketchEditorOptions) {
     setCursor(null);
     setDrag(null);
     setNotice(null);
+    setCurves(null);
+    setPicking(false);
   }, [setSession]);
 
   const sketchName = useCallback(
@@ -353,7 +372,10 @@ export function useSketchEditor(o: SketchEditorOptions) {
     (next: SketchModel, opts: { strict?: boolean; what?: string } = {}): boolean => {
       const s = sessionRef.current;
       if (!s) return false;
-      const res = solveSketch(next);
+      // Las cotas ligadas toman el valor vigente de su parámetro (una cota con nombre de este
+      // boceto que acaba de cambiar arrastra a las que la siguen) antes de resolver.
+      const linked = applyLinks(next, sketchLinkValues(docRef.current.tree, paramValuesOf(docRef.current), s.editStepId)).model;
+      const res = solveSketch(linked);
       if (!res.status.ok && opts.strict) {
         setNotice(t("cad.skEditor.notice.conflicting", { name: opts.what ?? "" }));
         return false;
@@ -362,7 +384,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       setNotice(null);
       return true;
     },
-    [t, put],
+    [t, put, docRef, paramValuesOf],
   );
 
   const resetTool = useCallback((name?: SketchToolName) => {
@@ -442,12 +464,12 @@ export function useSketchEditor(o: SketchEditorOptions) {
       }
       // Equidistancia: la copia sale hacia el lado del cursor hasta que un clic lo fija.
       if (tool.name === "offset") setOffsetAim((a) => (a.locked ? a : { ...a, toward: q }));
-      const drawing = tool.name !== "select" && !tool.name.startsWith("c:") && !["dimension", "trim", "mirror", "fillet", "project", "offset"].includes(tool.name);
+      const drawing = picking || tool.name !== "select" && !tool.name.startsWith("c:") && !["dimension", "trim", "mirror", "fillet", "project", "offset"].includes(tool.name);
       const sn = drawing ? snapAt(q, tol) : { snap: { p: q, kind: "free" as const }, guides: [] };
       setCursor({ q, snap: sn.snap, guides: sn.guides });
       setHover(hitTest(s.model, q, tol));
     },
-    [drag, tool.name, snapAt, put],
+    [drag, tool.name, snapAt, put, picking],
   );
 
   const addDrawn = useCallback(
@@ -517,6 +539,13 @@ export function useSketchEditor(o: SketchEditorOptions) {
     (q: P2, tol: number, shift: boolean) => {
       const s = sessionRef.current;
       if (!s || readOnly) return;
+      // Panel «Curvas» eligiendo el punto de inserción: el clic (con enganche) sólo da ese punto.
+      if (picking) {
+        const p = snapAt(q, tol).snap.p;
+        setPicked((prev) => ({ p, n: (prev?.n ?? 0) + 1 }));
+        setPicking(false);
+        return;
+      }
       const name = tool.name;
       const hit = hitTest(s.model, q, tol);
       const pick = hit.point ?? hit.entity;
@@ -660,7 +689,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
           return;
       }
     },
-    [readOnly, tool, selection, tryConstraint, commit, addDrawn, snapAt, projectAt, t, constraintName],
+    [readOnly, tool, selection, tryConstraint, commit, addDrawn, snapAt, projectAt, t, constraintName, picking],
   );
 
   const onUp = useCallback(() => {
@@ -710,18 +739,49 @@ export function useSketchEditor(o: SketchEditorOptions) {
     (text: string, box: ValueBox | { kind: "draw" }): string | null => {
       const s = sessionRef.current;
       if (!s) return null;
-      const parsed = parseValueInput(text);
-      if ("error" in parsed) return t(`cad.skEditor.value.error.${parsed.error}`);
-      const { value, param } = parsed;
+      const dimIndex = box.kind === "dimension" && "index" in box && box.index !== undefined ? box.index : null;
+      let value: number;
+      let param: string | null = null;
+      let link: string | null = null;
+      // Sólo un nombre (`ancho`) ⇒ la cota SIGUE a un parámetro que ya existe (`lib/cadSketchLinks`).
+      const linkName = parseLinkInput(text);
+      if (linkName) {
+        if (box.kind === "offset" || box.kind === "fillet") return t("cad.skEditor.value.error.linkNotHere");
+        const ownNamed = s.model.dimensions.find((d, i) => i !== dimIndex && d.param === linkName);
+        const v = ownNamed ? ownNamed.value : sketchLinkValues(docRef.current.tree, paramValuesOf(docRef.current), s.editStepId)[linkName];
+        if (v === undefined) return t("cad.skEditor.value.error.unknownParam", { name: linkName });
+        if (!(v >= 0)) return t("cad.skEditor.value.error.negativo");
+        value = v;
+        link = linkName;
+      } else {
+        const parsed = parseValueInput(text);
+        if ("error" in parsed) return t(`cad.skEditor.value.error.${parsed.error}`);
+        value = parsed.value;
+        param = parsed.param;
+      }
       if (param) {
         const taken = docParamNames(docRef.current.tree, s.editStepId);
-        const own = s.model.dimensions.filter((d, i) => !(box.kind === "dimension" && "index" in box && box.index === i)).map((d) => d.param);
+        const own = s.model.dimensions.filter((d, i) => i !== dimIndex).map((d) => d.param);
         if (taken.has(param) || own.includes(param)) return t("cad.skEditor.value.error.repeated");
       }
-      if (box.kind === "dimension" && "index" in box && box.index !== undefined) {
-        const dims = s.model.dimensions.map((d, i): SkDimension => (i === box.index ? { ...d, value, ...(param ? { param } : {}) } : d));
+      if (dimIndex !== null) {
+        const self = s.model.dimensions[dimIndex];
+        // La cota con nombre que deja de llamarse así (se liga a otro, o se renombra) no puede
+        // dejar colgadas a las que la siguen desde OTRO boceto; las de este se renombran con ella.
+        const loses = self?.param && (link || (param && param !== self.param)) ? self.param : null;
+        if (loses && isLinkTarget(docRef.current.tree, loses, s.editStepId)) return t("cad.skEditor.value.error.paramInUse", { name: loses });
+        if (loses && link && s.model.dimensions.some((d) => d.link === loses)) return t("cad.skEditor.value.error.paramInUse", { name: loses });
+        const dims = s.model.dimensions.map((d, i): SkDimension => {
+          if (i === dimIndex) {
+            if (link) return { kind: d.kind, refs: d.refs, value, link };
+            const { link: _unlinked, ...rest } = d; // un número tecleado suelta la ligadura
+            void _unlinked;
+            return { ...rest, value, ...(param ? { param } : {}) };
+          }
+          return loses && param && d.link === loses ? { ...d, link: param } : d;
+        });
         const next = { ...s.model, dimensions: dims };
-        if (!commit(next, { strict: true, what: t(`cad.skEditor.dim.${dims[box.index].kind}`) })) return t("cad.skEditor.value.error.conflict");
+        if (!commit(next, { strict: true, what: t(`cad.skEditor.dim.${dims[dimIndex].kind}`) })) return t("cad.skEditor.value.error.conflict");
         setValueBox(null);
         return null;
       }
@@ -751,7 +811,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       const withDim = (created: { model: SketchModel; ids: string[] }, mk: (ids: string[]) => SkDimension) => {
         if (!created.ids.length) return created;
         const d = mk(created.ids);
-        return { ...created, model: { ...created.model, dimensions: [...created.model.dimensions, { ...d, ...(param ? { param } : {}) }] } };
+        return { ...created, model: { ...created.model, dimensions: [...created.model.dimensions, { ...d, ...(param ? { param } : link ? { link } : {}) }] } };
       };
       let created: { model: SketchModel; ids: string[] } | null = null;
       if (tool.name === "line") {
@@ -776,7 +836,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       resetTool();
       return null;
     },
-    [t, docRef, commit, selection, addDrawn, resetTool, tool, cursor, offsetAim.toward],
+    [t, docRef, commit, selection, addDrawn, resetTool, tool, cursor, offsetAim.toward, paramValuesOf],
   );
 
   const editDimension = useCallback(
@@ -784,7 +844,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       const s = sessionRef.current;
       const d = s?.model.dimensions[index];
       if (!s || !d) return;
-      setValueBox({ kind: "dimension", label: t(`cad.skEditor.dim.${d.kind}`), initial: d.param ? `${d.param} = ${fmt(d.value)}` : fmt(d.value), index, anchor, error: null });
+      setValueBox({ kind: "dimension", label: t(`cad.skEditor.dim.${d.kind}`), initial: d.link ? d.link : d.param ? `${d.param} = ${fmt(d.value)}` : fmt(d.value), index, anchor, error: null });
     },
     [t],
   );
@@ -804,6 +864,39 @@ export function useSketchEditor(o: SketchEditorOptions) {
       commit({ ...s.model, dimensions: s.model.dimensions.filter((_, i) => i !== index) });
     },
     [commit],
+  );
+
+  // ── Curvas (biblioteca NACA, ficheros) ──────────────────────────────────────
+  /** Abre el panel: recoloca la curva seleccionada si la hay; si no, inserta una nueva. */
+  const openCurves = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s) return;
+    const id = selection.map((r) => splitRef(r).id).find((x) => entityById(s.model, x)?.curve);
+    setCurves({ edit: id ? curveAt(s.model, id) : null });
+    setPicking(false);
+    setNotice(null);
+    resetTool("select");
+  }, [selection, resetTool]);
+
+  const closeCurves = useCallback(() => {
+    setCurves(null);
+    setPicking(false);
+  }, []);
+
+  /** Inserta (o recoloca, con `group`) la curva; devuelve el texto del error o null. */
+  const applyCurve = useCallback(
+    (shape: CurveShape, pl: Placement, meta: Omit<CurveMeta, keyof Placement>, group: string | null): string | null => {
+      const s = sessionRef.current;
+      if (!s || readOnly) return null;
+      const next = group ? replaceCurve(s.model, group, shape, pl, meta) : insertCurve(s.model, shape, pl, meta);
+      const total = contourPointTotal(sketchContours(next.model).contours);
+      if (total > MAX_CONTOUR_POINTS) return t("cad.skCurves.error.tooMany", { n: total, max: MAX_CONTOUR_POINTS });
+      commit(next.model);
+      setSelection(next.ids);
+      closeCurves();
+      return null;
+    },
+    [readOnly, commit, closeCurves, t],
   );
 
   // ── Finalizar / Cancelar / deshacer ─────────────────────────────────────────
@@ -851,9 +944,21 @@ export function useSketchEditor(o: SketchEditorOptions) {
   }, [shellRef, contours, blockReason, unchanged, close, t]);
 
   const cancel = useCallback(() => {
+    setConfirmExit(false);
     shellRef.current?.cancelCurrent();
     close();
   }, [shellRef, close]);
+
+  /**
+   * Salir sin guardar pide confirmación si el boceto tiene cambios: un Esc de más (o el botón
+   * Cancelar) tiraba todo lo dibujado sin avisar. Sin cambios sale directamente.
+   */
+  const requestCancel = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s) return;
+    if (sameModel(s.model, s.original)) cancel();
+    else setConfirmExit(true);
+  }, [cancel]);
 
   const undo = useCallback(() => {
     const s = sessionRef.current;
@@ -889,6 +994,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
           return null;
         case "sk.offset":
         case "sk.mirror":
+        case "sk.curves":
           return null;
         default:
           return TOOL_OF_ACTION[action] ? null : "cad.disabled.notInClient";
@@ -901,7 +1007,25 @@ export function useSketchEditor(o: SketchEditorOptions) {
     (action: string) => {
       const s = sessionRef.current;
       if (!s) return;
+      // Con la confirmación de salida abierta, Esc e Intro la cierran («seguir editando») y el
+      // resto de atajos no hace nada: descartar exige pulsar su botón.
+      if (confirmExit) {
+        if (action === "cancel" || action === "sk.cancel" || action === "accept" || action === "sk.finish") setConfirmExit(false);
+        return;
+      }
+      // Con el panel «Curvas» abierto, Esc lo cierra (primero deja de elegir el punto de inserción).
+      if (curves && (action === "cancel" || action === "sk.cancel")) {
+        if (picking) setPicking(false);
+        else closeCurves();
+        return;
+      }
+      // Intro o Supr con el foco fuera del panel no terminan el boceto ni borran la selección a
+      // medias de insertar: se inserta con el botón del panel (o Intro dentro de él).
+      if (curves && (action === "accept" || action === "sk.finish" || action === "delete")) return;
       switch (action) {
+        case "sk.curves":
+          openCurves();
+          return;
         case "undo":
           undo();
           return;
@@ -932,7 +1056,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
             setSelection([]);
             return;
           }
-          cancel();
+          requestCancel();
           return;
         default: {
           const name = TOOL_OF_ACTION[action];
@@ -940,7 +1064,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
         }
       }
     },
-    [undo, redo, selection, commit, endTool, finish, cancel, setTool],
+    [undo, redo, selection, commit, endTool, finish, requestCancel, setTool, confirmExit, curves, picking, closeCurves, openCurves],
   );
 
   const bridge = useMemo<ShellSketchBridge>(
@@ -982,9 +1106,26 @@ export function useSketchEditor(o: SketchEditorOptions) {
     removeConstraint,
     removeDimension,
     finish,
-    cancel,
+    /** Cancelar desde la interfaz: pide confirmación si hay cambios. */
+    cancel: requestCancel,
+    confirmExit,
+    keepEditing: () => setConfirmExit(false),
+    /** Descarta los cambios y sale (lo confirma el diálogo). */
+    discard: cancel,
+    finishFromConfirm: () => {
+      setConfirmExit(false);
+      finish();
+    },
     setTool,
     dragging: drag !== null,
+    // Curvas
+    curves,
+    openCurves,
+    closeCurves,
+    applyCurve,
+    picking,
+    setPicking,
+    picked,
   };
 }
 

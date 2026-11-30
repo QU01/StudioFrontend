@@ -1639,6 +1639,16 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     },
   ]);
   assert.deepEqual(spec.requirements[0].function_ids, ["F-9"]);
+
+  // Un formulario 1.1 no escribe la arquitectura ni `function_ids`, aunque tenga filas (el esquema 1.1 lo rechaza).
+  const f11 = load(toySpec11());
+  f11.functions = nuevo.functions;
+  f11.logical_elements = nuevo.logical_elements;
+  f11.allocations_arch = nuevo.allocations_arch;
+  f11.requirements[0].values.function_ids = ["F-9"];
+  const out11 = specFromForm(f11);
+  for (const k of ["functions", "logical_elements", "allocations_arch"]) assert.ok(!(k in out11), k);
+  assert.ok(!("function_ids" in out11.requirements[0]));
 }
 
 // Campos que se conservan sin editar en la arquitectura.
@@ -1676,6 +1686,11 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(e("allocations_arch", a1.key, "target_kind"), "required");
   a1.values = { ...a1.values, source_kind: "function" };
   assert.equal(e("allocations_arch", a1.key, "target_kind"), undefined);
+  // Un `source_kind` que coincide con una clave del prototipo no cuela como par válido.
+  for (const kind of ["constructor", "toString", "__proto__", ""]) {
+    a1.values = { ...a1.values, source_kind: kind };
+    assert.equal(e("allocations_arch", a1.key, "source_kind"), "required", kind);
+  }
 
   const orden = load(toySpec21());
   orden.requirements[0].values.texto = "";

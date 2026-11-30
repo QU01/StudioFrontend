@@ -41,8 +41,17 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
-import { isSpec20 } from "@/lib/systemsModel";
-import type { Finding, PublishSuccess, SystemSpecJson, ValidateResponse } from "@/lib/systemsTypes";
+import { inheritanceValueText, isSpec20 } from "@/lib/systemsModel";
+import type {
+  CampaignInheritanceComponentDiff,
+  CampaignInheritanceComponentRow,
+  CampaignInheritanceMissingDatum,
+  CampaignInheritancePreview,
+  Finding,
+  PublishSuccess,
+  SystemSpecJson,
+  ValidateResponse,
+} from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
 
@@ -340,6 +349,9 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
             sectionLabel={sectionLabel}
           />
         ) : null}
+        {form.origin && result?.herencia_campana ? (
+          <CampaignInheritanceCard preview={result.herencia_campana} base={`v${form.origin.version}`} />
+        ) : null}
         {form.origin ? (
           <SysCard>
             <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0, color: "var(--ink-primary)" }}>
@@ -583,5 +595,244 @@ function DiffBlock({ rows }: { rows: DiffSectionRows }) {
         </ul>
       ) : null}
     </section>
+  );
+}
+
+// ── Herencia de campaña (D-439..D-442) ───────────────────────────────────────
+//
+// `herencia_campana` de `POST /validate`: si la campaña de la versión copiada puede reutilizarse sin
+// volver a ejecutarla. Si no procede (D-441) se lista cada diferencia «componente · etiqueta · antes →
+// después» y cada dato ausente con su componente; si procede (D-442), la campaña de origen,
+// verificados/total y la comparación desplegable por componente. Los valores llegan crudos (`unknown`)
+// y se pintan con `inheritanceValueText` como texto de React (T-21-25).
+
+function listOf<T>(v: T[] | null | undefined): T[] {
+  return Array.isArray(v) ? v : [];
+}
+
+const cellStyle: CSSProperties = {
+  padding: "4px 8px",
+  fontSize: 12,
+  textAlign: "left",
+  verticalAlign: "top",
+  borderTop: "1px solid var(--sys-divider)",
+  overflowWrap: "anywhere",
+};
+const headStyle: CSSProperties = { ...cellStyle, fontWeight: 600, color: "var(--ink-muted)", borderTop: "none" };
+
+function CampaignInheritanceCard({ preview, base }: { preview: CampaignInheritancePreview; base: string }) {
+  const t = useT();
+  const k = (key: string, vars?: Record<string, string | number>) => t(`systems.review.inheritance.${key}`, vars);
+  const componentes = listOf(preview.componentes);
+  const bloqueos = listOf(preview.bloqueos);
+  const diffs = componentes.flatMap((c) => listOf(c.diferencias));
+  const missing = componentes.flatMap((c) => listOf(c.datos_ausentes));
+  const origin = preview.campana_origen;
+  const procede = preview.procede === true;
+
+  const diffText = (d: CampaignInheritanceComponentDiff) => {
+    const vars = {
+      component: d.componente || d.node_id,
+      field: d.etiqueta || d.campo,
+      before: inheritanceValueText(d.antes),
+      after: inheritanceValueText(d.despues),
+    };
+    return d.unidad ? k("differenceUnit", { ...vars, unit: d.unidad }) : k("difference", vars);
+  };
+  const missingText = (m: CampaignInheritanceMissingDatum) =>
+    k("missing", { component: m.componente || m.node_id, datum: m.dato, reason: m.motivo });
+
+  return (
+    <SysCard>
+      <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
+        <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0, color: "var(--ink-primary)", marginRight: 8 }}>{k("title")}</h2>
+        {procede ? (
+          <StatusChip tone="success" icon={CircleCheck} label={k("inheritable")} />
+        ) : (
+          <StatusChip tone="warning" icon={CircleAlert} label={k("newCampaign")} />
+        )}
+      </div>
+      <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "4px 0 12px" }}>{k("hint", { base })}</p>
+
+      <div className="flex flex-col" style={{ gap: 12 }}>
+        <div style={{ fontSize: 14, display: "flex", flexDirection: "column", gap: 2 }}>
+          {origin ? (
+            <>
+              <span>{k("origin", { id: origin.campaign_id })}</span>
+              {origin.baseline ? (
+                <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                  {k("originBaseline", { ref: `${origin.baseline.name}@${origin.baseline.version}` })}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <span style={{ color: "var(--ink-muted)" }}>{k("noOrigin")}</span>
+          )}
+          {procede ? (
+            <span>{k("verified", { n: preview.verificados, total: preview.total_componentes })}</span>
+          ) : null}
+        </div>
+
+        {procede ? <Notice tone="info">{k("g2Note")}</Notice> : null}
+
+        {!procede && bloqueos.length > 0 ? (
+          <section>
+            <h3 style={inhHeading}>{k("blockersTitle")}</h3>
+            <ul style={{ ...listStyle, gap: 4 }}>
+              {bloqueos.map((b, i) => (
+                <li key={i} style={{ fontSize: 14 }}>
+                  {b.campo || b.regla ? (
+                    <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-muted)" }}>
+                      {[b.campo, b.regla].filter(Boolean).join(" · ")}
+                      {" — "}
+                    </span>
+                  ) : null}
+                  {b.mensaje}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {!procede && diffs.length > 0 ? (
+          <section>
+            <h3 style={inhHeading}>{k("differencesTitle")}</h3>
+            <ul style={{ ...listStyle, gap: 4 }}>
+              {diffs.map((d, i) => (
+                <li key={i} style={{ fontSize: 14, overflowWrap: "anywhere" }}>
+                  {diffText(d)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {!procede && missing.length > 0 ? (
+          <section>
+            <h3 style={inhHeading}>{k("missingTitle")}</h3>
+            <ul style={{ ...listStyle, gap: 4 }}>
+              {missing.map((m, i) => (
+                <li key={i} style={{ fontSize: 14, overflowWrap: "anywhere" }}>
+                  {missingText(m)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {procede ? (
+          componentes.length === 0 ? (
+            <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>{k("noComponents")}</span>
+          ) : (
+            <div className="flex flex-col" style={{ gap: 8 }}>
+              {componentes.map((c, i) => (
+                <InheritanceComponentDetails key={`${c.node_id}-${i}`} row={c} />
+              ))}
+            </div>
+          )
+        ) : null}
+      </div>
+    </SysCard>
+  );
+}
+
+const inhHeading: CSSProperties = { fontSize: 14, fontWeight: 600, margin: "0 0 6px", color: "var(--ink-primary)" };
+
+/** Comparación desplegable de un componente: entradas de cálculo y requisitos efectivos (D-442). */
+function InheritanceComponentDetails({ row }: { row: CampaignInheritanceComponentRow }) {
+  const t = useT();
+  const k = (key: string) => t(`systems.review.inheritance.${key}`);
+  const [open, setOpen] = useState(false);
+  const entradas = listOf(row.entradas);
+  const requisitos = listOf(row.requisitos);
+  const sameChip = (igual: boolean) =>
+    igual ? (
+      <StatusChip tone="success" icon={CircleCheck} label={k("same")} />
+    ) : (
+      <StatusChip tone="warning" icon={CircleAlert} label={k("differs")} />
+    );
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      style={{ border: "1px solid var(--sys-divider)", borderRadius: 10, padding: "8px 12px" }}
+    >
+      <summary className={FOCUS_RING} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 14, fontWeight: 600 }}>{row.nombre || row.node_id}</span>
+        <span style={{ fontFamily: MONO, fontSize: 12, color: "var(--ink-muted)" }}>{row.node_id}</span>
+        {row.coincide ? (
+          <StatusChip tone="success" icon={CircleCheck} label={k("componentMatches")} />
+        ) : (
+          <StatusChip tone="warning" icon={CircleAlert} label={k("componentDiffers")} />
+        )}
+        <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>{open ? k("hideInputs") : k("showInputs")}</span>
+      </summary>
+      <div className="flex flex-col" style={{ gap: 12, marginTop: 8 }}>
+        <section>
+          <h4 style={{ ...inhHeading, fontSize: 12 }}>{k("inputsTitle")}</h4>
+          {entradas.length === 0 ? (
+            <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>{k("noInputs")}</span>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th style={headStyle}>{k("colField")}</th>
+                  <th style={headStyle}>{k("colBefore")}</th>
+                  <th style={headStyle}>{k("colAfter")}</th>
+                  <th style={headStyle}>{k("colUnit")}</th>
+                  <th style={headStyle} aria-label={k("same")} />
+                </tr>
+              </thead>
+              <tbody>
+                {entradas.map((e, i) => (
+                  <tr key={i}>
+                    <td style={cellStyle}>
+                      {e.etiqueta || e.campo}
+                      {e.etiqueta && e.campo ? (
+                        <span style={{ fontFamily: MONO, color: "var(--ink-muted)" }}> · {e.campo}</span>
+                      ) : null}
+                    </td>
+                    <td style={{ ...cellStyle, fontFamily: MONO }}>{inheritanceValueText(e.antes)}</td>
+                    <td style={{ ...cellStyle, fontFamily: MONO }}>{inheritanceValueText(e.despues)}</td>
+                    <td style={{ ...cellStyle, fontFamily: MONO }}>{e.unidad ?? "—"}</td>
+                    <td style={cellStyle}>{sameChip(e.igual === true)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+        {requisitos.length > 0 ? (
+          <section>
+            <h4 style={{ ...inhHeading, fontSize: 12 }}>{k("requirementsTitle")}</h4>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th style={headStyle}>{k("colRequirement")}</th>
+                  <th style={headStyle}>{k("colBefore")}</th>
+                  <th style={headStyle}>{k("colAfter")}</th>
+                  <th style={headStyle}>{k("colUnit")}</th>
+                  <th style={headStyle} aria-label={k("same")} />
+                </tr>
+              </thead>
+              <tbody>
+                {requisitos.map((r, i) => (
+                  <tr key={i}>
+                    <td style={cellStyle}>
+                      <span style={{ fontFamily: MONO }}>{r.id}</span>
+                      {r.etiqueta ? <span> · {r.etiqueta}</span> : null}
+                    </td>
+                    <td style={{ ...cellStyle, fontFamily: MONO }}>{r.antes ?? "—"}</td>
+                    <td style={{ ...cellStyle, fontFamily: MONO }}>{r.despues ?? "—"}</td>
+                    <td style={{ ...cellStyle, fontFamily: MONO }}>{r.unidad ?? "—"}</td>
+                    <td style={cellStyle}>{sameChip(r.igual === true)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+      </div>
+    </details>
   );
 }

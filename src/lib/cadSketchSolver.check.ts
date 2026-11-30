@@ -238,6 +238,43 @@ ok(off.ids.length === 4, "equidistancia: 4 copias");
 const offC = sketchContours({ ...off.model, entities: off.model.entities.filter((e) => off.ids.includes(e.id)), constraints: [] });
 ok(offC.contours.length === 1 && offC.problems.length === 0, "equidistancia: las copias forman un contorno cerrado");
 
+// Curva en S (recta + dos arcos tangentes de curvatura opuesta): toda la cadena sale por el MISMO
+// lado, el de `toward`. Antes cada arco iba hacia «radio mayor» y la copia cruzaba de lado.
+const sCurve: SketchModel = {
+  entities: [
+    { id: "l1", kind: "line", a: [-10, -10], b: [0, 0] },
+    { id: "a1", kind: "arc", c: [0, 10], a: [0, 0], b: [0, 20] }, // panza a la derecha
+    { id: "a2", kind: "arc", c: [0, 30], a: [0, 40], b: [0, 20] }, // panza a la izquierda
+  ],
+  constraints: [],
+  dimensions: [],
+};
+const radiusOf = (mm: SketchModel, id: string) => {
+  const e = mm.entities.find((x) => x.id === id)!;
+  return Math.hypot(e.a![0] - e.c![0], e.a![1] - e.c![1]);
+};
+const sRight = offset(sCurve, ["l1", "a1", "a2"], 2, [15, 10]);
+ok(sRight.ids.length === 3, "equidistancia en S: 3 copias");
+const [rl, ra1, ra2] = sRight.ids;
+ok(Math.abs(radiusOf(sRight.model, ra1) - 12) < 1e-9 && Math.abs(radiusOf(sRight.model, ra2) - 8) < 1e-9, "equidistancia en S a la derecha: el arco de panza derecha crece (12) y el otro mengua (8)");
+const eA1 = sRight.model.entities.find((e) => e.id === ra1)!;
+const eA2 = sRight.model.entities.find((e) => e.id === ra2)!;
+const eL = sRight.model.entities.find((e) => e.id === rl)!;
+closeP(eA1.b!, [0, 22], "equidistancia en S: el primer arco acaba en la unión desplazada");
+closeP(eA2.b!, [0, 22], "equidistancia en S: el segundo arco empieza en la misma unión");
+closeP(eL.b!, eA1.a!, "equidistancia en S: la recta se recorta hasta el arco");
+ok(sRight.model.constraints.filter((c) => c.kind === "coincident").length === 2, "equidistancia en S: dos uniones coincidentes");
+ok(sketchStatus(sRight.model).conflicts.length === 0, "equidistancia en S: las restricciones se cumplen sin mover nada");
+const sLeft = offset(sCurve, ["l1", "a1", "a2"], 2, [-15, 10]);
+ok(Math.abs(radiusOf(sLeft.model, sLeft.ids[1]) - 8) < 1e-9 && Math.abs(radiusOf(sLeft.model, sLeft.ids[2]) - 12) < 1e-9, "equidistancia en S a la izquierda: los radios se invierten (8 y 12)");
+// El orden en que se eligen los tramos no cambia el lado.
+const sShuffled = offset(sCurve, ["a2", "l1", "a1"], 2, [15, 10]);
+const byOrig = (mm: SketchModel, orig: string) => mm.constraints.find((c) => c.kind === "concentric" && c.refs[0] === orig)!.refs[1];
+ok(Math.abs(radiusOf(sShuffled.model, byOrig(sShuffled.model, "a1")) - 12) < 1e-9 && Math.abs(radiusOf(sShuffled.model, byOrig(sShuffled.model, "a2")) - 8) < 1e-9, "equidistancia en S: el lado no depende del orden de selección");
+// Un círculo: fuera ⇒ mayor, dentro ⇒ menor.
+const offCirc = addCircle(EMPTY_SKETCH, [0, 0], 10);
+ok(Math.abs(offset(offCirc.model, offCirc.ids, 3, [20, 0]).model.entities[1].r! - 13) < 1e-9 && Math.abs(offset(offCirc.model, offCirc.ids, 3, [1, 0]).model.entities[1].r! - 7) < 1e-9, "equidistancia de un círculo: hacia fuera 13, hacia dentro 7");
+
 const mir = mirror(addLine(EMPTY_SKETCH, [2, 1], [5, 4]).model, ["l1"], "axis_y");
 const mm = mir.model.entities.find((e) => e.id === mir.ids[0])!;
 closeP(mm.a!, [-2, 1], "simetría: reflejo del inicio");

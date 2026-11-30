@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import type { PlaneFrame } from "@/lib/cadSketch";
-import { addArc3, addCircle, addPolygon, addRect, addSlot, addSpline } from "@/lib/cadSketchEdit";
+import { addArc3, addCircle, addPolygon, addRect, addSlot, addSpline, offset as offsetEntities } from "@/lib/cadSketchEdit";
 import {
   arcMid,
   circleOf,
@@ -212,6 +212,16 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
       case "spline":
         preview = addSpline(EMPTY_SKETCH, [...tp, cur]).model;
         break;
+    }
+  }
+  // Equidistancia: lo que se va a crear, con la distancia tecleada y hacia el lado del cursor.
+  if (ed.tool.name === "offset" && ed.valueBox?.kind === "offset" && ed.session) {
+    const typed = /-?\d+(?:[.,]\d+)?\s*$/.exec(ed.offsetAim.text ?? ed.valueBox.initial)?.[0].replace(",", ".");
+    const value = Math.abs(Number(typed));
+    if (Number.isFinite(value) && value > 0) {
+      const ids = [...new Set(ed.selection.map((r) => splitRef(r).id))];
+      const made = offsetEntities(ed.session.model, ids, value, ed.offsetAim.toward ?? undefined);
+      preview = { ...EMPTY_SKETCH, entities: made.model.entities.filter((e) => made.ids.includes(e.id)) };
     }
   }
 
@@ -483,19 +493,22 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
             return ed.submitValue(text.trim() ? text : (box?.initial ?? ""), box ?? { kind: "draw" });
           }}
           onCancel={() => (box ? ed.closeValueBox() : ed.endTool())}
+          onChange={box?.kind === "offset" ? ed.setOffsetText : undefined}
         />
       ) : null}
     </div>
   );
 }
 
-function ValueBoxView({ at, label, initial, placeholder, onSubmit, onCancel }: {
+function ValueBoxView({ at, label, initial, placeholder, onSubmit, onCancel, onChange }: {
   at: [number, number];
   label: string;
   initial: string;
   placeholder: string;
   onSubmit: (text: string) => string | null;
   onCancel: () => void;
+  /** Texto tal como se teclea (la equidistancia lo usa para su vista previa). */
+  onChange?: (text: string) => void;
 }) {
   const t = useT();
   const [text, setText] = useState(initial);
@@ -521,6 +534,7 @@ function ValueBoxView({ at, label, initial, placeholder, onSubmit, onCancel }: {
           onChange={(e) => {
             setText(e.target.value);
             setError(null);
+            onChange?.(e.target.value);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {

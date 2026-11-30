@@ -208,6 +208,9 @@ export function useSketchEditor(o: SketchEditorOptions) {
   const [valueBox, setValueBox] = useState<ValueBox | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ ref: string; base: SketchModel } | null>(null);
+  // Equidistancia: hacia qué lado sale la copia (`toward` = cursor; un clic lo fija) y el texto
+  // tecleado en la caja, para que la vista previa enseñe lo que se va a crear.
+  const [offsetAim, setOffsetAim] = useState<{ toward: P2 | null; locked: boolean; text: string | null }>({ toward: null, locked: false, text: null });
   const [pendingFace, setPendingFace] = useState(false);
   const sessionRef = useRef(session);
   useEffect(() => {
@@ -408,6 +411,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
         if (!selection.length) setNotice(t("cad.skEditor.notice.nothingSelected"));
         else {
           setToolState({ name, pts: [], snaps: [], chainFrom: null, picks: [] });
+          setOffsetAim((a) => ({ toward: a.toward, locked: false, text: null }));
           setValueBox({ kind: "offset", label: t("cad.skEditor.value.distance"), initial: "5", anchor: [0, 0], error: null });
           return;
         }
@@ -436,6 +440,8 @@ export function useSketchEditor(o: SketchEditorOptions) {
         put({ ...s, model: res.model, status: res.status });
         return;
       }
+      // Equidistancia: la copia sale hacia el lado del cursor hasta que un clic lo fija.
+      if (tool.name === "offset") setOffsetAim((a) => (a.locked ? a : { ...a, toward: q }));
       const drawing = tool.name !== "select" && !tool.name.startsWith("c:") && !["dimension", "trim", "mirror", "fillet", "project", "offset"].includes(tool.name);
       const sn = drawing ? snapAt(q, tol) : { snap: { p: q, kind: "free" as const }, guides: [] };
       setCursor({ q, snap: sn.snap, guides: sn.guides });
@@ -598,7 +604,11 @@ export function useSketchEditor(o: SketchEditorOptions) {
         projectAt(q, tol);
         return;
       }
-      if (name === "offset") return;
+      if (name === "offset") {
+        // Un clic fija el lado (otro clic lo cambia); el valor se teclea y se acepta con Intro.
+        setOffsetAim((a) => ({ ...a, toward: q, locked: true }));
+        return;
+      }
       // Herramientas de dibujo.
       const sn = snapAt(q, tol).snap;
       const p = sn.p;
@@ -719,7 +729,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
         const ids = [...new Set(selection.map((r) => splitRef(r).id))].filter((id) => entityById(s.model, id));
         if (!ids.length) return t("cad.skEditor.notice.nothingSelected");
         if (!value) return t("cad.skEditor.value.error.negativo");
-        addDrawn(offsetEntities(s.model, ids, value));
+        addDrawn(offsetEntities(s.model, ids, Math.abs(value), offsetAim.toward ?? undefined));
         setValueBox(null);
         resetTool("select");
         return null;
@@ -766,7 +776,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       resetTool();
       return null;
     },
-    [t, docRef, commit, selection, addDrawn, resetTool, tool, cursor],
+    [t, docRef, commit, selection, addDrawn, resetTool, tool, cursor, offsetAim.toward],
   );
 
   const editDimension = useCallback(
@@ -966,6 +976,8 @@ export function useSketchEditor(o: SketchEditorOptions) {
     endTool,
     submitValue,
     closeValueBox: () => setValueBox(null),
+    offsetAim,
+    setOffsetText: (text: string) => setOffsetAim((a) => (a.text === text ? a : { ...a, text })),
     editDimension,
     removeConstraint,
     removeDimension,

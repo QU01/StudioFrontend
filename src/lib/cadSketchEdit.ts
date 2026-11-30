@@ -606,61 +606,176 @@ export function trim(m: SketchModel, id: string, q: P2): SketchModel | null {
 
 // ── Equidistancia ─────────────────────────────────────────────────────────────────
 
+/** Un tramo de una cadena y el sentido en que se recorre (`fwd`: de `a` a `b`). */
+interface ChainItem {
+  e: SkEntity;
+  fwd: boolean;
+}
+
+const JOIN_TOL = 1e-6;
+
+function chainStart(it: ChainItem): P2 {
+  return it.fwd ? it.e.a! : it.e.b!;
+}
+
+function chainEnd(it: ChainItem): P2 {
+  return it.fwd ? it.e.b! : it.e.a!;
+}
+
+/** Agrupa rectas y arcos en cadenas por extremos comunes, con un sentido de recorrido coherente. */
+function chainsOf(src: readonly SkEntity[]): ChainItem[][] {
+  const left = src.filter((e) => e.kind === "line" || e.kind === "arc");
+  const chains: ChainItem[][] = [];
+  while (left.length) {
+    const chain: ChainItem[] = [{ e: left.shift()!, fwd: true }];
+    for (let grew = true; grew; ) {
+      grew = false;
+      const tail = chainEnd(chain[chain.length - 1]);
+      const head = chainStart(chain[0]);
+      for (let i = 0; i < left.length; i++) {
+        const e = left[i];
+        if (dist(e.a!, tail) < JOIN_TOL) chain.push({ e, fwd: true });
+        else if (dist(e.b!, tail) < JOIN_TOL) chain.push({ e, fwd: false });
+        else if (dist(e.b!, head) < JOIN_TOL) chain.unshift({ e, fwd: true });
+        else if (dist(e.a!, head) < JOIN_TOL) chain.unshift({ e, fwd: false });
+        else continue;
+        left.splice(i, 1);
+        grew = true;
+        break;
+      }
+    }
+    chains.push(chain);
+  }
+  return chains;
+}
+
+/** +1 si `q` queda a la izquierda del tramo según su recorrido; −1 si queda a la derecha. */
+function sideOf(it: ChainItem, q: P2): 1 | -1 {
+  const e = it.e;
+  // Recta: producto vectorial con a→b. Arco (antihorario de a a b): dentro del radio = izquierda.
+  const s = e.kind === "line" ? cross(sub(e.b!, e.a!), sub(q, e.a!)) : arcRadius(e) - dist(q, e.c!);
+  const own = s >= 0 ? 1 : -1;
+  return it.fwd ? own : own === 1 ? -1 : 1;
+}
+
+/** Copia de un tramo a distancia `s` (positiva = izquierda del recorrido); null si el arco se anula. */
+function offsetItem(it: ChainItem, s: number): SkEntity | null {
+  const e = it.e;
+  const k = it.fwd ? s : -s; // con signo respecto al sentido propio a→b de la entidad
+  if (e.kind === "line") {
+    const u = unitOf(sub(e.b!, e.a!));
+    const n: P2 = [-u[1] * k, u[0] * k];
+    return { id: "", kind: "line", a: add(e.a!, n), b: add(e.b!, n) };
+  }
+  const r0 = arcRadius(e);
+  const r = r0 - k; // la izquierda de un arco antihorario mira a su centro
+  if (!(r > EPS)) return null;
+  const f = r / r0;
+  return { id: "", kind: "arc", c: e.c!, a: add(e.c!, scale(sub(e.a!, e.c!), f)), b: add(e.c!, scale(sub(e.b!, e.c!), f)) };
+}
+
+/** Cortes de las curvas portadoras (recta infinita, circunferencia completa) de dos copias. */
+function carrierHits(a: SkEntity, b: SkEntity): P2[] {
+  if (a.kind === "line" && b.kind === "line") {
+    const p = lineLine(a.a!, a.b!, b.a!, b.b!);
+    return p ? [p] : [];
+  }
+  if (a.kind === "line") return lineCircle(a.a!, a.b!, b.c!, arcRadius(b));
+  if (b.kind === "line") return lineCircle(b.a!, b.b!, a.c!, arcRadius(a));
+  return circleCircle(a.c!, arcRadius(a), b.c!, arcRadius(b));
+}
+
 /**
- * Copia equidistante de las entidades `ids` a distancia `d` (con signo: lado izquierdo de cada
- * línea, o radio mayor). Las líneas contiguas se prolongan hasta cortarse y quedan coincidentes;
- * cada copia lleva una restricción de paralela (línea) o concéntrica (arco, círculo).
+ * Copia equidistante de las entidades `ids` a distancia `d`.
+ *
+ * Las rectas y los arcos que comparten extremos forman una CADENA y se desplazan todos hacia el
+ * MISMO lado del recorrido (antes cada arco iba hacia «radio mayor», y en una curva en S un tramo
+ * salía por un lado y el siguiente por el contrario). El lado lo da `toward` —un punto del plano,
+ * normalmente el cursor: la copia sale hacia donde está respecto al tramo más cercano—; sin
+ * `toward` manda el signo de `d` (positivo = izquierda del recorrido; en un círculo, radio mayor).
+ *
+ * Los tramos contiguos se recortan o prolongan hasta su corte y quedan coincidentes; si las copias
+ * no se cortan, se dejan sueltas en vez de forzar una unión imposible. Cada copia lleva paralela
+ * (recta) o concéntrica (arco, círculo) con su original.
  */
-export function offset(m: SketchModel, ids: readonly string[], d: number): Created {
+export function offset(m: SketchModel, ids: readonly string[], d: number, toward?: P2): Created {
   const src = ids.map((id) => entityById(m, id)).filter((e): e is SkEntity => !!e && e.kind !== "point" && e.kind !== "spline");
   if (!src.length || Math.abs(d) < EPS) return { model: m, ids: [] };
   const taken = new Set<string>();
   const out: SkEntity[] = [];
   const cs: SkConstraint[] = [];
-  const pairs: Array<[SkEntity, SkEntity]> = [];
-  for (const e of src) {
-    const id = newId(m, e.kind === "line" ? "l" : e.kind === "arc" ? "a" : "c", taken);
+  let dimPair: [SkEntity, SkEntity] | null = null;
+  const fresh = (kind: string): string => {
+    const id = newId(m, kind === "line" ? "l" : kind === "arc" ? "a" : "c", taken);
     taken.add(id);
-    let n: SkEntity;
-    if (e.kind === "line") {
-      const u = unitOf(sub(e.b!, e.a!));
-      const nrm: P2 = [-u[1] * d, u[0] * d];
-      n = { id, kind: "line", a: add(e.a!, nrm), b: add(e.b!, nrm) };
-      cs.push({ kind: "parallel", refs: [e.id, id] });
-    } else {
-      const r0 = e.kind === "circle" ? e.r! : arcRadius(e);
-      const r = r0 + d;
-      if (!(r > EPS)) continue;
-      if (e.kind === "circle") n = { id, kind: "circle", c: e.c!, r };
-      else {
-        const k = r / r0;
-        n = { id, kind: "arc", c: e.c!, a: add(e.c!, scale(sub(e.a!, e.c!), k)), b: add(e.c!, scale(sub(e.b!, e.c!), k)) };
-      }
-      cs.push({ kind: "concentric", refs: [e.id, id] });
-    }
-    out.push(n);
-    pairs.push([e, n]);
-  }
-  // Uniones: dos originales que compartían un extremo ⇒ sus copias se unen (líneas: en el corte).
-  for (let i = 0; i < pairs.length; i++) {
-    for (let j = 0; j < pairs.length; j++) {
-      if (i === j) continue;
-      const [ei, ni] = pairs[i];
-      const [ej, nj] = pairs[j];
-      if (!ei.b || !ej.a || dist(ei.b, ej.a) > 1e-6) continue;
-      if (ni.kind === "line" && nj.kind === "line") {
-        const p = lineLine(ni.a!, ni.b!, nj.a!, nj.b!);
-        if (p) {
-          ni.b = p;
-          nj.a = p;
+    return id;
+  };
+
+  for (const chain of chainsOf(src)) {
+    let s = d;
+    if (toward) {
+      let best = chain[0];
+      let bd = Infinity;
+      for (const it of chain) {
+        const dd = nearestOnEntity(it.e, toward).d;
+        if (dd < bd) {
+          bd = dd;
+          best = it;
         }
       }
-      cs.push({ kind: "coincident", refs: [`${ni.id}.end`, `${nj.id}.start`] });
+      s = Math.abs(d) * sideOf(best, toward);
     }
+    const made = chain.map((it): { it: ChainItem; n: SkEntity } | null => {
+      const n = offsetItem(it, s);
+      if (!n) return null;
+      n.id = fresh(n.kind);
+      out.push(n);
+      cs.push({ kind: n.kind === "line" ? "parallel" : "concentric", refs: [it.e.id, n.id] });
+      if (!dimPair && n.kind === "line") dimPair = [it.e, n];
+      return { it, n };
+    });
+    const join = (A: { it: ChainItem; n: SkEntity } | null, B: { it: ChainItem; n: SkEntity } | null): void => {
+      if (!A || !B) return;
+      const pa = chainEnd({ e: A.n, fwd: A.it.fwd });
+      const pb = chainStart({ e: B.n, fwd: B.it.fwd });
+      let p: P2 | null = dist(pa, pb) < JOIN_TOL ? pa : null;
+      if (!p) {
+        const mid = scale(add(pa, pb), 0.5);
+        let bd = Infinity;
+        for (const h of carrierHits(A.n, B.n)) {
+          const dd = dist(h, mid);
+          if (dd < bd) {
+            bd = dd;
+            p = h;
+          }
+        }
+      }
+      if (!p) return;
+      if (A.it.fwd) A.n.b = p;
+      else A.n.a = p;
+      if (B.it.fwd) B.n.a = p;
+      else B.n.b = p;
+      cs.push({ kind: "coincident", refs: [`${A.n.id}.${A.it.fwd ? "end" : "start"}`, `${B.n.id}.${B.it.fwd ? "start" : "end"}`] });
+    };
+    for (let i = 0; i + 1 < made.length; i++) join(made[i], made[i + 1]);
+    // Cadena cerrada: el último tramo vuelve al primero.
+    if (chain.length > 1 && dist(chainEnd(chain[chain.length - 1]), chainStart(chain[0])) < JOIN_TOL) join(made[made.length - 1], made[0]);
   }
+
+  // Círculos: sin sentido de recorrido. `toward` fuera ⇒ mayor; dentro ⇒ menor.
+  for (const e of src) {
+    if (e.kind !== "circle") continue;
+    const grow = toward ? (dist(toward, e.c!) >= e.r! ? Math.abs(d) : -Math.abs(d)) : d;
+    const r = e.r! + grow;
+    if (!(r > EPS)) continue;
+    const n: SkEntity = { id: fresh("circle"), kind: "circle", c: e.c!, r };
+    out.push(n);
+    cs.push({ kind: "concentric", refs: [e.id, n.id] });
+  }
+
   const res = withAdded(m, out, cs);
-  const dimRef = pairs[0];
-  if (dimRef && dimRef[0].kind === "line") res.model.dimensions.push({ kind: "distance", refs: [dimRef[0].id, dimRef[1].id], value: Math.abs(d) });
+  const dp = dimPair as [SkEntity, SkEntity] | null;
+  if (dp) res.model.dimensions.push({ kind: "distance", refs: [dp[0].id, dp[1].id], value: Math.abs(d) });
   return res;
 }
 

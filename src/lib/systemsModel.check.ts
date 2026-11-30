@@ -9,9 +9,12 @@
 
 import assert from "node:assert/strict";
 import type {
+  ArchitectureAllocationJson,
   CampaignMonitor,
   CampaignStatus,
   Gate,
+  LogicalElementJson,
+  SystemFunctionJson,
   SystemSpecJson,
   TpmElement,
   ValidationNeedRow,
@@ -55,6 +58,18 @@ import {
   vcrmCaseEvidenceTarget,
   vcrmResultKind,
   vcrmRowHasQuantity,
+  // Fase 21
+  canonicalFunctionFlows,
+  clearMatrixCell,
+  computeClientArchCoverage,
+  functionDescendants,
+  functionLeafIds,
+  inheritanceValueText,
+  inspectLogicalElementSharing,
+  resolveMatrixCell,
+  setMatrixCellLogicalElement,
+  traceRequirementToComponents,
+  visibleFunctionsForTree,
 } from "./systemsModel";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -803,6 +818,414 @@ assert.equal(residualTone(null), "neutral");
   assert.deepEqual(causeTargets({ campo: "metadatos", regla: "r", mensaje: "" }, ctx11), {});
   assert.deepEqual(causeTargets({ campo: "mission", regla: "sin_mision", mensaje: "" }, ctx11), {});
   assert.deepEqual(causeTargets({ campo: "moes[MOE-1]", regla: "r", mensaje: "" }, ctx11), {});
+}
+
+// ── Fase 21: arquitectura funcional y lógica (SYS-48..SYS-50, D-431..D-438) ──
+//
+// Calco de `_con_compresor` de `backend/tests/test_systems_architecture_2_1.py`: «Comprimir aire»
+// (padre) con «acelerar el aire en el rotor» y «difundir el aire en el estator», más «calentar aire»
+// cubierta en `comp_b`. El conjunto «Compresor» tiene dos hojas físicas, `rotor` y `estator`. Los
+// valores esperados de cobertura y trazado son los mismos que da el servidor (paridad cliente-servidor).
+
+const fun = (id: string, nombre: string, extra: Partial<SystemFunctionJson> = {}): SystemFunctionJson => ({
+  id,
+  nombre,
+  ...extra,
+});
+const log = (id: string, nombre: string, extra: Partial<LogicalElementJson> = {}): LogicalElementJson => ({
+  id,
+  nombre,
+  ...extra,
+});
+const fl = (id: string, fid: string, lid: string): ArchitectureAllocationJson => ({
+  id,
+  source_id: fid,
+  source_kind: "function",
+  target_id: lid,
+  target_kind: "logical_element",
+});
+const lp = (id: string, lid: string, nid: string): ArchitectureAllocationJson => ({
+  id,
+  source_id: lid,
+  source_kind: "logical_element",
+  target_id: nid,
+  target_kind: "product_node",
+});
+
+const COMPRESOR_COMPLETO: ArchitectureAllocationJson[] = [
+  fl("AA-1", "FUN-R", "LOG-R"),
+  lp("AA-2", "LOG-R", "rotor"),
+  fl("AA-3", "FUN-E", "LOG-E"),
+  lp("AA-4", "LOG-E", "estator"),
+];
+
+function conCompresor(...allocs: ArchitectureAllocationJson[]): SystemSpecJson {
+  return {
+    sys_schema_version: "2.0",
+    product_tree: [
+      { id: "sis", nombre: "Sistema", nivel: "sistema", parent_id: null },
+      { id: "sub", nombre: "Subsistema", nivel: "subsistema", parent_id: "sis" },
+      { id: "comp_b", nombre: "Combustor", nivel: "componente", parent_id: "sub", component: { kind: "domain_model", ref: "b" } },
+      { id: "compresor", nombre: "Compresor", nivel: "subsistema", parent_id: "sub" },
+      { id: "rotor", nombre: "Rotor", nivel: "componente", parent_id: "compresor", component: { kind: "domain_model", ref: "r" } },
+      { id: "estator", nombre: "Estator", nivel: "componente", parent_id: "compresor", component: { kind: "domain_model", ref: "e" } },
+    ],
+    requirements: [{ id: "REQ-SYS-1", texto: "Comprimir el aire", function_ids: ["FUN-CA"] }],
+    interfaces: [],
+    functions: [
+      fun("FUN-CA", "comprimir aire"),
+      fun("FUN-R", "acelerar el aire en el rotor", { parent_id: "FUN-CA" }),
+      fun("FUN-E", "difundir el aire en el estator", { parent_id: "FUN-CA" }),
+      fun("FUN-B", "calentar aire"),
+    ],
+    logical_elements: [
+      log("LOG-C", "Compresor axial"),
+      log("LOG-R", "Álabes móviles"),
+      log("LOG-E", "Álabes fijos"),
+      log("LOG-B", "Cámara de combustión"),
+    ],
+    allocations_arch: [fl("AA-B1", "FUN-B", "LOG-B"), lp("AA-B2", "LOG-B", "comp_b"), ...allocs],
+  };
+}
+
+const ids = (rows: { fn: SystemFunctionJson }[]) => rows.map((r) => r.fn.id);
+
+// visibleFunctionsForTree (D-438): primer nivel al abrir; expandir una rama no toca las demás.
+{
+  const funcs: SystemFunctionJson[] = [
+    fun("A", "rama A"),
+    fun("A1", "hija A1", { parent_id: "A" }),
+    fun("A2", "hija A2", { parent_id: "A" }),
+    fun("A11", "nieta A11", { parent_id: "A1" }),
+    fun("B", "rama B"),
+    fun("B1", "hija B1", { parent_id: "B" }),
+    fun("R", "retirada", { estado: "retirado" }),
+    fun("RH", "hija de retirada", { parent_id: "R" }),
+    fun("H", "huérfana", { parent_id: "NO-EXISTE" }),
+  ];
+  const closed = visibleFunctionsForTree(funcs, new Set());
+  // Una función con padre inexistente o retirado es raíz (como el árbol del servidor); la retirada no sale.
+  assert.deepEqual(ids(closed), ["A", "B", "RH", "H"]);
+  assert.ok(closed.every((r) => r.depth === 0 && !r.expanded));
+  assert.deepEqual(
+    closed.map((r) => r.hasChildren),
+    [true, true, false, false],
+  );
+  const openA = visibleFunctionsForTree(funcs, new Set(["A"]));
+  assert.deepEqual(ids(openA), ["A", "A1", "A2", "B", "RH", "H"]);
+  assert.equal(openA[0].expanded, true);
+  assert.equal(openA[1].depth, 1);
+  assert.equal(openA[1].hasChildren, true);
+  assert.equal(openA[1].expanded, false);
+  assert.equal(openA[3].expanded, false); // B sigue plegada
+  const deep = visibleFunctionsForTree(funcs, new Set(["A", "A1", "B"]));
+  assert.deepEqual(ids(deep), ["A", "A1", "A11", "A2", "B", "B1", "RH", "H"]);
+  assert.equal(deep[2].depth, 2);
+  // Expandir una rama oculta no la muestra: A1 abierta con A plegada no enseña A11.
+  assert.deepEqual(ids(visibleFunctionsForTree(funcs, new Set(["A1"]))), ["A", "B", "RH", "H"]);
+  // Ciclo guardado (X ↔ Y): no recursa y los miembros siguen visibles para poder editarlos.
+  const cyc = [fun("X", "x", { parent_id: "Y" }), fun("Y", "y", { parent_id: "X" }), fun("S", "s", { parent_id: "S" })];
+  const rowsCyc = visibleFunctionsForTree(cyc, new Set(["X", "Y"]));
+  assert.deepEqual(ids(rowsCyc).sort(), ["S", "X", "Y"]);
+  assert.equal(new Set(ids(rowsCyc)).size, 3);
+  // Id repetido: manda la primera aparición.
+  assert.deepEqual(ids(visibleFunctionsForTree([fun("D", "uno"), fun("D", "dos")], new Set())), ["D"]);
+  assert.equal(visibleFunctionsForTree([fun("D", "uno"), fun("D", "dos")], new Set())[0].fn.nombre, "uno");
+  // Descendientes y hojas, a prueba de ciclos.
+  assert.deepEqual([...functionDescendants(funcs, "A")].sort(), ["A1", "A11", "A2"]);
+  assert.deepEqual([...functionDescendants(cyc, "X")], ["Y"]);
+  // Hojas en orden de declaración, como `_Arbol.hojas_de` del servidor.
+  assert.deepEqual(functionLeafIds(funcs, "A"), ["A2", "A11"]);
+  assert.deepEqual(functionLeafIds(funcs, "A2"), ["A2"]);
+  assert.deepEqual(functionLeafIds(funcs, "R"), []);
+}
+
+// canonicalFunctionFlows (D-437, Pitfall 5): una arista por flujo, frontera aparte y plegado.
+{
+  const funcs: SystemFunctionJson[] = [
+    fun("P", "padre"),
+    fun("P1", "hija 1", {
+      parent_id: "P",
+      salidas: [{ nombre: "Aire", function_id: "Q", flujo: "material" }, { nombre: "interno", function_id: "P2" }],
+    }),
+    fun("P2", "hija 2", { parent_id: "P", salidas: [{ nombre: "escape", function_id: null, unidad: "kg/s" }] }),
+    fun("Q", "destino", {
+      entradas: [
+        { nombre: " aire ", function_id: "P1", unidad: "kg/s" },
+        { nombre: "aire", function_id: "P2" },
+        { nombre: "combustible", function_id: null },
+      ],
+      salidas: [{ nombre: "bucle", function_id: "Q" }, { nombre: "a nadie", function_id: "NO-EXISTE" }],
+    }),
+  ];
+  const full = canonicalFunctionFlows(funcs);
+  // P1 → Q «Aire» declarado en los dos lados = una arista; lo que falta en un lado se completa con el otro.
+  assert.deepEqual(
+    full.flujos.map((f) => [f.source_id, f.target_id, f.nombre, f.flujo, f.unidad, f.rolledUp]),
+    [
+      ["P1", "Q", "Aire", "material", "kg/s", false],
+      ["P1", "P2", "interno", null, null, false],
+      ["P2", "Q", "aire", null, null, false],
+    ],
+  );
+  // Autorreferencia y destinos inexistentes no son flujos; los de frontera salen con su dirección.
+  assert.deepEqual(
+    full.flujos_frontera.map((f) => [f.function_id, f.direccion, f.nombre, f.rolledUp]),
+    [
+      ["P2", "salida", "escape", false],
+      ["Q", "entrada", "combustible", false],
+    ],
+  );
+  // Con P plegada, los flujos de sus hijas suben a P; el interno P1 → P2 desaparece.
+  const folded = canonicalFunctionFlows(funcs, new Set());
+  assert.deepEqual(
+    folded.flujos.map((f) => [f.source_id, f.target_id, f.nombre, f.rolledUp]),
+    [["P", "Q", "Aire", true]],
+  );
+  assert.deepEqual(
+    folded.flujos_frontera.map((f) => [f.function_id, f.direccion, f.nombre, f.rolledUp]),
+    [
+      ["P", "salida", "escape", true],
+      ["Q", "entrada", "combustible", false],
+    ],
+  );
+  // Con P expandida, todo es directo.
+  assert.ok(canonicalFunctionFlows(funcs, new Set(["P"])).flujos.every((f) => !f.rolledUp));
+  assert.equal(canonicalFunctionFlows(funcs, new Set(["P"])).flujos.length, 3);
+  // Ciclo de padres guardado: no cuelga.
+  const cyc = [fun("X", "x", { parent_id: "Y", salidas: [{ nombre: "f", function_id: "Y" }] }), fun("Y", "y", { parent_id: "X" })];
+  assert.ok(Array.isArray(canonicalFunctionFlows(cyc, new Set()).flujos));
+}
+
+// Álgebra bipartita de la matriz (D-436, Pitfall 3).
+{
+  const les: LogicalElementJson[] = [log("L1", "uno"), log("L2", "dos"), log("LR", "retirado", { estado: "retirado" })];
+  const base: ArchitectureAllocationJson[] = [
+    fl("AA-001", "F1", "L1"),
+    lp("AA-002", "L1", "C1"),
+    fl("AA-003", "F1", "L2"),
+    lp("AA-004", "L2", "C1"),
+    fl("AA-005", "F1", "LR"),
+    lp("AA-006", "LR", "C1"),
+  ];
+  assert.deepEqual(
+    resolveMatrixCell("F1", "C1", base, les).map((l) => l.id),
+    ["L1", "L2"],
+  );
+  assert.deepEqual(resolveMatrixCell("F1", "C2", base, les), []);
+
+  // Asignar un elemento limpio a una celda vacía añade F→L y L→C sin duplicar.
+  const setRes = setMatrixCellLogicalElement("F2", "C2", "L3", base);
+  assert.equal(setRes.changed, true);
+  assert.deepEqual(
+    setRes.added.map((a) => [a.id, a.source_id, a.target_id]),
+    [
+      ["AA-007", "F2", "L3"],
+      ["AA-008", "L3", "C2"],
+    ],
+  );
+  assert.equal(setRes.allocations.length, base.length + 2);
+  assert.equal(base.length, 6); // no muta la entrada
+  const again = setMatrixCellLogicalElement("F2", "C2", "L3", setRes.allocations);
+  assert.equal(again.changed, false);
+  assert.equal(again.allocations.length, setRes.allocations.length);
+
+  // Compartido: L1 ya está en F1 y C1; usarlo en (F2, C2) también conecta (F1, C2) y (F2, C1).
+  const shared = inspectLogicalElementSharing("L1", "F2", "C2", base);
+  assert.equal(shared.mode, "shared_both");
+  assert.deepEqual(shared.otherFunctionIds, ["F1"]);
+  assert.deepEqual(shared.otherComponentIds, ["C1"]);
+  assert.deepEqual(shared.selectAffectedCells, [
+    { function_id: "F2", component_id: "C1" },
+    { function_id: "F1", component_id: "C2" },
+  ]);
+  const setShared = setMatrixCellLogicalElement("F2", "C2", "L1", base);
+  assert.deepEqual(setShared.affectedCells, shared.selectAffectedCells);
+
+  // Limpio: L1 sólo enlaza F1 y C1.
+  assert.equal(inspectLogicalElementSharing("L1", "F1", "C1", base).mode, "clean");
+  const cleared = clearMatrixCell("F1", "C1", "L1", base, "auto");
+  assert.equal(cleared.changed, true);
+  assert.equal(cleared.requiresChoice, false);
+  assert.deepEqual(cleared.removed.map((a) => a.id), ["AA-001", "AA-002"]);
+  assert.deepEqual(cleared.affectedCells, []);
+  assert.deepEqual(
+    resolveMatrixCell("F1", "C1", cleared.allocations, les).map((l) => l.id),
+    ["L2"],
+  );
+
+  // shared_functions: L1 realiza F1 y F2 sólo en C1 → «auto» quita F1→L1, no L1→C1 (F2 sigue en C1).
+  const sf = [...base, fl("AA-010", "F2", "L1")];
+  assert.equal(inspectLogicalElementSharing("L1", "F1", "C1", sf).mode, "shared_functions");
+  const sfClear = clearMatrixCell("F1", "C1", "L1", sf, "auto");
+  assert.deepEqual(sfClear.removed.map((a) => a.id), ["AA-001"]);
+  assert.deepEqual(resolveMatrixCell("F2", "C1", sfClear.allocations, les).map((l) => l.id), ["L1"]);
+
+  // shared_components: L1 en C1 y C2 para F1 sola → «auto» quita L1→C1, no F1→L1 (sigue en C2).
+  const sc = [...base, lp("AA-011", "L1", "C2")];
+  assert.equal(inspectLogicalElementSharing("L1", "F1", "C1", sc).mode, "shared_components");
+  const scClear = clearMatrixCell("F1", "C1", "L1", sc, "auto");
+  assert.deepEqual(scClear.removed.map((a) => a.id), ["AA-002"]);
+  assert.deepEqual(resolveMatrixCell("F1", "C2", scClear.allocations, les).map((l) => l.id), ["L1"]);
+
+  // shared_both: «auto» se niega y no toca nada; la elección explícita dice qué celdas arrastra.
+  const sb = [...base, fl("AA-010", "F2", "L1"), lp("AA-011", "L1", "C2")];
+  const sbInfo = inspectLogicalElementSharing("L1", "F1", "C1", sb);
+  assert.equal(sbInfo.mode, "shared_both");
+  assert.deepEqual(sbInfo.unlinkFunctionCells, [{ function_id: "F1", component_id: "C2" }]);
+  assert.deepEqual(sbInfo.unlinkComponentCells, [{ function_id: "F2", component_id: "C1" }]);
+  const refused = clearMatrixCell("F1", "C1", "L1", sb, "auto");
+  assert.equal(refused.changed, false);
+  assert.equal(refused.requiresChoice, true);
+  assert.deepEqual(refused.allocations, sb);
+  const byFn = clearMatrixCell("F1", "C1", "L1", sb, "unlink_function");
+  assert.deepEqual(byFn.removed.map((a) => a.id), ["AA-001"]);
+  assert.deepEqual(byFn.affectedCells, sbInfo.unlinkFunctionCells);
+  const byComp = clearMatrixCell("F1", "C1", "L1", sb, "unlink_component");
+  assert.deepEqual(byComp.removed.map((a) => a.id), ["AA-002"]);
+  assert.deepEqual(byComp.affectedCells, sbInfo.unlinkComponentCells);
+  // Una celda que L no realiza no cambia.
+  assert.equal(clearMatrixCell("F9", "C9", "L1", sb, "auto").changed, false);
+  // Duplicados guardados del mismo par se quitan todos.
+  const dup = [...base, fl("AA-020", "F1", "L1")];
+  assert.deepEqual(clearMatrixCell("F1", "C1", "L1", dup, "unlink_function").removed.map((a) => a.id), ["AA-001", "AA-020"]);
+}
+
+// Cobertura G2 en el cliente (D-431..D-433) con los mismos valores que el servidor.
+{
+  const solo = computeClientArchCoverage(
+    conCompresor(fl("AA-1", "FUN-R", "LOG-C"), fl("AA-2", "FUN-E", "LOG-C"), lp("AA-3", "LOG-C", "compresor")),
+  );
+  // D-432: asignar sólo al conjunto no cubre rotor ni estator.
+  assert.deepEqual(
+    solo.funciones_sin_asignar.map((f) => f.id),
+    ["FUN-R", "FUN-E"],
+  );
+  assert.deepEqual(
+    solo.componentes_sin_funcion.map((c) => c.id),
+    ["rotor", "estator"],
+  );
+  assert.ok(!solo.covered_assembly_ids.includes("compresor"));
+  assert.ok(!solo.covered_function_ids.includes("FUN-CA"));
+
+  const full = computeClientArchCoverage(conCompresor(...COMPRESOR_COMPLETO));
+  assert.deepEqual(full.covered_function_ids, ["FUN-CA", "FUN-R", "FUN-E", "FUN-B"]);
+  assert.deepEqual(full.covered_component_ids, ["comp_b", "rotor", "estator"]);
+  assert.ok(full.covered_assembly_ids.includes("compresor"));
+  assert.deepEqual(full.summary, {
+    ok: true,
+    n_funciones_hoja: 3,
+    n_funciones_cubiertas: 3,
+    n_componentes_hoja: 3,
+    n_componentes_cubiertos: 3,
+    funciones_sin_asignar: [],
+    componentes_sin_funcion: [],
+  });
+
+  // D-431: una hoja sin cubrir deja al padre sin cubrir y se nombra.
+  const half = computeClientArchCoverage(conCompresor(...COMPRESOR_COMPLETO.slice(0, 2)));
+  assert.deepEqual(half.funciones_sin_asignar, [{ id: "FUN-E", nombre: "difundir el aire en el estator" }]);
+  assert.deepEqual(half.componentes_sin_funcion, [{ id: "estator", nombre: "Estator" }]);
+  assert.ok(!half.covered_function_ids.includes("FUN-CA"));
+
+  // A1: el elemento lógico debe ser el mismo en los dos saltos.
+  const a1 = conCompresor(fl("AA-1", "FUN-R", "LOG-C"), lp("AA-2", "LOG-R", "rotor"));
+  assert.ok(computeClientArchCoverage(a1).funciones_sin_asignar.some((f) => f.id === "FUN-R"));
+
+  // Padre con hijos retirados es hoja.
+  const ret = conCompresor();
+  for (const f of (ret.functions ?? []).slice(1, 3)) f.estado = "retirado";
+  const retCov = computeClientArchCoverage(ret);
+  assert.ok(retCov.funciones_sin_asignar.some((f) => f.id === "FUN-CA"));
+  assert.ok(!retCov.funciones_sin_asignar.some((f) => f.id === "FUN-R"));
+
+  // D-433: 2.0 con componentes y sin funciones bloquea cada hoja física.
+  const empty = conCompresor();
+  empty.functions = [];
+  empty.allocations_arch = [];
+  assert.deepEqual(
+    computeClientArchCoverage(empty).componentes_sin_funcion.map((c) => c.id),
+    ["comp_b", "rotor", "estator"],
+  );
+
+  // 1.x: sin arquitectura no hay cobertura (como `coverage_summary` → None).
+  const v11 = computeClientArchCoverage({ ...conCompresor(), sys_schema_version: "1.1" });
+  assert.equal(v11.summary, null);
+  assert.deepEqual(v11.chains, []);
+}
+
+// Trazado requisito → función padre → hojas → componentes (D-434).
+{
+  const spec = conCompresor(...COMPRESOR_COMPLETO);
+  assert.deepEqual(traceRequirementToComponents(spec.requirements[0], spec), {
+    requirement_id: "REQ-SYS-1",
+    function_ids: ["FUN-CA"],
+    leaf_function_ids: ["FUN-R", "FUN-E"],
+    logical_element_ids: ["LOG-R", "LOG-E"],
+    component_ids: ["rotor", "estator"],
+  });
+  // Ids repetidos o inexistentes: se conservan deduplicados y no aportan hojas.
+  const t = traceRequirementToComponents({ id: "REQ-X", function_ids: ["FUN-B", "FUN-B", "NO-EXISTE"] }, spec);
+  assert.deepEqual(t.function_ids, ["FUN-B", "NO-EXISTE"]);
+  assert.deepEqual(t.component_ids, ["comp_b"]);
+  // Ciclo de padres guardado: no recursa.
+  const cyc = conCompresor(...COMPRESOR_COMPLETO);
+  (cyc.functions ?? [])[0].parent_id = "FUN-R";
+  assert.ok(Array.isArray(traceRequirementToComponents(cyc.requirements[0], cyc).component_ids));
+}
+
+// causeTargets: las causas de G2 de la arquitectura abren la pestaña «Arquitectura».
+{
+  const ctxArch = {
+    requirementIds: new Set(["REQ-SYS-1"]),
+    vcrmRowIds: new Set<string>(),
+    nodeIds: new Set(["rotor"]),
+    stakeholderIds: new Set<string>(),
+    functionIds: new Set(["FUN-R"]),
+    logicalElementIds: new Set(["LOG-R"]),
+  };
+  const c = (campo: string, regla = "r") => causeTargets({ campo, regla, mensaje: "" }, ctxArch);
+  assert.deepEqual(c("functions[FUN-R]", "funcion_sin_asignar"), { section: "architecture", functionId: "FUN-R" });
+  assert.deepEqual(c("functions[FUN-9].parent_id", "parent_inexistente"), { section: "architecture" });
+  assert.deepEqual(c("logical_elements[LOG-R].parent_id", "ciclo_jerarquia"), {
+    section: "architecture",
+    logicalElementId: "LOG-R",
+  });
+  assert.deepEqual(c("allocations_arch[AA-1]", "asignacion_duplicada"), { section: "architecture" });
+  assert.deepEqual(c("product_tree[rotor]", "componente_sin_funcion"), { section: "architecture", nodeId: "rotor" });
+  // Otra regla sobre el mismo nodo sigue yendo al árbol de producto.
+  assert.deepEqual(c("product_tree[rotor]", "id_duplicado"), { nodeId: "rotor" });
+  assert.equal(c("requirements[REQ-SYS-1].function_ids").requirementId, "REQ-SYS-1");
+  // Sin conjuntos 2.0 en el contexto (1.1), una causa de arquitectura no tiene destino.
+  assert.deepEqual(
+    causeTargets(
+      { campo: "functions[FUN-R]", regla: "funcion_sin_asignar", mensaje: "" },
+      { requirementIds: new Set(), vcrmRowIds: new Set(), nodeIds: new Set() },
+    ),
+    {},
+  );
+  // Reglas nuevas con texto.
+  for (const r of [
+    "funcion_sin_asignar",
+    "componente_sin_funcion",
+    "ciclo_jerarquia",
+    "parent_inexistente",
+    "flujo_autorreferencia",
+    "asignacion_tipo_invalido",
+    "asignacion_duplicada",
+  ]) {
+    assert.equal(ruleCopyKey(r), `systems.rules.${r}`);
+  }
+}
+
+// Valores crudos de la herencia de campaña como texto (nunca HTML).
+{
+  assert.equal(inheritanceValueText(null), "—");
+  assert.equal(inheritanceValueText(undefined), "—");
+  assert.equal(inheritanceValueText("8 kg/s"), "8 kg/s");
+  assert.equal(inheritanceValueText(9), "9");
+  assert.equal(inheritanceValueText(true), "true");
+  assert.equal(inheritanceValueText({ a: 1 }), '{"a":1}');
 }
 
 console.log("systems-model: OK");

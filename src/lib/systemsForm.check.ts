@@ -14,7 +14,10 @@ import {
   PUBLISH_VERSION,
   REVIEW_STEP,
   SECTION_STEP,
+  blankArchAllocationValues,
   blankDecisionValues,
+  blankFunctionValues,
+  blankLogicalElementValues,
   blankMissionValues,
   blankMoeValues,
   blankScenarioValues,
@@ -300,6 +303,64 @@ function toySpec20(): SystemSpecJson {
     modes: [{ id: "MOD-1", nombre: "Ascenso", inicial: true, estado: "activo" }],
     relations: [{ id: "REL-1", tipo: "deriva", origen: "REQ-A", destino: "REQ-SYS" }],
     lifecycle: { etapas: [{ id: "E1", nombre: "Diseño" }], gates: [] },
+  };
+}
+
+/**
+ * Spec 2.0 con la arquitectura de la fase 21 completa (SYS-48, SYS-49): árbol de funciones con flujos
+ * en los dos extremos y de frontera, `mode_ids` (fase 23, no se edita), elementos lógicos, asignaciones
+ * de los dos saltos con claves que el formulario no conoce y `function_ids` en los requisitos.
+ */
+function toySpec21(): SystemSpecJson {
+  const s = toySpec20();
+  return {
+    ...s,
+    requirements: [s.requirements[0], { ...s.requirements[1], function_ids: ["F-1.1", "F-1.2"] }],
+    functions: [
+      {
+        id: "F-1",
+        nombre: "Propulsar",
+        descripcion: "Función raíz",
+        parent_id: null,
+        entradas: [{ nombre: "Propulsante", flujo: "material", unidad: "kg/s", function_id: null }],
+        salidas: [{ nombre: "F", unidad: "N" }],
+        mode_ids: ["MOD-1"],
+        estado: "acordado",
+      },
+      {
+        id: "F-1.1",
+        nombre: "Bombear",
+        parent_id: "F-1",
+        entradas: [],
+        salidas: [{ nombre: "LOX", flujo: "material", unidad: "kg/s", function_id: "F-1.2", descripcion: "", nota: "extra" }],
+        mode_ids: [],
+        estado: null,
+      },
+      {
+        id: "F-1.2",
+        nombre: "Quemar",
+        parent_id: "F-1",
+        entradas: [{ nombre: "LOX", flujo: "material", unidad: "kg/s", function_id: "F-1.1" }],
+        salidas: [],
+      },
+    ],
+    logical_elements: [
+      { id: "LOG-1", nombre: "Turbobomba", descripcion: "", parent_id: null, owner: "Luis", estado: "propuesto" },
+      { id: "LOG-2", nombre: "Cámara", owner: null },
+    ],
+    allocations_arch: [
+      { id: "AA-001", source_id: "F-1.1", source_kind: "function", target_id: "LOG-1", target_kind: "logical_element", rationale: "Trade 3" },
+      {
+        id: "AA-002",
+        source_id: "LOG-1",
+        source_kind: "logical_element",
+        target_id: "comp_a",
+        target_kind: "product_node",
+        rationale: "",
+        revisado_por: "Ana",
+      },
+      { id: "AA-003", source_id: "F-1.2", source_kind: "function", target_id: "LOG-2", target_kind: "logical_element" },
+    ],
   };
 }
 
@@ -593,7 +654,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
 
   const d = locateField("interfaces[IF-1].variables[p3].unit", form);
   assert.ok(d);
-  assert.equal(d.step, 7);
+  assert.equal(d.step, 8);
   assert.equal(d.rowKey, form.interfaces[0].key);
   assert.equal(d.subRowKey, form.interfaces[0].values.variables[0].key);
   assert.equal(d.field, "unit");
@@ -613,11 +674,11 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(locateField("requirements.9.texto", form), null);
 }
 
-// Pasos (12 en 2.0, 20-06) y localización 1.1 (19-05).
+// Pasos (13 en 2.0 desde la fase 21, 21-10; 12 en 20-06) y localización 1.1 (19-05).
 {
-  assert.equal(REVIEW_STEP, 12);
+  assert.equal(REVIEW_STEP, 13);
   assert.equal(PUBLISH_VERSION, "2.0");
-  assert.deepEqual([...FORM_STEPS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.deepEqual([...FORM_STEPS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   assert.deepEqual(SECTION_STEP, {
     general: 1,
     tree: 1,
@@ -627,11 +688,14 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     moes: 4,
     scenarios: 5,
     requirements: 6,
-    interfaces: 7,
-    budgets: 8,
-    verifications: 9,
-    validations: 10,
-    decisions: 11,
+    functions: 7,
+    logical_elements: 7,
+    allocations_arch: 7,
+    interfaces: 8,
+    budgets: 9,
+    verifications: 10,
+    validations: 11,
+    decisions: 12,
   });
   const form = load(toySpec11());
   const at = (campo: string) => {
@@ -650,7 +714,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(at("needs[NEED-1]"), [3, "needs", n0, null, fieldDomId("needs", n0, "id")]);
   for (const k of ["id", "rationale", "estado", "prioridad"]) assert.equal(at(`needs[NEED-1].${k}`)?.[3], k);
   assert.deepEqual(at("verifications[VER-1].metodo"), [
-    9,
+    10,
     "verifications",
     v0,
     "metodo",
@@ -660,7 +724,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     assert.equal(at(`verifications[VER-1].${k}`)?.[3], k);
   }
   assert.equal(at("verifications.0.requirement_ids.0")?.[3], "requirement_ids");
-  assert.deepEqual(at("decisions[DEC-1].ref_ids"), [11, "decisions", d0, "ref_ids", fieldDomId("decisions", d0, "ref_ids")]);
+  assert.deepEqual(at("decisions[DEC-1].ref_ids"), [12, "decisions", d0, "ref_ids", fieldDomId("decisions", d0, "ref_ids")]);
   for (const k of ["id", "titulo", "texto", "rationale", "fecha", "estado"]) assert.equal(at(`decisions[DEC-1].${k}`)?.[3], k);
   for (const k of ["need_ids", "estado", "prioridad", "estabilidad", "owner"]) {
     assert.deepEqual(at(`requirements[REQ-SYS].${k}`), [6, "requirements", r0, k, fieldDomId("requirements", r0, k)]);
@@ -736,15 +800,15 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const form = load();
   assert.equal(formDraftKey(form), "quasar.systems.draft.v1:toy:1.0.0");
   assert.equal(formDraftKey({ ...emptyForm(), registryName: "nuevo" }), "quasar.systems.draft.v1:__new__:scratch");
-  for (const schema of [0, 4, "3", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
+  for (const schema of [0, 5, "4", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
   assert.equal(parseDraft("{no es json"), null);
   assert.equal(parseDraft("null"), null);
   assert.equal(parseDraft("[]"), null);
-  for (const schema of [1, 2, 3]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
+  for (const schema of [1, 2, 3, 4]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
 
-  // Se guarda en `schema: 3`; un borrador 1.1 vuelve idéntico.
+  // Se guarda en `schema: 4` (fase 21); un borrador 1.1 vuelve idéntico.
   const form11 = load(toySpec11());
-  assert.equal(JSON.parse(serializeDraft(form11)).schema, 3);
+  assert.equal(JSON.parse(serializeDraft(form11)).schema, 4);
   assert.deepEqual(parseDraft(serializeDraft(form11)), form11);
   assert.deepEqual(parseDraft(serializeDraft(emptyForm())), emptyForm());
   // Un borrador es siempre de una versión por publicar: uno 1.0 pasa a 2.0 (D-394, D-411).
@@ -886,8 +950,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   );
   assert.deepEqual(Object.keys(by11).map(Number), [...FORM_STEPS]);
   assert.deepEqual(by11[3], { errors: 1, warnings: 0 });
-  assert.deepEqual(by11[9], { errors: 0, warnings: 1 });
-  assert.deepEqual(by11[11], { errors: 1, warnings: 0 });
+  assert.deepEqual(by11[10], { errors: 0, warnings: 1 });
+  assert.deepEqual(by11[12], { errors: 1, warnings: 0 });
   assert.deepEqual(by11[5], { errors: 0, warnings: 0 });
   assert.deepEqual(by11[REVIEW_STEP], { errors: 1, warnings: 1 });
 }
@@ -958,7 +1022,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(of("verifications").added, [{ id: "VER-1", text: "Ciclo" }]);
   assert.deepEqual(of("decisions").modified, [{ id: "DEC-1", text: "Hojas en L0", changes: [cambio] }]);
   assert.deepEqual(of("decisions").removed, [{ id: "DEC-9", text: "" }]);
-  assert.deepEqual(changesByStep(rows), { 1: 1, 3: 1, 9: 1, 11: 2, [REVIEW_STEP]: 1 });
+  assert.deepEqual(changesByStep(rows), { 1: 1, 3: 1, 10: 1, 12: 2, [REVIEW_STEP]: 1 });
 }
 
 // ── Formulario vacío ─────────────────────────────────────────────────────────
@@ -981,6 +1045,9 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     moes: [],
     scenarios: [],
     validations: [],
+    functions: [],
+    logical_elements: [],
+    allocations_arch: [],
   });
 }
 
@@ -1029,7 +1096,10 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(form.needs[0].values.stakeholder_ids, ["STK-1"]);
   assert.equal(form.needs[0].values.owner, "Ana");
   assert.deepEqual(form.requirements[0].values.moe_ids, ["MOE-1"]);
-  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) assert.ok(!(k in form.specExtras), k);
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations", "functions", "logical_elements", "allocations_arch"]) {
+    assert.ok(!(k in form.specExtras), k);
+  }
+  assert.deepEqual(form.requirements[0].values.function_ids, ["F-1"]);
   assert.equal(canon(specFromForm(form)), canon(toySpec20()), "ida y vuelta 2.0 sin cambios");
   const back = parseDraft(serializeDraft(form));
   assert.ok(back);
@@ -1183,7 +1253,10 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.equal(out.sys_schema_version, "1.1");
   for (const k of ["stakeholder_ids", "owner"]) assert.ok(!(k in out.needs![2]), k);
   assert.ok(!("moe_ids" in out.requirements[2]));
-  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) assert.ok(!(k in out), k);
+  assert.ok(!("function_ids" in out.requirements[2]));
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations", "functions", "logical_elements", "allocations_arch"]) {
+    assert.ok(!(k in out), k);
+  }
 }
 
 // Campos que se conservan sin editar en las secciones 2.0.
@@ -1195,12 +1268,16 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(p.scenarios, { [form.scenarios[0].key]: ["mode_ids"] });
   assert.deepEqual(p.moes, {});
   assert.deepEqual(p.validations, {});
-  assert.ok(p.requirements[form.requirements[0].key].includes("function_ids"));
+  // Desde la fase 21 `function_ids` se edita; `mode_ids` (fase 23) sigue conservándose.
+  assert.ok(!p.requirements[form.requirements[0].key].includes("function_ids"));
   assert.ok(p.requirements[form.requirements[0].key].includes("mode_ids"));
   assert.ok(!p.requirements[form.requirements[0].key].includes("moe_ids"));
   assert.ok(!(p.needs[form.needs[0].key] ?? []).includes("stakeholder_ids"));
-  for (const k of ["functions", "modes", "relations", "lifecycle"]) assert.ok(p.spec.includes(k), k);
-  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) assert.ok(!p.spec.includes(k), k);
+  for (const k of ["modes", "relations", "lifecycle"]) assert.ok(p.spec.includes(k), k);
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations", "functions", "logical_elements", "allocations_arch"]) {
+    assert.ok(!p.spec.includes(k), k);
+  }
+  assert.deepEqual(p.functions, {}, "F-1 no trae nada que el formulario no edite");
   assert.deepEqual(preservedFields(emptyForm()).mission, []);
 }
 
@@ -1303,7 +1380,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(at("scenarios.0.pasos.2"), [5, "scenarios", c0, "pasos", fieldDomId("scenarios", c0, "pasos")]);
   assert.deepEqual(at("scenarios[SCN-1].mode_ids"), [5, "scenarios", c0, null, fieldDomId("scenarios", c0, "id")]);
   const v0 = form.validations[0].key;
-  assert.deepEqual(at("validations[VAL-1].metodo"), [10, "validations", v0, "metodo", fieldDomId("validations", v0, "metodo")]);
+  assert.deepEqual(at("validations[VAL-1].metodo"), [11, "validations", v0, "metodo", fieldDomId("validations", v0, "metodo")]);
   const n0 = form.needs[0].key;
   assert.deepEqual(at("needs[NEED-1].stakeholder_ids"), [3, "needs", n0, "stakeholder_ids", fieldDomId("needs", n0, "stakeholder_ids")]);
   assert.equal(at("needs[NEED-1].owner")?.[3], "owner");
@@ -1329,7 +1406,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(by[3], { errors: 0, warnings: 1 });
   assert.deepEqual(by[4], { errors: 1, warnings: 0 });
   assert.deepEqual(by[5], { errors: 0, warnings: 1 });
-  assert.deepEqual(by[10], { errors: 1, warnings: 0 });
+  assert.deepEqual(by[11], { errors: 1, warnings: 0 });
   assert.deepEqual(by[REVIEW_STEP], { errors: 0, warnings: 1 });
 }
 
@@ -1339,7 +1416,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const v2De = (spec: SystemSpecJson, edit?: (f: Record<string, unknown>) => void): string => {
     const f = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
     const extras = f.specExtras as Record<string, unknown>;
-    for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) {
+    // Las secciones de la fase 21 también iban en `specExtras` en un borrador `schema: 2`.
+    for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations", "functions", "logical_elements", "allocations_arch"]) {
       if (k in spec) extras[k] = spec[k];
       delete f[k];
     }
@@ -1347,7 +1425,10 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
       delete r.values.stakeholder_ids;
       delete r.values.owner;
     }
-    for (const r of f.requirements as { values: Record<string, unknown> }[]) delete r.values.moe_ids;
+    for (const r of f.requirements as { values: Record<string, unknown> }[]) {
+      delete r.values.moe_ids;
+      delete r.values.function_ids;
+    }
     edit?.(f);
     return JSON.stringify({ schema: 2, form: f });
   };
@@ -1376,7 +1457,9 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
 
   // Sistema nuevo sin publicar guardado en `schema: 2`.
   const nuevo = JSON.parse(JSON.stringify({ ...emptyForm(), registryName: "nuevo", sysSchemaVersion: "1.1" })) as Record<string, unknown>;
-  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations"]) delete nuevo[k];
+  for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations", "functions", "logical_elements", "allocations_arch"]) {
+    delete nuevo[k];
+  }
   assert.deepEqual(parseDraft(JSON.stringify({ schema: 2, form: nuevo })), { ...emptyForm(), registryName: "nuevo" });
 
   // Una fila corrupta sigue descartando el borrador `schema: 2` entero (T-20-20).
@@ -1423,6 +1506,9 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     "moes",
     "scenarios",
     "requirements",
+    "functions",
+    "logical_elements",
+    "allocations_arch",
     "interfaces",
     "budgets",
     "verifications",
@@ -1439,7 +1525,356 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     { id: "STK-2", text: "Regulador" },
   ]);
   assert.deepEqual(of("validations").added, [{ id: "VAL-1", text: "Pasa la MoE" }], "un caso de validación se nombra por su criterio");
-  assert.deepEqual(changesByStep(rows), { 1: 1, 2: 3, 4: 1, 10: 1 });
+  assert.deepEqual(changesByStep(rows), { 1: 1, 2: 3, 4: 1, 11: 1 });
+}
+
+// ── Arquitectura funcional y lógica (21-10; SYS-48, SYS-49, SYS-50, D-434..D-438) ──────────────────
+
+// Ida y vuelta canónica 2.1: funciones con flujos y `mode_ids`, elementos lógicos, asignaciones y
+// `requirements[].function_ids`; las secciones de las fases 22–26 siguen en `specExtras`.
+{
+  const spec = toySpec21();
+  const form = load(spec);
+  assert.deepEqual(form.functions.map((r) => r.values.id), ["F-1", "F-1.1", "F-1.2"]);
+  assert.deepEqual(form.functions[0].values, {
+    id: "F-1",
+    nombre: "Propulsar",
+    descripcion: "Función raíz",
+    parent_id: "",
+    entradas: [{ nombre: "Propulsante", flujo: "material", unidad: "kg/s", function_id: null }],
+    salidas: [{ nombre: "F", unidad: "N" }],
+    estado: "acordado",
+  });
+  assert.equal(form.functions[1].values.parent_id, "F-1");
+  assert.equal(form.functions[1].values.estado, "", "estado nulo = sin estado");
+  assert.deepEqual(form.logical_elements[1].values, {
+    id: "LOG-2",
+    nombre: "Cámara",
+    descripcion: "",
+    parent_id: "",
+    owner: "",
+    estado: "",
+  });
+  assert.deepEqual(form.allocations_arch[1].values, {
+    id: "AA-002",
+    source_id: "LOG-1",
+    source_kind: "logical_element",
+    target_id: "comp_a",
+    target_kind: "product_node",
+    rationale: "",
+  });
+  assert.deepEqual(form.requirements[1].values.function_ids, ["F-1.1", "F-1.2"]);
+  assert.equal(form.functions[0].original?.mode_ids !== undefined, true, "mode_ids viaja en la fila original");
+  for (const k of ["functions", "logical_elements", "allocations_arch"]) assert.ok(!(k in form.specExtras), k);
+  for (const k of ["modes", "relations", "lifecycle"]) assert.ok(k in form.specExtras, k);
+
+  assert.equal(canon(specFromForm(form)), canon(toySpec21()), "ida y vuelta 2.1 sin cambios");
+  const back = parseDraft(serializeDraft(form));
+  assert.ok(back);
+  assert.deepEqual(back, form);
+  assert.equal(canon(specFromForm(back)), canon(toySpec21()));
+  assert.deepEqual(shapeErrors(form), {}, "la 2.1 copiada no tiene errores de forma");
+
+  // Los flujos se copian: editar el formulario no toca la spec cargada, ni la spec publicada el formulario.
+  form.functions[0].values.entradas[0].nombre = "Otro";
+  assert.equal(spec.functions![0].entradas![0].nombre, "Propulsante");
+  const out = specFromForm(form);
+  out.functions![0].entradas![0].nombre = "Tercero";
+  assert.equal(form.functions[0].values.entradas[0].nombre, "Otro");
+}
+
+// Edición 2.1: lo que el formulario no edita se conserva y los vacíos salen como null.
+{
+  const form = load(toySpec21());
+  const [f0, f1, f2] = form.functions;
+  f0.values.estado = "";
+  f1.values = { ...f1.values, nombre: "Bombear LOX", parent_id: "" };
+  // Conexión nueva F-1.2 → F-1.1 escrita en los dos extremos (convención de D-437).
+  f2.values.salidas = [{ nombre: "Gas", flujo: "termico", unidad: "W", function_id: "F-1.1", descripcion: "" }];
+  f1.values.entradas = [{ nombre: "Gas", flujo: "termico", unidad: "W", function_id: "F-1.2", descripcion: "" }];
+  form.logical_elements[0].values.owner = "";
+  form.allocations_arch[1].values.rationale = "Revisado";
+  form.requirements[0].values.function_ids = ["F-1.1"];
+  const out = specFromForm(form);
+  assert.equal(out.functions![0].estado, null);
+  assert.deepEqual(out.functions![0].mode_ids, ["MOD-1"], "mode_ids (fase 23) intacto al editar");
+  assert.equal(out.functions![1].nombre, "Bombear LOX");
+  assert.equal(out.functions![1].parent_id, null);
+  assert.deepEqual(out.functions![1].mode_ids, []);
+  assert.deepEqual(out.functions![1].salidas, toySpec21().functions![1].salidas, "claves propias de un flujo (nota) intactas");
+  assert.deepEqual(out.functions![2].salidas, [{ nombre: "Gas", flujo: "termico", unidad: "W", function_id: "F-1.1", descripcion: "" }]);
+  assert.deepEqual(out.functions![1].entradas, [{ nombre: "Gas", flujo: "termico", unidad: "W", function_id: "F-1.2", descripcion: "" }]);
+  assert.ok(!("estado" in out.functions![2]), "un estado vacío que el original no traía no aparece");
+  assert.equal(out.logical_elements![0].owner, null);
+  assert.ok(!("descripcion" in out.logical_elements![1]));
+  assert.deepEqual(out.allocations_arch![1], { ...toySpec21().allocations_arch![1], rationale: "Revisado" });
+  assert.ok(!("rationale" in out.allocations_arch![2]));
+  assert.deepEqual(out.requirements[0].function_ids, ["F-1.1"]);
+  assert.deepEqual(out.requirements[0].mode_ids, ["MOD-1"]);
+  for (const k of ["modes", "relations", "lifecycle"]) assert.deepEqual(out[k], toySpec21()[k], k);
+
+  // Filas nuevas con los valores en blanco.
+  const nuevo = emptyForm();
+  nuevo.functions = [{ key: "f", original: null, values: { ...blankFunctionValues(), id: "F-9", nombre: "N" } }];
+  nuevo.logical_elements = [{ key: "l", original: null, values: { ...blankLogicalElementValues(), id: "LOG-9", nombre: "L" } }];
+  nuevo.allocations_arch = [
+    { key: "a", original: null, values: { ...blankArchAllocationValues(), id: "AA-001", source_id: "F-9", target_id: "LOG-9" } },
+  ];
+  nuevo.requirements = [{ key: "r", original: null, values: { ...blankRequirementValues(), id: "R-9", function_ids: ["F-9"] } }];
+  const spec = specFromForm(nuevo);
+  assert.deepEqual(spec.functions, [
+    { id: "F-9", nombre: "N", descripcion: "", parent_id: null, entradas: [], salidas: [], estado: "propuesto" },
+  ]);
+  assert.deepEqual(spec.logical_elements, [
+    { id: "LOG-9", nombre: "L", descripcion: "", parent_id: null, owner: null, estado: "propuesto" },
+  ]);
+  assert.deepEqual(spec.allocations_arch, [
+    {
+      id: "AA-001",
+      source_id: "F-9",
+      source_kind: "function",
+      target_id: "LOG-9",
+      target_kind: "logical_element",
+      rationale: "",
+    },
+  ]);
+  assert.deepEqual(spec.requirements[0].function_ids, ["F-9"]);
+}
+
+// Campos que se conservan sin editar en la arquitectura.
+{
+  const form = load(toySpec21());
+  const p = preservedFields(form);
+  assert.deepEqual(p.functions, { [form.functions[0].key]: ["mode_ids"] }, "mode_ids vacío no cuenta");
+  assert.deepEqual(p.logical_elements, {});
+  assert.deepEqual(p.allocations_arch, { [form.allocations_arch[1].key]: ["revisado_por"] });
+  assert.ok(!(p.requirements[form.requirements[1].key] ?? []).includes("function_ids"));
+  const vacio = preservedFields(emptyForm());
+  assert.deepEqual([vacio.functions, vacio.logical_elements, vacio.allocations_arch], [{}, {}, {}]);
+}
+
+// Errores de forma de la arquitectura, en el orden de los pasos (6 → 7 → 8).
+{
+  const form = load(toySpec21());
+  const e = (section: FormSection, key: string, field: string) => shapeErrors(form)[fieldDomId(section, key, field)];
+  const [f0] = form.functions;
+  const [l0] = form.logical_elements;
+  const [a0, a1] = form.allocations_arch;
+  f0.values = { ...f0.values, id: "", nombre: " " };
+  assert.equal(e("functions", f0.key, "id"), "required");
+  assert.equal(e("functions", f0.key, "nombre"), "required");
+  l0.values = { ...l0.values, nombre: "" };
+  assert.equal(e("logical_elements", l0.key, "nombre"), "required");
+  a0.values = { ...a0.values, source_id: "", target_id: "" };
+  assert.equal(e("allocations_arch", a0.key, "source_id"), "required");
+  assert.equal(e("allocations_arch", a0.key, "target_id"), "required");
+  // Sólo dos pares de `kind` válidos: función → elemento lógico y elemento lógico → nodo de producto.
+  a1.values = { ...a1.values, source_kind: "componente" };
+  assert.equal(e("allocations_arch", a1.key, "source_kind"), "required");
+  a1.values = { ...a1.values, source_kind: "logical_element", target_kind: "logical_element" };
+  assert.equal(e("allocations_arch", a1.key, "source_kind"), undefined);
+  assert.equal(e("allocations_arch", a1.key, "target_kind"), "required");
+  a1.values = { ...a1.values, source_kind: "function" };
+  assert.equal(e("allocations_arch", a1.key, "target_kind"), undefined);
+
+  const orden = load(toySpec21());
+  orden.requirements[0].values.texto = "";
+  orden.functions[1].values.nombre = "";
+  orden.allocations_arch[0].values.id = "";
+  orden.interfaces[0].values.id = "";
+  assert.deepEqual(Object.keys(shapeErrors(orden)), [
+    fieldDomId("requirements", orden.requirements[0].key, "texto"),
+    fieldDomId("functions", orden.functions[1].key, "nombre"),
+    fieldDomId("allocations_arch", orden.allocations_arch[0].key, "id"),
+    fieldDomId("interfaces", orden.interfaces[0].key, "id"),
+  ]);
+}
+
+// Localizar hallazgos de la arquitectura (paso 7) y de `requirements[].function_ids` (paso 6).
+{
+  const form = load(toySpec21());
+  const at = (campo: string) => {
+    const l = locateField(campo, form);
+    return l ? [l.step, l.section, l.rowKey, l.field, l.domId] : null;
+  };
+  const [k0, k1, k2] = form.functions.map((r) => r.key);
+  assert.deepEqual(at("functions[F-1.1].parent_id"), [7, "functions", k1, "parent_id", fieldDomId("functions", k1, "parent_id")]);
+  assert.deepEqual(at("functions.2.entradas.0.function_id"), [7, "functions", k2, "entradas", fieldDomId("functions", k2, "entradas")]);
+  assert.deepEqual(at("spec.functions[F-1].salidas"), [7, "functions", k0, "salidas", fieldDomId("functions", k0, "salidas")]);
+  // `mode_ids` no se edita: el foco va al id de la fila.
+  assert.deepEqual(at("functions[F-1].mode_ids"), [7, "functions", k0, null, fieldDomId("functions", k0, "id")]);
+  const l1 = form.logical_elements[1].key;
+  assert.deepEqual(at("logical_elements[LOG-2].owner"), [7, "logical_elements", l1, "owner", fieldDomId("logical_elements", l1, "owner")]);
+  assert.deepEqual(at("logical_elements.1"), [7, "logical_elements", l1, null, fieldDomId("logical_elements", l1, "id")]);
+  const a1 = form.allocations_arch[1].key;
+  assert.deepEqual(at("allocations_arch[AA-002].target_id"), [
+    7,
+    "allocations_arch",
+    a1,
+    "target_id",
+    fieldDomId("allocations_arch", a1, "target_id"),
+  ]);
+  assert.equal(at("allocations_arch.0.source_kind")?.[3], "source_kind");
+  const r1 = form.requirements[1].key;
+  assert.deepEqual(at("requirements[REQ-A].function_ids"), [6, "requirements", r1, "function_ids", fieldDomId("requirements", r1, "function_ids")]);
+  assert.equal(at("requirements.0.function_ids.0")?.[3], "function_ids");
+  assert.equal(locateField("functions[F-1.1].nombre", form)?.label, "F-1.1 › nombre");
+  for (const campo of ["functions[F-9].nombre", "allocations_arch.7", "logical_elements[NO]", "functions"]) {
+    assert.equal(locateField(campo, form), null, campo);
+  }
+  const f = (campo: string): Finding => ({ campo, regla: "r", mensaje: "m" });
+  const by = findingsByStep(
+    {
+      errors: [f("functions[F-1].nombre"), f("allocations_arch[AA-001].target_id"), f("interfaces[IF-1].id")],
+      warnings: [f("logical_elements[LOG-1]"), f("requirements[REQ-A].function_ids")],
+    },
+    form,
+  );
+  assert.deepEqual(by[7], { errors: 2, warnings: 1 });
+  assert.deepEqual(by[6], { errors: 0, warnings: 1 });
+  assert.deepEqual(by[8], { errors: 1, warnings: 0 });
+}
+
+// Borradores `schema: 3` → 4 (`draftV3toV4`) y migración encadenada (1 → 4, 2 → 4, 3 → 4), sin perder
+// `mode_ids` ni las secciones de las fases 22–26 (T-21-18).
+{
+  const ARCH = ["functions", "logical_elements", "allocations_arch"];
+  const S20 = ["mission", "stakeholders", "moes", "scenarios", "validations"];
+  const S11 = ["needs", "verifications", "decisions"];
+  const REQ11 = ["need_ids", "estado", "prioridad", "estabilidad", "owner"];
+  /** El borrador que habría guardado la vista del `schema` dado: lo que no editaba, en `specExtras`. */
+  const oldDraft = (schema: 1 | 2 | 3, spec: SystemSpecJson, edit?: (f: Record<string, unknown>) => void): string => {
+    const f = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+    const extras = f.specExtras as Record<string, unknown>;
+    const lifted = [...ARCH, ...(schema <= 2 ? S20 : []), ...(schema === 1 ? S11 : [])];
+    for (const k of lifted) {
+      if (k in spec) extras[k] = spec[k];
+      delete f[k];
+    }
+    if (schema === 1) {
+      extras.sys_schema_version = spec.sys_schema_version;
+      delete f.sysSchemaVersion;
+    }
+    const reqDrop = ["function_ids", ...(schema <= 2 ? ["moe_ids"] : []), ...(schema === 1 ? REQ11 : [])];
+    for (const r of f.requirements as { values: Record<string, unknown> }[]) for (const k of reqDrop) delete r.values[k];
+    if (schema === 2) {
+      for (const r of f.needs as { values: Record<string, unknown> }[]) {
+        delete r.values.stakeholder_ids;
+        delete r.values.owner;
+      }
+    }
+    edit?.(f);
+    return JSON.stringify({ schema, form: f });
+  };
+
+  for (const schema of [1, 2, 3] as const) {
+    const m = parseDraft(oldDraft(schema, toySpec21()));
+    assert.ok(m, `schema ${schema}`);
+    assert.deepEqual(m, load(toySpec21()), `schema ${schema}: la arquitectura sale de specExtras y function_ids de la fila original`);
+    assert.equal(canon(specFromForm(m)), canon(toySpec21()), `schema ${schema}`);
+    assert.deepEqual(m.functions[0].original?.mode_ids, ["MOD-1"]);
+    for (const k of ["modes", "relations", "lifecycle"]) assert.deepEqual(m.specExtras[k], toySpec21()[k], `${schema}: ${k}`);
+  }
+
+  // Una edición a medias de un borrador `schema: 3` se conserva.
+  const editado = parseDraft(
+    oldDraft(3, toySpec21(), (f) => {
+      (f.requirements as { values: Record<string, unknown> }[])[1].values.texto = "Masa editada";
+    }),
+  );
+  assert.ok(editado);
+  assert.equal(editado.requirements[1].values.texto, "Masa editada");
+  assert.deepEqual(editado.requirements[1].values.function_ids, ["F-1.1", "F-1.2"]);
+
+  // Una 2.0 sin arquitectura sigue sin ella (no se añaden claves) y las secciones quedan vacías.
+  const escueta = { ...toySpec11(), sys_schema_version: "2.0" };
+  const m3 = parseDraft(oldDraft(3, escueta));
+  assert.ok(m3);
+  assert.deepEqual([m3.functions, m3.logical_elements, m3.allocations_arch], [[], [], []]);
+  assert.equal(canon(specFromForm(m3)), canon(escueta));
+
+  // Sistema nuevo sin publicar guardado en `schema: 3`.
+  const nuevo = JSON.parse(JSON.stringify({ ...emptyForm(), registryName: "nuevo" })) as Record<string, unknown>;
+  for (const k of ARCH) delete nuevo[k];
+  assert.deepEqual(parseDraft(JSON.stringify({ schema: 3, form: nuevo })), { ...emptyForm(), registryName: "nuevo" });
+
+  // Lo de `specExtras` se lee como en formFromSpec: lo que no es un objeto se ignora.
+  const raro = parseDraft(
+    oldDraft(3, toySpec21(), (f) => {
+      const extras = f.specExtras as Record<string, unknown>;
+      extras.functions = [null, ...(extras.functions as unknown[])];
+      extras.logical_elements = "texto";
+    }),
+  );
+  assert.ok(raro);
+  assert.deepEqual(raro.functions.map((r) => r.values.id), ["F-1", "F-1.1", "F-1.2"]);
+  assert.deepEqual(raro.logical_elements, []);
+  // Una fila corrupta sigue descartando el borrador `schema: 3` entero.
+  assert.equal(parseDraft(oldDraft(3, toySpec21(), (f) => ((f.requirements as unknown[])[0] = null))), null);
+
+  // `schema: 4` corrupto: `null` sin lanzar (T-21-18).
+  const v4 = (path: string, value?: unknown): string => {
+    const d = JSON.parse(serializeDraft(load(toySpec21()))) as { form: Record<string, unknown> };
+    const parts = path.split(".");
+    const last = parts.pop() as string;
+    let node = d.form;
+    for (const p of parts) node = node[p] as Record<string, unknown>;
+    if (value === undefined) delete node[last];
+    else node[last] = value;
+    return JSON.stringify(d);
+  };
+  assert.ok(parseDraft(v4("registryName", "toy")));
+  const malos4: [string, unknown?][] = [
+    ["functions"],
+    ["logical_elements", {}],
+    ["allocations_arch", [null]],
+    ["functions.0.values.entradas", "x"],
+    ["functions.0.values.entradas", ["x"]],
+    ["functions.0.values.salidas", [{ unidad: "N" }]],
+    ["functions.0.values.salidas", [{ nombre: 3 }]],
+    ["functions.0.values.estado", null],
+    ["functions.1.original", "x"],
+    ["logical_elements.0.values.owner", 3],
+    ["allocations_arch.0.values.source_kind", 1],
+    ["allocations_arch.0.key"],
+    ["requirements.0.values.function_ids", [1]],
+    ["requirements.0.values.function_ids", "F-1"],
+  ];
+  for (const [path, value] of malos4) assert.equal(parseDraft(v4(path, value)), null, `schema 4: ${path}`);
+}
+
+// Diff 2.1: las tres secciones van con el paso 7, cada fila con su nombre (o «origen → destino»).
+{
+  const base = toySpec20();
+  const draft = toySpec21();
+  const diff: SystemDiff = {
+    secciones: {
+      functions: {
+        added: ["F-1.1", "F-1.2"],
+        removed: [],
+        modified: [{ id: "F-1", cambios: [{ campo: "/descripcion", antes: "", despues: "Función raíz", unidad: null }] }],
+      },
+      logical_elements: { added: ["LOG-1", "LOG-2"], removed: [], modified: [] },
+      allocations_arch: { added: ["AA-001"], removed: [], modified: [] },
+      requirements: { added: [], removed: [], modified: [{ id: "REQ-A", cambios: [{ campo: "/function_ids", antes: [], despues: ["F-1.1", "F-1.2"], unidad: null }] }] },
+    },
+    resumen: { added: 5, removed: 0, modified: 2 },
+    sin_cambios: false,
+  };
+  const rows = diffRowsBySection(diff, base, draft);
+  const of = (s: string) => rows.find((r) => r.section === s)!;
+  assert.deepEqual(of("functions").added, [
+    { id: "F-1.1", text: "Bombear" },
+    { id: "F-1.2", text: "Quemar" },
+  ]);
+  assert.equal(of("functions").modified[0].text, "Propulsar");
+  assert.deepEqual(of("logical_elements").added.map((r) => r.text), ["Turbobomba", "Cámara"]);
+  assert.deepEqual(of("allocations_arch").added, [{ id: "AA-001", text: "F-1.1 → LOG-1" }]);
+  assert.deepEqual(changesByStep(rows), { 6: 1, 7: 6 });
+
+  // Entre dos 1.x las secciones de la arquitectura no salen si no traen cambios.
+  const rows11 = diffRowsBySection({ secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true }, toySpec11(), toySpec11());
+  for (const s of ["functions", "logical_elements", "allocations_arch"]) assert.ok(!rows11.some((r) => r.section === s), s);
 }
 
 console.log("systems-form: OK");

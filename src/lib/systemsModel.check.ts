@@ -1218,6 +1218,145 @@ const ids = (rows: { fn: SystemFunctionJson }[]) => rows.map((r) => r.fn.id);
   }
 }
 
+// ── Fase 21, bordes vigilados (EDGE_ABSENT: sin 21-SPEC.md, supuesto explícito de SYS-50) ──
+
+// Rama plegada anidada con flujos hacia funciones externas: el flujo sube al antepasado visible
+// más cercano, y al expandir sólo esa rama el resto conserva su estado.
+{
+  const funcs: SystemFunctionJson[] = [
+    fun("M", "motor"),
+    fun("M1", "compresión", { parent_id: "M" }),
+    fun("M11", "etapa 1", { parent_id: "M1", salidas: [{ nombre: "aire", function_id: "N1" }] }),
+    fun("M12", "etapa 2", { parent_id: "M1", salidas: [{ nombre: "sangrado", function_id: "M2" }] }),
+    fun("M2", "combustión", { parent_id: "M", salidas: [{ nombre: "gases", function_id: "N" }] }),
+    fun("N", "tobera"),
+    fun("N1", "convergente", { parent_id: "N" }),
+  ];
+  const edges = (exp: Set<string>) =>
+    canonicalFunctionFlows(funcs, exp).flujos.map((f) => `${f.source_id}>${f.target_id}:${f.nombre}:${f.rolledUp}`);
+  // Todo plegado: M → N agrega «aire» (M11 → N1) y «gases» (M2 → N); «sangrado» es interno de M.
+  assert.deepEqual(edges(new Set()), ["M>N:aire:true", "M>N:gases:true"]);
+  // M abierta, M1 plegada: «aire» sale de M1 hacia N (plegada), «sangrado» va de M1 a M2.
+  assert.deepEqual(edges(new Set(["M"])), ["M1>N:aire:true", "M1>M2:sangrado:true", "M2>N:gases:false"]);
+  // Todo abierto: nada agregado.
+  assert.deepEqual(edges(new Set(["M", "M1", "N"])), [
+    "M11>N1:aire:false",
+    "M12>M2:sangrado:false",
+    "M2>N:gases:false",
+  ]);
+  // Expandir N no toca el estado de M (sigue plegada): «aire» llega a N1 desde M.
+  assert.deepEqual(edges(new Set(["N"])), ["M>N1:aire:true", "M>N:gases:true"]);
+  // Un flujo directo y uno agregado con el mismo nombre en la misma arista: una sola, marcada como
+  // agregada (no se ofrece borrar desde el diagrama un flujo que mezcla dos declaraciones).
+  const mixed = [
+    ...funcs,
+    fun("Z", "z", {
+      salidas: [
+        { nombre: "aire", function_id: "N" },
+        { nombre: "Aire", function_id: "N1" },
+      ],
+    }),
+  ];
+  const zFlows = (exp: Set<string>) => canonicalFunctionFlows(mixed, exp).flujos.filter((f) => f.source_id === "Z");
+  assert.deepEqual(
+    zFlows(new Set()).map((f) => [f.target_id, f.nombre, f.rolledUp]),
+    [["N", "aire", true]],
+  );
+  assert.deepEqual(
+    zFlows(new Set(["N"])).map((f) => [f.target_id, f.nombre, f.rolledUp]),
+    [
+      ["N", "aire", false],
+      ["N1", "Aire", false],
+    ],
+  );
+}
+
+// Elemento lógico compartido en varias filas y columnas, también con un conjunto como destino
+// (la matriz y `diff_matrix_cells` muestran asignaciones a conjuntos aunque G2 no las cuente).
+{
+  const allocs: ArchitectureAllocationJson[] = [
+    fl("AA-001", "F1", "LS"),
+    fl("AA-002", "F2", "LS"),
+    fl("AA-003", "F3", "LS"),
+    lp("AA-004", "LS", "C1"),
+    lp("AA-005", "LS", "C2"),
+    lp("AA-006", "LS", "conjunto"),
+  ];
+  const les = [log("LS", "compartido")];
+  for (const f of ["F1", "F2", "F3"]) {
+    for (const c of ["C1", "C2", "conjunto"]) {
+      assert.deepEqual(resolveMatrixCell(f, c, allocs, les).map((l) => l.id), ["LS"]);
+    }
+  }
+  const info = inspectLogicalElementSharing("LS", "F2", "C1", allocs);
+  assert.equal(info.mode, "shared_both");
+  assert.equal(info.realized, true);
+  assert.deepEqual(info.functionIds, ["F1", "F2", "F3"]);
+  assert.deepEqual(info.componentIds, ["C1", "C2", "conjunto"]);
+  // Ya realizada: asignarla otra vez no cambia nada ni arrastra celdas.
+  const noop = setMatrixCellLogicalElement("F2", "C1", "LS", allocs);
+  assert.equal(noop.changed, false);
+  assert.deepEqual(noop.affectedCells, []);
+  // Desvincular F2 arrastra (F2, C2) y (F2, conjunto); desvincular C1 arrastra (F1, C1) y (F3, C1).
+  assert.deepEqual(clearMatrixCell("F2", "C1", "LS", allocs, "unlink_function").affectedCells, [
+    { function_id: "F2", component_id: "C2" },
+    { function_id: "F2", component_id: "conjunto" },
+  ]);
+  assert.deepEqual(clearMatrixCell("F2", "C1", "LS", allocs, "unlink_component").affectedCells, [
+    { function_id: "F1", component_id: "C1" },
+    { function_id: "F3", component_id: "C1" },
+  ]);
+  // «auto» nunca decide aquí, y las otras celdas siguen intactas.
+  const auto = clearMatrixCell("F2", "C1", "LS", allocs, "auto");
+  assert.equal(auto.requiresChoice, true);
+  assert.equal(auto.allocations.length, allocs.length);
+  // Un id libre intermedio se reutiliza (`AA-NNN`), sin chocar con los existentes.
+  const gap = allocs.filter((a) => a.id !== "AA-002");
+  assert.deepEqual(
+    setMatrixCellLogicalElement("F9", "C9", "LN", gap).added.map((a) => a.id),
+    ["AA-002", "AA-007"],
+  );
+}
+
+// Cobertura con datos sucios de un borrador: pares inválidos, elementos lógicos retirados o
+// repetidos, asignaciones a nodos inexistentes y ciclos de padres no cubren ni cuelgan.
+{
+  const spec = conCompresor(...COMPRESOR_COMPLETO);
+  spec.logical_elements = [log("LOG-R", "Álabes móviles", { estado: "retirado" }), ...(spec.logical_elements ?? [])];
+  // LOG-R: la primera aparición vigente es la segunda declaración, así que el rotor sigue cubierto.
+  assert.ok(computeClientArchCoverage(spec).covered_component_ids.includes("rotor"));
+  // Retirado de verdad (sin otra declaración): el rotor y su función quedan sin cubrir.
+  spec.logical_elements = (spec.logical_elements ?? []).filter((l) => l.estado !== undefined || l.id !== "LOG-R");
+  const sinR = computeClientArchCoverage(spec);
+  assert.ok(sinR.componentes_sin_funcion.some((c) => c.id === "rotor"));
+  assert.ok(sinR.funciones_sin_asignar.some((f) => f.id === "FUN-R"));
+
+  const dirty = conCompresor(
+    // Par inválido función → nodo: no cubre (P2 lo marca `asignacion_tipo_invalido`).
+    { id: "AA-X1", source_id: "FUN-R", source_kind: "function", target_id: "rotor", target_kind: "product_node" },
+    fl("AA-X2", "FUN-E", "LOG-E"),
+    lp("AA-X3", "LOG-E", "NO-EXISTE"),
+  );
+  const dc = computeClientArchCoverage(dirty);
+  assert.deepEqual(
+    dc.funciones_sin_asignar.map((f) => f.id),
+    ["FUN-R", "FUN-E"],
+  );
+  assert.deepEqual(dc.chains.map((c) => c.function_id), ["FUN-B"]);
+  assert.equal(dc.summary?.ok, false);
+  assert.equal(dc.summary?.n_funciones_hoja, 3);
+  assert.equal(dc.summary?.n_funciones_cubiertas, 1);
+
+  // Ciclo de padres en funciones y en el árbol de producto: termina y no inventa cobertura.
+  const cyc = conCompresor(...COMPRESOR_COMPLETO);
+  (cyc.functions ?? [])[1].parent_id = "FUN-E";
+  (cyc.functions ?? [])[2].parent_id = "FUN-R";
+  cyc.product_tree = cyc.product_tree.map((n) => (n.id === "sub" ? { ...n, parent_id: "compresor" } : n));
+  const cc = computeClientArchCoverage(cyc);
+  assert.ok(Array.isArray(cc.covered_assembly_ids));
+  assert.ok(Array.isArray(visibleFunctionsForTree(cyc.functions, new Set(["FUN-R", "FUN-E"]))));
+}
+
 // Valores crudos de la herencia de campaña como texto (nunca HTML).
 {
   assert.equal(inheritanceValueText(null), "—");

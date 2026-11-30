@@ -12,6 +12,7 @@ import {
   type FormRow,
   type SystemForm,
 } from "@/lib/systemsForm";
+import { isSpec20 } from "@/lib/systemsModel";
 import type { EstadoDecision } from "@/lib/systemsTypes";
 import {
   FieldGrid,
@@ -52,6 +53,18 @@ function refOptions(form: SystemForm, ownId: string): NodeOption[] {
     ...form.budgets.map((r) => ({ id: r.values.id, nombre: r.values.parametro })),
     ...form.verifications.map((r) => ({ id: r.values.id, nombre: r.values.descripcion })),
     ...form.decisions.map((r) => ({ id: r.values.id, nombre: r.values.titulo })),
+    // Arquitectura (2.0, fase 21): una decisión de arquitectura cita funciones, elementos lógicos y
+    // asignaciones. Fuera de 2.0 estas listas no se publican, así que no se ofrecen.
+    ...(isSpec20({ sys_schema_version: form.sysSchemaVersion })
+      ? [
+          ...form.functions.map((r) => ({ id: r.values.id, nombre: r.values.nombre })),
+          ...form.logical_elements.map((r) => ({ id: r.values.id, nombre: r.values.nombre })),
+          ...form.allocations_arch.map((r) => ({
+            id: r.values.id,
+            nombre: `${r.values.source_id} → ${r.values.target_id}`,
+          })),
+        ]
+      : []),
     ...riskRefs(form),
   ];
   const byId = new Map<string, NodeOption>();

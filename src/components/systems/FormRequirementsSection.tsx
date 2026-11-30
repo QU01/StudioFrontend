@@ -10,8 +10,11 @@
 //
 // 2.0 (fase 20, paso 6; SYS-45): «MoE» enlaza el requisito con las medidas de efectividad vigentes
 // (`moe_ids`), sólo en un formulario 2.0 (en uno 1.1 `requirementOut` no lo escribiría). El resto de
-// campos 2.0 que no se editan aquí (`function_ids`, `mode_ids`, `variant_tags`, `external_id` de las
-// fases 21–26) viaja intacto y se lista en «Campos que se conservan sin editar».
+// campos 2.0 que no se editan aquí (`mode_ids`, `variant_tags`, `external_id` de las fases 22–26)
+// viaja intacto y se lista en «Campos que se conservan sin editar».
+//
+// Fase 21 (D-434): «Funciones que lo cumplen» enlaza el requisito con funciones (`function_ids`),
+// también sólo en 2.0. Puede enlazarse a una función padre cuando la cumple el conjunto entero.
 
 import { useT } from "@/lib/i18n";
 import { blankRequirementValues, newRowKey, type FormRow, type RequirementValues } from "@/lib/systemsForm";
@@ -72,6 +75,10 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
     const moeNodes = form.moes
       .filter((m) => m.values.estado !== "retirado" || v.moe_ids.includes(m.values.id))
       .map((m) => ({ id: m.values.id, nombre: m.values.nombre }));
+    // Funciones vigentes, más las retiradas que ya estén enlazadas.
+    const functionNodes = form.functions
+      .filter((fn) => fn.values.estado !== "retirado" || v.function_ids.includes(fn.values.id))
+      .map((fn) => ({ id: fn.values.id, nombre: fn.values.nombre }));
     return (
       <FieldGrid>
         <TextField {...base} field="id" label={f("id")} value={v.id} onChange={(x) => setRow(row.key, { id: x })} mono required />
@@ -156,6 +163,19 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
             emptyLabel={f("noneOption")}
             emptyHint={t("systems.form.emptySection", { items: t("systems.form.items.moes") })}
             onChange={(x) => setRow(row.key, { moe_ids: x })}
+          />
+        ) : null}
+        {spec20 ? (
+          <MultiNodeField
+            {...base}
+            field="function_ids"
+            label={t("systems.arch.crud.functionIds")}
+            hint={t("systems.arch.crud.functionIdsHint")}
+            value={v.function_ids}
+            nodes={functionNodes}
+            emptyLabel={f("noneOption")}
+            emptyHint={t("systems.form.emptySection", { items: t("systems.form.items.functions") })}
+            onChange={(x) => setRow(row.key, { function_ids: x })}
           />
         ) : null}
         <MultiNodeField

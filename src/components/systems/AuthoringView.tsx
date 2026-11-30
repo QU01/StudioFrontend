@@ -16,8 +16,8 @@
 //     continuarlo o empezar de nuevo. Si `localStorage` falla, el formulario sigue en memoria.
 //   · Stepper único de 13 pasos (20-UI-SPEC §S2′, [C-8]; fase 21): 1 árbol y datos generales, 2 misión
 //     e interesados (dos tarjetas), 3 necesidades, 4 MoE, 5 escenarios ConOps, 6 requisitos,
-//     7 arquitectura funcional y lógica (21-08), 8 interfaces, 9 presupuestos, 10 casos de
-//     verificación, 11 casos de validación, 12 decisiones. «Guardar y revisar» lleva al primer error de
+//     7 arquitectura funcional y lógica (diagrama y matriz editables), 8 interfaces, 9 presupuestos,
+//     10 casos de verificación, 11 casos de validación, 12 decisiones. «Guardar y revisar» lleva al primer error de
 //     forma (y lo enfoca) o a la revisión. Paso 13 (`REVIEW_STEP`): `ReviewView` con el formulario.
 //   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
 //     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
@@ -52,6 +52,7 @@ import {
 import { isSpec20 } from "@/lib/systemsModel";
 import type { PublishSuccess, SystemSpecJson } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
+import { FormArchitectureSection } from "./FormArchitectureSection";
 import { FormBudgetsSection } from "./FormBudgetsSection";
 import { FormDecisionsSection } from "./FormDecisionsSection";
 import { FormInterfacesSection } from "./FormInterfacesSection";
@@ -425,7 +426,7 @@ export function AuthoringView({
 
   // Stepper de 13 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados), que
   // apila dos con 20 px de hueco. El paso 13 (revisión) ya ha salido arriba. El 7 (arquitectura
-  // funcional y lógica) monta su sección en 21-08; hasta entonces no tiene tarjeta.
+  // funcional y lógica) monta el diagrama y la matriz editables de `FormArchitectureSection`.
   const card = (node: ReactNode) => <SysCard>{node}</SysCard>;
   let cards: ReactNode = null;
   switch (step) {
@@ -451,6 +452,9 @@ export function AuthoringView({
       break;
     case 6:
       cards = card(<FormRequirementsSection {...sectionProps} />);
+      break;
+    case 7:
+      cards = card(<FormArchitectureSection {...sectionProps} />);
       break;
     case 8:
       cards = card(<FormInterfacesSection {...sectionProps} />);

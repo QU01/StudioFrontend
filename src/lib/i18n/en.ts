@@ -2811,6 +2811,25 @@ export const en = {
       blocked: "The proposal does not validate; it cannot be published.",
       validationsNotice:
         "Agents only propose planned validation cases. Accepting or rejecting a validation belongs to a person, in the Validation tab.",
+      // 21-08 · Joint review of an architecture proposal (D-446).
+      archTitle: "Functional and logical architecture",
+      archJointNote:
+        "Accepting publishes the allocation and the decision together, with the decision still «proposed»: agreeing it belongs to a person.",
+      archCells: "Allocation cells that change ({n})",
+      archCellEmpty: "—",
+      archNoCells: "No allocation cell changes.",
+      archG2After: "G2 coverage after the change",
+      archG2Counts: "{fc}/{ft} leaf functions · {cc}/{ct} leaf components covered",
+      archG2Base: "Before the change: {fc}/{ft} leaf functions · {cc}/{ct} leaf components",
+      archG2BaseNone: "No previous 2.0 coverage (new system or 1.x base).",
+      archG2Unavailable: "The proposed specification is not 2.0: there is no G2 coverage to show.",
+      archG2Ok: "G2 coverage complete",
+      archG2UncoveredFuncs: "Leaf functions that reach no component: {list}",
+      archG2UncoveredComps: "Leaf components that realize no function: {list}",
+      archDecisions: "Proposed decisions ({n})",
+      archDecisionStatePropuesta: "proposed",
+      archDecisionRationale: "Rationale",
+      archDecisionRefs: "Refers to: {list}",
     },
     // 16-04 · HITL card of `system_risk_propose` (D-323).
     riskEdit: {

@@ -2793,6 +2793,25 @@ export const es: Dictionary = {
       blocked: "La propuesta no valida; no se puede publicar.",
       validationsNotice:
         "Los agentes sólo proponen casos de validación planificados. Aceptar o rechazar una validación es de una persona, en la pestaña Validación.",
+      // 21-08 · Revisión conjunta de una propuesta de arquitectura (D-446).
+      archTitle: "Arquitectura funcional y lógica",
+      archJointNote:
+        "Aceptar publica la asignación y la decisión juntas, con la decisión todavía «propuesta»: acordarla es de una persona.",
+      archCells: "Celdas de asignación que cambian ({n})",
+      archCellEmpty: "—",
+      archNoCells: "No cambia ninguna celda de asignación.",
+      archG2After: "Cobertura de G2 tras el cambio",
+      archG2Counts: "{fc}/{ft} funciones hoja · {cc}/{ct} componentes hoja cubiertos",
+      archG2Base: "Antes del cambio: {fc}/{ft} funciones hoja · {cc}/{ct} componentes hoja",
+      archG2BaseNone: "Sin cobertura 2.0 anterior (sistema nuevo o base 1.x).",
+      archG2Unavailable: "La especificación propuesta no es 2.0: no hay cobertura de G2 que mostrar.",
+      archG2Ok: "Cobertura de G2 completa",
+      archG2UncoveredFuncs: "Funciones hoja que no llegan a ningún componente: {list}",
+      archG2UncoveredComps: "Componentes hoja que no realizan ninguna función: {list}",
+      archDecisions: "Decisiones propuestas ({n})",
+      archDecisionStatePropuesta: "propuesta",
+      archDecisionRationale: "Justificación",
+      archDecisionRefs: "Se refiere a: {list}",
     },
     riskEdit: {
       approve: "Registrar riesgo {id}",

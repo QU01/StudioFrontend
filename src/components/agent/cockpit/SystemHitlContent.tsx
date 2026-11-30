@@ -10,6 +10,10 @@
 //     sección (reutiliza `readEditSections`), con el nombre de cada sección en el idioma de la vista.
 //     Si la propuesta toca `validations` (2.0), un aviso neutral recuerda que aceptar o rechazar una
 //     validación es de una persona (S15, D-427); no hay ningún control nuevo.
+//     Si el payload trae `arquitectura` (fase 21, D-446), la misma tarjeta muestra encima del diff las
+//     celdas función × componente que cambian (antes → después), la cobertura de G2 tras el cambio y
+//     el texto completo de cada decisión en estado `propuesta`, todo de sólo lectura: aceptar publica
+//     lo persistido (D-89) y el motivo se corrige en la conversación antes de abrir la tarjeta (D-445).
 //   · `system_risk_propose`: riesgo, acción (alta o repuntuación), P, I, P×I frente al umbral,
 //     motivo, rastro y el aviso fijo de que aceptar, mitigar o cerrar es del dueño del riesgo.
 //
@@ -52,6 +56,10 @@ const NAMED_SECTIONS = new Set([
   "moes",
   "scenarios",
   "validations",
+  // 2.0 (fase 21): arquitectura funcional y lógica.
+  "functions",
+  "logical_elements",
+  "allocations_arch",
 ]);
 
 /**
@@ -302,6 +310,203 @@ function Warnings({ raw, t, label }: { raw: unknown; t: Translate; label?: strin
   );
 }
 
+// ── Bloque de arquitectura (fase 21, D-446) ─────────────────────────────────────────────
+
+interface ArchCellRow {
+  functionId: string;
+  functionName: string;
+  componentId: string;
+  componentName: string;
+  antes: string[];
+  despues: string[];
+}
+
+interface ArchNamed {
+  id: string;
+  nombre: string;
+}
+
+interface ArchCoverage {
+  ok: boolean;
+  fc: number;
+  ft: number;
+  cc: number;
+  ct: number;
+  funcs: ArchNamed[];
+  comps: ArchNamed[];
+}
+
+interface ArchDecision {
+  id: string;
+  titulo: string;
+  estado: string;
+  texto: string;
+  rationale: string;
+  refIds: string[];
+}
+
+interface ArchProposal {
+  cells: ArchCellRow[];
+  coverage: ArchCoverage | null;
+  base: ArchCoverage | null;
+  decisions: ArchDecision[];
+}
+
+function archStrings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+function recordList(v: unknown): Record<string, unknown>[] {
+  return Array.isArray(v) ? v.map(asRecord).filter((r): r is Record<string, unknown> => r !== null) : [];
+}
+
+function namedList(v: unknown): ArchNamed[] {
+  return recordList(v)
+    .map((r) => ({ id: asString(r.id), nombre: asString(r.nombre) }))
+    .filter((r) => r.id !== "");
+}
+
+function readArchCoverage(v: unknown): ArchCoverage | null {
+  const r = asRecord(v);
+  if (!r) return null;
+  return {
+    ok: r.ok === true,
+    fc: asNumber(r.n_funciones_cubiertas) ?? 0,
+    ft: asNumber(r.n_funciones_hoja) ?? 0,
+    cc: asNumber(r.n_componentes_cubiertos) ?? 0,
+    ct: asNumber(r.n_componentes_hoja) ?? 0,
+    funcs: namedList(r.funciones_sin_asignar),
+    comps: namedList(r.componentes_sin_funcion),
+  };
+}
+
+/**
+ * `payload.arquitectura` (`architecture.hitl_summary`) leído a la defensiva, o `null` si no viene.
+ * Nunca bloquea la tarjeta: es presentación de lo que la propuesta persistida ya contiene.
+ */
+export function readArchitectureProposal(raw: unknown): ArchProposal | null {
+  const r = asRecord(raw);
+  if (!r) return null;
+  return {
+    cells: recordList(r.celdas_cambiadas).map((c) => ({
+      functionId: asString(c.function_id),
+      functionName: asString(c.function_nombre),
+      componentId: asString(c.component_id),
+      componentName: asString(c.component_nombre),
+      antes: archStrings(c.antes),
+      despues: archStrings(c.despues),
+    })),
+    coverage: readArchCoverage(r.cobertura_g2),
+    base: readArchCoverage(r.cobertura_g2_base),
+    decisions: recordList(r.decisiones_propuestas).map((d) => ({
+      id: asString(d.id),
+      titulo: asString(d.titulo),
+      estado: asString(d.estado),
+      texto: asString(d.texto),
+      rationale: asString(d.rationale),
+      refIds: archStrings(d.ref_ids),
+    })),
+  };
+}
+
+function namedText(list: ArchNamed[]): string {
+  return list.map((x) => (x.nombre ? `${x.nombre} (${x.id})` : x.id)).join(", ");
+}
+
+function ArchitectureProposalBlock({ raw, t }: { raw: unknown; t: Translate }) {
+  const arch = readArchitectureProposal(raw);
+  if (!arch) return null;
+  const empty = t("agent.systemEdit.archCellEmpty");
+  const named = (nombre: string, id: string) => (nombre && id ? `${nombre} (${id})` : nombre || id || "—");
+  const cov = arch.coverage;
+  return (
+    <div
+      data-system-architecture=""
+      style={{ display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 10, border: "1px solid var(--border)" }}
+    >
+      <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t("agent.systemEdit.archTitle")}</span>
+      {arch.decisions.length > 0 ? <Notice tone="info">{t("agent.systemEdit.archJointNote")}</Notice> : null}
+
+      <Block label={t("agent.systemEdit.archCells", { n: arch.cells.length })}>
+        {arch.cells.length === 0 ? (
+          <Body>{t("agent.systemEdit.archNoCells")}</Body>
+        ) : (
+          <ul data-arch-cells="" style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 4 }}>
+            {arch.cells.map((c, i) => (
+              <li key={i} style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+                {named(c.functionName, c.functionId)} × {named(c.componentName, c.componentId)}:{" "}
+                <span style={{ color: "var(--ink-dim)" }}>{c.antes.join(", ") || empty}</span>
+                {" → "}
+                <span>{c.despues.join(", ") || empty}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Block>
+
+      <Block label={t("agent.systemEdit.archG2After")}>
+        {cov ? (
+          <div data-arch-g2="" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {cov.ok ? <Badge tone="ok">{t("agent.systemEdit.archG2Ok")}</Badge> : null}
+              <span style={textStyle}>
+                {t("agent.systemEdit.archG2Counts", { fc: cov.fc, ft: cov.ft, cc: cov.cc, ct: cov.ct })}
+              </span>
+            </div>
+            {cov.funcs.length > 0 ? (
+              <span style={{ ...textStyle, color: "var(--warning)" }}>
+                {t("agent.systemEdit.archG2UncoveredFuncs", { list: namedText(cov.funcs) })}
+              </span>
+            ) : null}
+            {cov.comps.length > 0 ? (
+              <span style={{ ...textStyle, color: "var(--warning)" }}>
+                {t("agent.systemEdit.archG2UncoveredComps", { list: namedText(cov.comps) })}
+              </span>
+            ) : null}
+            <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>
+              {arch.base
+                ? t("agent.systemEdit.archG2Base", { fc: arch.base.fc, ft: arch.base.ft, cc: arch.base.cc, ct: arch.base.ct })
+                : t("agent.systemEdit.archG2BaseNone")}
+            </span>
+          </div>
+        ) : (
+          <Body>{t("agent.systemEdit.archG2Unavailable")}</Body>
+        )}
+      </Block>
+
+      {arch.decisions.length > 0 ? (
+        <Block label={t("agent.systemEdit.archDecisions", { n: arch.decisions.length })}>
+          <div data-arch-decisions="" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {arch.decisions.map((d, i) => (
+              <div key={`${d.id}-${i}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {d.id ? <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{d.id}</span> : null}
+                  <span style={{ ...textStyle, fontWeight: 600 }}>{d.titulo || "—"}</span>
+                  <Badge tone={d.estado === "propuesta" ? "warn" : "dim"}>
+                    {d.estado === "propuesta" ? t("agent.systemEdit.archDecisionStatePropuesta") : d.estado || "—"}
+                  </Badge>
+                </div>
+                {d.texto ? <div style={textStyle}>{d.texto}</div> : null}
+                {d.rationale ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span style={labelStyle}>{t("agent.systemEdit.archDecisionRationale")}</span>
+                    <div style={textStyle}>{d.rationale}</div>
+                  </div>
+                ) : null}
+                {d.refIds.length > 0 ? (
+                  <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
+                    {t("agent.systemEdit.archDecisionRefs", { list: d.refIds.join(", ") })}
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </Block>
+      ) : null}
+    </div>
+  );
+}
+
 function sectionCounts(sections: DiffSection[]): { added: number; removed: number; changed: number } {
   return {
     added: sections.filter((s) => s.status === "added").length,
@@ -347,6 +552,7 @@ function SystemEditBody({ p, payload, t, onUnreadable }: { p: Record<string, unk
         <Notice tone="info">{t("agent.systemEdit.validationsNotice")}</Notice>
       ) : null}
       {p.blocking === true ? <Notice tone="err">{t("agent.systemEdit.blocked")}</Notice> : null}
+      <ArchitectureProposalBlock raw={p.arquitectura} t={t} />
       {sections ? (
         <DiffView
           sections={sections.map((s) =>

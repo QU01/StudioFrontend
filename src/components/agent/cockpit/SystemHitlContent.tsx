@@ -16,6 +16,11 @@
 //     lo persistido (D-89) y el motivo se corrige en la conversación antes de abrir la tarjeta (D-445).
 //   · `system_risk_propose`: riesgo, acción (alta o repuntuación), P, I, P×I frente al umbral,
 //     motivo, rastro y el aviso fijo de que aceptar, mitigar o cerrar es del dueño del riesgo.
+//   · `system_propose_draft` (22-16): cambios al BORRADOR de autoría del servidor. Botón neutro
+//     «Incorporar al borrador» (nunca «Publicar»), registro de cambios, rastro, avisos, el aviso del
+//     servidor y los bloques calculados en servidor: conexiones con puertos nuevos (D-459), parámetros
+//     de hojas sin modelo por documento con dónde verificarlos y el aviso de firma (D-460), y etapas de
+//     integración con el diff frente a la propuesta anterior sin aceptar (D-461, D-462).
 //
 // `systemHitlBlockedReason` es la fuente pura del bloqueo de la aprobación: la tarjeta nace ya
 // deshabilitada con material ilegible (D-115). El rastro es SÓLO presentación: la autoridad está en
@@ -32,8 +37,15 @@ import { agentMeta } from "../agentMeta";
 import { DiffView, type DiffSection } from "./DiffView";
 import { readEditSections } from "./EditHitlContent";
 
-/** Tools de propuesta de Systems Engineering que pinta este componente (16-02). */
-export const SYSTEM_HITL_TOOLS = new Set(["system_propose_edit", "system_risk_propose"]);
+/**
+ * Tools de propuesta de Systems Engineering que pinta este componente (16-02). `system_propose_draft`
+ * (22-16, SYS-55) propone cambios al BORRADOR de autoría del servidor: aceptar los incorpora al
+ * borrador, nunca publica ni firma.
+ */
+export const SYSTEM_HITL_TOOLS = new Set(["system_propose_edit", "system_risk_propose", "system_propose_draft"]);
+
+/** Tool de propuesta al borrador del servidor (22-09 / 22-16). */
+const DRAFT_TOOL = "system_propose_draft";
 
 const RISK_ACTIONS = new Set(["crear", "puntuar"]);
 
@@ -60,6 +72,10 @@ const NAMED_SECTIONS = new Set([
   "functions",
   "logical_elements",
   "allocations_arch",
+  // 2.0 (fase 22): puertos, hojas sin modelo y secuencia de integración.
+  "ports",
+  "external_components",
+  "integration_steps",
 ]);
 
 /**
@@ -117,9 +133,13 @@ function riskIdOf(p: Record<string, unknown>): string {
 
 // ── Etiqueta y bloqueo de la aprobación (los usa HitlCard) ──────────────────────────────
 
-/** `Publish {ref}` para una propuesta de sistema; `Record risk {id}` para una de riesgo. */
+/**
+ * `Publish {ref}` para una propuesta de sistema; `Record risk {id}` para una de riesgo; «Incorporar al
+ * borrador» para una propuesta al borrador (nunca «Publicar»: aceptar no publica ni firma, T-22-35).
+ */
 export function systemHitlApproveLabel(tool: string, payload: unknown, t: Translate): string {
   const p = asRecord(payload);
+  if (tool === DRAFT_TOOL) return t("systems.hitl.draft.approve");
   if (tool === "system_risk_propose") return t("agent.riskEdit.approve", { id: p ? riskIdOf(p) : "—" });
   return t("agent.systemEdit.approve", { ref: p ? asString(p.next_ref, "—") || "—" : "—" });
 }
@@ -146,7 +166,31 @@ export function systemHitlBlockedReason(payload: unknown, t: Translate, tool: st
     if (p.blocking === true) return t("agent.riskEdit.blocked");
     return null;
   }
+  if (tool === DRAFT_TOOL) {
+    // Claves garantizadas del payload de 22-09: sin ellas la tarjeta no tiene material que decidir.
+    if (!asString(p.proposal_id).trim() || !asString(p.name).trim()) return unreadable;
+    if (!asString(p.sha256).trim() && !asString(p.spec_sha256).trim()) return unreadable;
+    if (!readEditSections(p.sections)) return unreadable;
+    // Defensa en profundidad: hoy el backend no abre tarjeta con bloqueo, pero si llega, bloquea.
+    if (p.blocking === true) return t("agent.systemEdit.blocked");
+    return null;
+  }
   return unreadable;
+}
+
+/**
+ * Borrador del servidor que nombra una tarjeta de `system_propose_draft`, o `null` si la tool es otra o
+ * el payload no trae `name`. `baseVersion` null = sistema sin versión publicada (borrador `_new`). Lo usa
+ * la fila resuelta de `HitlCard` para «Abrir en el borrador»; es sólo navegación.
+ */
+export function systemHitlDraftTarget(tool: string, payload: unknown): { name: string; baseVersion: string | null } | null {
+  if (tool !== DRAFT_TOOL) return null;
+  const p = asRecord(payload);
+  if (!p) return null;
+  const name = asString(p.name).trim();
+  if (!name) return null;
+  const base = asString(p.base_version).trim();
+  return { name, baseVersion: base ? base : null };
 }
 
 // ── Primitivas de presentación (tokens del kit; cero hex) ───────────────────────────────
@@ -634,6 +678,394 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
   );
 }
 
+// ── Rama `system_propose_draft` (22-16; D-459..D-462) ──────────────────────────────────
+//
+// Tres bloques de sólo lectura calculados por el servidor (22-09), todos como texto React escapado
+// (T-22-34): `conexiones` (tipo 09), `hoja_externa` (tipos 10–15) e `integracion` (tipo 17). Cada nivel
+// se lee a la defensiva: un bloque sin la forma esperada no se pinta y nunca lanza.
+
+const FLOWS = new Set(["material", "energia", "informacion", "mecanico", "termico", "electrico", "otro"]);
+const PORT_DIRECTIONS = new Set(["entrada", "salida", "bidireccional"]);
+const EXTERNAL_CLASSES = new Set(["cots", "black_box", "external_actor"]);
+
+const listStyle: React.CSSProperties = { margin: 0, paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 8 };
+const panelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 10, border: "1px solid var(--border)" };
+const rowStyle: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" };
+
+function flowLabel(v: unknown, t: Translate): string {
+  if (typeof v === "string" && FLOWS.has(v)) return t(`systems.interfaces.flows.${v}`);
+  if (typeof v === "string" && v) return v;
+  return t("systems.hitl.draft.conexiones.noFlow");
+}
+
+function directionLabel(v: unknown, t: Translate): string {
+  if (typeof v === "string" && PORT_DIRECTIONS.has(v)) return t(`systems.form.ports.directions.${v}`);
+  return valueText(v);
+}
+
+/** Localizadores presentes de `donde_verificar` (objeto de 22-09), en orden fijo; `""` si no hay. */
+function locatorText(raw: unknown, t: Translate): string {
+  const loc = asRecord(raw);
+  if (!loc) return "";
+  const parts: string[] = [];
+  const present = (k: string) => loc[k] !== undefined && loc[k] !== null && loc[k] !== "";
+  for (const k of ["pagina", "tabla", "figura"]) {
+    if (present(k)) parts.push(t(`systems.external.locator.${k}`, { n: valueText(loc[k]) }));
+  }
+  if (present("cita")) parts.push(`${t("systems.external.locator.cita")}: ${valueText(loc.cita)}`);
+  if (present("attachment_id")) parts.push(`${t("systems.external.locator.attachment")}: ${valueText(loc.attachment_id)}`);
+  if (present("research_file")) parts.push(`${t("systems.external.locator.research_file")}: ${valueText(loc.research_file)}`);
+  return parts.join(" · ");
+}
+
+function NewPortBadge({ t }: { t: Translate }) {
+  return <Badge tone="warn">{t("systems.hitl.draft.newPort")}</Badge>;
+}
+
+/** Un extremo de una interfaz: `nodo · puerto` y la marca «Puerto nuevo» si se crea con la propuesta. */
+function Endpoint({ node, port, isNew, t }: { node: unknown; port: unknown; isNew: boolean; t: Translate }) {
+  const portText = asString(port);
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+        {valueText(node)}
+        {portText ? ` · ${portText}` : ""}
+      </span>
+      {isNew ? <NewPortBadge t={t} /> : null}
+    </span>
+  );
+}
+
+function variableText(v: Record<string, unknown>): string {
+  const unit = asString(v.unit);
+  const tol = asNumber(v.tol);
+  return `${valueText(v.nombre)}: ${valueText(v.from_output)} → ${valueText(v.to_input)}${unit ? ` [${unit}]` : ""}${tol !== null ? ` ±${tol}` : ""}`;
+}
+
+/** `conexiones` (D-459): puertos que se crean y cada interfaz con sus dos puertos, sentido, flujo y variables. */
+function DraftConnectionsBlock({ raw, t }: { raw: unknown; t: Translate }) {
+  const c = asRecord(raw);
+  if (!c) return null;
+  const ports = recordList(c.puertos_nuevos);
+  const ifaces = recordList(c.interfaces);
+  if (ports.length === 0 && ifaces.length === 0) return null;
+  const k = "systems.hitl.draft.conexiones";
+  return (
+    <div data-system-draft-connections="" style={panelStyle}>
+      <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t(`${k}.title`)}</span>
+      {ports.length > 0 ? (
+        <Block label={t(`${k}.newPorts`)}>
+          <ul style={listStyle}>
+            {ports.map((port, i) => (
+              <li key={`${asString(port.id)}-${i}`} style={rowStyle}>
+                <NewPortBadge t={t} />
+                <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+                  {valueText(port.id)} · {valueText(port.node_id)}
+                </span>
+                {asString(port.nombre) ? <span style={textStyle}>{asString(port.nombre)}</span> : null}
+                <Badge tone="dim">{directionLabel(port.direccion, t)}</Badge>
+                <Badge tone={port.flujo ? "dim" : "warn"}>{flowLabel(port.flujo, t)}</Badge>
+                {asString(port.unidad) ? <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>[{asString(port.unidad)}]</span> : null}
+              </li>
+            ))}
+          </ul>
+        </Block>
+      ) : null}
+      {ifaces.length > 0 ? (
+        <ul style={listStyle}>
+          {ifaces.map((iface, i) => {
+            const vars = recordList(iface.variables);
+            return (
+              <li key={`${asString(iface.id)}-${i}`} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={rowStyle}>
+                  <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{valueText(iface.id)}</span>
+                  {asString(iface.nombre) ? <span style={{ ...textStyle, fontWeight: 600 }}>{asString(iface.nombre)}</span> : null}
+                </div>
+                <Field label={t(`${k}.from`)}>
+                  <Endpoint node={iface.from_node} port={iface.from_port} isNew={iface.from_port_nuevo === true} t={t} />
+                </Field>
+                <Field label={t(`${k}.to`)}>
+                  <Endpoint node={iface.to_node} port={iface.to_port} isNew={iface.to_port_nuevo === true} t={t} />
+                </Field>
+                <Field label={t(`${k}.direction`)}>
+                  <span style={monoStyle}>{valueText(iface.sentido)}</span>
+                </Field>
+                <Field label={t(`${k}.flow`)}>{flowLabel(iface.flujo, t)}</Field>
+                {vars.length > 0 ? (
+                  <Field label={t(`${k}.variables`)}>
+                    <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      {vars.map((v, j) => (
+                        <span key={j} style={monoStyle}>
+                          {variableText(v)}
+                        </span>
+                      ))}
+                    </span>
+                  </Field>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * `hoja_externa` (D-460) con la forma exacta de `_hitl_hoja_externa_summary` (22-09): `componentes` →
+ * `grupos` por documento → `parametros`, cada uno con su `donde_verificar`, y el `aviso_firma` del
+ * servidor tal cual (la tarjeta no lo sustituye por una frase propia).
+ */
+function DraftExternalLeafBlock({ raw, t }: { raw: unknown; t: Translate }) {
+  const h = asRecord(raw);
+  if (!h || !Array.isArray(h.componentes)) return null;
+  const componentes = recordList(h.componentes);
+  const avisoFirma = asString(h.aviso_firma);
+  if (componentes.length === 0 && !avisoFirma) return null;
+  const k = "systems.hitl.draft.hoja_externa";
+  return (
+    <div data-system-draft-external="" style={panelStyle}>
+      <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t(`${k}.title`)}</span>
+      {componentes.map((comp, i) => {
+        const kind = asString(comp.kind);
+        const grupos = recordList(comp.grupos);
+        return (
+          <div key={`${asString(comp.id)}-${i}`} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={rowStyle}>
+              <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>{valueText(comp.id)}</span>
+              <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{valueText(comp.node_id)}</span>
+              <Badge tone="dim">{EXTERNAL_CLASSES.has(kind) ? t(`systems.external.classes.${kind}`) : kind || "—"}</Badge>
+            </div>
+            {asString(comp.referencia) ? <Field label={t("systems.external.reference")}>{asString(comp.referencia)}</Field> : null}
+            {asString(comp.proveedor) ? <Field label={t("systems.external.supplier")}>{asString(comp.proveedor)}</Field> : null}
+            {grupos.map((g, j) => {
+              const docLabel = asString(g.etiqueta_documento) || asString(g.doc_ref) || "—";
+              const docRef = asString(g.doc_ref);
+              const where = locatorText(g.donde_verificar, t);
+              const cad = asRecord(g.artefacto_cad);
+              const params = recordList(g.parametros);
+              return (
+                <div
+                  key={j}
+                  style={{ display: "flex", flexDirection: "column", gap: 6, paddingLeft: 12, borderLeft: "2px solid var(--border)" }}
+                >
+                  <Field label={t(`${k}.document`)}>{docLabel}</Field>
+                  {docRef && docRef !== docLabel ? <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>{docRef}</span> : null}
+                  {where ? <Field label={t(`${k}.verifyWhere`)}>{where}</Field> : null}
+                  {cad ? (
+                    <Field label={t(`${k}.cadArtifact`)}>
+                      <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        {asString(cad.nombre) ? <span>{asString(cad.nombre)}</span> : null}
+                        <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
+                          {[asString(cad.source_invocation_id), asString(cad.artifact_sha256)].filter(Boolean).join(" · ") || "—"}
+                        </span>
+                      </span>
+                    </Field>
+                  ) : null}
+                  {params.length > 0 ? (
+                    <ul style={{ ...listStyle, gap: 4 }}>
+                      {params.map((prm, m) => {
+                        const unit = asString(prm.unidad);
+                        const pWhere = locatorText(prm.donde_verificar, t);
+                        return (
+                          <li key={m} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                            <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+                              {valueText(prm.nombre)} = {valueText(prm.valor)}
+                              {unit ? ` ${unit}` : ""}
+                            </span>
+                            {pWhere ? (
+                              <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
+                                {t(`${k}.verifyWhere`)}: {pWhere}
+                              </span>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+      {avisoFirma ? (
+        <div data-aviso-firma="">
+          <Notice tone="info">{avisoFirma}</Notice>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function stageText(v: unknown): string {
+  const n = asNumber(v);
+  return n === null ? "—" : String(n);
+}
+
+/**
+ * `integracion` (D-461, D-462): etapas paralelas con los predecesores de cada paso y, si es una revisión
+ * frente a una propuesta anterior sin aceptar, los pasos y predecesores añadidos o quitados y los
+ * cambios de etapa, resaltados antes de aceptar.
+ */
+function DraftIntegrationBlock({ raw, t }: { raw: unknown; t: Translate }) {
+  const r = asRecord(raw);
+  if (!r) return null;
+  const etapas = Array.isArray(r.etapas) ? r.etapas.filter(Array.isArray).map(recordList) : [];
+  const added = recordList(r.pasos_anadidos);
+  const removed = recordList(r.pasos_eliminados);
+  const predAdded = recordList(r.predecesores_anadidos);
+  const predRemoved = recordList(r.predecesores_eliminados);
+  const cambios = recordList(r.cambios_etapa);
+  const against = asString(r.diff_contra_propuesta_id);
+  const k = "systems.hitl.draft.integracion";
+  const addedIds = new Set(added.map((s) => asString(s.step_id)));
+  const changedIds = new Set(cambios.map((s) => asString(s.step_id)));
+  const hasDiff = added.length + removed.length + predAdded.length + predRemoved.length + cambios.length > 0;
+  return (
+    <div data-system-draft-integration="" style={panelStyle}>
+      <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t(`${k}.title`)}</span>
+      {against ? <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>{t(`${k}.againstProposal`, { id: against })}</span> : null}
+      {etapas.length > 0 ? <Body>{t(`${k}.parallel`)}</Body> : null}
+      {etapas.map((stage, i) => (
+        <Block key={i} label={t(`${k}.stage`, { n: i + 1 })}>
+          <ul style={{ ...listStyle, gap: 6 }}>
+            {stage.map((step, j) => {
+              const sid = asString(step.id);
+              const preds = archStrings(step.predecesor_ids);
+              const nodes = archStrings(step.node_ids);
+              const ifaces = archStrings(step.interface_ids);
+              const stepPredAdded = predAdded.filter((x) => asString(x.step_id) === sid);
+              const stepPredRemoved = predRemoved.filter((x) => asString(x.step_id) === sid);
+              return (
+                <li key={`${sid}-${j}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  <div style={rowStyle}>
+                    <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>{sid || "—"}</span>
+                    {asString(step.nombre) ? <span style={textStyle}>{asString(step.nombre)}</span> : null}
+                    {addedIds.has(sid) ? <Badge tone="ok">{t(`${k}.added`)}</Badge> : null}
+                    {changedIds.has(sid) ? <Badge tone="warn">{t(`${k}.stageChanged`, stageChangeVars(cambios, sid))}</Badge> : null}
+                  </div>
+                  <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
+                    {t("systems.form.integration.predecessors")}: {preds.length ? preds.join(", ") : "—"}
+                  </span>
+                  {nodes.length ? (
+                    <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
+                      {t("systems.form.integration.nodes")}: {nodes.join(", ")}
+                    </span>
+                  ) : null}
+                  {ifaces.length ? (
+                    <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
+                      {t("systems.form.integration.interfaces")}: {ifaces.join(", ")}
+                    </span>
+                  ) : null}
+                  {stepPredAdded.map((x, m) => (
+                    <span key={`a${m}`} style={{ ...monoStyle, color: "var(--success)" }}>
+                      + {t(`${k}.predecessorAdded`, { id: asString(x.predecesor_id, "—") })}
+                    </span>
+                  ))}
+                  {stepPredRemoved.map((x, m) => (
+                    <span key={`r${m}`} style={{ ...monoStyle, color: "var(--error)" }}>
+                      − {t(`${k}.predecessorRemoved`, { id: asString(x.predecesor_id, "—") })}
+                    </span>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+        </Block>
+      ))}
+      {hasDiff ? (
+        <div data-integration-diff="" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {added.map((s, i) => (
+            <div key={`pa${i}`} style={rowStyle}>
+              <Badge tone="ok">{t(`${k}.added`)}</Badge>
+              <span style={monoStyle}>
+                {valueText(s.step_id)} · {asString(s.nombre) || "—"} · {t(`${k}.stage`, { n: stageText(s.etapa_despues) })}
+              </span>
+            </div>
+          ))}
+          {removed.map((s, i) => (
+            <div key={`pe${i}`} style={rowStyle}>
+              <Badge tone="err">{t(`${k}.removed`)}</Badge>
+              <span style={monoStyle}>
+                {valueText(s.step_id)} · {asString(s.nombre) || "—"} · {t(`${k}.stage`, { n: stageText(s.etapa_antes) })}
+              </span>
+            </div>
+          ))}
+          {predAdded.map((x, i) => (
+            <span key={`pda${i}`} style={{ ...monoStyle, color: "var(--success)" }}>
+              {valueText(x.step_id)}: {t(`${k}.predecessorAdded`, { id: asString(x.predecesor_id, "—") })}
+            </span>
+          ))}
+          {predRemoved.map((x, i) => (
+            <span key={`pdr${i}`} style={{ ...monoStyle, color: "var(--error)" }}>
+              {valueText(x.step_id)}: {t(`${k}.predecessorRemoved`, { id: asString(x.predecesor_id, "—") })}
+            </span>
+          ))}
+          {cambios.map((s, i) => (
+            <span key={`ce${i}`} style={{ ...monoStyle, color: "var(--warning)" }}>
+              {valueText(s.step_id)} · {asString(s.nombre) || "—"}:{" "}
+              {t(`${k}.stageChanged`, { before: stageText(s.etapa_antes), after: stageText(s.etapa_despues) })}
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function stageChangeVars(cambios: Record<string, unknown>[], sid: string): { before: string; after: string } {
+  const row = cambios.find((s) => asString(s.step_id) === sid);
+  return { before: stageText(row?.etapa_antes), after: stageText(row?.etapa_despues) };
+}
+
+function DraftBody({ p, payload, t, onUnreadable }: { p: Record<string, unknown>; payload: unknown; t: Translate; onUnreadable?: () => void }) {
+  const name = asString(p.name, "—") || "—";
+  const baseRef = asString(p.base_ref);
+  const sections = readEditSections(p.sections);
+  const aviso = asString(p.aviso);
+  // Diff ilegible: misma dirección segura del fallo que `SystemEditBody` (D-115), avisada en un efecto.
+  const unreadable = sections === null;
+  useEffect(() => {
+    if (unreadable && onUnreadable) onUnreadable();
+  }, [unreadable, onUnreadable]);
+  return (
+    <div data-edit-kind={DRAFT_TOOL} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t("systems.hitl.draft.title")}</span>
+        <div style={rowStyle}>
+          {baseRef ? <Badge tone="dim">{baseRef}</Badge> : null}
+          <Badge tone="dim">{name}</Badge>
+        </div>
+      </div>
+      <Changelog text={asString(p.changelog)} t={t} />
+      <PreparedBy payload={payload} t={t} />
+      {sections ? <Body>{t("agent.systemEdit.summary", sectionCounts(sections))}</Body> : null}
+      <SemanticChanges raw={p.semantic} t={t} />
+      <Warnings raw={p.warnings} t={t} />
+      {/* Aceptar incorpora al borrador del servidor; publicar y firmar siguen siendo actos de la persona. */}
+      <Notice tone="info">{t("systems.hitl.draft.notPublished")}</Notice>
+      {aviso ? <Notice tone="warn">{aviso}</Notice> : null}
+      {p.blocking === true ? <Notice tone="err">{t("agent.systemEdit.blocked")}</Notice> : null}
+      <DraftConnectionsBlock raw={p.conexiones} t={t} />
+      <DraftExternalLeafBlock raw={p.hoja_externa} t={t} />
+      <DraftIntegrationBlock raw={p.integracion} t={t} />
+      {sections ? (
+        <DiffView
+          sections={sections.map((s) => (NAMED_SECTIONS.has(s.id) ? { ...s, id: `${sectionName(s.id, t)} · ${s.id}` } : s))}
+          mode="versions"
+          baseLabel={baseRef || undefined}
+          nextLabel={name}
+          showFullContent
+          onUnreadable={onUnreadable}
+        />
+      ) : (
+        <Notice tone="err">{t("agent.diff.unreadable")}</Notice>
+      )}
+    </div>
+  );
+}
+
 // ── Lanzamiento de campaña (WR-05) ─────────────────────────────────────────────────────
 
 /** `system_campaign_run`: costosa con tarjeta propia; la variante se elige por NOMBRE, nunca por el hint. */
@@ -697,13 +1129,14 @@ export interface SystemHitlContentProps {
   onUnreadable?: () => void;
 }
 
-/** Cuerpo de la tarjeta HITL de `system_propose_edit` / `system_risk_propose`, por nombre de tool. */
+/** Cuerpo de la tarjeta HITL de `system_propose_edit` / `system_risk_propose` / `system_propose_draft`, por nombre de tool. */
 export function SystemHitlContent({ tool, payload, onUnreadable }: SystemHitlContentProps): ReactNode {
   const t = useT();
   const p = asRecord(payload);
   if (!p || p.kind !== tool) return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
   if (tool === "system_propose_edit") return <SystemEditBody p={p} payload={payload} t={t} onUnreadable={onUnreadable} />;
   if (tool === "system_risk_propose") return <RiskBody p={p} payload={payload} t={t} />;
+  if (tool === DRAFT_TOOL) return <DraftBody p={p} payload={payload} t={t} onUnreadable={onUnreadable} />;
   return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
 }
 

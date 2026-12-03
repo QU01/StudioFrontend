@@ -67,7 +67,9 @@ import {
   SystemHitlContent,
   systemHitlApproveLabel,
   systemHitlBlockedReason,
+  systemHitlDraftTarget,
 } from "./SystemHitlContent";
+import { openInSystems } from "@/stores/systemsNavigation";
 import {
   PIPELINE_SAVE_TOOL,
   PipelineSaveHitlContent,
@@ -559,6 +561,8 @@ export function HitlCard({
           ? payload.name
           : null
       : null;
+  // Propuesta al borrador del servidor (22-16): el borrador que nombra, para «Abrir en el borrador».
+  const draftTarget = systemHitlDraftTarget(tool, payload);
   const resolved = status !== "pending";
 
   // ── Sin respuesta posible (11-22): caducada o de una sesión anterior. ──
@@ -615,6 +619,27 @@ export function HitlCard({
           </span>
         ) : null}
         <span style={{ flex: 1 }} />
+        {/* Propuesta al borrador YA aprobada (22-16, SYS-55): navegación neutra a la autoría sobre el
+            borrador del servidor. Sólo en la fila resuelta: la decisión ya está tomada. */}
+        {ok && draftTarget !== null ? (
+          <button
+            type="button"
+            onClick={() => openInSystems({ kind: "draft", name: draftTarget.name, baseVersion: draftTarget.baseVersion })}
+            style={{
+              padding: "4px 10px",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid rgba(255,255,255,0.10)",
+              background: "var(--surface-3)",
+              color: "var(--ink-primary)",
+              fontFamily: "var(--quasar-font-sans)",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {t("systems.hitl.draft.openInDraft")}
+          </button>
+        ) : null}
         <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: ok ? "var(--success)" : "var(--error)" }}>
           {ok
             ? mode === "pending"

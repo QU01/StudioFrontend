@@ -75,7 +75,14 @@ import {
   visibleFunctionsForTree,
   ARCH_MAX_CHAINS,
   ARCH_MAX_TRACE_IDS,
+  // Fase 22
+  IBD_BOUNDARY_IN,
+  IBD_BOUNDARY_OUT,
+  catalogInterfaceResiduals,
+  pickMaxResidual,
+  resolveIbdGraph,
 } from "./systemsModel";
+import type { ResidualRow } from "./systemsTypes";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -1420,6 +1427,238 @@ const ids = (rows: { fn: SystemFunctionJson }[]) => rows.map((r) => r.fn.id);
   assert.equal(inheritanceValueText(9), "9");
   assert.equal(inheritanceValueText(true), "true");
   assert.equal(inheritanceValueText({ a: 1 }), '{"a":1}');
+}
+
+// ── Fase 22: reglas, diagrama de bloques interno y catálogo de interfaces (D-455..D-458) ──
+
+{
+  const fase22 = [
+    "puerto_sin_conectar",
+    "flujo_incompatible",
+    "flujo_sin_declarar",
+    "interfaz_sin_puerto",
+    "puerto_nodo_invalido",
+    "direccion_puerto_incompatible",
+    "puerto_entrada_compartido",
+    "puerto_fisico_compartido",
+    "externo_no_componente",
+    "componente_doble_modelo",
+    "nodo_externo_duplicado",
+    "evidencia_sin_localizador",
+    "ciclo_integracion",
+    "hoja_externa_sin_firma",
+  ];
+  const all: readonly string[] = SYSTEM_RULES;
+  for (const r of fase22) {
+    assert.ok(all.includes(r), `falta la regla ${r}`);
+    assert.equal(ruleCopyKey(r), `systems.rules.${r}`);
+  }
+}
+
+// Árbol: sis → {pwr (conjunto: bat, reg), avi (conjunto: cpu), mot (hoja externa)}.
+const IBD_SPEC: SystemSpecJson = {
+  sys_schema_version: "2.0",
+  product_tree: [
+    { id: "sis", nombre: "Sistema", nivel: "sistema", parent_id: null },
+    { id: "pwr", nombre: "Potencia", nivel: "subsistema", parent_id: "sis" },
+    { id: "avi", nombre: "Aviónica", nivel: "subsistema", parent_id: "sis" },
+    { id: "mot", nombre: "Motor", nivel: "componente", parent_id: "sis" },
+    { id: "bat", nombre: "Batería", nivel: "componente", parent_id: "pwr" },
+    { id: "reg", nombre: "Regulador", nivel: "componente", parent_id: "pwr" },
+    { id: "cpu", nombre: "CPU", nivel: "componente", parent_id: "avi" },
+  ],
+  requirements: [],
+  ports: [
+    { id: "PRT-001", node_id: "bat", nombre: "out", direccion: "salida", flujo: "electrico" },
+    { id: "PRT-002", node_id: "reg", nombre: "in", direccion: "entrada", flujo: "electrico" },
+    { id: "PRT-003", node_id: "reg", nombre: "out", direccion: "salida", flujo: "electrico" },
+    { id: "PRT-004", node_id: "cpu", nombre: "in", direccion: "entrada", flujo: "electrico" },
+    { id: "PRT-005", node_id: "mot", nombre: "in", direccion: "entrada", flujo: "electrico" },
+    { id: "PRT-006", node_id: "avi", nombre: "bus", direccion: "bidireccional", flujo: null },
+  ],
+  external_components: [{ id: "EC-001", node_id: "mot", kind: "cots", referencia: "M-100" }],
+  interfaces: [
+    // Interna a pwr: con pwr plegado no se dibuja y se cuenta.
+    { id: "IF-1", from_node: "bat", to_node: "reg", from_port: "PRT-001", to_port: "PRT-002", flujo: "electrico", variables: [] },
+    // De dentro de pwr a dentro de avi.
+    { id: "IF-2", from_node: "reg", to_node: "cpu", from_port: "PRT-003", to_port: "PRT-004", flujo: "electrico", variables: [] },
+    // De dentro de pwr a la hoja visible mot.
+    { id: "IF-3", from_node: "reg", to_node: "mot", from_port: "PRT-003", to_port: "PRT-005", flujo: null, variables: [] },
+  ],
+};
+
+// Hijos directos del alcance (D-456), con el alcance implícito de la raíz única.
+{
+  const g = resolveIbdGraph(IBD_SPEC, null, new Set());
+  assert.equal(g.scopeId, "sis");
+  assert.deepEqual(g.blocks.map((b) => b.id), ["pwr", "avi", "mot"]);
+  const pwr = g.blocks[0];
+  assert.equal(pwr.isAssembly, true);
+  assert.equal(pwr.isExpanded, false);
+  assert.equal(pwr.collapsedInternalLinksCount, 1, "IF-1 queda dentro de pwr plegado");
+  const mot = g.blocks[2];
+  assert.equal(mot.isExternal, true);
+  assert.equal(mot.external?.id, "EC-001");
+  assert.deepEqual(mot.visiblePorts.map((p) => p.id), ["PRT-005"]);
+  assert.deepEqual(g.blocks[1].visiblePorts.map((p) => p.id), ["PRT-006"], "puertos propios del conjunto plegado");
+  // IF-1 omitida; IF-2 y IF-3 en orden de declaración.
+  assert.deepEqual(g.edges.map((e) => e.id), ["IF-2", "IF-3"]);
+  const e2 = g.edges[0];
+  assert.equal(e2.source, "pwr");
+  assert.equal(e2.sourceHandle, IBD_BOUNDARY_OUT);
+  assert.equal(e2.internalFrom, true);
+  assert.equal(e2.target, "avi");
+  assert.equal(e2.targetHandle, IBD_BOUNDARY_IN);
+  assert.equal(e2.internalTo, true);
+  assert.equal(e2.realFromNode, "reg");
+  assert.equal(e2.realFromPort, "PRT-003");
+  assert.equal(e2.realToNode, "cpu");
+  assert.equal(e2.realToPort, "PRT-004");
+  // Un extremo plegado y el otro visible (D-457).
+  const e3 = g.edges[1];
+  assert.equal(e3.sourceHandle, IBD_BOUNDARY_OUT);
+  assert.equal(e3.internalFrom, true);
+  assert.equal(e3.target, "mot");
+  assert.equal(e3.targetHandle, "PRT-005");
+  assert.equal(e3.internalTo, false);
+  assert.equal(e3.flujo, null, "un flujo nulo no se inventa");
+  assert.deepEqual(g.outOfScopeInterfaceIds, []);
+}
+
+// Expandir pwr: la línea llega al puerto real y IF-1 se dibuja.
+{
+  const g = resolveIbdGraph(IBD_SPEC, "sis", new Set(["pwr"]));
+  assert.deepEqual(g.blocks.map((b) => b.id), ["pwr", "bat", "reg", "avi", "mot"]);
+  assert.equal(g.blocks[1].parentBlockId, "pwr");
+  assert.equal(g.blocks[1].depth, 1);
+  assert.equal(g.blocks[0].isExpanded, true);
+  assert.equal(g.blocks[0].collapsedInternalLinksCount, 0);
+  assert.deepEqual(g.edges.map((e) => e.id), ["IF-1", "IF-2", "IF-3"]);
+  const e1 = g.edges[0];
+  assert.equal(e1.source, "bat");
+  assert.equal(e1.sourceHandle, "PRT-001");
+  assert.equal(e1.target, "reg");
+  assert.equal(e1.targetHandle, "PRT-002");
+  const e2 = g.edges[1];
+  assert.equal(e2.source, "reg");
+  assert.equal(e2.sourceHandle, "PRT-003");
+  assert.equal(e2.internalFrom, false);
+  assert.equal(e2.target, "avi");
+  assert.equal(e2.internalTo, true);
+  // Expandir una hoja no hace nada.
+  const h = resolveIbdGraph(IBD_SPEC, "sis", new Set(["mot"]));
+  assert.equal(h.blocks.find((b) => b.id === "mot")?.isExpanded, false);
+}
+
+// Alcance dentro de un conjunto: lo de fuera no se dibuja.
+{
+  const g = resolveIbdGraph(IBD_SPEC, "pwr", new Set());
+  assert.deepEqual(g.blocks.map((b) => b.id), ["bat", "reg"]);
+  assert.deepEqual(g.edges.map((e) => e.id), ["IF-1"]);
+  assert.deepEqual(g.outOfScopeInterfaceIds, ["IF-2", "IF-3"]);
+}
+
+// Vacío y ciclos (T-22-25): termina sin lanzar.
+{
+  const vacio = resolveIbdGraph({ product_tree: [], requirements: [], interfaces: [] }, null, new Set());
+  assert.deepEqual(vacio.blocks, []);
+  assert.deepEqual(vacio.edges, []);
+  const ciclo: SystemSpecJson = {
+    product_tree: [
+      { id: "a", nombre: "A", nivel: "subsistema", parent_id: "b" },
+      { id: "b", nombre: "B", nivel: "subsistema", parent_id: "a" },
+      { id: "c", nombre: "C", nivel: "componente", parent_id: "a" },
+    ],
+    requirements: [],
+    interfaces: [{ id: "IF-X", from_node: "c", to_node: "b", variables: [] }],
+  };
+  const g = resolveIbdGraph(ciclo, null, new Set(["a", "b"]));
+  assert.ok(Array.isArray(g.blocks));
+  const g2 = resolveIbdGraph(ciclo, "a", new Set(["a", "b", "c"]));
+  assert.ok(g2.blocks.length <= 3);
+  assert.equal(new Set(g2.blocks.map((b) => b.id)).size, g2.blocks.length, "ningún bloque repetido");
+}
+
+function resRow(interfaz: string, variable: string, residual: number | null): ResidualRow {
+  return {
+    interfaz,
+    variable,
+    clave: `${interfaz}.${variable}`,
+    valor_from: null,
+    valor_to: null,
+    fuente_to: null,
+    unidad: null,
+    tol: null,
+    residual,
+    estado: residual === null ? "sin_dato" : residual <= 1 ? "ok" : "fuera_de_tol",
+  };
+}
+
+// pickMaxResidual (D-455): frontera, empate, precisión cruda y nulos.
+{
+  assert.deepEqual(pickMaxResidual([]), { highlight: null, others: [] });
+  const a = resRow("IF", "a", 1.0);
+  const b = resRow("IF", "b", 0.0);
+  assert.equal(pickMaxResidual([b, a]).highlight, a);
+  // Empate: gana la primera declarada.
+  const t1 = resRow("IF", "t1", 0.7);
+  const t2 = resRow("IF", "t2", 0.7);
+  const tie = pickMaxResidual([t1, t2]);
+  assert.equal(tie.highlight, t1);
+  assert.deepEqual(tie.others, [t2]);
+  // Precisión: 1,0004 sobre 1,0001 sin redondear antes.
+  const p1 = resRow("IF", "p1", 1.0001);
+  const p2 = resRow("IF", "p2", 1.0004);
+  assert.equal(pickMaxResidual([p1, p2]).highlight, p2);
+  // Un finito gana a un nulo y a un no finito, aunque vaya después.
+  const n = resRow("IF", "n", null);
+  const nan = resRow("IF", "nan", Number.NaN);
+  const f = resRow("IF", "f", 0.2);
+  const mix = pickMaxResidual([n, nan, f]);
+  assert.equal(mix.highlight, f);
+  assert.deepEqual(mix.others, [n, nan]);
+  assert.equal(pickMaxResidual([n, nan]).highlight, null);
+}
+
+// catalogInterfaceResiduals (D-455, D-457, D-458).
+{
+  // Sin iteración cerrada: todo pendiente.
+  const pend = catalogInterfaceResiduals(IBD_SPEC, null);
+  assert.deepEqual(pend.map((r) => r.id), ["IF-1", "IF-2", "IF-3"]);
+  for (const r of pend) {
+    assert.equal(r.status, "pending_first_iteration");
+    assert.equal(r.highlight, null);
+    assert.deepEqual(r.others, []);
+  }
+  // Componente y puerto reales siempre.
+  assert.equal(pend[1].from_node, "reg");
+  assert.equal(pend[1].from_port, "PRT-003");
+  assert.equal(pend[1].to_node, "cpu");
+  assert.equal(pend[1].to_port, "PRT-004");
+  assert.deepEqual(catalogInterfaceResiduals({ product_tree: [], requirements: [], interfaces: [] }, null), []);
+  assert.deepEqual(catalogInterfaceResiduals({ product_tree: [], requirements: [], interfaces: [] }, []), []);
+
+  const rows = catalogInterfaceResiduals(IBD_SPEC, [
+    resRow("IF-1", "v", 1.0),
+    resRow("IF-1", "w", 0.5),
+    resRow("IF-2", "v", 1.0001),
+    resRow("IF-9", "v", 5),
+  ]);
+  assert.equal(rows[0].status, "within_tolerance", "1,0 exacto está dentro");
+  assert.equal(rows[0].highlight?.variable, "v");
+  assert.deepEqual(rows[0].others.map((r) => r.variable), ["w"]);
+  assert.equal(rows[1].status, "out_of_tolerance", "1,0001 está fuera");
+  // IF-3 sin ninguna fila en una iteración cerrada: sin dato, nunca pendiente.
+  assert.equal(rows[2].status, "no_data");
+  assert.equal(rows[2].highlight, null);
+
+  // Sólo filas con residual nulo: sin dato.
+  const nulos = catalogInterfaceResiduals(IBD_SPEC, [resRow("IF-1", "v", null), resRow("IF-1", "w", null)]);
+  assert.equal(nulos[0].status, "no_data");
+  assert.equal(nulos[0].highlight, null);
+  assert.equal(nulos[0].others.length, 2);
+  // 0,0 dentro de tolerancia.
+  assert.equal(catalogInterfaceResiduals(IBD_SPEC, [resRow("IF-3", "v", 0.0)])[2].status, "within_tolerance");
 }
 
 console.log("systems-model: OK");

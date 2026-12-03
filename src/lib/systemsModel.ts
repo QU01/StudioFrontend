@@ -16,15 +16,20 @@ import type {
   CampaignStatus,
   CanonicalFunctionFlowJson,
   Cause,
+  ExternalComponentJson,
   FunctionFlowJson,
   Gate,
+  InterfaceJson,
   LogicalElementJson,
   NeedJson,
+  PortJson,
   ProductNodeJson,
   QuantityJson,
   RequirementJson,
+  ResidualRow,
   SystemFunctionJson,
   SystemSpecJson,
+  TipoFlujo,
   TpmElement,
   VcrmCaseRow,
   ValidationNeedRow,
@@ -226,6 +231,21 @@ export const SYSTEM_RULES = [
   "flujo_autorreferencia",
   "asignacion_tipo_invalido",
   "asignacion_duplicada",
+  // Fase 22 (2.0): puertos e interfaces tipadas, hojas sin modelo e integración (SYS-52..SYS-55).
+  "puerto_sin_conectar",
+  "flujo_incompatible",
+  "flujo_sin_declarar",
+  "interfaz_sin_puerto",
+  "puerto_nodo_invalido",
+  "direccion_puerto_incompatible",
+  "puerto_entrada_compartido",
+  "puerto_fisico_compartido",
+  "externo_no_componente",
+  "componente_doble_modelo",
+  "nodo_externo_duplicado",
+  "evidencia_sin_localizador",
+  "ciclo_integracion",
+  "hoja_externa_sin_firma",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -1631,4 +1651,296 @@ export function inheritanceValueText(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+// ── Diagrama de bloques interno y catálogo de interfaces (fase 22; D-455..D-458) ──
+//
+// Puro y acotado (T-22-25): todo recorrido del árbol lleva un conjunto `visited` y toda subida por
+// `parent_id` se corta a `product_tree.length` pasos, así que un `parent_id` cíclico nunca congela la
+// pestaña. Se respeta el orden de declaración de `product_tree` y de `interfaces`.
+
+/** Asa del borde de un conjunto plegado por la que sale una interfaz cuyo origen es interno (D-457). */
+export const IBD_BOUNDARY_OUT = "__boundary_out__";
+/** Asa del borde de un conjunto plegado por la que entra una interfaz cuyo destino es interno (D-457). */
+export const IBD_BOUNDARY_IN = "__boundary_in__";
+
+export interface IbdBlockNode {
+  id: string;
+  node: ProductNodeJson;
+  /** Bloque visible que lo contiene (un conjunto expandido) o `null` en el primer nivel del alcance. */
+  parentBlockId: string | null;
+  /** 0 en el primer nivel del alcance. */
+  depth: number;
+  /** Tiene hijos en el árbol de producto. */
+  isAssembly: boolean;
+  /** Conjunto expandido en la vista (D-456). Una hoja nunca lo está. */
+  isExpanded: boolean;
+  /** Hoja sin modelo: tiene una entrada en `external_components`. */
+  isExternal: boolean;
+  external: ExternalComponentJson | null;
+  /**
+   * Puertos propios del bloque, en orden de declaración. Son su frontera, así que se ven siempre, también
+   * en un conjunto plegado; los puertos de sus hijos sólo aparecen al expandirlo.
+   */
+  visiblePorts: PortJson[];
+  /** Interfaces con los dos extremos dentro de este conjunto plegado: no se dibujan, se cuentan. */
+  collapsedInternalLinksCount: number;
+}
+
+export interface IbdEdge {
+  /** Id de la interfaz. */
+  id: string;
+  iface: InterfaceJson;
+  source: string;
+  /** Puerto real, o `IBD_BOUNDARY_OUT` si el origen es interno a un conjunto plegado o no tiene puerto. */
+  sourceHandle: string;
+  target: string;
+  /** Puerto real, o `IBD_BOUNDARY_IN` si el destino es interno a un conjunto plegado o no tiene puerto. */
+  targetHandle: string;
+  /** El origen real está dentro del conjunto plegado `source` (marca de destino interno, D-457). */
+  internalFrom: boolean;
+  internalTo: boolean;
+  realFromNode: string;
+  realFromPort: string | null;
+  realToNode: string;
+  realToPort: string | null;
+  flujo: TipoFlujo | null;
+}
+
+export interface IbdGraph {
+  /** Nodo cuyo interior se muestra; `null` si el árbol tiene varias raíces y se muestran ellas. */
+  scopeId: string | null;
+  /** Orden previo de profundidad: un conjunto expandido va antes que sus hijos (sub-flujos). */
+  blocks: IbdBlockNode[];
+  edges: IbdEdge[];
+  /** Interfaces con algún extremo fuera del alcance visible: no se dibujan aquí. */
+  outOfScopeInterfaceIds: string[];
+}
+
+function optionalId(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Bloques e interfaces visibles del diagrama interno de `scopeNodeId` (D-456, D-457).
+ *
+ * Se ven los hijos directos del alcance y, dentro de cada conjunto de `expandedIds`, sus hijos directos,
+ * recursivamente. Sin alcance válido: si el árbol tiene una sola raíz, sus hijos; si tiene varias, las
+ * raíces. Cada interfaz sube desde `from_node` y `to_node` hasta el bloque visible más cercano:
+ * - los dos extremos en el mismo conjunto plegado → no se dibuja y suma a `collapsedInternalLinksCount`;
+ * - extremo visible → su puerto real (`internalFrom`/`internalTo` = `false`);
+ * - extremo dentro de un conjunto plegado → asa del borde con la marca de interno y el nodo y el puerto
+ *   reales, para que el catálogo los identifique y al expandir la línea llegue al puerto real.
+ */
+export function resolveIbdGraph(
+  spec: SystemSpecJson,
+  scopeNodeId: string | null,
+  expandedIds: ReadonlySet<string>,
+): IbdGraph {
+  const tree = Array.isArray(spec.product_tree) ? spec.product_tree : [];
+  const cap = tree.length;
+  const byId = new Map<string, ProductNodeJson>();
+  for (const n of tree) if (n && typeof n.id === "string" && !byId.has(n.id)) byId.set(n.id, n);
+  const parentOf = (id: string): string | null => {
+    const p = optionalId(byId.get(id)?.parent_id);
+    return p !== null && p !== id && byId.has(p) ? p : null;
+  };
+  const children = new Map<string, string[]>();
+  for (const n of byId.values()) {
+    const p = parentOf(n.id);
+    if (p === null) continue;
+    const list = children.get(p);
+    if (list) list.push(n.id);
+    else children.set(p, [n.id]);
+  }
+  const portsOf = new Map<string, PortJson[]>();
+  for (const port of Array.isArray(spec.ports) ? spec.ports : []) {
+    if (!port || typeof port.node_id !== "string") continue;
+    const list = portsOf.get(port.node_id);
+    if (list) list.push(port);
+    else portsOf.set(port.node_id, [port]);
+  }
+  const externalOf = new Map<string, ExternalComponentJson>();
+  for (const ec of Array.isArray(spec.external_components) ? spec.external_components : []) {
+    if (ec && typeof ec.node_id === "string" && !externalOf.has(ec.node_id)) externalOf.set(ec.node_id, ec);
+  }
+
+  let scopeId: string | null = scopeNodeId !== null && byId.has(scopeNodeId) ? scopeNodeId : null;
+  let top: string[];
+  if (scopeId !== null) {
+    top = children.get(scopeId) ?? [];
+  } else {
+    const roots = [...byId.keys()].filter((id) => parentOf(id) === null);
+    if (roots.length === 1) {
+      scopeId = roots[0];
+      top = children.get(roots[0]) ?? [];
+    } else {
+      top = roots;
+    }
+  }
+
+  const blocks: IbdBlockNode[] = [];
+  const blockById = new Map<string, IbdBlockNode>();
+  const visited = new Set<string>(scopeId !== null ? [scopeId] : []);
+  // Pila explícita (sin recursión) en orden previo, hermanos en orden de declaración.
+  const stack: { id: string; parent: string | null; depth: number }[] = [...top]
+    .reverse()
+    .map((id) => ({ id, parent: null, depth: 0 }));
+  while (stack.length > 0) {
+    const item = stack.pop() as { id: string; parent: string | null; depth: number };
+    if (visited.has(item.id)) continue;
+    visited.add(item.id);
+    const node = byId.get(item.id) as ProductNodeJson;
+    const kids = children.get(item.id) ?? [];
+    const isAssembly = kids.length > 0;
+    const isExpanded = isAssembly && expandedIds.has(item.id);
+    const external = externalOf.get(item.id) ?? null;
+    const block: IbdBlockNode = {
+      id: item.id,
+      node,
+      parentBlockId: item.parent,
+      depth: item.depth,
+      isAssembly,
+      isExpanded,
+      isExternal: external !== null,
+      external,
+      visiblePorts: portsOf.get(item.id) ?? [],
+      collapsedInternalLinksCount: 0,
+    };
+    blocks.push(block);
+    blockById.set(item.id, block);
+    if (isExpanded) {
+      for (let i = kids.length - 1; i >= 0; i -= 1) {
+        stack.push({ id: kids[i], parent: item.id, depth: item.depth + 1 });
+      }
+    }
+  }
+
+  /** Bloque visible más cercano subiendo desde `nodeId` (acotado a `cap` pasos). */
+  const resolve = (nodeId: string): IbdBlockNode | null => {
+    let cur: string | null = byId.has(nodeId) ? nodeId : null;
+    for (let steps = 0; cur !== null && steps <= cap; steps += 1) {
+      const b = blockById.get(cur);
+      if (b) return b;
+      cur = parentOf(cur);
+    }
+    return null;
+  };
+
+  const edges: IbdEdge[] = [];
+  const outOfScopeInterfaceIds: string[] = [];
+  for (const iface of Array.isArray(spec.interfaces) ? spec.interfaces : []) {
+    if (!iface || typeof iface.id !== "string") continue;
+    const from = typeof iface.from_node === "string" ? resolve(iface.from_node) : null;
+    const to = typeof iface.to_node === "string" ? resolve(iface.to_node) : null;
+    if (from === null || to === null) {
+      outOfScopeInterfaceIds.push(iface.id);
+      continue;
+    }
+    const internalFrom = from.id !== iface.from_node;
+    const internalTo = to.id !== iface.to_node;
+    if (from === to && from.isAssembly && !from.isExpanded && (internalFrom || internalTo)) {
+      from.collapsedInternalLinksCount += 1;
+      continue;
+    }
+    const realFromPort = optionalId(iface.from_port);
+    const realToPort = optionalId(iface.to_port);
+    edges.push({
+      id: iface.id,
+      iface,
+      source: from.id,
+      sourceHandle: !internalFrom && realFromPort !== null ? realFromPort : IBD_BOUNDARY_OUT,
+      target: to.id,
+      targetHandle: !internalTo && realToPort !== null ? realToPort : IBD_BOUNDARY_IN,
+      internalFrom,
+      internalTo,
+      realFromNode: iface.from_node,
+      realFromPort,
+      realToNode: iface.to_node,
+      realToPort,
+      flujo: iface.flujo ?? null,
+    });
+  }
+  return { scopeId, blocks, edges, outOfScopeInterfaceIds };
+}
+
+function finiteResidual(r: ResidualRow): number | null {
+  return typeof r.residual === "number" && Number.isFinite(r.residual) ? r.residual : null;
+}
+
+/**
+ * Variable a destacar de una interfaz (D-455): la de mayor residual relativo a su tolerancia.
+ *
+ * Compara los floats crudos, sin redondear antes (1,0004 queda por encima de 1,0001); un residual finito
+ * gana a uno nulo o no finito; a igualdad gana la primera en orden de declaración (sólo `b > a` cambia).
+ * Sin ningún residual finito no hay destacada. `others` conserva el orden de entrada.
+ */
+export function pickMaxResidual(rows: readonly ResidualRow[]): { highlight: ResidualRow | null; others: ResidualRow[] } {
+  let best: ResidualRow | null = null;
+  let bestValue = -Infinity;
+  for (const r of rows) {
+    const v = finiteResidual(r);
+    if (v === null) continue;
+    if (best === null || v > bestValue) {
+      best = r;
+      bestValue = v;
+    }
+  }
+  return { highlight: best, others: rows.filter((r) => r !== best) };
+}
+
+export type CatalogInterfaceStatus = "pending_first_iteration" | "no_data" | "within_tolerance" | "out_of_tolerance";
+
+export interface CatalogInterfaceRow {
+  id: string;
+  nombre: string;
+  iface: InterfaceJson;
+  /** Componente y puerto reales, aunque el diagrama dibuje la línea al borde de un conjunto (D-457). */
+  from_node: string;
+  from_port: string | null;
+  to_node: string;
+  to_port: string | null;
+  flujo: TipoFlujo | null;
+  /**
+   * `pending_first_iteration`: aún no cerró ninguna iteración (D-458); `no_data`: cerró pero la interfaz
+   * no tiene ningún residual finito; `within_tolerance`: el destacado es `<= 1`; `out_of_tolerance`: `> 1`.
+   */
+  status: CatalogInterfaceStatus;
+  highlight: ResidualRow | null;
+  others: ResidualRow[];
+}
+
+/**
+ * Filas del catálogo de interfaces con los residuales de la última iteración cerrada (D-455, D-457,
+ * D-458). `closedIterationResiduals === null` = todavía no cerró ninguna: toda fila queda pendiente.
+ */
+export function catalogInterfaceResiduals(
+  spec: SystemSpecJson,
+  closedIterationResiduals: readonly ResidualRow[] | null,
+): CatalogInterfaceRow[] {
+  const out: CatalogInterfaceRow[] = [];
+  for (const iface of Array.isArray(spec.interfaces) ? spec.interfaces : []) {
+    if (!iface || typeof iface.id !== "string") continue;
+    const base = {
+      id: iface.id,
+      nombre: typeof iface.nombre === "string" && iface.nombre !== "" ? iface.nombre : iface.id,
+      iface,
+      from_node: iface.from_node,
+      from_port: optionalId(iface.from_port),
+      to_node: iface.to_node,
+      to_port: optionalId(iface.to_port),
+      flujo: iface.flujo ?? null,
+    };
+    if (closedIterationResiduals === null) {
+      out.push({ ...base, status: "pending_first_iteration", highlight: null, others: [] });
+      continue;
+    }
+    const mine = closedIterationResiduals.filter((r) => r.interfaz === iface.id);
+    const { highlight, others } = pickMaxResidual(mine);
+    let status: CatalogInterfaceStatus;
+    if (highlight === null) status = "no_data";
+    else status = (highlight.residual as number) <= 1.0 ? "within_tolerance" : "out_of_tolerance";
+    out.push({ ...base, status, highlight, others });
+  }
+  return out;
 }

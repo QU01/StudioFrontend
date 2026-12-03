@@ -708,30 +708,53 @@ export interface HitlConnectionItem {
   to_node: string;
   to_port: string | null;
   to_port_nuevo: boolean;
+  /** `"bidireccional"` si algún extremo lo es; si no, `"unidireccional"`. */
   sentido: string | null;
   flujo: TipoFlujo | null;
-  /** El Plan 22-09 aún no fija si son nombres o filas completas: el consumidor acepta los dos. */
-  variables: (string | InterfaceVariableJson)[];
+  /** Las `InterfaceVariable` del spec tal cual (22-09): nunca ids sueltos. */
+  variables: InterfaceVariableJson[];
 }
 
 /** `payload.conexiones` de `system_propose_draft` (D-459). */
 export interface HitlConnectionsSummary {
-  puertos_nuevos: (string | PortJson)[];
+  /** Filas completas `{id, node_id, nombre, direccion, flujo, unidad}` de los puertos que se crean. */
+  puertos_nuevos: PortJson[];
   interfaces: HitlConnectionItem[];
+}
+
+/**
+ * Dónde verificar un valor externo: sólo los localizadores presentes (22-09). En un parámetro pueden
+ * venir los seis; en un grupo, `cita`, `attachment_id` y `research_file`.
+ */
+export interface HitlVerifyLocator {
+  pagina?: number | string;
+  tabla?: number | string;
+  figura?: number | string;
+  cita?: string;
+  attachment_id?: string;
+  research_file?: string;
+}
+
+/** Procedencia de la copia de un documento que viene de un artefacto CAD (22-09). */
+export interface HitlCadArtifactRef {
+  sha256: string;
+  source_invocation_id: string;
+  artifact_sha256: string;
+  nombre: string;
 }
 
 export interface HitlExternalParam {
   nombre: string;
   valor: unknown;
   unidad: string | null;
-  donde_verificar: string | null;
+  donde_verificar: HitlVerifyLocator;
 }
 
 export interface HitlExternalGroup {
   doc_ref: string | null;
   etiqueta_documento: string | null;
-  donde_verificar: string | null;
-  artefacto_cad: string | null;
+  donde_verificar: HitlVerifyLocator;
+  artefacto_cad: HitlCadArtifactRef | null;
   parametros: HitlExternalParam[];
 }
 
@@ -761,15 +784,25 @@ export interface HitlIntegrationStepSummary {
   etapa: number;
 }
 
+/**
+ * Paso que cambia de etapa, se añade (`etapa_antes: null`) o se elimina (`etapa_despues: null`)
+ * frente a la secuencia anterior (`integration_plan.diff_sequences`, 22-09).
+ */
+export interface HitlIntegrationStepChange {
+  step_id: string;
+  nombre: string;
+  etapa_antes: number | null;
+  etapa_despues: number | null;
+}
+
 /** `payload.integracion` de `system_propose_draft` (D-461, D-462). */
 export interface HitlIntegrationSummary {
   etapas: HitlIntegrationStepSummary[][];
-  /** Ids o pasos completos: el Plan 22-09 aún no lo fija. */
-  pasos_anadidos: (string | HitlIntegrationStepSummary)[];
-  pasos_eliminados: (string | HitlIntegrationStepSummary)[];
+  pasos_anadidos: HitlIntegrationStepChange[];
+  pasos_eliminados: HitlIntegrationStepChange[];
   predecesores_anadidos: { step_id: string; predecesor_id: string }[];
   predecesores_eliminados: { step_id: string; predecesor_id: string }[];
-  cambios_etapa: { step_id: string; nombre: string; etapa_antes: number | null; etapa_despues: number | null }[];
+  cambios_etapa: HitlIntegrationStepChange[];
   /** Propuesta rechazada contra la que se compara una revisión (D-462). */
   diff_contra_propuesta_id?: string | null;
 }

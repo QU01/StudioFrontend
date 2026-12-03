@@ -418,7 +418,12 @@ export function ReviewView({
         previewKey={previewKey}
         preview={signaturePreview}
         onGroupsChange={setSignaturePreview}
-        onRetry={() => setSignatureRetry((n) => n + 1)}
+        onRetry={() => {
+          // Vista previa de nuevo y también la validación: tras subir la copia que faltaba, un 422
+          // `blob_externo_inexistente` sustituido con este `reqKey` dejaría «Publicar» bloqueado.
+          setSignatureRetry((n) => n + 1);
+          setReloadTick((n) => n + 1);
+        }}
         confirmations={confirmations}
         onConfirmChange={setConfirmations}
       />

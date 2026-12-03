@@ -46,7 +46,7 @@ import {
   type SectionProps,
   type SelectOption,
 } from "./FormFields";
-import { StatusChip } from "./ui";
+import { TONES } from "./ui";
 
 type VariableRows = FormRow<VariableValues>[];
 
@@ -57,8 +57,12 @@ const STEP_STATES = ["planificada", "retirada"] as const;
 /** Aviso de flujo sin declarar (D-448): visible, sin bloquear el borrador. */
 function FlowWarning({ text }: { text: string }) {
   return (
-    <div style={{ gridColumn: "1 / -1" }}>
-      <StatusChip tone="warning" icon={CircleAlert} label={text} />
+    <div
+      className="flex items-start"
+      style={{ gridColumn: "1 / -1", gap: 6, fontSize: 12, lineHeight: 1.4, color: TONES.warning.text }}
+    >
+      <CircleAlert size={14} strokeWidth={1.5} aria-hidden style={{ flexShrink: 0, marginTop: 1 }} />
+      <span>{text}</span>
     </div>
   );
 }

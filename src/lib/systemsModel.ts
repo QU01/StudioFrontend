@@ -1679,8 +1679,8 @@ export interface IbdBlockNode {
   isExternal: boolean;
   external: ExternalComponentJson | null;
   /**
-   * Puertos propios del bloque, en orden de declaración. Son su frontera, así que se ven siempre, también
-   * en un conjunto plegado; los puertos de sus hijos sólo aparecen al expandirlo.
+   * Puertos propios del bloque, en orden de declaración, sólo en una hoja o en un conjunto expandido. Un
+   * conjunto plegado no muestra puertos: sus líneas llegan a las asas del borde (D-457).
    */
   visiblePorts: PortJson[];
   /** Interfaces con los dos extremos dentro de este conjunto plegado: no se dibujan, se cuentan. */
@@ -1692,10 +1692,10 @@ export interface IbdEdge {
   id: string;
   iface: InterfaceJson;
   source: string;
-  /** Puerto real, o `IBD_BOUNDARY_OUT` si el origen es interno a un conjunto plegado o no tiene puerto. */
+  /** Puerto real, o `IBD_BOUNDARY_OUT` si el origen está en un conjunto plegado (interno o él mismo) o no tiene puerto. */
   sourceHandle: string;
   target: string;
-  /** Puerto real, o `IBD_BOUNDARY_IN` si el destino es interno a un conjunto plegado o no tiene puerto. */
+  /** Puerto real, o `IBD_BOUNDARY_IN` si el destino está en un conjunto plegado (interno o él mismo) o no tiene puerto. */
   targetHandle: string;
   /** El origen real está dentro del conjunto plegado `source` (marca de destino interno, D-457). */
   internalFrom: boolean;
@@ -1804,7 +1804,7 @@ export function resolveIbdGraph(
       isExpanded,
       isExternal: external !== null,
       external,
-      visiblePorts: portsOf.get(item.id) ?? [],
+      visiblePorts: isAssembly && !isExpanded ? [] : (portsOf.get(item.id) ?? []),
       collapsedInternalLinksCount: 0,
     };
     blocks.push(block);
@@ -1826,6 +1826,7 @@ export function resolveIbdGraph(
     }
     return null;
   };
+  const collapsed = (b: IbdBlockNode): boolean => b.isAssembly && !b.isExpanded;
 
   const edges: IbdEdge[] = [];
   const outOfScopeInterfaceIds: string[] = [];
@@ -1849,9 +1850,9 @@ export function resolveIbdGraph(
       id: iface.id,
       iface,
       source: from.id,
-      sourceHandle: !internalFrom && realFromPort !== null ? realFromPort : IBD_BOUNDARY_OUT,
+      sourceHandle: !internalFrom && !collapsed(from) && realFromPort !== null ? realFromPort : IBD_BOUNDARY_OUT,
       target: to.id,
-      targetHandle: !internalTo && realToPort !== null ? realToPort : IBD_BOUNDARY_IN,
+      targetHandle: !internalTo && !collapsed(to) && realToPort !== null ? realToPort : IBD_BOUNDARY_IN,
       internalFrom,
       internalTo,
       realFromNode: iface.from_node,

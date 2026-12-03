@@ -1500,7 +1500,7 @@ const IBD_SPEC: SystemSpecJson = {
   assert.equal(mot.isExternal, true);
   assert.equal(mot.external?.id, "EC-001");
   assert.deepEqual(mot.visiblePorts.map((p) => p.id), ["PRT-005"]);
-  assert.deepEqual(g.blocks[1].visiblePorts.map((p) => p.id), ["PRT-006"], "puertos propios del conjunto plegado");
+  assert.deepEqual(g.blocks[1].visiblePorts, [], "un conjunto plegado no muestra puertos (asas del borde)");
   // IF-1 omitida; IF-2 y IF-3 en orden de declaración.
   assert.deepEqual(g.edges.map((e) => e.id), ["IF-2", "IF-3"]);
   const e2 = g.edges[0];
@@ -1548,6 +1548,23 @@ const IBD_SPEC: SystemSpecJson = {
   // Expandir una hoja no hace nada.
   const h = resolveIbdGraph(IBD_SPEC, "sis", new Set(["mot"]));
   assert.equal(h.blocks.find((b) => b.id === "mot")?.isExpanded, false);
+}
+
+// Interfaz en un puerto propio de un conjunto: plegado va al asa del borde (sin marca de interno), expandido
+// al puerto real.
+{
+  const spec: SystemSpecJson = {
+    ...IBD_SPEC,
+    interfaces: [{ id: "IF-4", from_node: "avi", to_node: "mot", from_port: "PRT-006", to_port: "PRT-005", variables: [] }],
+  };
+  const plegado = resolveIbdGraph(spec, null, new Set());
+  assert.equal(plegado.edges[0].sourceHandle, IBD_BOUNDARY_OUT);
+  assert.equal(plegado.edges[0].internalFrom, false);
+  assert.equal(plegado.edges[0].realFromPort, "PRT-006");
+  assert.equal(plegado.blocks.find((b) => b.id === "avi")?.collapsedInternalLinksCount, 0);
+  const abierto = resolveIbdGraph(spec, null, new Set(["avi"]));
+  assert.equal(abierto.edges[0].sourceHandle, "PRT-006");
+  assert.deepEqual(abierto.blocks.find((b) => b.id === "avi")?.visiblePorts.map((p) => p.id), ["PRT-006"]);
 }
 
 // Alcance dentro de un conjunto: lo de fuera no se dibuja.

@@ -22,35 +22,56 @@
 //   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
 //     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
 //   · Salir con cambios pide confirmar el descarte.
+//   · Borrador del servidor (fase 22, Plan 22-14; D-459, D-460, D-462, T-22-32b): en `copy` y en el
+//     modo nuevo `{ kind: "draft-new", name }` (sistema con nombre y sin versión publicada, ruta `_new`)
+//     se lee el borrador de `GET /{name}/{base_version}/draft`, p. ej. el que dejó QUO al aceptar una
+//     tarjeta de `system_propose_draft`. `null` (404) es «no hay»; cualquier otro fallo es el estado de
+//     error con `draftSync.loadFailed`, nunca un formulario abierto encima de un borrador no leído. Se
+//     guarda SÓLO con el botón «Guardar borrador» y siempre con el `rev` esperado (0 si no había), así
+//     que un 409 `borrador_conflicto` no pisa nada y las ediciones siguen en el borrador local. El
+//     guardado local con espera no cambia y no hay sincronización automática con el servidor. Al
+//     publicar se borra el borrador del servidor de la versión reemplazada.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { Notice } from "@/components/phy/ui";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compareSemver } from "@/lib/domainModels";
 import { useT } from "@/lib/i18n";
-import { getSystemVersion, getSystemsCatalog, migrateSpec } from "@/lib/systems";
+import {
+  SystemsApiError,
+  deleteSystemDraft,
+  getSystemDraft,
+  getSystemVersion,
+  getSystemsCatalog,
+  migrateSpec,
+  saveSystemDraft,
+} from "@/lib/systems";
 import {
   FORM_STEPS,
   GENERAL_ROW,
   REVIEW_STEP,
   SECTION_STEP,
-  draftKey,
+  authoringStorageKey,
   emptyForm,
   fieldDomId,
   formFromSpec,
   parseDraft,
   preservedFields,
   serializeDraft,
+  serverDraftTarget,
   shapeErrors,
+  specFromForm,
+  type AuthoringMode,
   type FieldLocation,
   type FormSection,
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
 import { isSpec20 } from "@/lib/systemsModel";
-import type { PublishSuccess, SystemSpecJson } from "@/lib/systemsTypes";
+import type { PublishSuccess, SystemDraftRecord, SystemSpecJson } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FormArchitectureSection } from "./FormArchitectureSection";
 import { FormBudgetsSection } from "./FormBudgetsSection";
@@ -69,7 +90,7 @@ import type { FieldErrors } from "./FormFields";
 import { ReviewView } from "./ReviewView";
 import { SysButton, SysCard } from "./ui";
 
-export type AuthoringMode = { kind: "new" } | { kind: "copy"; name: string; version: string };
+export type { AuthoringMode } from "@/lib/systemsForm";
 
 const DRAFT_SAVE_MS = 500;
 const HIGHLIGHT_MS = 2000;
@@ -89,15 +110,37 @@ type Ready = {
   migratedFrom: { v: string; from: string } | null;
   /** Borrador encontrado al entrar, pendiente de «Continuar» o «Empezar de nuevo». */
   pendingDraft: SystemForm | null;
+  /** Borrador del servidor abierto (`rev` esperado al guardar y quién lo preparó); `null` si no hay. */
+  serverDraft: ServerDraftInfo | null;
+  /** `draft-new` sin borrador en el servidor (404): el formulario empieza vacío con ese nombre. */
+  draftNotFound: boolean;
 };
+type ServerDraftInfo = { rev: number; preparadoPor: string[] };
 type State =
   | { phase: "loading" }
-  /** `migrateError`: el motivo de que no se pudiera convertir a 2.0; `null` si no se pudo abrir. */
-  | { phase: "error"; migrateError: string | null }
+  /**
+   * `migrateError`: el motivo de que no se pudiera convertir a 2.0; `null` si no se pudo abrir.
+   * `draftLoadFailed`: el borrador del servidor no se pudo leer (cualquier fallo que no sea 404).
+   */
+  | { phase: "error"; migrateError: string | null; draftLoadFailed: boolean }
   | Ready;
 
+type DraftRead = { ok: true; draft: SystemDraftRecord | null } | { ok: false };
+
+/** Lectura del borrador del servidor sin perder qué falló: `ok: false` si no fue 200 ni 404. */
+function readServerDraft(name: string, baseVersion: string | null): Promise<DraftRead> {
+  return getSystemDraft(name, baseVersion).then(
+    (draft) => ({ ok: true as const, draft }),
+    () => ({ ok: false as const }),
+  );
+}
+
+function draftInfo(draft: SystemDraftRecord): ServerDraftInfo {
+  return { rev: draft.rev, preparadoPor: Array.isArray(draft.preparado_por) ? draft.preparado_por : [] };
+}
+
 function storageKey(mode: AuthoringMode): string {
-  return mode.kind === "new" ? draftKey(null, null) : draftKey(mode.name, mode.version);
+  return authoringStorageKey(mode);
 }
 
 function readDraft(key: string): SystemForm | null {
@@ -142,37 +185,57 @@ function initialState(mode: AuthoringMode): State {
   if (mode.kind !== "new") return { phase: "loading" };
   const initial = emptyForm();
   const pendingDraft = typeof window === "undefined" ? null : readDraft(storageKey(mode));
-  return { phase: "ready", initial, form: initial, baseSpec: null, migratedFrom: null, pendingDraft };
+  return {
+    phase: "ready",
+    initial,
+    form: initial,
+    baseSpec: null,
+    migratedFrom: null,
+    pendingDraft,
+    serverDraft: null,
+    draftNotFound: false,
+  };
+}
+
+/** Spec en 2.0: tal cual si ya lo es; si no, la conversión del servidor (o el motivo de que fallara). */
+async function as20(spec: SystemSpecJson): Promise<{ spec: SystemSpecJson } | { error: string }> {
+  if (isSpec20(spec)) return { spec };
+  let out: SystemSpecJson;
+  try {
+    out = (await migrateSpec(spec, "2.0")).spec;
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  return isSpec20(out) ? { spec: out } : { error: `sys_schema_version = ${out?.sys_schema_version ?? "null"}` };
 }
 
 /**
  * Formulario precargado con la versión copiada, siempre en 2.0 (D-394, D-411). Una 1.0 o una 1.1 la
  * convierte el servidor en cadena (1.0 → 1.1 → 2.0) sin inventar contenido; si no puede, el
  * resultado es un error y nunca un formulario de un esquema anterior.
+ *
+ * Con borrador del servidor sobre esa versión, el formulario de partida es el borrador (también como
+ * `initial`: «cambios sin guardar» = no guardados aún en el borrador del servidor). Si el borrador no
+ * se pudo leer (cualquier fallo que no sea 404), error con `draftLoadFailed` y sin formulario.
  */
 async function loadCopy(name: string, version: string): Promise<State> {
-  const [doc, catalog] = await Promise.all([
+  const [doc, catalog, draftRead] = await Promise.all([
     getSystemVersion(name, version),
     getSystemsCatalog(true).catch(() => null),
+    readServerDraft(name, version),
   ]);
-  if (!doc) return { phase: "error", migrateError: null };
-  const migrate = !isSpec20(doc.spec);
-  const fromVersion = doc.spec.sys_schema_version || "1.0";
-  let spec = doc.spec;
-  if (migrate) {
-    try {
-      spec = (await migrateSpec(doc.spec, "2.0")).spec;
-    } catch (e) {
-      return { phase: "error", migrateError: e instanceof Error ? e.message : String(e) };
-    }
-    if (!isSpec20(spec)) {
-      return { phase: "error", migrateError: `sys_schema_version = ${spec?.sys_schema_version ?? "null"}` };
-    }
-  }
+  if (!draftRead.ok) return { phase: "error", migrateError: null, draftLoadFailed: true };
+  if (!doc) return { phase: "error", migrateError: null, draftLoadFailed: false };
+  const draft = draftRead.draft;
+  const source = draft ? draft.spec : doc.spec;
+  const migrate = !isSpec20(source);
+  const fromVersion = source.sys_schema_version || "1.0";
+  const converted = await as20(source);
+  if ("error" in converted) return { phase: "error", migrateError: converted.error, draftLoadFailed: false };
   const versions = catalog?.find((s) => s.name === name)?.versiones ?? [];
   const publishedAt = versions.find((v) => v.version === version)?.published_at ?? null;
   const initial = formFromSpec(
-    spec,
+    converted.spec,
     { version, sha256: doc.sha256, publishedAt },
     name,
     nextVersion(version, versions.map((v) => v.version)),
@@ -182,8 +245,47 @@ async function loadCopy(name: string, version: string): Promise<State> {
     initial,
     form: initial,
     baseSpec: doc.spec,
-    migratedFrom: migrate ? { v: version, from: fromVersion } : null,
-    pendingDraft: readDraft(draftKey(name, version)),
+    migratedFrom: migrate && !draft ? { v: version, from: fromVersion } : null,
+    pendingDraft: readDraft(authoringStorageKey({ kind: "copy", name, version })),
+    serverDraft: draft ? draftInfo(draft) : null,
+    draftNotFound: false,
+  };
+}
+
+/**
+ * Borrador del servidor de un sistema sin versión publicada (`GET /{name}/_new/draft`). Sin borrador
+ * (404), el formulario vacío con ese nombre y el aviso `draftSync.notFound`; si no se pudo leer, error.
+ */
+async function loadDraftNew(name: string): Promise<State> {
+  const draftRead = await readServerDraft(name, null);
+  if (!draftRead.ok) return { phase: "error", migrateError: null, draftLoadFailed: true };
+  const pendingDraft = readDraft(authoringStorageKey({ kind: "draft-new", name }));
+  const draft = draftRead.draft;
+  if (!draft) {
+    const initial: SystemForm = { ...emptyForm(), registryName: name };
+    return {
+      phase: "ready",
+      initial,
+      form: initial,
+      baseSpec: null,
+      migratedFrom: null,
+      pendingDraft,
+      serverDraft: null,
+      draftNotFound: true,
+    };
+  }
+  const converted = await as20(draft.spec);
+  if ("error" in converted) return { phase: "error", migrateError: converted.error, draftLoadFailed: false };
+  const initial = formFromSpec(converted.spec, null, name, "1.0.0");
+  return {
+    phase: "ready",
+    initial,
+    form: initial,
+    baseSpec: null,
+    migratedFrom: null,
+    pendingDraft,
+    serverDraft: draftInfo(draft),
+    draftNotFound: false,
   };
 }
 
@@ -198,30 +300,46 @@ export function AuthoringView({
 }) {
   const t = useT();
   const key = storageKey(mode);
+  const target = serverDraftTarget(mode);
   const [state, setState] = useState<State>(() => initialState(mode));
   const [reloadTick, setReloadTick] = useState(0);
   const [step, setStep] = useState<FormStep>(1);
   const [showErrors, setShowErrors] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [focusReq, setFocusReq] = useState<{ domId: string; n: number } | null>(null);
+  // Borrador del servidor: guardado explícito en curso, conflicto de `rev` y confirmación de descarte.
+  const [draftSaving, setDraftSaving] = useState(false);
+  const [draftConflict, setDraftConflict] = useState(false);
+  const [serverDiscardOpen, setServerDiscardOpen] = useState(false);
 
-  // Copia: versión de origen exacta + catálogo con retiradas (para la versión propuesta).
-  const copyName = mode.kind === "copy" ? mode.name : null;
+  // Copia: versión de origen exacta + catálogo con retiradas (para la versión propuesta) + borrador
+  // del servidor. `draft-new`: sólo el borrador del servidor del sistema sin versión publicada.
+  const modeKind = mode.kind;
+  const modeName = mode.kind === "new" ? null : mode.name;
   const copyVersion = mode.kind === "copy" ? mode.version : null;
   useEffect(() => {
-    if (copyName === null || copyVersion === null) return;
+    if (modeName === null) return;
+    if (modeKind === "copy" && copyVersion === null) return;
     let alive = true;
-    void loadCopy(copyName, copyVersion)
+    const load = modeKind === "copy" && copyVersion !== null ? loadCopy(modeName, copyVersion) : loadDraftNew(modeName);
+    void load
       .then((next) => {
         if (alive) setState(next);
       })
       .catch(() => {
-        if (alive) setState({ phase: "error", migrateError: null });
+        if (alive) setState({ phase: "error", migrateError: null, draftLoadFailed: false });
       });
     return () => {
       alive = false;
     };
-  }, [copyName, copyVersion, reloadTick]);
+  }, [modeKind, modeName, copyVersion, reloadTick]);
+
+  /** Vuelve a leer el modo (publicada / borrador del servidor) desde cero. */
+  const reload = () => {
+    setDraftConflict(false);
+    setState({ phase: "loading" });
+    setReloadTick((n) => n + 1);
+  };
 
   const ready = state.phase === "ready" ? state : null;
   const form = ready?.form ?? null;
@@ -312,6 +430,59 @@ export function AuthoringView({
     onExit();
   };
 
+  // «Guardar borrador»: único camino de escritura al borrador del servidor (sin temporizador). Siempre
+  // con el `rev` esperado, 0 si al abrir no había: un borrador creado entre medias (p. ej. al aceptar
+  // una tarjeta de QUO) responde 409 en vez de quedar pisado (T-22-32b).
+  const saveServerDraft = async () => {
+    if (target === null || !form || draftSaving) return;
+    const sent = form;
+    setDraftSaving(true);
+    try {
+      const saved = await saveSystemDraft(target.name, target.baseVersion, specFromForm(sent), ready?.serverDraft?.rev ?? 0);
+      // Lo enviado pasa a ser el punto de partida: el guardado local borra su clave solo si no queda
+      // nada sin guardar (lo editado durante el guardado sigue contando como cambio).
+      setState((s) =>
+        s.phase === "ready" ? { ...s, initial: sent, serverDraft: draftInfo(saved), draftNotFound: false } : s,
+      );
+      setDraftConflict(false);
+      toast.success(t("systems.form.draftSync.saved", { rev: saved.rev }));
+    } catch (err) {
+      if (err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto") {
+        // El formulario no se toca; el borrador local ya guarda las ediciones y, tras recargar, se
+        // ofrecen con el aviso de borrador pendiente.
+        setDraftConflict(true);
+      } else {
+        toast.error(t("systems.form.draftSync.saveFailed"));
+      }
+    } finally {
+      setDraftSaving(false);
+    }
+  };
+
+  const confirmServerDiscard = async () => {
+    if (target === null) return;
+    setServerDiscardOpen(false);
+    try {
+      await deleteSystemDraft(target.name, target.baseVersion);
+      toast.success(t("systems.form.draftSync.discarded"));
+      // Recarga: la versión publicada en `copy`, el formulario vacío con su nombre en `draft-new`.
+      reload();
+    } catch {
+      toast.error(t("systems.form.draftSync.discardFailed"));
+    }
+  };
+
+  // Tras publicar, el borrador del servidor de la versión reemplazada sobra (sin esperarlo, como el
+  // espejo de ReviewView).
+  const handlePublished = (data: PublishSuccess) => {
+    if (target !== null) {
+      void deleteSystemDraft(target.name, target.baseVersion).catch(() => {
+        toast.error(t("systems.form.draftSync.discardFailed"));
+      });
+    }
+    onPublished(data);
+  };
+
   const discardDialog = (
     <Dialog open={discardOpen} onOpenChange={(o) => setDiscardOpen(o)}>
       <DialogContent
@@ -330,6 +501,30 @@ export function AuthoringView({
           </SysButton>
           <SysButton variant="danger-outline" onClick={confirmDiscard}>
             {t("systems.form.discardConfirm")}
+          </SysButton>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
+  const serverDiscardDialog = (
+    <Dialog open={serverDiscardOpen} onOpenChange={(o) => setServerDiscardOpen(o)}>
+      <DialogContent
+        className="sm:max-w-[480px]"
+        style={{ background: "var(--surface-2)", color: "var(--ink-primary)", borderRadius: 20, padding: 24 }}
+      >
+        <DialogHeader>
+          <DialogTitle style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.4 }}>{t("systems.form.draftSync.discard")}</DialogTitle>
+          <DialogDescription style={{ fontSize: 14, lineHeight: 1.5, color: "var(--ink-muted)" }}>
+            {t("systems.form.draftSync.discardConfirm")}
+          </DialogDescription>
+        </DialogHeader>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+          <SysButton variant="secondary" onClick={() => setServerDiscardOpen(false)}>
+            {t("systems.common.cancel")}
+          </SysButton>
+          <SysButton variant="danger-outline" onClick={() => void confirmServerDiscard()}>
+            {t("systems.form.draftSync.discard")}
           </SysButton>
         </div>
       </DialogContent>
@@ -358,14 +553,17 @@ export function AuthoringView({
 
   if (state.phase === "error" || !form || !preserved) {
     const migrateError = state.phase === "error" ? state.migrateError : null;
+    const draftLoadFailed = state.phase === "error" && state.draftLoadFailed;
     return (
       <div style={{ padding: "32px 40px 48px", maxWidth: 1320, margin: "0 auto", width: "100%" }}>
         <SysCard borderColor="rgba(239,68,68,0.5)">
           <div role="alert" className="flex flex-wrap items-center justify-between" style={{ gap: 12 }}>
             <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: "#F87171" }}>
-              {migrateError !== null
-                ? t("systems.form.migrateFailed20", { v: copyVersion ?? "", message: migrateError })
-                : t("systems.form.loadFailed", { n: copyVersion ?? "" })}
+              {draftLoadFailed
+                ? t("systems.form.draftSync.loadFailed")
+                : migrateError !== null
+                  ? t("systems.form.migrateFailed20", { v: copyVersion ?? "", message: migrateError })
+                  : t("systems.form.loadFailed", { n: copyVersion ?? modeName ?? "" })}
             </p>
             <div className="flex items-center" style={{ gap: 8 }}>
               <SysButton variant="ghost" onClick={onExit}>
@@ -373,10 +571,7 @@ export function AuthoringView({
               </SysButton>
               <SysButton
                 variant="secondary"
-                onClick={() => {
-                  setState({ phase: "loading" });
-                  setReloadTick((n) => n + 1);
-                }}
+                onClick={reload}
               >
                 {t("systems.common.retry")}
               </SysButton>
@@ -395,7 +590,8 @@ export function AuthoringView({
           onVersionChange={(version) => update((f) => ({ ...f, version }))}
           onSelectStep={setStep}
           onGoToField={goToField}
-          onPublished={onPublished}
+          onPublished={handlePublished}
+          draftStorageKey={key}
         />
     );
   }
@@ -431,7 +627,8 @@ export function AuthoringView({
   let cards: ReactNode = null;
   switch (step) {
     case 1:
-      cards = card(<FormTreeSection {...sectionProps} isNew={form.origin === null} />);
+      // En `draft-new` el nombre de registro es fijo: el borrador del servidor se guarda con él.
+      cards = card(<FormTreeSection {...sectionProps} isNew={form.origin === null && mode.kind !== "draft-new"} />);
       break;
     case 2:
       cards = (
@@ -517,6 +714,24 @@ export function AuthoringView({
                 {t("systems.form.migrated20", { v: ready.migratedFrom.v, from: ready.migratedFrom.from })}
               </Notice>
             ) : null}
+            {ready?.draftNotFound ? <Notice tone="info">{t("systems.form.draftSync.notFound")}</Notice> : null}
+            {ready?.serverDraft && ready.serverDraft.preparadoPor.length > 0 ? (
+              <Notice tone="info">
+                {t("systems.form.draftSync.preparedBy", { autor: ready.serverDraft.preparadoPor.join(", ") })}
+              </Notice>
+            ) : null}
+            {draftConflict ? (
+              <div role="alert">
+                <Notice tone="warn">
+                  <span className="flex flex-wrap items-center" style={{ gap: 12 }}>
+                    <span>{t("systems.form.draftSync.conflict")}</span>
+                    <SysButton variant="secondary" size="compact" onClick={reload}>
+                      {t("systems.form.draftSync.reload")}
+                    </SysButton>
+                  </span>
+                </Notice>
+              </div>
+            ) : null}
             {cards}
             <div
               className="flex items-center justify-between"
@@ -532,14 +747,27 @@ export function AuthoringView({
               <SysButton variant="secondary" onClick={requestExit}>
                 {t("systems.form.back")}
               </SysButton>
-              <SysButton variant="primary" onClick={saveAndReview}>
-                {t("systems.form.saveReview")}
-              </SysButton>
+              <div className="flex flex-wrap items-center justify-end" style={{ gap: 8 }}>
+                {target !== null && ready?.serverDraft ? (
+                  <SysButton variant="ghost" disabled={draftSaving} onClick={() => setServerDiscardOpen(true)}>
+                    {t("systems.form.draftSync.discard")}
+                  </SysButton>
+                ) : null}
+                {target !== null ? (
+                  <SysButton variant="secondary" loading={draftSaving} onClick={() => void saveServerDraft()}>
+                    {draftSaving ? t("systems.form.draftSync.saving") : t("systems.form.draftSync.save")}
+                  </SysButton>
+                ) : null}
+                <SysButton variant="primary" onClick={saveAndReview}>
+                  {t("systems.form.saveReview")}
+                </SysButton>
+              </div>
             </div>
           </>
         )}
       </AuthoringFrame>
       {discardDialog}
+      {serverDiscardDialog}
     </>
   );
 }

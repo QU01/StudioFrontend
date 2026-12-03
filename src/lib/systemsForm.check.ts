@@ -47,6 +47,9 @@ import {
   nextIntegrationStepId,
   nextPortId,
   parseOptionalInt,
+  authoringStorageKey,
+  serverDraftTarget,
+  type AuthoringMode,
   type FormSection,
   type SystemForm,
 } from "./systemsForm";
@@ -2213,6 +2216,25 @@ function toySpec22(): SystemSpecJson {
   assert.deepEqual(changesByStep(rows), { 1: 1, 8: 2 });
   const rows11 = diffRowsBySection({ secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true }, toySpec11(), toySpec11());
   for (const s of ["ports", "external_components", "integration_steps"]) assert.ok(!rows11.some((r) => r.section === s), s);
+}
+
+// Modos de autoría (22-14): clave local y borrador del servidor de `new`, `copy` y `draft-new`.
+{
+  const modeNew: AuthoringMode = { kind: "new" };
+  const modeCopy: AuthoringMode = { kind: "copy", name: "demo", version: "1.2.0" };
+  const modeDraftNew: AuthoringMode = { kind: "draft-new", name: "demo" };
+  assert.equal(authoringStorageKey(modeNew), draftKey(null, null));
+  assert.equal(authoringStorageKey(modeCopy), draftKey("demo", "1.2.0"));
+  assert.equal(authoringStorageKey(modeDraftNew), draftKey("demo", null));
+  // La clave de `draft-new` no pisa la del sistema nuevo sin nombre ni la de una copia.
+  assert.notEqual(authoringStorageKey(modeDraftNew), authoringStorageKey(modeNew));
+  assert.notEqual(authoringStorageKey(modeDraftNew), authoringStorageKey(modeCopy));
+  assert.equal(serverDraftTarget(modeNew), null);
+  assert.deepEqual(serverDraftTarget(modeCopy), { name: "demo", baseVersion: "1.2.0" });
+  assert.deepEqual(serverDraftTarget(modeDraftNew), { name: "demo", baseVersion: null });
+  // Un formulario sin origen siempre usa la clave del sistema nuevo: por eso ReviewView recibe
+  // `draftStorageKey` en el modo `draft-new`.
+  assert.notEqual(formDraftKey({ ...emptyForm(), registryName: "demo" }), authoringStorageKey(modeDraftNew));
 }
 
 console.log("systems-form: OK");

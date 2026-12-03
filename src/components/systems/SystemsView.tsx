@@ -65,7 +65,13 @@ export function SystemsView({ active }: { active: boolean }) {
       ) : null}
       {route.screen === "authoring" ? (
         <AuthoringView
-          key={route.mode.kind === "new" ? "authoring:new" : `authoring:${route.mode.name}@${route.mode.version}`}
+          key={
+            route.mode.kind === "new"
+              ? "authoring:new"
+              : route.mode.kind === "copy"
+                ? `authoring:${route.mode.name}@${route.mode.version}`
+                : `authoring:${route.mode.name}@_new`
+          }
           mode={route.mode}
           onExit={() => setRoute({ screen: "catalog" })}
           onPublished={(data) =>

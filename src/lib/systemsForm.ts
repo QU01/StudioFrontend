@@ -2427,6 +2427,37 @@ export function formDraftKey(form: SystemForm): string {
   return form.origin ? draftKey(form.registryName, form.origin.version) : draftKey(null, null);
 }
 
+/**
+ * Punto de partida del formulario de autoría (D-334, D-459, D-462): un sistema nuevo sin nombre, una
+ * copia de `name@version`, o el borrador del servidor de un sistema con nombre y sin versión publicada
+ * (`draft-new`, ruta `/{name}/_new/draft`), p. ej. el que propuso QUO con `system_propose_draft`.
+ */
+export type AuthoringMode =
+  | { kind: "new" }
+  | { kind: "copy"; name: string; version: string }
+  | { kind: "draft-new"; name: string };
+
+/**
+ * Clave del borrador local (`localStorage`) de cada modo: `new` → `draftKey(null, null)`, `copy` →
+ * `draftKey(name, version)` y `draft-new` → `draftKey(name, null)`, distinta de las otras dos.
+ */
+export function authoringStorageKey(mode: AuthoringMode): string {
+  if (mode.kind === "new") return draftKey(null, null);
+  if (mode.kind === "copy") return draftKey(mode.name, mode.version);
+  return draftKey(mode.name, null);
+}
+
+/**
+ * Borrador del servidor de cada modo: ninguno en `new` (el nombre de registro aún es texto libre y el
+ * borrador se guarda por nombre), `{name, baseVersion: version}` en `copy` y `{name, baseVersion: null}`
+ * (segmento `_new`) en `draft-new`.
+ */
+export function serverDraftTarget(mode: AuthoringMode): { name: string; baseVersion: string | null } | null {
+  if (mode.kind === "new") return null;
+  if (mode.kind === "copy") return { name: mode.name, baseVersion: mode.version };
+  return { name: mode.name, baseVersion: null };
+}
+
 export function serializeDraft(form: SystemForm): string {
   return JSON.stringify({ schema: 5, form });
 }

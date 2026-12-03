@@ -1945,3 +1945,76 @@ export function catalogInterfaceResiduals(
   }
   return out;
 }
+
+// ── Bloques de revisión de `system_propose_draft` (22-19; FE-CR-02, D-115, D-464) ──────────
+
+/** Bloques de revisión calculados en servidor de la tarjeta de `system_propose_draft`, en orden fijo. */
+export type DraftReviewBlock = "conexiones" | "hoja_externa" | "integracion";
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function isRecordList(v: unknown): v is Record<string, unknown>[] {
+  return Array.isArray(v) && v.every(isPlainRecord);
+}
+
+function isRecordListList(v: unknown): v is Record<string, unknown>[][] {
+  return Array.isArray(v) && v.every(isRecordList);
+}
+
+/** `conexiones` (D-459, `_hitl_conexiones_summary`): `puertos_nuevos` e `interfaces`, listas de objetos. */
+function readableConexiones(v: unknown): boolean {
+  return isPlainRecord(v) && isRecordList(v.puertos_nuevos) && isRecordList(v.interfaces);
+}
+
+/**
+ * `hoja_externa` (D-460, `_hitl_hoja_externa_summary`): `componentes` → `grupos` → `parametros`, cada nivel
+ * una lista de objetos, y el `aviso_firma` del servidor como texto.
+ */
+function readableHojaExterna(v: unknown): boolean {
+  if (!isPlainRecord(v) || typeof v.aviso_firma !== "string" || !isRecordList(v.componentes)) return false;
+  return v.componentes.every((c) => isRecordList(c.grupos) && c.grupos.every((g) => isRecordList(g.parametros)));
+}
+
+const INTEGRATION_DIFF_LISTS = [
+  "pasos_anadidos",
+  "pasos_eliminados",
+  "predecesores_anadidos",
+  "predecesores_eliminados",
+  "cambios_etapa",
+] as const;
+
+/**
+ * `integracion` (D-461, D-462, `integration_plan.hitl_integration_summary` / `diff_sequences`): `etapas`
+ * obligatoria como lista de listas de objetos; cada lista de diff presente, lista de objetos; y
+ * `diff_contra_propuesta_id` ausente, `null` o texto.
+ */
+function readableIntegracion(v: unknown): boolean {
+  if (!isPlainRecord(v) || !isRecordListList(v.etapas)) return false;
+  for (const key of INTEGRATION_DIFF_LISTS) {
+    if (key in v && !isRecordList(v[key])) return false;
+  }
+  const against = v.diff_contra_propuesta_id;
+  return against === undefined || against === null || typeof against === "string";
+}
+
+/**
+ * Bloques de revisión de una tarjeta de `system_propose_draft` que llegan con una forma ilegible
+ * (FE-CR-02, D-464), en el orden fijo `conexiones`, `hoja_externa`, `integracion`; lista vacía = todos
+ * los presentes se pueden leer.
+ *
+ * Misma dirección segura del fallo que `sections` (D-115): una clave AUSENTE es válida (el servidor omite
+ * el bloque que no tiene nada que enseñar), pero una clave PRESENTE (`key in payload`, también con
+ * `null`) cuya forma no es la que emiten `_hitl_conexiones_summary`, `_hitl_hoja_externa_summary` e
+ * `integration_plan.hitl_integration_summary` (22-09) es ilegible, para que el aviso de firma, el
+ * artefacto CAD o el diff de integración nunca desaparezcan en silencio. La puerta de aprobación y el
+ * cuerpo de la tarjeta usan esta misma función, así no pueden divergir. Pura: sin React, i18n ni DOM.
+ */
+export function unreadableDraftBlocks(payload: Record<string, unknown>): DraftReviewBlock[] {
+  const out: DraftReviewBlock[] = [];
+  if ("conexiones" in payload && !readableConexiones(payload.conexiones)) out.push("conexiones");
+  if ("hoja_externa" in payload && !readableHojaExterna(payload.hoja_externa)) out.push("hoja_externa");
+  if ("integracion" in payload && !readableIntegracion(payload.integracion)) out.push("integracion");
+  return out;
+}

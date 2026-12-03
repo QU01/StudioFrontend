@@ -14,6 +14,11 @@
 //   · «Publicar vN» deshabilitado mientras haya errores o se esté validando, con el motivo junto al
 //     botón (`aria-describedby`). Al publicar: espejo Django con el origen y el número de cambios
 //     (best-effort), borrado del borrador local y `onPublished` abre el espacio de trabajo.
+//   · Fase 22 (Plan 22-14; D-451..D-454, T-22-32): con hojas sin modelo, `ExternalSignaturePanel`
+//     enseña los grupos `(nodo, documento)` y la persona los confirma. La puerta es UNA fórmula,
+//     `signaturesReady`, que sirve al botón y a la petición: el informe de la vista previa tiene que
+//     responder a la `previewKey` actual y traer grupos, y todo grupo no `heredada` necesita una
+//     confirmación con las mismas `grupo_sha256` y `evidencia_sha256`. Se envían exactamente esas.
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleX, Minus, PenLine, Plus, Upload } from "lucide-react";
@@ -47,12 +52,15 @@ import type {
   CampaignInheritanceComponentRow,
   CampaignInheritanceMissingDatum,
   CampaignInheritancePreview,
+  ExternalSignatureConfirm,
+  ExternalSignatureGroupPreview,
   Finding,
   PublishSuccess,
   SystemSpecJson,
   ValidateResponse,
 } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
+import { ExternalSignaturePanel, confirmationMatches, type SignaturePreviewReport } from "./ExternalSignaturePanel";
 import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
@@ -99,6 +107,12 @@ export interface ReviewViewProps {
   onSelectStep: (step: FormStep) => void;
   onGoToField: (loc: FieldLocation) => void;
   onPublished: (data: PublishSuccess) => void;
+  /**
+   * Clave del borrador local que se borra al publicar; por defecto `formDraftKey(form)`. El modo
+   * `draft-new` de `AuthoringView` guarda bajo `draftKey(name, null)`, que no es la de un formulario sin
+   * origen (siempre la de un sistema nuevo sin nombre).
+   */
+  draftStorageKey?: string;
 }
 
 function formatValue(v: unknown): string {
@@ -114,7 +128,15 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGoToField, onPublished }: ReviewViewProps) {
+export function ReviewView({
+  form,
+  baseSpec,
+  onVersionChange,
+  onSelectStep,
+  onGoToField,
+  onPublished,
+  draftStorageKey,
+}: ReviewViewProps) {
   const t = useT();
   const { locale } = useLocale();
   const hintId = fieldDomId("general", GENERAL_ROW, "publish-hint");
@@ -136,6 +158,19 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
   const [override, setOverride] = useState<KeyedFindings | null>(null);
   const [publishError, setPublishError] = useState<KeyedMessage | null>(null);
   const [publishing, setPublishing] = useState(false);
+
+  // Firma por grupo de las hojas sin modelo (D-451..D-454): informe con clave, reintentos,
+  // confirmaciones congeladas y el aviso de un rechazo de firma al publicar.
+  const [signaturePreview, setSignaturePreview] = useState<SignaturePreviewReport | null>(null);
+  const [signatureRetry, setSignatureRetry] = useState(0);
+  const [confirmations, setConfirmations] = useState<Record<string, ExternalSignatureConfirm>>({});
+  const [signatureNotice, setSignatureNotice] = useState<"incomplete" | "stale" | null>(null);
+  const baseVersion = form.origin?.version ?? null;
+  const externalComponents = request.spec.external_components;
+  const previewKey = useMemo(
+    () => JSON.stringify([form.registryName, baseVersion, externalComponents ?? [], signatureRetry]),
+    [form.registryName, baseVersion, externalComponents, signatureRetry],
+  );
 
   // Validación en el servidor al montarse y en cada cambio (con «Reintentar»). Sin setState
   // síncrono en el cuerpo del efecto: todo ocurre en el temporizador o al resolver la promesa.
@@ -183,13 +218,29 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
   const is20 = isSpec20({ sys_schema_version: form.sysSchemaVersion });
   const missionCount = form.mission && !isMissionEmpty(form.mission.values) ? 1 : 0;
 
-  const blocked = publishing || validating || !findings || errorCount > 0;
+  // Puerta de firmas (T-22-32), una sola fórmula para el botón y para la petición:
+  //   freshGroups = grupos del informe que responde a la clave actual (null: cargando o fallido);
+  //   un grupo está firmado si es `heredada` o su confirmación tiene sus mismas dos huellas;
+  //   signaturesReady = sin hojas sin modelo, o grupos frescos y ninguno sin firmar.
+  const needsSignatures = is20 && (externalComponents?.length ?? 0) > 0;
+  const freshGroups: ExternalSignatureGroupPreview[] | null =
+    signaturePreview?.key === previewKey ? signaturePreview.groups : null;
+  const unsigned = freshGroups
+    ? freshGroups.filter((g) => g.estado !== "heredada" && !confirmationMatches(g, confirmations[g.group_id]))
+    : null;
+  const signaturesReady = !needsSignatures || (unsigned !== null && unsigned.length === 0);
+
+  const blocked = publishing || validating || !findings || errorCount > 0 || !signaturesReady;
   const blockedHint =
     errorCount > 0
       ? t("systems.review.blockedHint", { n: errorCount })
       : validating && !publishing
         ? t("systems.common.loading")
-        : null;
+        : needsSignatures && unsigned !== null && unsigned.length > 0
+          ? t("systems.review.unsignedGroups", { n: unsigned.length })
+          : needsSignatures && freshGroups === null && !publishing
+            ? t(signaturePreview?.key === previewKey ? "systems.external.previewFailed" : "systems.external.previewLoading")
+            : null;
 
   const dateFmt = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }), [locale]);
   const formatDate = (iso: string | null): string => {
@@ -208,8 +259,15 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
     const key = reqKey;
     setPublishing(true);
     setPublishError(null);
+    setSignatureNotice(null);
+    // Exactamente las confirmaciones de los grupos frescos no heredados (nunca `Object.values`, que
+    // arrastraría grupos que ya no existen o cuyas huellas cambiaron).
+    const externalSignatures: ExternalSignatureConfirm[] = (freshGroups ?? []).flatMap((g) => {
+      const c = confirmations[g.group_id];
+      return g.estado !== "heredada" && confirmationMatches(g, c) && c ? [c] : [];
+    });
     try {
-      const res = await publishSystem(request);
+      const res = await publishSystem(request, { externalSignatures, baseVersion });
       if ("ok" in res) {
         const diff = result?.diff ?? null;
         // El espejo Django es best-effort (D-235): el registro en disco ya tiene la versión, así que
@@ -219,14 +277,32 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
           cambios: diff ? diff.resumen.added + diff.resumen.removed + diff.resumen.modified : null,
         }).catch(() => undefined);
         try {
-          window.localStorage.removeItem(formDraftKey(form));
+          window.localStorage.removeItem(draftStorageKey ?? formDraftKey(form));
         } catch {
           // Sin localStorage (modo privado o cuota): no hay borrador que borrar.
         }
         toast.success(t("systems.review.published", { n: res.data.version }));
         onPublished(res.data);
       } else if ("validationErrors" in res) {
-        setOverride({ key, errors: res.validationErrors, warnings: res.warnings });
+        // Falta la firma de algún grupo: aviso propio junto al panel y vista previa de nuevo. El hallazgo
+        // no entra en la sustitución de la validación: dejaría «Publicar» bloqueado con este `reqKey`
+        // aunque la persona firme después; de esa puerta se encarga `signaturesReady`.
+        const incomplete = res.validationErrors.some((f) => f.regla === "firma_externa_incompleta");
+        setOverride({
+          key,
+          errors: res.validationErrors.filter((f) => f.regla !== "firma_externa_incompleta"),
+          warnings: res.warnings,
+        });
+        if (incomplete) {
+          setSignatureNotice("incomplete");
+          setSignatureRetry((n) => n + 1);
+        }
+      } else if (res.conflict.code === "firma_externa_obsoleta") {
+        // Un grupo cambió tras confirmarlo: fuera las confirmaciones y vista previa de nuevo. No es el
+        // fallo genérico de publicación.
+        setSignatureNotice("stale");
+        setConfirmations({});
+        setSignatureRetry((n) => n + 1);
       } else if (res.conflict.code === "version_existente") {
         setPublishError({ key, text: t("systems.review.versionExists", { v: form.version }) });
       } else {
@@ -323,11 +399,38 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
 
   const footer = <Notice tone="info">{t("agent.systemEdit.notApproval")}</Notice>;
 
+  // Firma por grupo de las hojas sin modelo, con su aviso de rechazo justo encima (D-451..D-454).
+  const signatureSection = needsSignatures ? (
+    <>
+      {signatureNotice ? (
+        <div role="alert">
+          <Notice tone={signatureNotice === "stale" ? "warn" : "err"}>
+            {signatureNotice === "stale"
+              ? t("systems.review.externalSignatureStale")
+              : t("systems.review.externalSignatureIncomplete")}
+          </Notice>
+        </div>
+      ) : null}
+      <ExternalSignaturePanel
+        systemName={form.registryName}
+        baseVersion={baseVersion}
+        spec={request.spec}
+        previewKey={previewKey}
+        preview={signaturePreview}
+        onGroupsChange={setSignaturePreview}
+        onRetry={() => setSignatureRetry((n) => n + 1)}
+        confirmations={confirmations}
+        onConfirmChange={setConfirmations}
+      />
+    </>
+  ) : null;
+
   let body: ReactNode;
   if (!validation) {
     body = (
       <>
         <Skeleton className="w-full" style={{ height: 160, borderRadius: 16 }} />
+        {signatureSection}
         <Skeleton className="w-full" style={{ height: 220, borderRadius: 16 }} />
       </>
     );
@@ -353,6 +456,7 @@ export function ReviewView({ form, baseSpec, onVersionChange, onSelectStep, onGo
             sectionLabel={sectionLabel}
           />
         ) : null}
+        {signatureSection}
         {form.origin && result?.herencia_campana ? (
           <CampaignInheritanceCard preview={result.herencia_campana} base={`v${form.origin.version}`} />
         ) : null}

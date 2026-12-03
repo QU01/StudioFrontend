@@ -81,6 +81,7 @@ import {
   catalogInterfaceResiduals,
   pickMaxResidual,
   resolveIbdGraph,
+  unreadableDraftBlocks,
 } from "./systemsModel";
 import type { ResidualRow } from "./systemsTypes";
 
@@ -1676,6 +1677,127 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
   assert.equal(nulos[0].others.length, 2);
   // 0,0 dentro de tolerancia.
   assert.equal(catalogInterfaceResiduals(IBD_SPEC, [resRow("IF-3", "v", 0.0)])[2].status, "within_tolerance");
+}
+
+// ── 22-19 (FE-CR-02, D-464): bloques de revisión ilegibles de `system_propose_draft` ─────────
+//
+// Formas válidas calcadas de `_hitl_conexiones_summary`, `_hitl_hoja_externa_summary`
+// (`backend/app/services/systems/agent_tools.py`) e `integration_plan.hitl_integration_summary`.
+{
+  const conexiones = {
+    puertos_nuevos: [{ id: "P-1", node_id: "comp_a", nombre: "Salida", direccion: "salida", flujo: "material", unidad: "kg/s" }],
+    interfaces: [{
+      id: "IF-1", nombre: "", from_node: "comp_a", from_port: "P-1", from_port_nuevo: true,
+      to_node: "comp_b", to_port: null, to_port_nuevo: false, sentido: "unidireccional", flujo: "material",
+      variables: [{ nombre: "m", from_output: "m_out", to_input: "m_in" }],
+    }],
+  };
+  const hojaExterna = {
+    componentes: [{
+      id: "EC-1", node_id: "comp_b", kind: "cots", referencia: "X-100", proveedor: "ACME",
+      grupos: [{
+        doc_ref: "sha-doc", etiqueta_documento: "ficha.pdf", donde_verificar: { pagina: 3 }, artefacto_cad: null,
+        parametros: [{ nombre: "masa", valor: 1.2, unidad: "kg", donde_verificar: { tabla: 2 } }],
+      }],
+    }],
+    aviso_firma: "Revisa cada valor en su documento antes de firmar.",
+  };
+  const integracion = {
+    etapas: [[{ id: "S1", nombre: "Montar", etapa: 1, predecesor_ids: [] }], [{ id: "S2", nombre: "Probar", etapa: 2, predecesor_ids: ["S1"] }]],
+    pasos_anadidos: [{ step_id: "S2", nombre: "Probar", etapa_antes: null, etapa_despues: 2 }],
+    pasos_eliminados: [],
+    predecesores_anadidos: [{ step_id: "S2", predecesor_id: "S1" }],
+    predecesores_eliminados: [],
+    cambios_etapa: [{ step_id: "S1", nombre: "Montar", etapa_antes: 2, etapa_despues: 1 }],
+    diff_contra_propuesta_id: "prop-anterior",
+  };
+  const base = { kind: "system_propose_draft", proposal_id: "p1", name: "sis", sha256: "abc", sections: [] };
+
+  // Sin ninguna de las tres claves: nada ilegible (el servidor omite el bloque que no tiene nada que enseñar).
+  assert.deepEqual(unreadableDraftBlocks(base), []);
+  assert.deepEqual(unreadableDraftBlocks({}), []);
+  // Formas válidas, también con listas vacías y sin propuesta anterior.
+  assert.deepEqual(unreadableDraftBlocks({ ...base, conexiones, hoja_externa: hojaExterna, integracion }), []);
+  assert.deepEqual(unreadableDraftBlocks({ ...base, conexiones: { puertos_nuevos: [], interfaces: [] } }), []);
+  assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: { ...integracion, etapas: [], diff_contra_propuesta_id: null } }), []);
+  {
+    const sinPrevia: Record<string, unknown> = { ...integracion };
+    delete sinPrevia.diff_contra_propuesta_id;
+    assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: sinPrevia }), []);
+  }
+  assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: { etapas: [[]] } }), [], "listas de diff ausentes: válidas");
+  assert.deepEqual(unreadableDraftBlocks({ ...base, hoja_externa: { componentes: [], aviso_firma: "" } }), []);
+  assert.deepEqual(
+    unreadableDraftBlocks({ ...base, hoja_externa: { ...hojaExterna, componentes: [{ ...hojaExterna.componentes[0], grupos: [] }] } }),
+    [],
+  );
+
+  // conexiones malformado.
+  for (const bad of [
+    null,
+    "conexiones",
+    [],
+    { puertos_nuevos: [] },
+    { interfaces: [] },
+    { puertos_nuevos: [], interfaces: ["IF-1"] },
+    { puertos_nuevos: [null], interfaces: [] },
+    { puertos_nuevos: {}, interfaces: [] },
+  ]) {
+    assert.deepEqual(unreadableDraftBlocks({ ...base, conexiones: bad }), ["conexiones"], JSON.stringify(bad));
+  }
+
+  // hoja_externa malformado.
+  const comp = hojaExterna.componentes[0];
+  const grupo = comp.grupos[0];
+  for (const bad of [
+    null,
+    "hoja",
+    { aviso_firma: hojaExterna.aviso_firma },
+    { componentes: {}, aviso_firma: hojaExterna.aviso_firma },
+    { componentes: ["EC-1"], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: null }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: [7] }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: [{ ...grupo, parametros: "masa" }] }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: [{ ...grupo, parametros: [null] }] }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: hojaExterna.componentes },
+    { componentes: hojaExterna.componentes, aviso_firma: null },
+    { componentes: hojaExterna.componentes, aviso_firma: 3 },
+  ]) {
+    assert.deepEqual(unreadableDraftBlocks({ ...base, hoja_externa: bad }), ["hoja_externa"], JSON.stringify(bad));
+  }
+
+  // integracion malformado.
+  const integracionSinEtapas: Record<string, unknown> = { ...integracion };
+  delete integracionSinEtapas.etapas;
+  for (const bad of [
+    null,
+    "integracion",
+    [],
+    integracionSinEtapas,
+    { ...integracion, etapas: {} },
+    { ...integracion, etapas: [{ id: "S1" }] },
+    { ...integracion, etapas: [["S1"]] },
+    { ...integracion, etapas: [[null]] },
+    { ...integracion, pasos_anadidos: null },
+    { ...integracion, pasos_eliminados: ["S9"] },
+    { ...integracion, predecesores_anadidos: {} },
+    { ...integracion, predecesores_eliminados: [1] },
+    { ...integracion, cambios_etapa: "S1" },
+    { ...integracion, diff_contra_propuesta_id: 12 },
+    { ...integracion, diff_contra_propuesta_id: {} },
+  ]) {
+    assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: bad }), ["integracion"], JSON.stringify(bad));
+  }
+
+  // Varios bloques ilegibles: todos, en orden fijo conexiones, hoja_externa, integracion.
+  assert.deepEqual(
+    unreadableDraftBlocks({ ...base, integracion: { etapas: "x" }, hoja_externa: null, conexiones: 1 }),
+    ["conexiones", "hoja_externa", "integracion"],
+  );
+  assert.deepEqual(unreadableDraftBlocks({ ...base, conexiones, integracion: null, hoja_externa: { componentes: 1 } }), [
+    "hoja_externa",
+    "integracion",
+  ]);
 }
 
 console.log("systems-model: OK");

@@ -25,6 +25,9 @@
 // - Fase 21 (SYS-48..50): una 2.0 suma la décima pestaña «Arquitectura» tras «Requisitos» (sólo lectura:
 //   diagrama de flujo funcional + matriz de asignación + cobertura G2 + trazado). Requisitos y las causas
 //   de G2 llegan a ella enfocando la función o el componente (`archFocus`). 1.0 y 1.1 no cambian.
+// - Fase 22 (SYS-54): en una 2.0, Interfaces apila el diagrama de bloques interno, el catálogo de
+//   interfaces (residuales completos de la última iteración cerrada vía `readCampaignIteration`) y la N2.
+//   1.0 y 1.1 siguen con sólo la N2.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -36,7 +39,9 @@ import {
   getSystemVersion,
   getSystemsCatalog,
   listCampaigns,
+  readCampaignIteration,
   rememberVerdictSummary,
+  type MonitorRead,
 } from "@/lib/systems";
 import {
   homeNode,
@@ -53,6 +58,7 @@ import type {
   CampaignStatus,
   CatalogVersion,
   CauseWaiverHint,
+  IterationSummary,
   SystemVersionResponse,
   Verdict,
 } from "@/lib/systemsTypes";
@@ -64,6 +70,8 @@ import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
 import { CampaignsPanel } from "./CampaignsPanel";
 import { CausesPanel, type ArchitectureCauseTarget } from "./CausesPanel";
 import { DecisionsPanel } from "./DecisionsPanel";
+import { InterfaceCatalog, type IterationReadError } from "./InterfaceCatalog";
+import { InternalBlockDiagram } from "./InternalBlockDiagram";
 import { N2Panel } from "./N2Panel";
 import { MissionPanel, type MissionFocus } from "./MissionPanel";
 import { NeedsPanel, type FocusRequest } from "./NeedsPanel";
@@ -180,6 +188,13 @@ export function WorkspaceView({
   const [selected, setSelected] = useState<string | null>(null);
   // Interfaz que llega desde la N2 («Ver residuales»): filtra el detalle de la pestaña Campañas.
   const [residualFilter, setResidualFilter] = useState<string | null>(null);
+  // 2.0 (fase 22): interfaz seleccionada que comparten el diagrama interno y el catálogo, y la única
+  // lectura guardada de la última iteración cerrada (cargando y error se derivan de ella).
+  const [selectedInterfaceId, setSelectedInterfaceId] = useState<string | null>(null);
+  const [iterationRetry, setIterationRetry] = useState(0);
+  const [iterationRead, setIterationRead] = useState<{ key: string; read: MonitorRead<IterationSummary> } | null>(
+    null,
+  );
   // Panel de causas (D-344): gate abierto y botón del rail que recupera el foco al cerrarlo.
   const [causesGate, setCausesGate] = useState<string | null>(null);
   const gateButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -305,6 +320,58 @@ export function WorkspaceView({
   // Campaña que eligió el servidor en el veredicto automático (sin `campaign_id`): la única con la
   // que la evidencia sobre un derivado no queda huérfana (D-313).
   const autoCampaignId = auto?.campana?.campaign_id ?? null;
+
+  // ── 2.0 (fase 22): residuales de la última iteración cerrada para el catálogo (D-455, D-458) ──
+  // Campaña: la evaluada, si no la del veredicto y si no la más reciente de esta baseline; siempre una
+  // de `load.campaigns` (sólo ahí está `iteracion_cerrada`). Con la campaña viva se usa su monitor, que
+  // puede llevar una iteración cerrada más nueva que la lista.
+  const campaignList = load.phase === "ready" ? load.campaigns : null;
+  const verdictCampaignId = verdict?.campana?.campaign_id ?? null;
+  const iterationCampaign = useMemo(() => {
+    if (!campaignList || campaignList.length === 0) return null;
+    const byId = (cid: string | null) => (cid ? (campaignList.find((c) => c.campaign_id === cid) ?? null) : null);
+    return byId(evaluatedCampaignId) ?? byId(verdictCampaignId) ?? campaignList[0];
+  }, [campaignList, evaluatedCampaignId, verdictCampaignId]);
+  const iterationCid = iterationCampaign?.campaign_id ?? null;
+  const iterationK =
+    iterationCampaign === null
+      ? null
+      : liveNow !== null && liveNow.campaign_id === iterationCid
+        ? (liveNow.iteracion_cerrada ?? iterationCampaign.iteracion_cerrada)
+        : iterationCampaign.iteracion_cerrada;
+  // `null` = no hay nada que leer: sin campaña o sin iteración cerrada, es el estado pendiente (D-458).
+  const iterationKey =
+    active && is20 && currentTab === "interfaces" && iterationCid !== null && iterationK !== null && iterationK >= 1
+      ? `${name}\u0000${version}\u0000${iterationCid}\u0000${iterationK}\u0000${iterationRetry}`
+      : null;
+  // La iteración completa (nunca la ventana del monitor, que quita los residuales `ok`). La bandera
+  // descarta una respuesta vieja al cambiar de campaña, versión o pestaña (T-22-29).
+  useEffect(() => {
+    if (iterationKey === null || iterationCid === null || iterationK === null) return;
+    let cancelled = false;
+    readCampaignIteration(name, version, iterationCid, iterationK).then(
+      (read) => {
+        if (!cancelled) setIterationRead({ key: iterationKey, read });
+      },
+      () => {
+        if (!cancelled) setIterationRead({ key: iterationKey, read: { offline: true } });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [iterationKey, name, version, iterationCid, iterationK]);
+  const storedIterationRead = iterationKey !== null && iterationRead?.key === iterationKey ? iterationRead.read : null;
+  const loadingIteration = iterationKey !== null && storedIterationRead === null;
+  const closedIteration = storedIterationRead !== null && "ok" in storedIterationRead ? storedIterationRead.data : null;
+  const iterationError: IterationReadError | null =
+    storedIterationRead === null || "ok" in storedIterationRead
+      ? null
+      : "gone" in storedIterationRead
+        ? "gone"
+        : "unreadable" in storedIterationRead
+          ? "unreadable"
+          : "offline";
   // Sin veredicto no hay estado de nodo (T-17-18): el árbol pinta «—».
   const statuses = useMemo(
     () => (spec && verdict ? nodeStatuses(spec, verdict, liveNow) : null),
@@ -959,6 +1026,43 @@ export function WorkspaceView({
             />
           ) : currentTab === "architecture" && is20 ? (
             <ArchitecturePanel name={name} version={version} spec={spec} focus={archFocus} />
+          ) : currentTab === "interfaces" && is20 ? (
+            // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo
+            // estén a la vista a la vez y compartan la interfaz seleccionada; la N2 sigue debajo.
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <SysCard>
+                <InternalBlockDiagram
+                  spec={spec}
+                  scopeNodeId={selectedNodeId}
+                  selectedInterfaceId={selectedInterfaceId}
+                  onSelectInterface={setSelectedInterfaceId}
+                />
+              </SysCard>
+              <SysCard>
+                <InterfaceCatalog
+                  spec={spec}
+                  closedIteration={closedIteration}
+                  loadingIteration={loadingIteration}
+                  iterationError={iterationError}
+                  onRetryIteration={() => setIterationRetry((n) => n + 1)}
+                  selectedInterfaceId={selectedInterfaceId}
+                  onSelectInterface={setSelectedInterfaceId}
+                />
+              </SysCard>
+              <N2Panel
+                name={name}
+                version={version}
+                spec={spec}
+                selectedNodeId={selectedNodeId}
+                rootId={rootId}
+                hasCampaigns={load.phase === "ready" && (load.campaigns?.length ?? 0) > 0}
+                onBackToSystem={onBackToSystem}
+                onViewResiduals={(ifId) => {
+                  setResidualFilter(ifId);
+                  onTabChange("campaigns");
+                }}
+              />
+            </div>
           ) : currentTab === "interfaces" ? (
             <N2Panel
               name={name}

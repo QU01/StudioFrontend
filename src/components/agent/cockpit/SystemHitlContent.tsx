@@ -33,6 +33,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { Badge, Notice, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
+import { unreadableDraftBlocks, type DraftReviewBlock } from "@/lib/systemsModel";
 import { agentMeta } from "../agentMeta";
 import { DiffView, type DiffSection } from "./DiffView";
 import { readEditSections } from "./EditHitlContent";
@@ -171,6 +172,9 @@ export function systemHitlBlockedReason(payload: unknown, t: Translate, tool: st
     if (!asString(p.proposal_id).trim() || !asString(p.name).trim()) return unreadable;
     if (!asString(p.sha256).trim() && !asString(p.spec_sha256).trim()) return unreadable;
     if (!readEditSections(p.sections)) return unreadable;
+    // Bloques de revisión calculados en servidor presentes con forma ilegible (FE-CR-02, D-464): el
+    // mismo predicado que usa `DraftBody`, así la puerta y el cuerpo no pueden divergir.
+    if (unreadableDraftBlocks(p).length > 0) return unreadable;
     // Defensa en profundidad: hoy el backend no abre tarjeta con bloqueo, pero si llega, bloquea.
     if (p.blocking === true) return t("agent.systemEdit.blocked");
     return null;
@@ -682,7 +686,9 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
 //
 // Tres bloques de sólo lectura calculados por el servidor (22-09), todos como texto React escapado
 // (T-22-34): `conexiones` (tipo 09), `hoja_externa` (tipos 10–15) e `integracion` (tipo 17). Cada nivel
-// se lee a la defensiva: un bloque sin la forma esperada no se pinta y nunca lanza.
+// se lee a la defensiva y nunca lanza; además, un bloque PRESENTE con forma ilegible no llega aquí:
+// `unreadableDraftBlocks` (22-19, FE-CR-02, D-464) bloquea la aprobación y `DraftBody` pinta en su
+// lugar el aviso de material ilegible con la clave del bloque.
 
 const FLOWS = new Set(["material", "energia", "informacion", "mecanico", "termico", "electrico", "otro"]);
 const PORT_DIRECTIONS = new Set(["entrada", "salida", "bidireccional"]);
@@ -1024,8 +1030,20 @@ function DraftBody({ p, payload, t, onUnreadable }: { p: Record<string, unknown>
   const baseRef = asString(p.base_ref);
   const sections = readEditSections(p.sections);
   const aviso = asString(p.aviso);
-  // Diff ilegible: misma dirección segura del fallo que `SystemEditBody` (D-115), avisada en un efecto.
-  const unreadable = sections === null;
+  // Bloques de revisión presentes pero ilegibles (FE-CR-02, D-464): mismo predicado que la puerta.
+  const badBlocks = unreadableDraftBlocks(p);
+  // Diff o bloque ilegible: misma dirección segura del fallo que `SystemEditBody` (D-115), avisada en un efecto.
+  const unreadable = sections === null || badBlocks.length > 0;
+  const blockOrNotice = (key: DraftReviewBlock, block: ReactNode) =>
+    badBlocks.includes(key) ? (
+      <div data-system-draft-unreadable={key}>
+        <Notice tone="err">
+          {t("agent.diff.unreadable")} <span style={monoStyle}>{key}</span>
+        </Notice>
+      </div>
+    ) : (
+      block
+    );
   useEffect(() => {
     if (unreadable && onUnreadable) onUnreadable();
   }, [unreadable, onUnreadable]);
@@ -1047,9 +1065,9 @@ function DraftBody({ p, payload, t, onUnreadable }: { p: Record<string, unknown>
       <Notice tone="info">{t("systems.hitl.draft.notPublished")}</Notice>
       {aviso ? <Notice tone="warn">{aviso}</Notice> : null}
       {p.blocking === true ? <Notice tone="err">{t("agent.systemEdit.blocked")}</Notice> : null}
-      <DraftConnectionsBlock raw={p.conexiones} t={t} />
-      <DraftExternalLeafBlock raw={p.hoja_externa} t={t} />
-      <DraftIntegrationBlock raw={p.integracion} t={t} />
+      {blockOrNotice("conexiones", <DraftConnectionsBlock raw={p.conexiones} t={t} />)}
+      {blockOrNotice("hoja_externa", <DraftExternalLeafBlock raw={p.hoja_externa} t={t} />)}
+      {blockOrNotice("integracion", <DraftIntegrationBlock raw={p.integracion} t={t} />)}
       {sections ? (
         <DiffView
           sections={sections.map((s) => (NAMED_SECTIONS.has(s.id) ? { ...s, id: `${sectionName(s.id, t)} · ${s.id}` } : s))}

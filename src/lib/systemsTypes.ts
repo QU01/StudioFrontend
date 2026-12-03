@@ -233,6 +233,11 @@ export interface InterfaceJson {
   from_node: string;
   to_node: string;
   variables: InterfaceVariableJson[];
+  // 2.0, fase 22 (SYS-52): los dos puertos que conecta y el tipo de flujo. `null` en un spec migrado
+  // que aún no los ha elegido (D-448); nunca se inventan.
+  from_port?: string | null;
+  to_port?: string | null;
+  flujo?: TipoFlujo | null;
   [key: string]: unknown;
 }
 
@@ -282,6 +287,66 @@ export interface SystemSpecJson {
   functions?: SystemFunctionJson[];
   logical_elements?: LogicalElementJson[];
   allocations_arch?: ArchitectureAllocationJson[];
+  // 2.0, fase 22 (SYS-52..SYS-55): puertos, hojas sin modelo y secuencia de integración.
+  ports?: PortJson[];
+  external_components?: ExternalComponentJson[];
+  integration_steps?: IntegrationStepJson[];
+  [key: string]: unknown;
+}
+
+// ── Puertos, hojas sin modelo e integración (2.0, fase 22; espejo de qse_core/spec20.py) ──
+
+export type PortDirection = "entrada" | "salida" | "bidireccional";
+
+/** Puerto de un nodo del árbol de producto (`Port`). */
+export interface PortJson {
+  id: string;
+  node_id: string;
+  nombre: string;
+  direccion: PortDirection;
+  /** `null` en un puerto implícito migrado de 1.0/1.1 que aún no tiene tipo (D-448). */
+  flujo?: TipoFlujo | null;
+  unidad?: string | null;
+  descripcion?: string;
+  [key: string]: unknown;
+}
+
+export type ClaseComponenteExterno = "cots" | "black_box" | "external_actor";
+
+/** Magnitud con nombre, valor finito y unidad (`NamedQuantity`). */
+export interface NamedQuantityJson {
+  nombre: string;
+  valor: number;
+  unidad: string;
+  descripcion?: string;
+  source?: ParamSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Nodo sin modelo ejecutable: COTS, caja negra o actor externo (`ExternalComponent`). */
+export interface ExternalComponentJson {
+  id: string;
+  node_id: string;
+  kind: ClaseComponenteExterno;
+  referencia?: string;
+  proveedor?: string;
+  parametros?: Record<string, string | number | boolean | null>;
+  magnitudes?: NamedQuantityJson[];
+  descripcion?: string;
+  source?: ParamSourceJson | null;
+  [key: string]: unknown;
+}
+
+/** Paso de la secuencia de integración; el orden lo dan sus predecesores (`IntegrationStep`). */
+export interface IntegrationStepJson {
+  id: string;
+  nombre: string;
+  node_ids?: string[];
+  interface_ids?: string[];
+  predecesor_ids?: string[];
+  descripcion?: string;
+  /** Sin él, `planificada`. */
+  estado?: EstadoVerificacion;
   [key: string]: unknown;
 }
 
@@ -522,6 +587,191 @@ export interface HitlArchitectureSummary {
   /** `null` en un sistema nuevo o si la base no es 2.0. */
   cobertura_g2_base: ArchitectureCoverageSummary | null;
   decisiones_propuestas: HitlProposedDecision[];
+}
+
+// ── Firma por grupo de las hojas sin modelo (fase 22, D-451..D-454; espejo de external_signatures.py) ──
+
+/** Clase de un grupo externo frente a las firmas publicadas; el backend la manda en `estado`. */
+export type ExternalSignatureStatus = "heredada" | "pendiente" | "valor_cambiado" | "documento_cambiado";
+
+/** Una magnitud o parámetro que cambió frente al grupo firmado antes (D-452). `unidad` es `null` en un parámetro. */
+export interface ExternalValueChange {
+  nombre: string;
+  antes: unknown;
+  despues: unknown;
+  unidad: string | null;
+}
+
+/** Magnitud de un grupo con su localizador (sólo las claves con contenido). */
+export interface ExternalGroupMagnitude {
+  nombre: string;
+  valor: number;
+  unidad: string | null;
+  pagina?: number;
+  tabla?: number;
+  figura?: number | string;
+  cita?: string;
+}
+
+/** Resumen de la firma previa de un grupo (`_resumen_firma`). */
+export interface ExternalPriorSignature {
+  version_origen: string | null;
+  autor: string | null;
+  fecha: string | null;
+  group_id: string | null;
+  grupo_sha256: string | null;
+  evidencia_sha256: string | null;
+}
+
+/** Grupo `(nodo, documento)` de `POST /{name}/external-signatures/preview` con su clase en `estado`. */
+export interface ExternalSignatureGroupPreview {
+  /** `node_id` + `":"` + 12 hexadecimales del documento. */
+  group_id: string;
+  node_id: string;
+  ec_id: string;
+  /** SHA-256 de la copia verificable (el `attachment_id` que citan las magnitudes). */
+  doc_ref: string;
+  /** Etiqueta para la pantalla (`research_file` o `cita`); nunca compone una ruta. */
+  etiqueta_documento: string | null;
+  valores_sha256: string;
+  evidencia_sha256: string;
+  grupo_sha256: string;
+  estado: ExternalSignatureStatus;
+  blob_presente?: boolean;
+  magnitudes: ExternalGroupMagnitude[];
+  parametros: Record<string, string | number | boolean | null>;
+  /** `heredada`: de qué versión viene la firma y quién la puso. */
+  version_origen?: string | null;
+  autor?: string | null;
+  fecha?: string | null;
+  /** `valor_cambiado` (D-452). */
+  cambios_valores?: ExternalValueChange[];
+  /** `documento_cambiado` (D-454): siempre `true`. */
+  valores_coinciden?: boolean;
+  documento_anterior?: string | null;
+  documento_nuevo?: string | null;
+  firma_previa?: ExternalPriorSignature;
+  [key: string]: unknown;
+}
+
+/** Confirmación humana de un grupo al publicar. Sin `autor`: sale del JWT (T-22-06). */
+export interface ExternalSignatureConfirm {
+  group_id: string;
+  node_id: string;
+  grupo_sha256: string;
+  evidencia_sha256: string;
+  nota?: string | null;
+}
+
+/** Copia verificable guardada: `POST /{name}/external-blobs` y `/external-blobs/from-cad`. */
+export interface ExternalBlobInfo {
+  sha256: string;
+  bytes?: number;
+  nombre?: string | null;
+  /** Sólo al enlazar un artefacto CAD. */
+  source_invocation_id?: string | null;
+  [key: string]: unknown;
+}
+
+/** `GET /{name}/{version}/external-signatures`. */
+export interface ExternalSignaturesResponse {
+  signatures: Record<string, unknown>[];
+  grupos: Record<string, unknown>[];
+  ok: boolean;
+  errores: Finding[];
+}
+
+// ── Borrador del servidor y tarjetas HITL de system_propose_draft (fase 22, Plan 22-09) ──
+
+/** Registro de `GET|PUT /{name}/{base_version}/draft` (contrato congelado del Plan 22-09). */
+export interface SystemDraftRecord {
+  name: string;
+  /** `null` en un sistema nuevo (ruta `_new`). */
+  base_version: string | null;
+  base_sha256: string | null;
+  rev: number;
+  draft_schema_version: number;
+  preparado_por: string[];
+  last_proposal_id: string | null;
+  created_at: string;
+  updated_at: string;
+  spec: SystemSpecJson;
+}
+
+/** Interfaz de la tarjeta de conexiones (D-459): los dos puertos, sentido y flujo; `*_nuevo` = se crea. */
+export interface HitlConnectionItem {
+  id: string;
+  nombre: string;
+  from_node: string;
+  from_port: string | null;
+  from_port_nuevo: boolean;
+  to_node: string;
+  to_port: string | null;
+  to_port_nuevo: boolean;
+  sentido: string | null;
+  flujo: TipoFlujo | null;
+  /** El Plan 22-09 aún no fija si son nombres o filas completas: el consumidor acepta los dos. */
+  variables: (string | InterfaceVariableJson)[];
+}
+
+/** `payload.conexiones` de `system_propose_draft` (D-459). */
+export interface HitlConnectionsSummary {
+  puertos_nuevos: (string | PortJson)[];
+  interfaces: HitlConnectionItem[];
+}
+
+export interface HitlExternalParam {
+  nombre: string;
+  valor: unknown;
+  unidad: string | null;
+  donde_verificar: string | null;
+}
+
+export interface HitlExternalGroup {
+  doc_ref: string | null;
+  etiqueta_documento: string | null;
+  donde_verificar: string | null;
+  artefacto_cad: string | null;
+  parametros: HitlExternalParam[];
+}
+
+export interface HitlExternalComponentItem {
+  id: string;
+  node_id: string;
+  kind: ClaseComponenteExterno;
+  referencia: string;
+  proveedor: string;
+  grupos: HitlExternalGroup[];
+}
+
+/** `payload.hoja_externa` de `system_propose_draft` (D-460). */
+export interface HitlExternalLeafSummary {
+  componentes: HitlExternalComponentItem[];
+  aviso_firma: string;
+}
+
+/** Paso con su etapa paralela (1-based) de `integration_plan.compute_stages`. */
+export interface HitlIntegrationStepSummary {
+  id: string;
+  nombre: string;
+  node_ids: string[];
+  interface_ids: string[];
+  predecesor_ids: string[];
+  estado: EstadoVerificacion | string;
+  etapa: number;
+}
+
+/** `payload.integracion` de `system_propose_draft` (D-461, D-462). */
+export interface HitlIntegrationSummary {
+  etapas: HitlIntegrationStepSummary[][];
+  /** Ids o pasos completos: el Plan 22-09 aún no lo fija. */
+  pasos_anadidos: (string | HitlIntegrationStepSummary)[];
+  pasos_eliminados: (string | HitlIntegrationStepSummary)[];
+  predecesores_anadidos: { step_id: string; predecesor_id: string }[];
+  predecesores_eliminados: { step_id: string; predecesor_id: string }[];
+  cambios_etapa: { step_id: string; nombre: string; etapa_antes: number | null; etapa_despues: number | null }[];
+  /** Propuesta rechazada contra la que se compara una revisión (D-462). */
+  diff_contra_propuesta_id?: string | null;
 }
 
 // ── Hallazgos y diff ─────────────────────────────────────────────────────────

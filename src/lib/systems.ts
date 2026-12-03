@@ -23,6 +23,10 @@ import type {
   CampaignStatus,
   CatalogSystem,
   EvidenceEntry,
+  ExternalBlobInfo,
+  ExternalSignatureConfirm,
+  ExternalSignatureGroupPreview,
+  ExternalSignaturesResponse,
   Finding,
   IterationSummary,
   LaunchRequest,
@@ -30,6 +34,7 @@ import type {
   MirrorVersion,
   N2Response,
   PublishSuccess,
+  SystemDraftRecord,
   SystemSchemaResponse,
   SystemSpecJson,
   SystemValidationResponse,
@@ -238,25 +243,53 @@ export function migrateSpec10To11(spec: SystemSpecJson): Promise<MigrateSpecResp
 export type PublishSystemResult =
   | { ok: true; data: PublishSuccess }
   | { validationErrors: Finding[]; warnings: Finding[] }
-  | { conflict: { code: "version_existente" | "conflicto"; detail: string } };
+  | { conflict: { code: "version_existente" | "conflicto" | "firma_externa_obsoleta"; detail: string } };
 
-/** Publica `name@version` inmutable. 409 por versión existente o por corrupción del registro. */
-export async function publishSystem(input: {
-  name: string;
-  version: string;
-  spec: SystemSpecJson;
-}): Promise<PublishSystemResult> {
-  const res = await postJson(`${BASE}/publish`, {
+/**
+ * Publica `name@version` inmutable. 409 por versión existente o por corrupción del registro.
+ *
+ * `options.externalSignatures` firma los grupos externos nuevos o cambiados (D-451) y viaja como
+ * `external_signatures`, sin autor (sale del JWT). Las dos respuestas de firma del Plan 22-04 no se
+ * pierden: 409 `firma_externa_obsoleta` (un grupo cambió tras confirmarlo) es
+ * `conflict.code === "firma_externa_obsoleta"`, y 422 `firma_externa_incompleta` llega como `Finding`
+ * dentro de `validationErrors`.
+ */
+export async function publishSystem(
+  input: {
+    name: string;
+    version: string;
+    spec: SystemSpecJson;
+  },
+  options: { externalSignatures?: ExternalSignatureConfirm[]; baseVersion?: string | null } = {},
+): Promise<PublishSystemResult> {
+  const body: Record<string, unknown> = {
     name: input.name,
     version: input.version,
     spec: input.spec,
-  });
+  };
+  if (options.externalSignatures && options.externalSignatures.length > 0) {
+    // Sólo los campos del contrato: nunca un `autor` colado en la confirmación (T-22-06).
+    body.external_signatures = options.externalSignatures.map((c) => ({
+      group_id: c.group_id,
+      node_id: c.node_id,
+      grupo_sha256: c.grupo_sha256,
+      evidencia_sha256: c.evidencia_sha256,
+      ...(c.nota ? { nota: c.nota } : {}),
+    }));
+  }
+  if (options.baseVersion !== undefined && options.baseVersion !== null) {
+    body.base_version = options.baseVersion;
+  }
+  const res = await postJson(`${BASE}/publish`, body);
   if (res.status === 422) {
     const d = await readDetail(res);
     return { validationErrors: d.errors, warnings: d.warnings };
   }
   if (res.status === 409) {
     const d = await readDetail(res);
+    if (d.errors[0]?.regla === "firma_externa_obsoleta") {
+      return { conflict: { code: "firma_externa_obsoleta", detail: d.errors[0].mensaje } };
+    }
     const detail = d.text ?? d.errors[0]?.mensaje ?? "";
     const code = detail.includes("ya está publicado") ? "version_existente" : "conflicto";
     return { conflict: { code, detail } };
@@ -596,6 +629,142 @@ export async function downloadEvidenceFile(name: string, version: string, sha256
   } catch {
     return false;
   }
+}
+
+// ── Hojas sin modelo: copias verificables y firmas por grupo (fase 22, D-451..D-454) ──
+
+/**
+ * Sube la copia verificable de un documento externo (`POST /{name}/external-blobs`, multipart con el
+ * campo `fichero`, como `addEvidence`). No necesita versión publicada. `entry.sha256` es el
+ * `attachment_id` que citan las magnitudes. Sin autor: sale del JWT (403 `sin_autor`).
+ */
+export async function uploadExternalBlob(name: string, file: File): Promise<HumanWriteResult<ExternalBlobInfo>> {
+  const form = new FormData();
+  form.append("fichero", file, file.name);
+  const res = await fetchWithAuth(`${BASE}/${encodeURIComponent(name)}/external-blobs`, {
+    method: "POST",
+    body: form,
+  });
+  return humanWrite<ExternalBlobInfo>(res);
+}
+
+/**
+ * Copia al almacén el artefacto `artifactSha256` de una invocación CAD terminada
+ * (`POST /{name}/external-blobs/from-cad`). 404 `cad_artefacto_inexistente` lanza `SystemsApiError`.
+ */
+export async function linkExternalCadBlob(
+  name: string,
+  invocationId: string,
+  artifactSha256: string,
+): Promise<HumanWriteResult<ExternalBlobInfo>> {
+  const res = await postJson(`${BASE}/${encodeURIComponent(name)}/external-blobs/from-cad`, {
+    invocation_id: invocationId,
+    artifact_sha256: artifactSha256,
+  });
+  return humanWrite<ExternalBlobInfo>(res);
+}
+
+/**
+ * Grupos externos del borrador con su clase en `estado` (`POST /{name}/external-signatures/preview`).
+ * No escribe nada. Cualquier estado distinto de 200 (422 de forma, 409 `registro_alterado`, 5xx) o un
+ * fallo de red se lanza: la revisión lo muestra como `systems.external.previewFailed` y deja la
+ * publicación deshabilitada, nunca como «sin grupos».
+ */
+export async function previewExternalSignatures(
+  name: string,
+  spec: SystemSpecJson,
+  baseVersion: string | null = null,
+): Promise<ExternalSignatureGroupPreview[]> {
+  const body: Record<string, unknown> = { spec };
+  if (baseVersion !== null) body.base_version = baseVersion;
+  const res = await postJson(`${BASE}/${encodeURIComponent(name)}/external-signatures/preview`, body);
+  if (!res.ok) throw await apiError(res);
+  const data = (await res.json()) as { grupos?: ExternalSignatureGroupPreview[] };
+  return Array.isArray(data.grupos) ? data.grupos : [];
+}
+
+/** Firmas verificadas de `name@version` y el estado de cada grupo (lectura tolerante: `null` si falla). */
+export function getExternalSignatures(name: string, version: string): Promise<ExternalSignaturesResponse | null> {
+  return getJson<ExternalSignaturesResponse>(`${versionUrl(name, version)}/external-signatures`);
+}
+
+/** Descarga la copia verificable `sha256` como binario (nunca se interpreta, T-22-08). */
+export async function downloadExternalBlob(name: string, version: string, sha256: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(
+      `${versionUrl(name, version)}/external-signatures/${encodeURIComponent(sha256)}`,
+    );
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `documento-externo-${sha256.slice(0, 12)}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ── Borrador del servidor (fase 22, Plan 22-09: GET/PUT/DELETE /{name}/{base_version}/draft) ──
+
+/** Segmento de la versión base de un borrador: `_new` para un sistema sin versión publicada. */
+function draftUrl(name: string, baseVersion: string | null): string {
+  const base = baseVersion === null ? "_new" : baseVersion;
+  return `${BASE}/${encodeURIComponent(name)}/${encodeURIComponent(base)}/draft`;
+}
+
+/**
+ * Borrador del servidor de `name` sobre `baseVersion` (`null` = sistema nuevo, ruta `_new`).
+ *
+ * Contrato: 200 devuelve el registro; 404 (`borrador_inexistente`) devuelve `null`, y SÓLO 404. Cualquier
+ * otro estado (sin sesión, 5xx…) se lanza como `SystemsApiError`, y un fallo de red se propaga tal cual:
+ * no usa la lectura tolerante `getJson`, que confundiría un fallo con «no hay borrador» y abriría el
+ * formulario vacío encima de un borrador que existe.
+ */
+export async function getSystemDraft(name: string, baseVersion: string | null): Promise<SystemDraftRecord | null> {
+  const res = await fetchWithAuth(draftUrl(name, baseVersion));
+  if (res.status === 404) return null;
+  if (res.status !== 200) throw await apiError(res);
+  return (await res.json()) as SystemDraftRecord;
+}
+
+/**
+ * Guarda el borrador del servidor (`PUT`) y devuelve el registro guardado con su nuevo `rev`.
+ *
+ * `expectedRev` es la revisión que se abrió: si el servidor ya tiene otra, responde 409 con la regla
+ * `borrador_conflicto`, que se lanza como `SystemsApiError` con `status === 409` y
+ * `code === "borrador_conflicto"`. Quien llama distingue el conflicto con
+ * `err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto"`; no hay
+ * otra clase de error para él. Un 422 con hallazgos se lanza igual (`code` = primera regla). Sin autor:
+ * `preparado_por` lo pone el servidor.
+ */
+export async function saveSystemDraft(
+  name: string,
+  baseVersion: string | null,
+  spec: SystemSpecJson,
+  expectedRev?: number | null,
+): Promise<SystemDraftRecord> {
+  const body: Record<string, unknown> = { spec };
+  if (expectedRev !== undefined && expectedRev !== null) body.expected_rev = expectedRev;
+  const res = await fetchWithAuth(draftUrl(name, baseVersion), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status !== 200) throw await apiError(res);
+  return (await res.json()) as SystemDraftRecord;
+}
+
+/** Borra el borrador del servidor. 200, 204 y 404 (ya no estaba) resuelven; el resto lanza `SystemsApiError`. */
+export async function deleteSystemDraft(name: string, baseVersion: string | null): Promise<void> {
+  const res = await fetchWithAuth(draftUrl(name, baseVersion), { method: "DELETE" });
+  if (res.status === 200 || res.status === 204 || res.status === 404) return;
+  throw await apiError(res);
 }
 
 // ── Validación (2.0, D-421, D-425) ───────────────────────────────────────────

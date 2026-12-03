@@ -81,6 +81,10 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   functions: "systems.sections.functions",
   logical_elements: "systems.sections.logical_elements",
   allocations_arch: "systems.sections.allocations_arch",
+  // 2.0, fase 22
+  ports: "systems.sections.ports",
+  external_components: "systems.sections.external_components",
+  integration_steps: "systems.sections.integration_steps",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };

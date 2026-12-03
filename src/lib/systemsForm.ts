@@ -38,6 +38,13 @@
 // `allocations_arch`, y un requisito gana `function_ids`. El stepper pasa a 13 pasos (interfaces..
 // decisiones en 8..12, revisión en 13) y el borrador a `schema: 4` (`draftV3toV4` saca las tres
 // secciones de `specExtras`). `mode_ids` de una función (fase 23) no se edita: viaja en la fila original.
+//
+// Puertos, hojas sin modelo e integración (fase 22, 22-12; SYS-52..SYS-55, D-448): `ports` e
+// `integration_steps` van con las interfaces en el paso 8 (una interfaz gana `from_port`, `to_port` y
+// `flujo`; `flujo` `""` = sin declarar, sale `null` y nunca se inventa) y `external_components` con el
+// árbol en el paso 1. El stepper sigue en 13 pasos y el borrador pasa a `schema: 5` (`draftV4toV5` saca
+// las tres secciones de `specExtras`). `pagina` y `tabla` de una fuente salen siempre como entero o
+// `null` (`qse_core.provenance.ParamSource`); `figura`, entero o texto.
 
 import type {
   DecisionJson,
@@ -80,7 +87,11 @@ export type FormSection20 =
   // Fase 21: arquitectura funcional y lógica (paso 7).
   | "functions"
   | "logical_elements"
-  | "allocations_arch";
+  | "allocations_arch"
+  // Fase 22: hojas sin modelo (paso 1), puertos e integración (paso 8).
+  | "ports"
+  | "external_components"
+  | "integration_steps";
 
 export type FormStep = FormStep20;
 export type FormSection = FormSection20;
@@ -92,6 +103,7 @@ export type FormSection = FormSection20;
 export const SECTION_STEP: Record<FormSection, FormStep> = {
   general: 1,
   tree: 1,
+  external_components: 1,
   mission: 2,
   stakeholders: 2,
   needs: 3,
@@ -102,6 +114,8 @@ export const SECTION_STEP: Record<FormSection, FormStep> = {
   logical_elements: 7,
   allocations_arch: 7,
   interfaces: 8,
+  ports: 8,
+  integration_steps: 8,
   budgets: 9,
   verifications: 10,
   validations: 11,
@@ -188,7 +202,83 @@ export interface InterfaceValues {
   from_node: string;
   to_node: string;
   variables: FormRow<VariableValues>[];
+  /** 2.0, fase 22: puertos de los dos extremos (`""` sale como `null`). */
+  from_port: string;
+  to_port: string;
+  /** 2.0, fase 22: tipo de flujo; `""` = sin declarar (D-448), sale como `null`. */
+  flujo: string;
 }
+
+/** Puerto de un nodo (2.0, fase 22). */
+export interface PortValues {
+  id: string;
+  node_id: string;
+  nombre: string;
+  /** `entrada`, `salida` o `bidireccional`. */
+  direccion: string;
+  /** `""` = sin declarar (sale como `null`, D-448). */
+  flujo: string;
+  /** `""` sale como `null`. */
+  unidad: string;
+  descripcion: string;
+}
+
+/**
+ * Campos de `ParamSource` que edita el formulario en una hoja sin modelo. Son cadenas de control:
+ * `pagina` y `tabla` salen como entero o `null`; `figura`, como entero o texto.
+ */
+export interface ExternalSourceValues {
+  cita: string;
+  attachment_id: string;
+  research_file: string;
+  pagina: string;
+  tabla: string;
+  figura: string;
+}
+
+/** Magnitud con unidad de una hoja sin modelo (`NamedQuantity`), con su procedencia. */
+export interface ExternalMagnitudeValues extends ExternalSourceValues {
+  nombre: string;
+  valor: string;
+  unidad: string;
+  descripcion: string;
+}
+
+/** Escalar sin unidad de una hoja sin modelo (una entrada de `parametros`). */
+export interface ExternalParamEntry {
+  clave: string;
+  valor: string | number | boolean | null;
+}
+
+/** Hoja sin modelo: COTS, caja negra o actor externo (2.0, fase 22). Su `source` va aplanado. */
+export interface ExternalComponentValues extends ExternalSourceValues {
+  id: string;
+  node_id: string;
+  /** `cots`, `black_box` o `external_actor`. */
+  kind: string;
+  referencia: string;
+  proveedor: string;
+  parametros: ExternalParamEntry[];
+  magnitudes: FormRow<ExternalMagnitudeValues>[];
+  descripcion: string;
+}
+
+/** Paso de la secuencia de integración (2.0, fase 22). */
+export interface IntegrationStepValues {
+  id: string;
+  nombre: string;
+  node_ids: string[];
+  interface_ids: string[];
+  predecesor_ids: string[];
+  descripcion: string;
+  /** Sin él, `planificada`. */
+  estado: string;
+}
+
+export type PortRow = FormRow<PortValues>;
+export type ExternalMagnitudeRow = FormRow<ExternalMagnitudeValues>;
+export type ExternalComponentRow = FormRow<ExternalComponentValues>;
+export type IntegrationStepRow = FormRow<IntegrationStepValues>;
 
 export interface AllocationValues {
   node_id: string;
@@ -361,6 +451,10 @@ export interface SystemForm {
   functions: FormRow<FunctionValues>[];
   logical_elements: FormRow<LogicalElementValues>[];
   allocations_arch: FormRow<ArchAllocationValues>[];
+  // 2.0, fase 22
+  ports: FormRow<PortValues>[];
+  external_components: FormRow<ExternalComponentValues>[];
+  integration_steps: FormRow<IntegrationStepValues>[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -487,6 +581,9 @@ const EDITED_SPEC = [
   "functions",
   "logical_elements",
   "allocations_arch",
+  "ports",
+  "external_components",
+  "integration_steps",
 ] as const;
 const EDITED_NEED = [
   "id",
@@ -529,6 +626,8 @@ const EDITED_VALIDATION = [
 ] as const;
 const MOE_OPS: readonly string[] = [">=", "<=", "=="];
 const METHODS: readonly string[] = ["T", "A", "I", "D"];
+const PORT_DIRECTIONS: readonly string[] = ["entrada", "salida", "bidireccional"];
+const EXTERNAL_KINDS: readonly string[] = ["cots", "black_box", "external_actor"];
 
 /** Clave de la única fila de la misión. */
 export const MISSION_ROW = "main";
@@ -562,7 +661,31 @@ const EDITED_ARCH_ALLOC = ["id", "source_id", "source_kind", "target_id", "targe
 /** Único `target_kind` válido para cada `source_kind` (`VALID_ALLOC_KIND_PAIRS` del servidor). */
 const ARCH_TARGET_OF: Readonly<Record<string, string>> = { function: "logical_element", logical_element: "product_node" };
 const EDITED_QTY = ["qoi", "output_path", "op", "value", "unit", "tol"] as const;
-const EDITED_IF = ["id", "nombre", "descripcion", "from_node", "to_node", "variables"] as const;
+const EDITED_IF = ["id", "nombre", "descripcion", "from_node", "to_node", "variables", "from_port", "to_port", "flujo"] as const;
+const EDITED_PORT = ["id", "node_id", "nombre", "direccion", "flujo", "unidad", "descripcion"] as const;
+const EDITED_EXTERNAL = [
+  "id",
+  "node_id",
+  "kind",
+  "referencia",
+  "proveedor",
+  "parametros",
+  "magnitudes",
+  "descripcion",
+  "source",
+] as const;
+const EDITED_MAGNITUDE = ["nombre", "valor", "unidad", "descripcion", "source"] as const;
+/** Claves de `ParamSource` que edita el formulario (el resto, `doi`, `url`…, viaja intacto). */
+const EDITED_SOURCE = ["cita", "attachment_id", "research_file", "pagina", "tabla", "figura"] as const;
+const EDITED_INTEGRATION = [
+  "id",
+  "nombre",
+  "node_ids",
+  "interface_ids",
+  "predecesor_ids",
+  "descripcion",
+  "estado",
+] as const;
 const EDITED_VAR = ["nombre", "from_output", "to_input", "unit", "tol"] as const;
 const EDITED_BUDGET = ["id", "parametro", "unit", "total", "contingencia_pct", "asignaciones"] as const;
 const EDITED_ALLOC = ["node_id", "valor"] as const;
@@ -640,7 +763,99 @@ export function blankVariableValues(): VariableValues {
 }
 
 export function blankInterfaceValues(): InterfaceValues {
-  return { id: "", nombre: "", descripcion: "", from_node: "", to_node: "", variables: [] };
+  return {
+    id: "",
+    nombre: "",
+    descripcion: "",
+    from_node: "",
+    to_node: "",
+    variables: [],
+    from_port: "",
+    to_port: "",
+    flujo: "",
+  };
+}
+
+export function blankPortValues(): PortValues {
+  return { id: "", node_id: "", nombre: "", direccion: "salida", flujo: "", unidad: "", descripcion: "" };
+}
+
+function blankSourceValues(): ExternalSourceValues {
+  return { cita: "", attachment_id: "", research_file: "", pagina: "", tabla: "", figura: "" };
+}
+
+export function blankExternalMagnitudeValues(): ExternalMagnitudeValues {
+  return { nombre: "", valor: "", unidad: "", descripcion: "", ...blankSourceValues() };
+}
+
+export function blankExternalComponentValues(): ExternalComponentValues {
+  return {
+    id: "",
+    node_id: "",
+    kind: "cots",
+    referencia: "",
+    proveedor: "",
+    parametros: [],
+    magnitudes: [],
+    descripcion: "",
+    ...blankSourceValues(),
+  };
+}
+
+export function blankIntegrationStepValues(): IntegrationStepValues {
+  return {
+    id: "",
+    nombre: "",
+    node_ids: [],
+    interface_ids: [],
+    predecesor_ids: [],
+    descripcion: "",
+    estado: "planificada",
+  };
+}
+
+/** Siguiente id `PREFIX-NNN` libre: uno más que el mayor sufijo numérico de ese prefijo (mínimo 001). */
+function nextPrefixedId(prefix: string, ids: readonly string[]): string {
+  const re = new RegExp(`^${prefix}-(\\d+)$`);
+  let max = 0;
+  for (const id of ids) {
+    const m = re.exec(id.trim());
+    if (m) max = Math.max(max, Number.parseInt(m[1], 10));
+  }
+  return `${prefix}-${String(max + 1).padStart(3, "0")}`;
+}
+
+/** Id libre para un puerto nuevo (`PRT-NNN`). */
+export function nextPortId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("PRT", rows.map((r) => r.values.id));
+}
+
+/** Id libre para una hoja sin modelo nueva (`EC-NNN`). */
+export function nextExternalId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("EC", rows.map((r) => r.values.id));
+}
+
+/** Id libre para un paso de integración nuevo (`INT-NNN`). */
+export function nextIntegrationStepId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("INT", rows.map((r) => r.values.id));
+}
+
+/**
+ * `pagina` o `tabla` de una fuente: entero no negativo o `null`. Sólo dígitos (tras recortar espacios);
+ * cualquier otra cosa («Tabla 2», «1.5», «-1») es `null`, nunca un texto (`ParamSource.pagina: int | None`).
+ */
+export function parseOptionalInt(raw: string): number | null {
+  const s = raw.trim();
+  if (!/^[0-9]+$/.test(s)) return null;
+  const n = Number.parseInt(s, 10);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/** `figura` de una fuente: entero si son sólo dígitos, si no el texto recortado; vacía, `null`. */
+function parseFigura(raw: string): number | string | null {
+  const s = raw.trim();
+  if (s === "") return null;
+  return parseOptionalInt(s) ?? s;
 }
 
 export function blankAllocationValues(): AllocationValues {
@@ -738,6 +953,9 @@ export function emptyForm(): SystemForm {
     functions: [],
     logical_elements: [],
     allocations_arch: [],
+    ports: [],
+    external_components: [],
+    integration_steps: [],
     specExtras: {},
     specKeys: [],
   };
@@ -941,6 +1159,122 @@ function archAllocationValues(o: Obj): ArchAllocationValues {
   };
 }
 
+function variableRows(list: unknown, prefix: string): FormRow<VariableValues>[] {
+  return rowsOf(list).map((v, j) => ({
+    key: `${prefix}v${j}`,
+    original: v,
+    values: {
+      nombre: str(v.nombre),
+      from_output: str(v.from_output),
+      to_input: str(v.to_input),
+      unit: str(v.unit),
+      tol: str(v.tol),
+    },
+  }));
+}
+
+/** Valores de una interfaz; `prefix` da las claves de sus variables. */
+function interfaceValues(o: Obj, prefix = "i"): InterfaceValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    from_node: str(o.from_node),
+    to_node: str(o.to_node),
+    variables: variableRows(o.variables, prefix),
+    from_port: str(o.from_port),
+    to_port: str(o.to_port),
+    flujo: str(o.flujo),
+  };
+}
+
+function portValues(o: Obj): PortValues {
+  return {
+    id: str(o.id),
+    node_id: str(o.node_id),
+    nombre: str(o.nombre),
+    direccion: str(o.direccion),
+    flujo: str(o.flujo),
+    unidad: str(o.unidad),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function sourceValues(src: unknown): ExternalSourceValues {
+  const s = isObj(src) ? src : {};
+  return {
+    cita: str(s.cita),
+    attachment_id: str(s.attachment_id),
+    research_file: str(s.research_file),
+    pagina: str(s.pagina),
+    tabla: str(s.tabla),
+    figura: str(s.figura),
+  };
+}
+
+function magnitudeValues(o: Obj): ExternalMagnitudeValues {
+  return {
+    nombre: str(o.nombre),
+    valor: str(o.valor),
+    unidad: str(o.unidad),
+    descripcion: str(o.descripcion),
+    ...sourceValues(o.source),
+  };
+}
+
+function isScalar(v: unknown): v is string | number | boolean | null {
+  return v === null || typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+}
+
+function paramEntries(v: unknown): ExternalParamEntry[] {
+  if (!isObj(v)) return [];
+  return Object.entries(v)
+    .filter(([, x]) => isScalar(x))
+    .map(([clave, valor]) => ({ clave, valor: valor as ExternalParamEntry["valor"] }));
+}
+
+function magnitudeRows(list: unknown, prefix: string): FormRow<ExternalMagnitudeValues>[] {
+  return rowsOf(list).map((m, j) => ({ key: `${prefix}m${j}`, original: m, values: magnitudeValues(m) }));
+}
+
+function externalValues(o: Obj, prefix = "ec"): ExternalComponentValues {
+  return {
+    id: str(o.id),
+    node_id: str(o.node_id),
+    kind: str(o.kind),
+    referencia: str(o.referencia),
+    proveedor: str(o.proveedor),
+    parametros: paramEntries(o.parametros),
+    magnitudes: magnitudeRows(o.magnitudes, prefix),
+    descripcion: str(o.descripcion),
+    ...sourceValues(o.source),
+  };
+}
+
+function integrationValues(o: Obj): IntegrationStepValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    node_ids: strings(o.node_ids),
+    interface_ids: strings(o.interface_ids),
+    predecesor_ids: strings(o.predecesor_ids),
+    descripcion: str(o.descripcion),
+    estado: "estado" in o ? str(o.estado) : "planificada",
+  };
+}
+
+function portRows(list: unknown): FormRow<PortValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `pt${i}`, original: o, values: portValues(o) }));
+}
+
+function externalRows(list: unknown): FormRow<ExternalComponentValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `ec${i}`, original: o, values: externalValues(o, `ec${i}`) }));
+}
+
+function integrationRows(list: unknown): FormRow<IntegrationStepValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `is${i}`, original: o, values: integrationValues(o) }));
+}
+
 function needRows(list: unknown): FormRow<NeedValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `n${i}`, original: o, values: needValues(o) }));
 }
@@ -1013,28 +1347,7 @@ export function formFromSpec(
     tree: rowsOf(s.product_tree).map((o, i) => ({ key: `t${i}`, original: o, values: treeValues(o) })),
     needs: needRows(s.needs),
     requirements: rowsOf(s.requirements).map((o, i) => ({ key: `r${i}`, original: o, values: requirementValues(o) })),
-    interfaces: rowsOf(s.interfaces).map((o, i) => ({
-      key: `i${i}`,
-      original: o,
-      values: {
-        id: str(o.id),
-        nombre: str(o.nombre),
-        descripcion: str(o.descripcion),
-        from_node: str(o.from_node),
-        to_node: str(o.to_node),
-        variables: rowsOf(o.variables).map((v, j) => ({
-          key: `i${i}v${j}`,
-          original: v,
-          values: {
-            nombre: str(v.nombre),
-            from_output: str(v.from_output),
-            to_input: str(v.to_input),
-            unit: str(v.unit),
-            tol: str(v.tol),
-          },
-        })),
-      },
-    })),
+    interfaces: rowsOf(s.interfaces).map((o, i) => ({ key: `i${i}`, original: o, values: interfaceValues(o, `i${i}`) })),
     budgets: rowsOf(s.budgets).map((o, i) => ({
       key: `b${i}`,
       original: o,
@@ -1061,6 +1374,9 @@ export function formFromSpec(
     functions: functionRows(s.functions),
     logical_elements: logicalElementRows(s.logical_elements),
     allocations_arch: archAllocationRows(s.allocations_arch),
+    ports: portRows(s.ports),
+    external_components: externalRows(s.external_components),
+    integration_steps: integrationRows(s.integration_steps),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -1332,7 +1648,7 @@ function decisionOut(row: FormRow<DecisionValues>): Obj {
   return out;
 }
 
-function interfaceOut(row: FormRow<InterfaceValues>): Obj {
+function interfaceOut(row: FormRow<InterfaceValues>, schema20: boolean): Obj {
   const o = row.original;
   const v = row.values;
   const out: Obj = { ...(o ?? {}) };
@@ -1341,6 +1657,12 @@ function interfaceOut(row: FormRow<InterfaceValues>): Obj {
   put(out, "descripcion", v.descripcion, o);
   put(out, "from_node", v.from_node, o);
   put(out, "to_node", v.to_node, o);
+  if (schema20) {
+    // Sin puerto o sin flujo sale `null`; un flujo sin declarar nunca se inventa (D-448).
+    put(out, "from_port", refOrNull(v.from_port), o);
+    put(out, "to_port", refOrNull(v.to_port), o);
+    put(out, "flujo", refOrNull(v.flujo), o);
+  }
   out.variables = v.variables.map((vr) => {
     const vo = vr.original;
     const x: Obj = { ...(vo ?? {}) };
@@ -1351,6 +1673,100 @@ function interfaceOut(row: FormRow<InterfaceValues>): Obj {
     put(x, "tol", num(vr.values.tol), vo);
     return x;
   });
+  return out;
+}
+
+function portOut(row: FormRow<PortValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "node_id", v.node_id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "direccion", v.direccion, o);
+  put(out, "flujo", refOrNull(v.flujo), o);
+  put(out, "unidad", refOrNull(v.unidad), o);
+  put(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
+/**
+ * Valor de un localizador: el original si el control no cambió (no se reescribe `"3"` como `3`, que
+ * cambiaría la huella de un grupo firmado), si no el valor convertido.
+ */
+function locatorValue(srcBase: Obj | null, key: string, raw: string, parsed: unknown): unknown {
+  if (srcBase && key in srcBase && str(srcBase[key]) === raw) {
+    const prev = srcBase[key];
+    // `pagina` y `tabla` sólo se conservan si ya eran enteros: nunca se arrastra un texto.
+    if (key === "pagina" || key === "tabla") return Number.isSafeInteger(prev) ? prev : parsed;
+    return prev;
+  }
+  return parsed;
+}
+
+/**
+ * `source` (`ParamSource`) de una hoja sin modelo o de una de sus magnitudes, con `{...original.source}`
+ * (así `doi`, `url` y lo que no se edita viajan intactos). `pagina`/`tabla` salen entero o `null`,
+ * `figura` entero o texto, `attachment_id` recortado. Una fuente sin `cita`, `doi`, `url`, adjunto ni
+ * fichero no es válida (sólo página o tabla no bastan): sale `null`.
+ */
+function paramSourceOut(out: Obj, o: Obj | null, v: ExternalSourceValues): void {
+  const srcBase = o && isObj(o.source) ? o.source : null;
+  const s: Obj = { ...(srcBase ?? {}) };
+  put(s, "cita", locatorValue(srcBase, "cita", v.cita, v.cita), srcBase);
+  put(s, "attachment_id", locatorValue(srcBase, "attachment_id", v.attachment_id, refOrNull(v.attachment_id.trim())), srcBase);
+  put(s, "research_file", locatorValue(srcBase, "research_file", v.research_file, refOrNull(v.research_file.trim())), srcBase);
+  put(s, "pagina", locatorValue(srcBase, "pagina", v.pagina, parseOptionalInt(v.pagina)), srcBase);
+  put(s, "tabla", locatorValue(srcBase, "tabla", v.tabla, parseOptionalInt(v.tabla)), srcBase);
+  put(s, "figura", locatorValue(srcBase, "figura", v.figura, parseFigura(v.figura)), srcBase);
+  const valid = SOURCE_TEXT_KEYS.some((k) => typeof s[k] === "string" && (s[k] as string).trim() !== "");
+  put(out, "source", valid ? s : null, o);
+}
+
+function magnitudeOut(row: FormRow<ExternalMagnitudeValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "nombre", v.nombre, o);
+  // Valor sin cambios: el float original tal cual (la huella del grupo usa el valor crudo).
+  out.valor = o && str(o.valor) === v.valor ? o.valor : num(v.valor);
+  put(out, "unidad", v.unidad, o);
+  put(out, "descripcion", v.descripcion, o);
+  paramSourceOut(out, o, v);
+  return out;
+}
+
+function externalOut(row: FormRow<ExternalComponentValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "node_id", v.node_id, o);
+  put(out, "kind", v.kind, o);
+  put(out, "referencia", v.referencia, o);
+  put(out, "proveedor", v.proveedor, o);
+  const params: Obj = {};
+  for (const p of v.parametros) if (p.clave.trim() !== "") params[p.clave] = p.valor;
+  // Sin parámetros no aparece la clave si el original no la traía (como `put` con un vacío).
+  if (o && !("parametros" in o) && Object.keys(params).length === 0) delete out.parametros;
+  else out.parametros = params;
+  put(out, "magnitudes", v.magnitudes.map(magnitudeOut), o);
+  put(out, "descripcion", v.descripcion, o);
+  paramSourceOut(out, o, v);
+  return out;
+}
+
+function integrationOut(row: FormRow<IntegrationStepValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "node_ids", cleanList(v.node_ids), o);
+  put(out, "interface_ids", cleanList(v.interface_ids), o);
+  put(out, "predecesor_ids", cleanList(v.predecesor_ids), o);
+  put(out, "descripcion", v.descripcion, o);
+  putDefault(out, "estado", v.estado, o, "planificada");
   return out;
 }
 
@@ -1387,7 +1803,7 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
   put(out, "product_tree", form.tree.map(treeOut), keys);
   put(out, "needs", form.needs.map((r) => needOut(r, schema20)), keys);
   put(out, "requirements", form.requirements.map((r) => requirementOut(r, schema11, schema20)), keys);
-  put(out, "interfaces", form.interfaces.map(interfaceOut), keys);
+  put(out, "interfaces", form.interfaces.map((r) => interfaceOut(r, schema20)), keys);
   put(out, "budgets", form.budgets.map(budgetOut), keys);
   put(out, "verifications", form.verifications.map(verificationOut), keys);
   put(out, "decisions", form.decisions.map(decisionOut), keys);
@@ -1402,6 +1818,9 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
     put(out, "functions", form.functions.map(functionOut), keys);
     put(out, "logical_elements", form.logical_elements.map(logicalElementOut), keys);
     put(out, "allocations_arch", form.allocations_arch.map(archAllocationOut), keys);
+    put(out, "ports", form.ports.map(portOut), keys);
+    put(out, "external_components", form.external_components.map(externalOut), keys);
+    put(out, "integration_steps", form.integration_steps.map(integrationOut), keys);
   }
   return out as SystemSpecJson;
 }
@@ -1427,6 +1846,10 @@ export interface PreservedFields {
   functions: Record<string, string[]>;
   logical_elements: Record<string, string[]>;
   allocations_arch: Record<string, string[]>;
+  // 2.0, fase 22
+  ports: Record<string, string[]>;
+  external_components: Record<string, string[]>;
+  integration_steps: Record<string, string[]>;
 }
 
 /** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
@@ -1458,6 +1881,9 @@ export function preservedFields(form: SystemForm): PreservedFields {
     functions: {},
     logical_elements: {},
     allocations_arch: {},
+    ports: {},
+    external_components: {},
+    integration_steps: {},
   };
   const setRow =(bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
@@ -1514,6 +1940,20 @@ export function preservedFields(form: SystemForm): PreservedFields {
   for (const row of form.functions) setRow(res.functions, row.key, extraKeys(row.original, EDITED_FUNCTION));
   for (const row of form.logical_elements) setRow(res.logical_elements, row.key, extraKeys(row.original, EDITED_LOGICAL));
   for (const row of form.allocations_arch) setRow(res.allocations_arch, row.key, extraKeys(row.original, EDITED_ARCH_ALLOC));
+  for (const row of form.ports) setRow(res.ports, row.key, extraKeys(row.original, EDITED_PORT));
+  for (const row of form.external_components) {
+    const o = row.original;
+    const list = extraKeys(o, EDITED_EXTERNAL);
+    if (o && isObj(o.source)) list.push(...extraKeys(o.source, EDITED_SOURCE).map((k) => `source.${k}`));
+    for (const mr of row.values.magnitudes) {
+      const mo = mr.original;
+      const at = `magnitudes[${mr.values.nombre}]`;
+      list.push(...extraKeys(mo, EDITED_MAGNITUDE).map((k) => `${at}.${k}`));
+      if (mo && isObj(mo.source)) list.push(...extraKeys(mo.source, EDITED_SOURCE).map((k) => `${at}.source.${k}`));
+    }
+    setRow(res.external_components, row.key, list);
+  }
+  for (const row of form.integration_steps) setRow(res.integration_steps, row.key, extraKeys(row.original, EDITED_INTEGRATION));
   return res;
 }
 
@@ -1656,6 +2096,35 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
       numeric("interfaces", vk, "tol", x.tol, false);
     }
   }
+  // Fase 22: puertos e integración (paso 8) y hojas sin modelo (paso 1). `pagina` y `tabla` escritas
+  // tienen que ser enteros (si no, «número»); el resto de reglas (flujos, firmas…) son del servidor.
+  const intField = (section: FormSection, rowKey: string, field: string, value: string) => {
+    if (value.trim() !== "" && parseOptionalInt(value) === null) errs[fieldDomId(section, rowKey, field)] = "number";
+  };
+  for (const { key, values: v } of form.ports) {
+    req("ports", key, "id", v.id);
+    req("ports", key, "node_id", v.node_id);
+    req("ports", key, "nombre", v.nombre);
+    oneOf("ports", key, "direccion", v.direccion, PORT_DIRECTIONS);
+  }
+  for (const { key, values: v } of form.external_components) {
+    req("external_components", key, "id", v.id);
+    req("external_components", key, "node_id", v.node_id);
+    oneOf("external_components", key, "kind", v.kind, EXTERNAL_KINDS);
+    intField("external_components", key, "pagina", v.pagina);
+    intField("external_components", key, "tabla", v.tabla);
+    for (const { key: mk, values: m } of v.magnitudes) {
+      req("external_components", mk, "nombre", m.nombre);
+      numeric("external_components", mk, "valor", m.valor, true);
+      req("external_components", mk, "unidad", m.unidad);
+      intField("external_components", mk, "pagina", m.pagina);
+      intField("external_components", mk, "tabla", m.tabla);
+    }
+  }
+  for (const { key, values: v } of form.integration_steps) {
+    req("integration_steps", key, "id", v.id);
+    req("integration_steps", key, "nombre", v.nombre);
+  }
   for (const { key, values: v } of form.budgets) {
     req("budgets", key, "id", v.id);
     req("budgets", key, "parametro", v.parametro);
@@ -1718,7 +2187,17 @@ const SECTION_OF: Record<string, Exclude<FormSection, "general">> = {
   functions: "functions",
   logical_elements: "logical_elements",
   allocations_arch: "allocations_arch",
+  ports: "ports",
+  external_components: "external_components",
+  integration_steps: "integration_steps",
 };
+
+/** Campo de una hoja sin modelo o de una magnitud: `source.pagina` → `pagina`, `source` → `cita`. */
+function mapSourcedField(tail: string, edited: readonly string[]): string | null {
+  const [head, sub] = tail.split(".");
+  if (head === "source") return sub && (EDITED_SOURCE as readonly string[]).includes(sub) ? sub : "cita";
+  return head !== "magnitudes" && edited.includes(head) ? head : null;
+}
 
 /** Campo editado de una fila (`head` de `tail`); `source` lleva a la cita si la fila tiene fuente. */
 function mapRowField(tail: string, edited: readonly string[], withSource: boolean): string | null {
@@ -1806,7 +2285,7 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   }
 
   const m =
-    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations|functions|logical_elements|allocations_arch)(.*)$/.exec(
+    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations|functions|logical_elements|allocations_arch|ports|external_components|integration_steps)(.*)$/.exec(
       c,
     );
   if (!m) return null;
@@ -1816,7 +2295,7 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   const step = SECTION_STEP[section];
   const loc = (rowKey: string, rowId: string, field: string | null, sub?: { key: string; id: string }): FieldLocation => {
     const target = sub ? sub.key : rowKey;
-    const domField = field ?? (sub ? (section === "interfaces" ? "nombre" : "node_id") : "id");
+    const domField = field ?? (sub ? (section === "interfaces" || section === "external_components" ? "nombre" : "node_id") : "id");
     return {
       step,
       section,
@@ -1869,6 +2348,28 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
     const row = pick(form.allocations_arch, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_ARCH_ALLOC, false)) : null;
   }
+  // Fase 22: `ports[PRT-1]`, `integration_steps[INT-1].predecesor_ids` y una hoja sin modelo con sus
+  // magnitudes (`external_components[EC-1].magnitudes[m].source.pagina`).
+  if (section === "ports") {
+    const row = pick(form.ports, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_PORT, false)) : null;
+  }
+  if (section === "integration_steps") {
+    const row = pick(form.integration_steps, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_INTEGRATION, false)) : null;
+  }
+  if (section === "external_components") {
+    const row = pick(form.external_components, sel, (r) => r.values.id);
+    if (!row) return null;
+    if (sel.tail.startsWith("magnitudes")) {
+      const ms = takeSelector(sel.tail.slice("magnitudes".length));
+      if (!ms) return loc(row.key, row.values.id, null);
+      const mr = pick(row.values.magnitudes, ms, (r) => r.values.nombre);
+      if (!mr) return null;
+      return loc(row.key, row.values.id, mapSourcedField(ms.tail, EDITED_MAGNITUDE), { key: mr.key, id: mr.values.nombre });
+    }
+    return loc(row.key, row.values.id, mapSourcedField(sel.tail, EDITED_EXTERNAL));
+  }
   if (section === "verifications" || section === "decisions") {
     const [rows, edited] =
       section === "verifications"
@@ -1891,7 +2392,8 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
       return loc(row.key, row.values.id, field, { key: vr.key, id: vr.values.nombre });
     }
     const head = sel.tail.split(".")[0];
-    return loc(row.key, row.values.id, ["id", "nombre", "descripcion", "from_node", "to_node"].includes(head) ? head : null);
+    const fields = ["id", "nombre", "descripcion", "from_node", "to_node", "from_port", "to_port", "flujo"];
+    return loc(row.key, row.values.id, fields.includes(head) ? head : null);
   }
   const row = pick(form.budgets, sel, (r) => r.values.id);
   if (!row) return null;
@@ -1926,7 +2428,7 @@ export function formDraftKey(form: SystemForm): string {
 }
 
 export function serializeDraft(form: SystemForm): string {
-  return JSON.stringify({ schema: 4, form });
+  return JSON.stringify({ schema: 5, form });
 }
 
 /**
@@ -1986,6 +2488,36 @@ function draftV3toV4(f: Obj): Obj {
   };
 }
 
+/**
+ * Formulario de un borrador `schema: 4` (anterior a la fase 22) con la forma del 5. Nada se pierde: en
+ * una copia de una baseline con puertos, hojas sin modelo o integración las tres secciones iban en
+ * `specExtras`, y de ahí salen las filas (como en `formFromSpec`). Los puertos y el flujo de una interfaz
+ * los pone `parseDraft` desde su fila original. No es idempotente una vez editadas las filas: un borrador
+ * que ya es `schema: 5` no pasa por aquí.
+ */
+function draftV4toV5(f: Obj): Obj {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const { ports, external_components, integration_steps, ...specExtras } = extras;
+  return {
+    ...f,
+    specExtras: isObj(f.specExtras) ? specExtras : f.specExtras,
+    ports: portRows(ports),
+    external_components: externalRows(external_components),
+    integration_steps: integrationRows(integration_steps),
+  };
+}
+
+/** Parámetros de una hoja del borrador: lista de `{clave: texto, valor: escalar}`, o `null`. */
+function draftParams(list: unknown): ExternalParamEntry[] | null {
+  if (!Array.isArray(list)) return null;
+  const out: ExternalParamEntry[] = [];
+  for (const p of list) {
+    if (!isObj(p) || typeof p.clave !== "string" || !isScalar(p.valor)) return null;
+    out.push({ clave: p.clave, valor: p.valor });
+  }
+  return out;
+}
+
 function isStrings(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string");
 }
@@ -2039,9 +2571,10 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16, T-20-20, T-21-18). Un `schema: 1`, `2` o `3` se migra en cadena al leerlo (1 → 2 → 3 → 4).
- * Un borrador es siempre de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en
- * 2.0: la conversión no inventa contenido (D-394, D-411).
+ * (T-19-16, T-20-20, T-21-18). Un `schema: 1`, `2`, `3` o `4` se migra en cadena al leerlo
+ * (1 → 2 → 3 → 4 → 5); uno que ya es 5 se valida tal cual, sin volver a migrarlo. Un borrador es siempre
+ * de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la conversión no
+ * inventa contenido (D-394, D-411), tampoco un tipo de flujo (D-448).
  */
 export function parseDraft(text: string): SystemForm | null {
   let data: unknown;
@@ -2052,11 +2585,12 @@ export function parseDraft(text: string): SystemForm | null {
   }
   if (!isObj(data) || !isObj(data.form)) return null;
   const schema = data.schema;
-  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4) return null;
+  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5) return null;
   let f: Obj = data.form;
   if (schema === 1) f = draftV1toV2(f);
   if (schema <= 2) f = draftV2toV3(f);
   if (schema <= 3) f = draftV3toV4(f);
+  if (schema <= 4) f = draftV4toV5(f);
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -2068,7 +2602,9 @@ export function parseDraft(text: string): SystemForm | null {
   const tree = draftRows(f.tree, blankTreeValues);
   const needs = draftRows(f.needs, blankNeedValues, needValues);
   const requirements = draftRows(f.requirements, blankRequirementValues, requirementValues);
-  const interfaces = draftRows(f.interfaces, blankInterfaceValues, undefined, {
+  // `fromOriginal`: en un borrador anterior a la fase 22 los puertos y el flujo de una interfaz sólo
+  // están en su fila original; sin ella saldrían vacíos y `specFromForm` los pisaría con `null`.
+  const interfaces = draftRows(f.interfaces, blankInterfaceValues, (o) => interfaceValues(o), {
     variables: (l) => draftRows(l, blankVariableValues),
   });
   const budgets = draftRows(f.budgets, blankBudgetValues, undefined, {
@@ -2090,6 +2626,14 @@ export function parseDraft(text: string): SystemForm | null {
   const logical_elements = draftRows(f.logical_elements, blankLogicalElementValues, logicalElementValues);
   const allocations_arch = draftRows(f.allocations_arch, blankArchAllocationValues, archAllocationValues);
   if (!functions || !logical_elements || !allocations_arch) return null;
+  // Fase 22: los parámetros son pares `{clave, valor}` y las magnitudes subfilas con su original.
+  const ports = draftRows(f.ports, blankPortValues, portValues);
+  const external_components = draftRows(f.external_components, blankExternalComponentValues, (o) => externalValues(o), {
+    parametros: draftParams,
+    magnitudes: (l) => draftRows(l, blankExternalMagnitudeValues, magnitudeValues),
+  });
+  const integration_steps = draftRows(f.integration_steps, blankIntegrationStepValues, integrationValues);
+  if (!ports || !external_components || !integration_steps) return null;
   return {
     registryName,
     version,
@@ -2111,6 +2655,9 @@ export function parseDraft(text: string): SystemForm | null {
     functions,
     logical_elements,
     allocations_arch,
+    ports,
+    external_components,
+    integration_steps,
     specExtras,
     specKeys,
   };
@@ -2159,6 +2706,9 @@ const SECTIONS_20: readonly string[] = [
   "functions",
   "logical_elements",
   "allocations_arch",
+  "ports",
+  "external_components",
+  "integration_steps",
 ];
 
 /**
@@ -2167,6 +2717,7 @@ const SECTIONS_20: readonly string[] = [
  */
 const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "tree", key: "product_tree" },
+  { section: "external_components", key: "external_components" },
   { section: "mission", key: "mission" },
   { section: "stakeholders", key: "stakeholders" },
   { section: "needs", key: "needs" },
@@ -2176,7 +2727,9 @@ const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "functions", key: "functions" },
   { section: "logical_elements", key: "logical_elements" },
   { section: "allocations_arch", key: "allocations_arch" },
+  { section: "ports", key: "ports" },
   { section: "interfaces", key: "interfaces" },
+  { section: "integration_steps", key: "integration_steps" },
   { section: "budgets", key: "budgets" },
   { section: "verifications", key: "verifications" },
   { section: "validations", key: "validations" },
@@ -2198,7 +2751,7 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   if (key === "allocations_arch") return `${str(row.source_id)} → ${str(row.target_id)}`;
   // `titulo` va antes que `texto`: una decisión tiene los dos. Un caso de validación no tiene nombre:
   // se nombra por su criterio.
-  for (const k of ["nombre", "titulo", "texto", "parametro", "criterio", "descripcion"]) {
+  for (const k of ["nombre", "titulo", "texto", "parametro", "criterio", "referencia", "descripcion"]) {
     if (typeof row[k] === "string" && row[k] !== "") return row[k] as string;
   }
   return "";

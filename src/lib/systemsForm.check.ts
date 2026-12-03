@@ -40,6 +40,13 @@ import {
   serializeDraft,
   shapeErrors,
   specFromForm,
+  // Fase 22
+  blankIntegrationStepValues,
+  blankPortValues,
+  nextExternalId,
+  nextIntegrationStepId,
+  nextPortId,
+  parseOptionalInt,
   type FormSection,
   type SystemForm,
 } from "./systemsForm";
@@ -682,6 +689,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(SECTION_STEP, {
     general: 1,
     tree: 1,
+    external_components: 1,
     mission: 2,
     stakeholders: 2,
     needs: 3,
@@ -692,6 +700,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     logical_elements: 7,
     allocations_arch: 7,
     interfaces: 8,
+    ports: 8,
+    integration_steps: 8,
     budgets: 9,
     verifications: 10,
     validations: 11,
@@ -800,15 +810,15 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const form = load();
   assert.equal(formDraftKey(form), "quasar.systems.draft.v1:toy:1.0.0");
   assert.equal(formDraftKey({ ...emptyForm(), registryName: "nuevo" }), "quasar.systems.draft.v1:__new__:scratch");
-  for (const schema of [0, 5, "4", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
+  for (const schema of [0, 6, "5", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
   assert.equal(parseDraft("{no es json"), null);
   assert.equal(parseDraft("null"), null);
   assert.equal(parseDraft("[]"), null);
-  for (const schema of [1, 2, 3, 4]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
+  for (const schema of [1, 2, 3, 4, 5]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
 
-  // Se guarda en `schema: 4` (fase 21); un borrador 1.1 vuelve idéntico.
+  // Se guarda en `schema: 5` (fase 22); un borrador 1.1 vuelve idéntico.
   const form11 = load(toySpec11());
-  assert.equal(JSON.parse(serializeDraft(form11)).schema, 4);
+  assert.equal(JSON.parse(serializeDraft(form11)).schema, 5);
   assert.deepEqual(parseDraft(serializeDraft(form11)), form11);
   assert.deepEqual(parseDraft(serializeDraft(emptyForm())), emptyForm());
   // Un borrador es siempre de una versión por publicar: uno 1.0 pasa a 2.0 (D-394, D-411).
@@ -1048,6 +1058,9 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     functions: [],
     logical_elements: [],
     allocations_arch: [],
+    ports: [],
+    external_components: [],
+    integration_steps: [],
   });
 }
 
@@ -1500,6 +1513,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(rows.map((r) => r.section), [
     "general",
     "tree",
+    "external_components",
     "mission",
     "stakeholders",
     "needs",
@@ -1509,7 +1523,9 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     "functions",
     "logical_elements",
     "allocations_arch",
+    "ports",
     "interfaces",
+    "integration_steps",
     "budgets",
     "verifications",
     "validations",
@@ -1890,6 +1906,313 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   // Entre dos 1.x las secciones de la arquitectura no salen si no traen cambios.
   const rows11 = diffRowsBySection({ secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true }, toySpec11(), toySpec11());
   for (const s of ["functions", "logical_elements", "allocations_arch"]) assert.ok(!rows11.some((r) => r.section === s), s);
+}
+
+// ── Fase 22 (22-12): puertos, hojas sin modelo, integración y borrador `schema: 5` ──
+
+/** 2.1 con puertos, una interfaz tipada y otra migrada sin tipo, una hoja COTS y dos pasos de integración. */
+function toySpec22(): SystemSpecJson {
+  const s = toySpec21();
+  return {
+    ...s,
+    interfaces: [
+      { ...s.interfaces[0], from_port: "PRT-001", to_port: "PRT-002", flujo: "material" },
+      { id: "IF-2", nombre: "Migrada", from_node: "comp_b", to_node: "comp_a", from_port: null, to_port: null, flujo: null, variables: [{ nombre: "q", from_output: "q", to_input: "q", unit: "W" }] },
+    ],
+    ports: [
+      { id: "PRT-001", node_id: "comp_a", nombre: "salida LOX", direccion: "salida", flujo: "material", unidad: "kg/s", descripcion: "" },
+      { id: "PRT-002", node_id: "comp_b", nombre: "entrada LOX", direccion: "entrada", flujo: "material", unidad: null, rotulo: "J1" },
+      { id: "PRT-003", node_id: "comp_b", nombre: "calor", direccion: "bidireccional", flujo: null },
+    ],
+    external_components: [
+      {
+        id: "EC-001",
+        node_id: "comp_b",
+        kind: "cots",
+        referencia: "M-100",
+        proveedor: "ACME",
+        parametros: { serie: "B", cantidad: 2, certificado: true },
+        magnitudes: [
+          {
+            nombre: "masa",
+            valor: 1.25,
+            unidad: "kg",
+            source: { cita: "", attachment_id: "a".repeat(64), research_file: "datasheet.pdf", pagina: 4, tabla: 2 },
+          },
+          { nombre: "empuje", valor: 1500.0000000001, unidad: "N", descripcion: "a nivel del mar", source: { cita: "Catálogo", figura: "3a" } },
+        ],
+        descripcion: "",
+        source: { cita: "Hoja de datos", doi: "10.1/x", figura: 7 },
+        revisado_por: "Ana",
+      },
+    ],
+    integration_steps: [
+      { id: "INT-001", nombre: "Montar", node_ids: ["comp_a"], interface_ids: ["IF-1"], predecesor_ids: [], descripcion: "", estado: "planificada" },
+      { id: "INT-002", nombre: "Probar", predecesor_ids: ["INT-001"], lote: 3 },
+    ],
+  };
+}
+
+// Ida y vuelta canónica sin tocar nada (D-334): lo no editado viaja intacto, también en `source`.
+{
+  const form = load(toySpec22());
+  assert.deepEqual(form.ports.map((r) => r.values.id), ["PRT-001", "PRT-002", "PRT-003"]);
+  assert.equal(form.ports[2].values.flujo, "", "un flujo nulo se edita como vacío, sin inventar");
+  assert.equal(form.external_components[0].values.magnitudes[0].values.pagina, "4");
+  assert.deepEqual(form.external_components[0].values.parametros, [
+    { clave: "serie", valor: "B" },
+    { clave: "cantidad", valor: 2 },
+    { clave: "certificado", valor: true },
+  ]);
+  assert.deepEqual(form.integration_steps.map((r) => r.values.id), ["INT-001", "INT-002"]);
+  assert.equal(form.interfaces[0].values.from_port, "PRT-001");
+  assert.equal(form.interfaces[1].values.flujo, "");
+  for (const k of ["ports", "external_components", "integration_steps"]) assert.ok(!(k in form.specExtras), k);
+  for (const k of ["modes", "relations", "lifecycle"]) assert.ok(k in form.specExtras, k);
+  const out = specFromForm(form);
+  assert.equal(canon(out), canon(toySpec22()));
+  // Interfaz migrada (D-448): sigue con `flujo: null`, sin tipo inventado.
+  assert.equal(out.interfaces[1].flujo, null);
+  assert.equal(out.interfaces[1].from_port, null);
+  const p = preservedFields(form);
+  assert.deepEqual(p.ports[form.ports[1].key], ["rotulo"]);
+  assert.deepEqual(p.external_components[form.external_components[0].key], ["revisado_por", "source.doi"]);
+  assert.deepEqual(p.integration_steps[form.integration_steps[1].key], ["lote"]);
+}
+
+// `pagina` y `tabla` salen siempre como entero o `null` (`ParamSource`), `figura` entero o texto.
+{
+  const form = load(toySpec22());
+  const ec = form.external_components[0];
+  const [masa, empuje] = ec.values.magnitudes;
+  masa.values.pagina = " 4 ";
+  masa.values.tabla = "Tabla 2";
+  empuje.values.pagina = "12";
+  empuje.values.figura = "5";
+  ec.values.tabla = "1.5";
+  let out = specFromForm(form);
+  let mags = out.external_components![0].magnitudes!;
+  assert.equal(mags[0].source?.pagina, 4);
+  assert.equal(typeof mags[0].source?.pagina, "number");
+  assert.equal(mags[0].source?.tabla, null, "«Tabla 2» no es un entero: nunca sale como texto");
+  assert.equal(mags[1].source?.pagina, 12);
+  assert.equal(typeof mags[1].source?.pagina, "number");
+  assert.equal(mags[1].source?.figura, 5);
+  assert.ok(!("tabla" in (out.external_components![0].source ?? {})), "una tabla no entera sin clave original no aparece");
+
+  // Fila nueva escrita a mano: `pagina: 4` y `tabla: 2` como números; texto en figura.
+  form.external_components.push({
+    key: "nueva",
+    original: null,
+    values: {
+      id: "EC-002",
+      node_id: "comp_a",
+      kind: "black_box",
+      referencia: "",
+      proveedor: "",
+      parametros: [{ clave: "modelo", valor: "X" }],
+      magnitudes: [
+        {
+          key: "nm",
+          original: null,
+          values: { nombre: "masa", valor: "2", unidad: "kg", descripcion: "", cita: "Ensayo", attachment_id: "", research_file: "", pagina: "4", tabla: "2", figura: "Fig. 3" },
+        },
+      ],
+      descripcion: "",
+      cita: "",
+      attachment_id: " " + "c".repeat(64) + " ",
+      research_file: "",
+      pagina: "",
+      tabla: "",
+      figura: "",
+    },
+  });
+  out = specFromForm(form);
+  const nueva = out.external_components![1];
+  mags = nueva.magnitudes!;
+  assert.equal(mags[0].source?.pagina, 4);
+  assert.equal(typeof mags[0].source?.pagina, "number");
+  assert.equal(mags[0].source?.tabla, 2);
+  assert.equal(typeof mags[0].source?.tabla, "number");
+  assert.equal(mags[0].source?.figura, "Fig. 3");
+  assert.equal(mags[0].valor, 2);
+  assert.equal(nueva.source?.attachment_id, "c".repeat(64), "attachment_id recortado");
+  assert.deepEqual(nueva.parametros, { modelo: "X" });
+
+  // Sólo página y tabla no bastan como procedencia: la fuente sale nula.
+  form.external_components[1].values.magnitudes[0].values.cita = "";
+  assert.equal(specFromForm(form).external_components![1].magnitudes![0].source, null);
+}
+
+// Puertos e integración nuevos; 1.0/1.1 sin ningún campo de la fase 22.
+{
+  const form = load(toySpec22());
+  assert.equal(nextPortId(form.ports), "PRT-004");
+  assert.equal(nextExternalId(form.external_components), "EC-002");
+  assert.equal(nextIntegrationStepId(form.integration_steps), "INT-003");
+  assert.equal(nextPortId([]), "PRT-001");
+  assert.equal(parseOptionalInt(""), null);
+  assert.equal(parseOptionalInt(" 7 "), 7);
+  assert.equal(parseOptionalInt("-1"), null);
+  assert.equal(parseOptionalInt("1e3"), null);
+  form.ports.push({ key: "np", original: null, values: { ...blankPortValues(), id: "PRT-004", node_id: "comp_a", nombre: "nuevo" } });
+  form.integration_steps.push({
+    key: "ni",
+    original: null,
+    values: { ...blankIntegrationStepValues(), id: "INT-003", nombre: "Integrar", predecesor_ids: ["INT-002", " "] },
+  });
+  const out = specFromForm(form);
+  assert.deepEqual(out.ports![3], { id: "PRT-004", node_id: "comp_a", nombre: "nuevo", direccion: "salida", flujo: null, unidad: null, descripcion: "" });
+  assert.deepEqual(out.integration_steps![2], {
+    id: "INT-003",
+    nombre: "Integrar",
+    node_ids: [],
+    interface_ids: [],
+    predecesor_ids: ["INT-002"],
+    descripcion: "",
+    estado: "planificada",
+  });
+  // Errores de forma de las filas nuevas.
+  form.ports[3].values.direccion = "arriba";
+  form.external_components[0].values.magnitudes[0].values.pagina = "cuatro";
+  const errs = shapeErrors(form);
+  assert.equal(errs[fieldDomId("ports", "np", "direccion")], "required");
+  assert.equal(errs[fieldDomId("external_components", form.external_components[0].values.magnitudes[0].key, "pagina")], "number");
+
+  for (const spec of [toySpec(), toySpec11()]) {
+    const f = load(spec);
+    f.ports.push({ key: "x", original: null, values: { ...blankPortValues(), id: "PRT-1" } });
+    f.interfaces[0].values.flujo = "material";
+    const o = specFromForm(f);
+    for (const k of ["ports", "external_components", "integration_steps"]) assert.ok(!(k in o), `${spec.sys_schema_version ?? "1.0"}: ${k}`);
+    for (const k of ["from_port", "to_port", "flujo"]) assert.ok(!(k in o.interfaces[0]), `${spec.sys_schema_version ?? "1.0"}: ${k}`);
+  }
+}
+
+// Localización de los hallazgos del servidor (22-01): `ports[PRT]`, `interfaces[IF].from_port`…
+{
+  const form = load(toySpec22());
+  const at = (campo: string) => {
+    const l = locateField(campo, form);
+    return l ? [l.step, l.section, l.rowKey, l.subRowKey, l.field] : null;
+  };
+  const pk = form.ports[1].key;
+  assert.deepEqual(at("ports[PRT-002]"), [8, "ports", pk, null, null]);
+  assert.deepEqual(at("ports[PRT-002].flujo"), [8, "ports", pk, null, "flujo"]);
+  const ik = form.interfaces[0].key;
+  assert.deepEqual(at("interfaces[IF-1].from_port"), [8, "interfaces", ik, null, "from_port"]);
+  assert.deepEqual(at("interfaces[IF-1].flujo"), [8, "interfaces", ik, null, "flujo"]);
+  const ek = form.external_components[0].key;
+  const mk = form.external_components[0].values.magnitudes[0].key;
+  assert.deepEqual(at("external_components[EC-001].kind"), [1, "external_components", ek, null, "kind"]);
+  assert.deepEqual(at("external_components[EC-001].source.figura"), [1, "external_components", ek, null, "figura"]);
+  assert.deepEqual(at("external_components[EC-001].magnitudes[masa].source.pagina"), [1, "external_components", ek, mk, "pagina"]);
+  assert.deepEqual(at("external_components.0.magnitudes.0.valor"), [1, "external_components", ek, mk, "valor"]);
+  const sk = form.integration_steps[1].key;
+  assert.deepEqual(at("integration_steps[INT-002].predecesor_ids"), [8, "integration_steps", sk, null, "predecesor_ids"]);
+  for (const campo of ["ports[NO]", "external_components[EC-9].kind", "integration_steps.7"]) assert.equal(locateField(campo, form), null, campo);
+}
+
+// Borrador `schema: 5`: se escribe con 5 y uno 5 vuelve idéntico sin migrarse otra vez.
+{
+  const form = load(toySpec22());
+  // Filas editadas tras cargar: si el 5 pasara otra vez por draftV4toV5, se perderían.
+  form.ports[0].values.nombre = "salida LOX editada";
+  form.external_components[0].values.magnitudes[0].values.valor = "1.5";
+  form.external_components[0].values.parametros.push({ clave: "nuevo", valor: null });
+  form.integration_steps[1].values.predecesor_ids = [];
+  form.interfaces[1].values.flujo = "termico";
+  const text = serializeDraft(form);
+  assert.equal(JSON.parse(text).schema, 5);
+  assert.deepEqual(parseDraft(text), form);
+  // Un 5 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
+  const d = JSON.parse(text) as { form: Record<string, unknown> };
+  (d.form.specExtras as Record<string, unknown>).ports = [{ id: "PRT-X", node_id: "comp_a", nombre: "x", direccion: "salida" }];
+  assert.deepEqual(parseDraft(JSON.stringify(d))?.ports, form.ports);
+
+  // Borrador 5 corrupto: `null` sin lanzar.
+  const v5 = (edit: (f: Record<string, unknown>) => void): string => {
+    const x = JSON.parse(text) as { form: Record<string, unknown> };
+    edit(x.form);
+    return JSON.stringify(x);
+  };
+  const malos5: ((f: Record<string, unknown>) => void)[] = [
+    (f) => delete f.ports,
+    (f) => (f.external_components = {}),
+    (f) => (f.integration_steps = [null]),
+    (f) => (((f.external_components as Record<string, unknown>[])[0].values as Record<string, unknown>).parametros = { a: 1 }),
+    (f) => (((f.external_components as Record<string, unknown>[])[0].values as Record<string, unknown>).parametros = [{ clave: "a", valor: {} }]),
+    (f) => (((f.external_components as Record<string, unknown>[])[0].values as Record<string, unknown>).magnitudes = [{ key: 1 }]),
+    (f) => (((f.external_components as Record<string, unknown>[])[0].values as Record<string, unknown>).pagina = 4),
+    (f) => (((f.ports as Record<string, unknown>[])[0].values as Record<string, unknown>).flujo = null),
+    (f) => (((f.integration_steps as Record<string, unknown>[])[0].values as Record<string, unknown>).node_ids = [1]),
+  ];
+  malos5.forEach((edit, i) => assert.equal(parseDraft(v5(edit)), null, `schema 5 malo ${i}`));
+}
+
+// Borrador `schema: 4` escrito a mano: las tres secciones salen de `specExtras` y los puertos y el flujo
+// de una interfaz salen de su fila original (si no, specFromForm los pisaría con `null`).
+{
+  const spec = toySpec22();
+  const f = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+  const extras = f.specExtras as Record<string, unknown>;
+  for (const k of ["ports", "external_components", "integration_steps"]) {
+    extras[k] = spec[k];
+    delete f[k];
+  }
+  for (const r of f.interfaces as { values: Record<string, unknown> }[]) {
+    delete r.values.from_port;
+    delete r.values.to_port;
+    delete r.values.flujo;
+  }
+  const m = parseDraft(JSON.stringify({ schema: 4, form: f }));
+  assert.ok(m);
+  assert.deepEqual(m.ports.map((r) => r.values.id), ["PRT-001", "PRT-002", "PRT-003"]);
+  assert.equal(m.external_components[0].values.magnitudes.length, 2);
+  assert.deepEqual(m.integration_steps.map((r) => r.values.id), ["INT-001", "INT-002"]);
+  for (const k of ["ports", "external_components", "integration_steps"]) assert.ok(!(k in m.specExtras), `4: ${k}`);
+  assert.equal(m.interfaces[0].values.from_port, "PRT-001");
+  assert.equal(m.interfaces[0].values.flujo, "material");
+  assert.deepEqual(m, load(spec));
+  const out = specFromForm(m);
+  assert.equal(out.interfaces[0].from_port, "PRT-001");
+  assert.equal(canon(out), canon(spec));
+
+  // Cadena completa 1 → 5: un borrador `schema: 1` de una copia 2.0 llega con las tres secciones.
+  const v1 = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+  const ex1 = v1.specExtras as Record<string, unknown>;
+  for (const k of ["ports", "external_components", "integration_steps", "functions", "logical_elements", "allocations_arch", "mission", "stakeholders", "moes", "scenarios", "validations", "needs", "verifications", "decisions"]) {
+    if (k in spec) ex1[k] = spec[k];
+    delete v1[k];
+  }
+  ex1.sys_schema_version = spec.sys_schema_version;
+  delete v1.sysSchemaVersion;
+  const m1 = parseDraft(JSON.stringify({ schema: 1, form: v1 }));
+  assert.ok(m1);
+  assert.deepEqual(m1.ports.map((r) => r.values.id), ["PRT-001", "PRT-002", "PRT-003"]);
+  assert.equal(canon(specFromForm(m1)), canon(spec));
+}
+
+// Diff 2.2: puertos e integración con el paso 8, hojas sin modelo con el 1 (nombradas por su referencia).
+{
+  const draft = toySpec22();
+  const diff: SystemDiff = {
+    secciones: {
+      ports: { added: ["PRT-003"], removed: [], modified: [] },
+      external_components: { added: ["EC-001"], removed: [], modified: [] },
+      integration_steps: { added: ["INT-001"], removed: [], modified: [] },
+    },
+    resumen: { added: 3, removed: 0, modified: 0 },
+    sin_cambios: false,
+  };
+  const rows = diffRowsBySection(diff, toySpec21(), draft);
+  const of = (s: string) => rows.find((r) => r.section === s)!;
+  assert.deepEqual(of("ports").added, [{ id: "PRT-003", text: "calor" }]);
+  assert.deepEqual(of("external_components").added, [{ id: "EC-001", text: "M-100" }]);
+  assert.deepEqual(of("integration_steps").added, [{ id: "INT-001", text: "Montar" }]);
+  assert.deepEqual(changesByStep(rows), { 1: 1, 8: 2 });
+  const rows11 = diffRowsBySection({ secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true }, toySpec11(), toySpec11());
+  for (const s of ["ports", "external_components", "integration_steps"]) assert.ok(!rows11.some((r) => r.section === s), s);
 }
 
 console.log("systems-form: OK");

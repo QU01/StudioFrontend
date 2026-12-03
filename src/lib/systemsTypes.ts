@@ -817,7 +817,11 @@ export type DiffSectionName =
   // 2.0, fase 21
   | "functions"
   | "logical_elements"
-  | "allocations_arch";
+  | "allocations_arch"
+  // 2.0, fase 22
+  | "ports"
+  | "external_components"
+  | "integration_steps";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */

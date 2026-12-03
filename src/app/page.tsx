@@ -25,6 +25,7 @@ import { usePhyNavigation } from "@/stores/phyNavigation";
 import { useDesignRunNavigation } from "@/stores/designRunNavigation";
 import { CadStudioView } from "@/components/cad/CadStudioView";
 import { useCadNavigation } from "@/stores/cadNavigation";
+import { useSystemsNavigation } from "@/stores/systemsNavigation";
 import { ProfileView } from "@/components/profile/ProfileView";
 import { BlogView } from "@/components/blog/BlogView";
 
@@ -134,6 +135,17 @@ export default function Home() {
     return useCadNavigation.subscribe((state, prev) => {
       if (state.pendingOpen && state.pendingOpen !== prev.pendingOpen) {
         setActiveView("cad");
+      }
+    });
+  }, [setActiveView]);
+
+  // «Abrir en el borrador» desde una tarjeta de `system_propose_draft` aprobada (22-16, SYS-55):
+  // `openInSystems(target)` deja el destino pendiente; aquí sólo se activa la vista Sistemas. Quién
+  // lo consume (y abre la autoría sobre el borrador del servidor) es `SystemsView`.
+  useEffect(() => {
+    return useSystemsNavigation.subscribe((state, prev) => {
+      if (state.pendingOpen && state.pendingOpen !== prev.pendingOpen) {
+        setActiveView("systems");
       }
     });
   }, [setActiveView]);

@@ -16,8 +16,17 @@
 // (estado, veredicto y selección) y conserva la pestaña (D-336).
 //
 // Las variables `--sys-*` [C-1] se declaran aquí, una sola vez, para toda la vista.
+//
+// Saltos desde fuera (22-16, `stores/systemsNavigation`): «Abrir en el borrador» de una tarjeta de
+// `system_propose_draft` ya aprobada deja un destino pendiente; `page.tsx` activa esta vista y aquí se
+// consume (al activarse y, mientras está activa, por suscripción; patrón de `CadStudioView`). Un
+// borrador con versión base abre la autoría en `copy` sobre esa versión; sin versión base (sistema
+// sin publicar, borrador `_new`) abre `draft-new` con el nombre, nunca el formulario vacío de `new`,
+// que no leería el borrador del servidor. `nonce` va en la clave de montaje: reabrir un borrador que
+// QUO acaba de actualizar remonta la autoría y vuelve a pedirlo al servidor.
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useSystemsNavigation, type SystemsOpenTarget } from "@/stores/systemsNavigation";
 import { AuthoringView, type AuthoringMode } from "./AuthoringView";
 import { CatalogView } from "./CatalogView";
 import { SYS_VARS } from "./ui";
@@ -26,10 +35,45 @@ import { WorkspaceView, type WorkspaceTab } from "./WorkspaceView";
 export type SystemsRoute =
   | { screen: "catalog" }
   | { screen: "workspace"; name: string; version: string; tab: WorkspaceTab }
-  | { screen: "authoring"; mode: AuthoringMode };
+  | { screen: "authoring"; mode: AuthoringMode; nonce?: number };
+
+/** Modo de autoría de un destino `draft`: `copy` con versión base, `draft-new` sin ella. */
+function draftTargetMode(target: { name: string; baseVersion: string | null }): AuthoringMode {
+  return target.baseVersion
+    ? { kind: "copy", name: target.name, version: target.baseVersion }
+    : { kind: "draft-new", name: target.name };
+}
 
 export function SystemsView({ active }: { active: boolean }) {
   const [route, setRoute] = useState<SystemsRoute>({ screen: "catalog" });
+
+  // Resuelve un destino de `useSystemsNavigation`; el nonce sube en cada apertura de borrador.
+  const openTarget = useCallback((target: SystemsOpenTarget) => {
+    if (target.kind === "draft") {
+      setRoute((prev) => ({
+        screen: "authoring",
+        mode: draftTargetMode(target),
+        nonce: (prev.screen === "authoring" ? prev.nonce ?? 0 : 0) + 1,
+      }));
+      return;
+    }
+    setRoute({ screen: "workspace", name: target.name, version: target.version, tab: target.tab ?? "interfaces" });
+  }, []);
+
+  // Consumo del destino pendiente: al activarse y mientras está activa (suscripción). Con la vista
+  // oculta no se consume (p. ej. si la guarda de Pipeline retuvo el cambio de vista).
+  useEffect(() => {
+    if (!active) return;
+    const pending = useSystemsNavigation.getState().consumePending();
+    // Diferido a una microtarea (patrón de `CadStudioView`): ningún setState en el cuerpo del efecto.
+    if (pending) void Promise.resolve().then(() => openTarget(pending));
+    return useSystemsNavigation.subscribe((state, prev) => {
+      if (state.pendingOpen && state.pendingOpen !== prev.pendingOpen) {
+        const target = useSystemsNavigation.getState().consumePending();
+        if (target) openTarget(target);
+      }
+    });
+  }, [active, openTarget]);
 
   return (
     <div
@@ -65,13 +109,13 @@ export function SystemsView({ active }: { active: boolean }) {
       ) : null}
       {route.screen === "authoring" ? (
         <AuthoringView
-          key={
+          key={`${
             route.mode.kind === "new"
               ? "authoring:new"
               : route.mode.kind === "copy"
                 ? `authoring:${route.mode.name}@${route.mode.version}`
                 : `authoring:${route.mode.name}@_new`
-          }
+          }#${route.nonce ?? 0}`}
           mode={route.mode}
           onExit={() => setRoute({ screen: "catalog" })}
           onPublished={(data) =>

@@ -2463,6 +2463,72 @@ export function serializeDraft(form: SystemForm): string {
 }
 
 /**
+ * Sobre del borrador local (`localStorage`) con la revisión del borrador del servidor de la que parte
+ * el formulario (FE-CR-01, D-464): `{schema: 5, form, server_rev}`. `serverRev` es `null` en el modo
+ * `new` (no hay borrador del servidor) y `0` cuando el formulario no parte de ningún borrador del
+ * servidor. La comprobación de cambios sin guardar sigue comparando sólo `serializeDraft(form)`, así que
+ * añadir `server_rev` no marca como sucio un formulario sin cambios.
+ */
+export function serializeLocalDraft(form: SystemForm, serverRev: number | null): string {
+  return JSON.stringify({ schema: 5, form, server_rev: serverRev });
+}
+
+/**
+ * Lee un sobre de `serializeLocalDraft` (FE-CR-01, D-464). El formulario sale de `parseDraft` (mismas
+ * migraciones y comprobaciones); `null` si `parseDraft` lo rechaza. `serverRev` es el `server_rev`
+ * guardado si es un entero no negativo, y `null` en cualquier otro caso (un borrador anterior a este
+ * cambio, escrito con `serializeDraft`, o un valor alterado).
+ */
+export function parseLocalDraft(text: string): { form: SystemForm; serverRev: number | null } | null {
+  const form = parseDraft(text);
+  if (!form) return null;
+  let serverRev: number | null = null;
+  try {
+    const data: unknown = JSON.parse(text);
+    const raw = isObj(data) ? data.server_rev : undefined;
+    if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) serverRev = raw;
+  } catch {
+    serverRev = null;
+  }
+  return { form, serverRev };
+}
+
+/**
+ * Reconciliación del borrador local con la revisión actual del borrador del servidor (FE-CR-01, D-464).
+ * `serverRev` es el `rev` del borrador del servidor, o `0` si no hay ninguno.
+ *
+ * - Sin borrador del servidor (`serverRev === 0`) no hay nada que pisar: `same` con `baseRev: 0` (si
+ *   alguien crea uno entre medias, el guardado con `expected_rev = 0` da 409).
+ * - Si el borrador local parte justo de esa revisión, `same` con esa revisión.
+ * - En cualquier otro caso (otra revisión, o un borrador local sin `server_rev` mientras hay borrador
+ *   del servidor), `stale`: `baseRev` es la revisión local, o `0` si se desconoce, de modo que un
+ *   guardado con esos cambios sólo puede acabar en el 409 `borrador_conflicto`, nunca encima del
+ *   borrador más nuevo.
+ */
+export function reconcileLocalDraft(
+  localRev: number | null,
+  serverRev: number,
+): { status: "same" | "stale"; baseRev: number } {
+  if (serverRev === 0) return { status: "same", baseRev: 0 };
+  if (localRev === serverRev) return { status: "same", baseRev: serverRev };
+  return { status: "stale", baseRev: localRev ?? 0 };
+}
+
+/**
+ * `true` si `spec` es una 2.0 «sin tipar», publicada antes de la fase 22 (D-463): `sys_schema_version`
+ * 2.0, `ports` ausente o vacío y ninguna interfaz con `from_port` o `to_port`. El `flujo` de una
+ * interfaz no cuenta. Gemela de `spec.is_untyped_2_0` del backend; una copia así pasa por
+ * `POST /migrate`, que crea los puertos implícitos sin tipo de flujo (D-448).
+ */
+export function isUntyped20(spec: SystemSpecJson): boolean {
+  if (spec.sys_schema_version !== "2.0") return false;
+  if (Array.isArray(spec.ports) ? spec.ports.length > 0 : Boolean(spec.ports)) return false;
+  const interfaces: unknown = spec.interfaces;
+  if (!Array.isArray(interfaces)) return true;
+  return !interfaces.some((i) => isObj(i) && (Boolean(i.from_port) || Boolean(i.to_port)));
+}
+
+/**
  * Formulario de un borrador `schema: 1` (anterior a la 1.1) con la forma del 2. Nada se pierde: en una
  * copia de una baseline 1.1 las tres secciones y la versión iban en `specExtras`, y de ahí salen las
  * filas; los campos 1.1 de un requisito los pone `draftRows` desde su fila original.

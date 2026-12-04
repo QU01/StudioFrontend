@@ -41,8 +41,9 @@
 //     borrador del servidor descartando los cambios locales o seguir con ellos, y seguir conserva la
 //     revisión antigua, así que guardar sólo puede dar el 409, nunca pisar el borrador más nuevo (p. ej.
 //     una propuesta de QUO aceptada). Publicar borra el borrador del servidor sólo con `expected_rev =
-//     baseRev` y «Descartar borrador del servidor» sólo con la revisión en pantalla; con 409 el borrador
-//     se conserva y se avisa.
+//     baseRev` y «Descartar borrador del servidor» también sólo con `baseRev` (la revisión sobre la que
+//     está el formulario, no la más nueva del servidor que la persona quizá no ha visto, GFE-WR-03); con
+//     409 el borrador se conserva y se avisa.
 //   · Copia de una 2.0 sin tipar (Plan 22-22; D-463, D-448): una baseline 2.0 publicada antes de la
 //     fase 22 (`isUntyped20`: sin puertos ni interfaces cableadas) pasa por `POST /migrate`, que le pone
 //     sus puertos implícitos sin tipo de flujo; un aviso pide elegir el flujo de cada uno antes de
@@ -529,13 +530,16 @@ export function AuthoringView({
     }
   };
 
-  // «Descartar borrador del servidor»: sólo la revisión que se ve en pantalla (FE-WR-01, D-464). Si en el
-  // servidor ya hay otra, 409: no se borra nada, no se recarga y sale el aviso de conflicto.
+  // «Descartar borrador del servidor»: sólo la revisión sobre la que está construido el formulario
+  // (`baseRev`, FE-WR-01, D-464). Tras «Seguir con mis cambios locales» el formulario parte de una
+  // revisión antigua y `serverDraft.rev` es otra más nueva que la persona no ha visto (p. ej. una
+  // propuesta de QUO aceptada): con `baseRev` el servidor responde 409 y no se borra (GFE-WR-03). Si en
+  // el servidor ya hay otra, 409: no se borra nada, no se recarga y sale el aviso de conflicto.
   const confirmServerDiscard = async () => {
     if (target === null) return;
     setServerDiscardOpen(false);
     try {
-      await deleteSystemDraft(target.name, target.baseVersion, ready?.serverDraft?.rev ?? 0);
+      await deleteSystemDraft(target.name, target.baseVersion, ready?.baseRev ?? 0);
       toast.success(t("systems.form.draftSync.discarded"));
       // Recarga: la versión publicada en `copy`, el formulario vacío con su nombre en `draft-new`.
       reload();

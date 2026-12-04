@@ -63,6 +63,9 @@ import { EDIT_HITL_TOOLS, EditHitlContent, editHitlApproveLabel, editHitlBlocked
 import {
   CAMPAIGN_HITL_TOOL,
   CampaignRunContent,
+  MULTIPOINT_CAMPAIGN_HITL_TOOL,
+  MultipointCampaignRunContent,
+  multipointHitlBlockedReason,
   SYSTEM_HITL_TOOLS,
   SystemHitlContent,
   systemHitlApproveLabel,
@@ -161,6 +164,8 @@ function classify(tool: string, hint: string): HitlVariant {
   // Lanzar una campaña de sistema (WR-05): costosa, por el NOMBRE. El hint cita el nombre del sistema;
   // uno llamado «…elimina…» no puede volver destructivo el botón.
   if (t === CAMPAIGN_HITL_TOOL) return "costly";
+  // Campaña multipunto (fase 23, SYS-59): costosa, por el NOMBRE, como la de un solo punto.
+  if (t === MULTIPOINT_CAMPAIGN_HITL_TOOL) return "costly";
   // `pipeline_save_version` (11.5-47 · D-221): propuesta con aprobación NEUTRA, por el NOMBRE.
   // El hint cita el nombre del documento, que no puede volver el botón «destructivo».
   if (t === PIPELINE_SAVE_TOOL) return "costly";
@@ -552,6 +557,8 @@ export function HitlCard({
   const isSystem = SYSTEM_HITL_TOOLS.has(tool);
   // Guardado de versión de QUO (11.5-47): el diff completo lo pinta PipelineSaveHitlContent.
   const isPipelineSave = tool === PIPELINE_SAVE_TOOL;
+  // Campaña multipunto (23-09, T-23-22): coste, origen de lo heredado y deriva los pinta MultipointCampaignRunContent.
+  const isMultipoint = tool === MULTIPOINT_CAMPAIGN_HITL_TOOL;
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const editRef =
     (isEdit || isPipelineSave) && payload
@@ -669,7 +676,11 @@ export function HitlCard({
   const saveBlocked = isPipelineSave
     ? pipelineSaveBlockedReason(payload, t) ?? (editUnreadable ? t("agent.diff.unreadable") : null)
     : null;
-  const approveLabel = isPipelineSave
+  // Campaña multipunto: la MISMA guarda que el cuerpo de la tarjeta (`unreadableMultipointHitl`, T-23-22).
+  const multipointBlocked = isMultipoint ? multipointHitlBlockedReason(payload, t) : null;
+  const approveLabel = isMultipoint
+    ? t("systems.hitl.multipoint.approve")
+    : isPipelineSave
     ? pipelineSaveApproveLabel(payload, t)
     : isEdit
     ? editHitlApproveLabel(tool, payload, t)
@@ -693,7 +704,7 @@ export function HitlCard({
   const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || isSystem || isPipelineSave || variant === "mcp_call";
   // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
   const approveDisabled =
-    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || systemBlocked !== null || saveBlocked !== null;
+    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || systemBlocked !== null || saveBlocked !== null || multipointBlocked !== null;
   // La aprobación de `install_python_package` devuelve el plan con `allow_build` según la casilla
   // (11-17: el backend compila sólo si llega `true`); el resto responde sólo con la decisión.
   // El guardado de QUO devuelve el MISMO payload aprobado (hash del grafo incluido): el backend escribe
@@ -772,6 +783,8 @@ export function HitlCard({
             {isSystem ? <SystemHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Lanzamiento de campaña (WR-05): hojas, topes, deriva aceptada resaltada y avisos del plan. */}
             {tool === CAMPAIGN_HITL_TOOL ? <CampaignRunContent payload={payload} /> : null}
+            {/* Campaña multipunto (23-09, D-477..D-480): acción por modo, origen heredado, causa del reintento y coste total. */}
+            {isMultipoint ? <MultipointCampaignRunContent payload={payload} /> : null}
             {/* Guardado de versión de QUO (11.5-47, D-221/D-115): diff completo de nodos, conexiones y parámetros. */}
             {isPipelineSave ? <PipelineSaveHitlContent payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Paquetes de Python (11-28, D-198): la lista COMPLETA antes de instalar nada. */}
@@ -876,7 +889,7 @@ export function HitlCard({
         <button
           onClick={() => !approveDisabled && approve()}
           disabled={approveDisabled}
-          title={packageBlocked ?? editBlocked ?? systemBlocked ?? saveBlocked ?? undefined}
+          title={packageBlocked ?? editBlocked ?? systemBlocked ?? saveBlocked ?? multipointBlocked ?? undefined}
           className="hitl-focusable"
           style={{
             flex: 1,

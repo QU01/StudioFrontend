@@ -33,7 +33,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { Badge, Notice, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
-import { unreadableDraftBlocks, type DraftReviewBlock } from "@/lib/systemsModel";
+import { unreadableDraftBlocks, unreadableMultipointHitl, type DraftReviewBlock } from "@/lib/systemsModel";
 import { agentMeta } from "../agentMeta";
 import { DiffView, type DiffSection } from "./DiffView";
 import { readEditSections } from "./EditHitlContent";
@@ -77,6 +77,9 @@ const NAMED_SECTIONS = new Set([
   "ports",
   "external_components",
   "integration_steps",
+  // 2.0 (fase 23): modos de operación y transiciones entre modos.
+  "modes",
+  "mode_transitions",
 ]);
 
 /**
@@ -649,6 +652,11 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
   const high = score !== null && threshold !== null && score >= threshold;
   const description = row ? asString(row.descripcion) : "";
   const anchors = row ? [asString(row.node_id), asString(row.req_id)].filter(Boolean).join(" · ") : "";
+  // Modos ligados (fase 23, SYS-59): sólo si `mode_ids` es una lista NO vacía de textos; otra forma no se pinta.
+  const modeIds =
+    Array.isArray(p.mode_ids) && p.mode_ids.length > 0 && p.mode_ids.every((m) => typeof m === "string" && m.trim() !== "")
+      ? (p.mode_ids as string[])
+      : null;
   return (
     <div data-edit-kind="system_risk_propose" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <Body>{t("agent.riskEdit.intro", { id, ref })}</Body>
@@ -661,6 +669,17 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
       {anchors ? (
         <Field label={t("agent.riskEdit.anchors")}>
           <span style={monoStyle}>{anchors}</span>
+        </Field>
+      ) : null}
+      {modeIds ? (
+        <Field label={t("systems.hitl.riskModes")}>
+          <span data-risk-modes="" style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+            {modeIds.map((m, i) => (
+              <Badge key={`${i}-${m}`} tone="dim">
+                {m}
+              </Badge>
+            ))}
+          </span>
         </Field>
       ) : null}
       <Field label="P">
@@ -1134,6 +1153,143 @@ export function CampaignRunContent({ payload }: { payload: unknown }): ReactNode
       {planHash ? (
         <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{t("agent.campaignRun.plan", { hash: planHash.slice(0, 12) })}</span>
       ) : null}
+    </div>
+  );
+}
+
+// ── Lanzamiento de campaña multipunto (fase 23, SYS-59, D-477..D-480) ───────────────────
+
+/** `system_multipoint_campaign_run`: costosa con tarjeta propia; la variante se elige por NOMBRE. */
+export const MULTIPOINT_CAMPAIGN_HITL_TOOL = "system_multipoint_campaign_run";
+
+/**
+ * Motivo por el que la aprobación de `system_multipoint_campaign_run` queda deshabilitada, o `null`.
+ * Usa `unreadableMultipointHitl`, el MISMO predicado que `MultipointCampaignRunContent` (T-23-22): una carga
+ * con forma rara bloquea la aprobación en vez de ocultar el coste, el origen de lo heredado o la deriva.
+ */
+export function multipointHitlBlockedReason(payload: unknown, t: Translate): string | null {
+  const field = unreadableMultipointHitl(payload);
+  return field === null ? null : t("systems.hitl.multipoint.unreadable", { field });
+}
+
+const MULTIPOINT_ACTIONS = new Set(["ejecutar", "heredar", "reintentar"]);
+const MULTIPOINT_VERDICTS = new Set(["cumple", "no_cumple", "no_evaluable"]);
+
+function baselineRefText(v: unknown): string {
+  const b = asRecord(v);
+  if (!b) return "—";
+  return `${asString(b.name) || "—"}@${asString(b.version) || "—"}`;
+}
+
+/** Detalle de un modo: origen y veredicto heredado (también «No cumple»), o la causa del intento anterior. */
+function MultipointModeDetail({ m, t }: { m: Record<string, unknown>; t: Translate }) {
+  const accion = asString(m.accion);
+  const failed = stringList(m.requisitos_incumplidos);
+  if (accion === "heredar") {
+    const origen = asRecord(m.origen);
+    const verdict = asString(m.veredicto_heredado);
+    const label = MULTIPOINT_VERDICTS.has(verdict) ? t(`systems.multipoint.verdict.${verdict}`) : verdict || "—";
+    const bad = verdict === "no_cumple";
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <span data-multipoint-inherited={verdict || ""} style={{ ...textStyle, color: bad ? "var(--error)" : "var(--ink-primary)", fontWeight: bad ? 600 : 400 }}>
+          {t("systems.hitl.multipoint.inherited", {
+            verdict: label,
+            campaign: origen ? asString(origen.multipoint_id) || "—" : "—",
+            baseline: origen ? baselineRefText(origen.baseline) : "—",
+          })}
+        </span>
+        {failed.length ? <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{t("systems.hitl.multipoint.failedRequirements", { ids: failed.join(", ") })}</span> : null}
+      </div>
+    );
+  }
+  if (accion === "reintentar") {
+    const previo = asRecord(m.intento_anterior);
+    return (
+      <span data-multipoint-retry="" style={{ ...textStyle, color: "var(--warning)" }}>
+        {t("systems.hitl.multipoint.retry", { cause: previo ? asString(previo.causa) || "—" : "—" })}
+      </span>
+    );
+  }
+  return <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{asString(m.motivo) || "—"}</span>;
+}
+
+/**
+ * Cuerpo de la tarjeta de `system_multipoint_campaign_run`: qué se hace con cada modo (ejecutar, heredar con
+ * su origen y veredicto, reintentar con la causa anterior), el coste por modo y el TOTAL antes de aprobar,
+ * la deriva aceptada, los avisos y el hash del plan. Con la carga ilegible lo dice con la ruta del campo y no
+ * pinta nada más (D-115, T-23-22). Todo el texto como nodos de React (escapado).
+ */
+export function MultipointCampaignRunContent({ payload }: { payload: unknown }): ReactNode {
+  const t = useT();
+  const field = unreadableMultipointHitl(payload);
+  const p = asRecord(payload);
+  const resumen = p ? asRecord(p.resumen) : null;
+  if (field !== null || !p || !resumen || !Array.isArray(resumen.modos)) {
+    return <Notice tone="err">{t("systems.hitl.multipoint.unreadable", { field: field ?? "payload" })}</Notice>;
+  }
+  const modos = resumen.modos.map(asRecord).filter((m): m is Record<string, unknown> => m !== null);
+  const deriva = stringList(resumen.deriva_aceptada);
+  const planHash = asString(p.plan_hash);
+  const total = asNumber(resumen.coste_total);
+  return (
+    <div data-edit-kind={MULTIPOINT_CAMPAIGN_HITL_TOOL} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Body>
+        <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>{t("systems.hitl.multipoint.title")}</span>{" "}
+        <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>{asString(p.ref)}</span>
+      </Body>
+      <Notice tone="warn">{t("systems.hitl.multipoint.costly")}</Notice>
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              {(["mode", "action", "cost", "detail"] as const).map((c) => (
+                <th key={c} style={{ ...labelStyle, textAlign: "left", padding: "4px 8px" }}>
+                  {t(`systems.hitl.multipoint.cols.${c}`)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {modos.map((m, i) => {
+              const accion = asString(m.accion);
+              const mid = asString(m.mode_id);
+              const nombre = asString(m.nombre);
+              return (
+                <tr key={`${i}-${mid}`} data-multipoint-mode={mid} style={{ borderTop: "1px solid var(--border)" }}>
+                  <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                    <span style={textStyle}>{nombre || mid}</span> <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{mid}</span>
+                  </td>
+                  <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                    <Badge tone={accion === "reintentar" ? "warn" : "dim"}>
+                      {MULTIPOINT_ACTIONS.has(accion) ? t(`systems.multipoint.actions.${accion}`) : accion || "—"}
+                    </Badge>
+                  </td>
+                  <td style={{ padding: "6px 8px", verticalAlign: "top", ...monoStyle, color: "var(--ink-primary)" }}>{valueText(m.coste_estimado)}</td>
+                  <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                    <MultipointModeDetail m={m} t={t} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <span data-multipoint-total-cost="" style={{ ...textStyle, fontWeight: 600 }}>
+        {t("systems.hitl.multipoint.totalCost", { cost: total === null ? "—" : total })}
+      </span>
+      {deriva.length ? (
+        <Block label={t("agent.campaignRun.drift", { n: deriva.length })}>
+          <span data-multipoint-drift="" style={{ ...monoStyle, color: "var(--warning)" }}>
+            {t("systems.hitl.multipoint.drift", { leaves: deriva.join(", ") })}
+          </span>
+          <Notice tone="warn">{t("agent.campaignRun.driftNotice")}</Notice>
+        </Block>
+      ) : (
+        <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{t("systems.hitl.multipoint.noDrift")}</span>
+      )}
+      <Warnings raw={resumen.avisos} t={t} label={t("systems.hitl.multipoint.warnings")} />
+      {planHash ? <span style={{ ...monoStyle, color: "var(--ink-dim)" }}>{t("systems.hitl.multipoint.planHash", { hash: planHash.slice(0, 12) })}</span> : null}
     </div>
   );
 }

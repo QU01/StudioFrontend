@@ -49,6 +49,11 @@ import {
   parseOptionalInt,
   authoringStorageKey,
   serverDraftTarget,
+  // 22-22 (FE-CR-01, D-464, D-463)
+  isUntyped20,
+  parseLocalDraft,
+  reconcileLocalDraft,
+  serializeLocalDraft,
   type AuthoringMode,
   type FormSection,
   type SystemForm,
@@ -2235,6 +2240,74 @@ function toySpec22(): SystemSpecJson {
   // Un formulario sin origen siempre usa la clave del sistema nuevo: por eso ReviewView recibe
   // `draftStorageKey` en el modo `draft-new`.
   assert.notEqual(formDraftKey({ ...emptyForm(), registryName: "demo" }), authoringStorageKey(modeDraftNew));
+}
+
+// Sobre del borrador local con la revisión del servidor (22-22, FE-CR-01, D-464).
+{
+  const form = load(toySpec20());
+  const con4 = parseLocalDraft(serializeLocalDraft(form, 4));
+  assert.ok(con4);
+  assert.deepEqual(con4.form, parseDraft(serializeDraft(form)), "el formulario sale igual que con parseDraft");
+  assert.equal(con4.serverRev, 4);
+  const sinRev = parseLocalDraft(serializeLocalDraft(form, null));
+  assert.ok(sinRev);
+  assert.equal(sinRev.serverRev, null);
+  const cero = parseLocalDraft(serializeLocalDraft(form, 0));
+  assert.ok(cero);
+  assert.equal(cero.serverRev, 0);
+  // Un borrador de antes de este cambio (sin `server_rev`) se lee con `serverRev: null`.
+  const antiguo = parseLocalDraft(serializeDraft(form));
+  assert.ok(antiguo);
+  assert.equal(antiguo.serverRev, null);
+  assert.equal(canon(specFromForm(antiguo.form)), canon(specFromForm(form)));
+  // `server_rev` alterado: negativo, fraccionario o no numérico → `null`.
+  for (const raw of [-1, 2.5, "3", true, null, {}]) {
+    const r = parseLocalDraft(JSON.stringify({ schema: 5, form, server_rev: raw }));
+    assert.ok(r, `server_rev=${JSON.stringify(raw)}`);
+    assert.equal(r.serverRev, null, `server_rev=${JSON.stringify(raw)}`);
+  }
+  // Lo que parseDraft rechaza también lo rechaza parseLocalDraft.
+  assert.equal(parseLocalDraft("no es json"), null);
+  assert.equal(parseLocalDraft(JSON.stringify({ schema: 99, form, server_rev: 1 })), null);
+  assert.equal(parseLocalDraft(JSON.stringify({ schema: 5, server_rev: 1 })), null);
+  // serializeDraft no cambia: la comprobación de cambios sin guardar sigue comparando sólo el formulario.
+  assert.equal(serializeDraft(form), JSON.stringify({ schema: 5, form }));
+  assert.equal(serializeDraft(con4.form), serializeDraft(sinRev.form));
+}
+
+// Reconciliación con la revisión actual del borrador del servidor (22-22, FE-CR-01, D-464).
+{
+  assert.deepEqual(reconcileLocalDraft(3, 3), { status: "same", baseRev: 3 });
+  assert.deepEqual(reconcileLocalDraft(3, 4), { status: "stale", baseRev: 3 });
+  assert.deepEqual(reconcileLocalDraft(null, 2), { status: "stale", baseRev: 0 });
+  assert.deepEqual(reconcileLocalDraft(5, 2), { status: "stale", baseRev: 5 });
+  // Sin borrador del servidor no hay nada que pisar (y uno creado entre medias sigue dando 409).
+  assert.deepEqual(reconcileLocalDraft(4, 0), { status: "same", baseRev: 0 });
+  assert.deepEqual(reconcileLocalDraft(null, 0), { status: "same", baseRev: 0 });
+  assert.deepEqual(reconcileLocalDraft(0, 1), { status: "stale", baseRev: 0 });
+}
+
+// 2.0 sin tipar (22-22, D-463, D-448): gemela de `spec.is_untyped_2_0`.
+{
+  const s20 = toySpec20();
+  assert.ok(s20.interfaces.length > 0);
+  const sinTipar: SystemSpecJson = { ...s20, ports: undefined, interfaces: s20.interfaces.map((i) => ({ ...i })) };
+  delete sinTipar.ports;
+  assert.equal(isUntyped20(sinTipar), true, "2.0 con interfaces y sin puertos");
+  assert.equal(isUntyped20({ ...sinTipar, ports: [] }), true, "ports vacío cuenta como ausente");
+  // El flujo de una interfaz no cambia el resultado.
+  assert.equal(isUntyped20({ ...sinTipar, interfaces: sinTipar.interfaces.map((i) => ({ ...i, flujo: "material" })) }), true);
+  assert.equal(isUntyped20({ ...sinTipar, interfaces: sinTipar.interfaces.map((i) => ({ ...i, from_port: null, to_port: null })) }), true);
+  // 1.0 y 1.1 nunca.
+  assert.equal(isUntyped20(toySpec()), false);
+  assert.equal(isUntyped20(toySpec11()), false);
+  // Un puerto o una interfaz cableada lo descartan.
+  assert.equal(
+    isUntyped20({ ...sinTipar, ports: [{ id: "P-001", nombre: "Salida", node_id: "comp_a", direccion: "out" } as never] }),
+    false,
+  );
+  assert.equal(isUntyped20({ ...sinTipar, interfaces: [{ ...sinTipar.interfaces[0], from_port: "P-001" }] }), false);
+  assert.equal(isUntyped20({ ...sinTipar, interfaces: [{ ...sinTipar.interfaces[0], to_port: "P-002" }] }), false);
 }
 
 console.log("systems-form: OK");

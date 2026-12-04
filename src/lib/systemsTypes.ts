@@ -80,6 +80,8 @@ export interface RequirementJson {
   moe_ids?: string[];
   /** 2.0 (fase 21, D-434): funciones que lo cumplen; puede enlazarse a la función padre. */
   function_ids?: string[];
+  /** 2.0 (fase 23, D-469): modos en que aplica; sin ellos, en todos los modos activos. */
+  mode_ids?: string[];
   [key: string]: unknown;
 }
 
@@ -100,9 +102,9 @@ export interface NeedJson {
 
 // ── Esquema 2.0 (fase 20, SYS-44..47; espejo de forma de qse_core/spec20.py) ──
 //
-// Todo opcional y abierto con `[key: string]: unknown`: las secciones de las fases 21–26 (functions,
-// modes, relations…) y los campos que el formulario no edita (`mode_ids` de un escenario, `doi` o
-// `pagina` de una fuente) viajan intactos (D-412).
+// Todo opcional y abierto con `[key: string]: unknown`: las secciones de las fases 24–26 (relations,
+// variants…) y los campos que el formulario no edita (`doi` o `pagina` de una fuente) viajan intactos
+// (D-412).
 
 /** Estado de un interesado: nunca se borra, se retira. */
 export type EstadoActivo = "activo" | "retirado";
@@ -162,7 +164,10 @@ export interface MoeJson {
   [key: string]: unknown;
 }
 
-/** Escenario ConOps; el orden de `pasos` es significativo (2.0). `mode_ids` es de la fase 23. */
+/**
+ * Escenario ConOps; el orden de `pasos` es significativo (2.0). `mode_ids` (fase 23, D-466..D-468) son
+ * hitos ORDENADOS que pueden repetirse (`[M-NOM, M-ESP, M-NOM]`): nunca se ordenan ni se deduplican.
+ */
 export interface ScenarioJson {
   id: string;
   nombre: string;
@@ -291,7 +296,324 @@ export interface SystemSpecJson {
   ports?: PortJson[];
   external_components?: ExternalComponentJson[];
   integration_steps?: IntegrationStepJson[];
+  // 2.0, fase 23 (SYS-56): modos de operación y transiciones.
+  modes?: SystemModeJson[];
+  mode_transitions?: ModeTransitionJson[];
   [key: string]: unknown;
+}
+
+// ── Comportamiento por modos y estados (2.0, fase 23; espejo de qse_core/spec20.py y de
+//    backend/app/services/systems/behavior.py::build_behavior_view) ──
+
+/** Modo de operación (`SystemMode`). Las condiciones con unidad van en `magnitudes`. */
+export interface SystemModeJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  /** Sin él, `false`. Exactamente un modo activo debe ser inicial (D-465). */
+  inicial?: boolean;
+  /** Escalares sin unidad (número finito o texto). */
+  punto_operacion?: Record<string, number | string>;
+  magnitudes?: NamedQuantityJson[];
+  estado?: EstadoRequisito | null;
+  [key: string]: unknown;
+}
+
+/** Transición entre modos (`ModeTransition`); `guard` es texto y no se evalúa. */
+export interface ModeTransitionJson {
+  id: string;
+  from_mode: string;
+  to_mode: string;
+  /** Sin él, `""`: una transición activa sin disparador da `transicion_sin_disparador`. */
+  trigger?: string;
+  guard?: string;
+  descripcion?: string;
+  [key: string]: unknown;
+}
+
+/** Riesgo 2.0 (`Risk20`): el de 1.0 limitado a modos (fase 23, SYS-59) y ligado a funciones. */
+export interface Risk20Json {
+  id: string;
+  descripcion?: string;
+  p?: number;
+  i?: number;
+  node_id?: string | null;
+  req_id?: string | null;
+  estado?: string;
+  /** Sin ellos (o vacíos), el riesgo aplica en todos los modos. */
+  mode_ids?: string[];
+  function_ids?: string[];
+  [key: string]: unknown;
+}
+
+/**
+ * Evento del registro de riesgos (`POST /risks`, `RiskEventRequest`; D-298). Sin autor: sale del JWT
+ * (D-301). `mode_ids` (fase 23, SYS-59) sólo en `crear` o `puntuar` de una 2.0; una lista vacía cuenta
+ * como enviada (deja el riesgo en todos los modos), así que se omite cuando no se quiere tocar.
+ */
+export interface RiskEventRequest {
+  accion: string;
+  riesgo_id: string;
+  motivo: string;
+  p?: number | null;
+  i?: number | null;
+  descripcion?: string | null;
+  node_id?: string | null;
+  req_id?: string | null;
+  mode_ids?: string[];
+}
+
+/** Entrada del registro de riesgos tal cual la devuelve el servidor tras anotarla. */
+export interface RiskEventEntry {
+  seq?: number;
+  sha256?: string;
+  autor?: string | null;
+  [key: string]: unknown;
+}
+
+export type BehaviorFunctionOrigin = "explicito" | "heredada" | "global";
+
+/** Función activa en un modo: explícita, heredada de un antecesor o global (sin `mode_ids`). */
+export interface BehaviorActiveFunction {
+  id: string;
+  nombre: string;
+  origen: BehaviorFunctionOrigin;
+  /** Función hoja activa sin cadena a un componente (aviso `funcion_activa_sin_componente`). */
+  sin_componente: boolean;
+}
+
+/** Requisito que aplica en un modo: explícito (`mode_ids`) o global (sin `mode_ids`, D-469). */
+export interface BehaviorApplicableRequirement {
+  id: string;
+  origen: "explicito" | "global";
+  /** Tiene `quantity`: sólo estos hacen obligatorio el modo en la campaña multipunto. */
+  cuantitativo: boolean;
+}
+
+/** Modo activo con lo que lo explica (`comportamiento.modos[]`). */
+export interface BehaviorModeView {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  inicial: boolean;
+  estado: EstadoRequisito | null;
+  punto_operacion: Record<string, number | string>;
+  magnitudes: NamedQuantityJson[];
+  funciones_activas: BehaviorActiveFunction[];
+  requisitos_aplicables: BehaviorApplicableRequirement[];
+  /** Escenarios vigentes que pasan por el modo como hito. */
+  escenarios: string[];
+  /** Riesgos vigentes que aplican en el modo (del registro de riesgos en una 2.0). */
+  riesgos: string[];
+  obligatorio_campana: boolean;
+  /** Sólo si hay resumen multipunto con ese modo. */
+  veredicto_modo?: unknown;
+}
+
+/** Transición tal cual en el spec más `activa` (sus dos extremos son modos activos). */
+export interface BehaviorTransitionView extends ModeTransitionJson {
+  activa: boolean;
+}
+
+export type BehaviorLegEstado = "ok" | "sin_camino" | "no_evaluable";
+
+export interface BehaviorScenarioLeg {
+  desde: string;
+  hasta: string;
+  estado: BehaviorLegEstado;
+}
+
+/** Tramos de un escenario sobre sus hitos CRUDOS (orden y repeticiones del spec). */
+export interface BehaviorScenarioLegs {
+  scenario_id: string;
+  mode_ids: string[];
+  tramos: BehaviorScenarioLeg[];
+}
+
+export interface BehaviorView {
+  modos: BehaviorModeView[];
+  transiciones: BehaviorTransitionView[];
+  /** `null` salvo que haya exactamente un modo inicial activo. */
+  modo_inicial: string | null;
+  modos_obligatorios: string[];
+  modos_inalcanzables: string[];
+  escenarios_tramos: BehaviorScenarioLegs[];
+  /** Resumen de la última campaña multipunto (forma de 23-03/23-04); `null` sin campaña. */
+  campana_multipunto: MultipointVerdictSummary | Record<string, unknown> | null;
+}
+
+/**
+ * `GET /api/systems/{name}/{version}/behavior` (23-01, SYS-56). En 1.0 y 1.1 `comportamiento` es
+ * `null` y llega `mensaje`.
+ */
+export interface BehaviorViewResponse {
+  ref: string;
+  sys_schema_version: string | null;
+  comportamiento: BehaviorView | null;
+  mensaje?: string;
+}
+
+// ── Campaña multipunto (fase 23, SYS-57, D-473..D-480) ──
+//
+// Contrato JSON fijado entre olas (23-03, 23-04, 23-05): las claves son SIEMPRE `multipoint_id` y
+// `modos` (nunca `mpid` ni `puntos`), y los errores de un plan van en `errores`.
+
+export type MultipointModeAction = "ejecutar" | "heredar" | "reintentar";
+export type MultipointVerdict = "cumple" | "no_cumple" | "no_evaluable";
+
+/** Baseline de una campaña multipunto: `{name, version}` (el sha256 no es obligatorio aquí). */
+export interface MultipointBaselineRef {
+  name: string;
+  version: string;
+  sha256?: string;
+}
+
+/** Corrida de la que se hereda un modo (D-477, D-480: mismo `mode_id`). */
+export interface MultipointModeOrigin {
+  multipoint_id: string;
+  baseline: MultipointBaselineRef;
+  bundle_sha256: string;
+  mode_id: string;
+}
+
+/** Intento anterior de un punto (D-479: el reintento conserva su causa). */
+export interface MultipointAttemptRecord {
+  multipoint_id: string;
+  baseline: MultipointBaselineRef;
+  estado: string;
+  causa: string;
+  terminada_en?: string | null;
+}
+
+/** Un modo del plan multipunto: qué se hará con él y cuánto cuesta. */
+export interface MultipointModePlan {
+  mode_id: string;
+  nombre: string;
+  accion: MultipointModeAction;
+  motivo: string;
+  coste_estimado: number;
+  allocation_sha256?: string | null;
+  origen?: MultipointModeOrigin | null;
+  veredicto_heredado?: "cumple" | "no_cumple" | null;
+  requisitos_incumplidos: string[];
+  intento_anterior?: MultipointAttemptRecord | null;
+  historial_intentos: MultipointAttemptRecord[];
+  deriva?: unknown[];
+}
+
+/** `POST /multipoint-campaigns/plan`. Sale 200 aunque no sea lanzable (como `POST /campaigns/plan`). */
+export interface MultipointCampaignPlan {
+  schema: string;
+  lanzable: boolean;
+  plan_hash: string;
+  baseline: MultipointBaselineRef;
+  modos: MultipointModePlan[];
+  coste_total: number;
+  deriva: unknown[];
+  /** Hallazgos que impiden lanzar (`sin_modos_cuantitativos`, `traza_enlace_roto`…). */
+  errores: Finding[];
+  avisos: Finding[];
+}
+
+/** Sobrescrituras de un modo (`ModeOverrideRequest`). */
+export interface MultipointModeOverride {
+  plantillas?: Record<string, unknown>;
+  valores_iniciales?: Record<string, number>;
+  tolerancias?: Record<string, number>;
+}
+
+/** Petición de plan (`MultipointCampaignRequest`): la de `CampaignRequest` más `por_modo`. */
+export interface MultipointCampaignRequest extends Omit<CampaignRequest, "allocation_sha256"> {
+  por_modo?: Record<string, MultipointModeOverride>;
+  allocation_sha256?: string | null;
+}
+
+/** Lanzamiento con el hash del plan confirmado y la deriva aceptada (`MultipointLaunchRequest`). */
+export interface MultipointLaunchRequest extends MultipointCampaignRequest {
+  plan_hash: string;
+  aceptar_deriva?: Record<string, string>;
+}
+
+/** Resultado de un modo en una campaña multipunto. */
+export interface MultipointModeResult {
+  mode_id: string;
+  nombre: string;
+  accion: MultipointModeAction;
+  /** `cumple`, `no_cumple`, `no_evaluable`, o un estado de punto en marcha. */
+  estado: string;
+  causa?: string | null;
+  requisitos_incumplidos: string[];
+  origen?: MultipointModeOrigin | null;
+  bundle_sha256?: string | null;
+  historial_intentos: MultipointAttemptRecord[];
+  [key: string]: unknown;
+}
+
+/** Veredicto agregado (D-475, D-476): `cobertura_parcial` si falta evidencia obligatoria. */
+export interface MultipointVerdictSummary {
+  veredicto_global: MultipointVerdict;
+  cobertura_parcial: boolean;
+  modos_obligatorios: string[];
+  modos_cumple: string[];
+  modos_no_cumple: string[];
+  modos_pendientes: string[];
+  requisitos_incumplidos: string[];
+  [key: string]: unknown;
+}
+
+/** Estado de una campaña multipunto (`GET /multipoint-campaigns/{multipoint_id}`). */
+export interface MultipointCampaignStatus {
+  multipoint_id: string;
+  baseline: MultipointBaselineRef;
+  estado: string;
+  plan_hash: string;
+  lanzada_por?: string | null;
+  creada_en: string;
+  terminada_en?: string | null;
+  modos: Record<string, MultipointModeResult>;
+  resumen: MultipointVerdictSummary | null;
+  [key: string]: unknown;
+}
+
+/** Respuesta 202 de `POST /multipoint-campaigns` (23-04). */
+export interface MultipointLaunchResponse {
+  multipoint_id: string;
+  estado: string;
+  plan_hash: string;
+  modos: Record<string, MultipointModeResult> | MultipointModePlan[] | string[];
+  [key: string]: unknown;
+}
+
+/** Bundle sellado de una campaña multipunto (`GET /multipoint-campaigns/{multipoint_id}/bundle`). */
+export interface MultipointCampaignBundle {
+  schema: string;
+  multipoint_id: string;
+  baseline: MultipointBaselineRef;
+  plan_hash: string;
+  lanzada_por?: string | null;
+  estado: string;
+  creada_en: string;
+  terminada_en: string | null;
+  modos: Record<string, MultipointModeResult>;
+  resumen: MultipointVerdictSummary;
+  sha256: string;
+}
+
+/**
+ * Carga de la tarjeta HITL de `system_multipoint_campaign_run` (23-05, D-479): el resumen va ANIDADO en
+ * `resumen`; nunca `modos` en la raíz. La valida `unreadableMultipointHitl` antes de aprobar.
+ */
+export interface MultipointRunHitlPayload {
+  kind: "system_multipoint_campaign_run";
+  ref: string;
+  plan_hash: string;
+  request_sha256: string;
+  resumen: {
+    modos: MultipointModePlan[];
+    coste_total: number;
+    deriva_aceptada: string[];
+    avisos: Array<string | Record<string, unknown>>;
+  };
 }
 
 // ── Puertos, hojas sin modelo e integración (2.0, fase 22; espejo de qse_core/spec20.py) ──
@@ -375,7 +697,10 @@ export interface SystemFunctionJson {
   parent_id?: string | null;
   entradas?: FunctionFlowJson[];
   salidas?: FunctionFlowJson[];
-  /** Fase 23: hoy sólo se valida su forma (avisa `seccion_fase_inactiva`). */
+  /**
+   * Fase 23 (D-471, D-472): modos en que está activa. Sin ellos hereda los del antecesor más cercano que
+   * los declare (o todos); los de una subfunción deben estar dentro de los efectivos del padre.
+   */
   mode_ids?: string[];
   estado?: EstadoRequisito | null;
   [key: string]: unknown;
@@ -854,7 +1179,10 @@ export type DiffSectionName =
   // 2.0, fase 22
   | "ports"
   | "external_components"
-  | "integration_steps";
+  | "integration_steps"
+  // 2.0, fase 23
+  | "modes"
+  | "mode_transitions";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */
@@ -1219,6 +1547,24 @@ export interface VcrmRow {
   // Sólo en una baseline 1.1 (la fila de una 1.0 no lleva estas claves, D-396).
   metodo_previsto?: string | null;
   casos?: VcrmCaseRow[];
+  /**
+   * Sólo en una 2.0 con modos y campaña multipunto (23-04, D-469): el juicio de cada modo obligatorio en
+   * que aplica el requisito; la fila lleva el peor (`falla` < `no_evaluable` < `abierto` < `pasa`).
+   */
+  por_modo?: VcrmModeCheck[];
+}
+
+/** Juicio de un requisito cuantitativo en un modo (`por_modo[]` de una fila de la VCRM, 23-04). */
+export interface VcrmModeCheck {
+  mode_id: string;
+  estado: VcrmEstado;
+  causa: string | null;
+  valor: number | null;
+  limite: number | null;
+  margin: number | null;
+  /** Corrida de la que sale el juicio si el modo se heredó (D-477). */
+  origen: MultipointModeOrigin | Record<string, unknown> | null;
+  [key: string]: unknown;
 }
 
 export interface TpmElement {
@@ -1293,6 +1639,8 @@ export interface Verdict {
   aprobacion: ApprovalStatus;
   /** Matriz de Validación; sólo la trae una baseline 2.0 (en 1.0 y 1.1 la clave no existe). */
   validacion?: ValidationMatrix | null;
+  /** Veredicto multipunto; sólo en una 2.0 con modos activos (23-04, D-475, D-476). */
+  comportamiento?: MultipointVerdictSummary | null;
 }
 
 // ── Matriz de Validación (2.0; espejo de services/systems/validation_matrix.py) ──

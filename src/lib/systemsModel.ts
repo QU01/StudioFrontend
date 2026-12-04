@@ -246,6 +246,21 @@ export const SYSTEM_RULES = [
   "evidencia_sin_localizador",
   "ciclo_integracion",
   "hoja_externa_sin_firma",
+  // Fase 23 (2.0): comportamiento por modos y estados, escenarios y campaña multipunto (SYS-56..SYS-59).
+  // P2 y avisos de `app/systems/behavior.py` (23-01).
+  "modo_inalcanzable",
+  "transicion_sin_disparador",
+  "modo_sin_requisitos",
+  "funcion_activa_sin_componente",
+  "modo_inicial_faltante",
+  "modo_inicial_duplicado",
+  "escenario_tramo_sin_camino",
+  "funcion_modo_fuera_de_padre",
+  "requisito_modo_sin_funcion",
+  // Plan, puertas y veredicto multipunto (23-03/23-04, D-475, D-476, pregunta abierta 1 resuelta).
+  "modo_sin_evidencia",
+  "cobertura_parcial",
+  "sin_modos_cuantitativos",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -2023,4 +2038,203 @@ export function unreadableDraftBlocks(payload: Record<string, unknown>): DraftRe
   if ("hoja_externa" in payload && !readableHojaExterna(payload.hoja_externa)) out.push("hoja_externa");
   if ("integracion" in payload && !readableIntegracion(payload.integracion)) out.push("integracion");
   return out;
+}
+
+// ── Comportamiento por modos y estados (fase 23; SYS-56..SYS-59, D-465..D-480) ──────────────
+
+/** Nodo de la máquina de estados ya colocado: `layer` es la columna y `index` la fila dentro de ella. */
+export interface StateMachineNode {
+  id: string;
+  layer: number;
+  index: number;
+  x: number;
+  y: number;
+  inicial: boolean;
+}
+
+/**
+ * Arista entre dos modos colocados. `back` si vuelve a una columna anterior o a la misma (ciclos), `self`
+ * si es un bucle sobre el mismo modo; la vista dibuja esas dos como curvas.
+ */
+export interface StateMachineEdge {
+  id: string;
+  from: string;
+  to: string;
+  back: boolean;
+  self: boolean;
+}
+
+export interface StateMachineLayout {
+  nodes: StateMachineNode[];
+  edges: StateMachineEdge[];
+  width: number;
+  height: number;
+}
+
+export interface StateMachineLayoutOptions {
+  colGap?: number;
+  rowGap?: number;
+  margin?: number;
+}
+
+/**
+ * Coloca la máquina de estados de la Pantalla 5 por capas, sin dependencias y de forma determinista
+ * (mismo spec → mismas coordenadas). Recorrido en anchura desde los modos iniciales (o desde el primero
+ * declarado si no hay ninguno); los vecinos se visitan en el orden de declaración de las transiciones.
+ * Lo que queda sin visitar (modos inalcanzables o componentes desconectados) se coloca después, empezando
+ * por el primero declarado que falte, en columnas nuevas a la derecha: un ciclo nunca hace bucle infinito
+ * porque cada modo se visita una vez. Ids repetidos: manda la primera aparición; una transición con un
+ * extremo desconocido no se dibuja (el enlace roto lo juzga el validador).
+ */
+export function layoutStateMachine(
+  modes: readonly { id: string; inicial?: boolean | null }[],
+  transitions: readonly { id?: string; from_mode: string; to_mode: string }[],
+  options: StateMachineLayoutOptions = {},
+): StateMachineLayout {
+  const colGap = options.colGap ?? 220;
+  const rowGap = options.rowGap ?? 110;
+  const margin = options.margin ?? 40;
+  const order: string[] = [];
+  const initial = new Map<string, boolean>();
+  for (const m of modes) {
+    if (typeof m.id !== "string" || initial.has(m.id)) continue;
+    order.push(m.id);
+    initial.set(m.id, m.inicial === true);
+  }
+  const known = new Set(order);
+  const adjacency = new Map<string, string[]>(order.map((id) => [id, []]));
+  const edges: StateMachineEdge[] = [];
+  transitions.forEach((t, i) => {
+    if (!known.has(t.from_mode) || !known.has(t.to_mode)) return;
+    adjacency.get(t.from_mode)!.push(t.to_mode);
+    edges.push({ id: typeof t.id === "string" && t.id !== "" ? t.id : `#${i}`, from: t.from_mode, to: t.to_mode, back: false, self: false });
+  });
+  const layerOf = new Map<string, number>();
+  const layers: string[][] = [];
+  const place = (id: string, layer: number) => {
+    layerOf.set(id, layer);
+    (layers[layer] ??= []).push(id);
+  };
+  const bfs = (seeds: string[], startLayer: number) => {
+    const queue: string[] = [];
+    for (const s of seeds) {
+      if (layerOf.has(s)) continue;
+      place(s, startLayer);
+      queue.push(s);
+    }
+    for (let head = 0; head < queue.length; head += 1) {
+      const cur = queue[head];
+      const next = layerOf.get(cur)! + 1;
+      for (const n of adjacency.get(cur) ?? []) {
+        if (layerOf.has(n)) continue;
+        place(n, next);
+        queue.push(n);
+      }
+    }
+  };
+  const roots = order.filter((id) => initial.get(id));
+  bfs(roots.length > 0 ? roots : order.slice(0, 1), 0);
+  for (const id of order) {
+    if (!layerOf.has(id)) bfs([id], layers.length);
+  }
+  const nodes: StateMachineNode[] = [];
+  layers.forEach((ids, layer) => {
+    ids.forEach((id, index) => {
+      nodes.push({ id, layer, index, x: margin + layer * colGap, y: margin + index * rowGap, inicial: initial.get(id) === true });
+    });
+  });
+  for (const e of edges) {
+    e.self = e.from === e.to;
+    e.back = !e.self && layerOf.get(e.to)! <= layerOf.get(e.from)!;
+  }
+  const rows = layers.reduce((mx, l) => Math.max(mx, l.length), 0);
+  return {
+    nodes,
+    edges,
+    width: layers.length === 0 ? 0 : margin * 2 + (layers.length - 1) * colGap,
+    height: rows === 0 ? 0 : margin * 2 + (rows - 1) * rowGap,
+  };
+}
+
+export type MultipointVerdictTone = "success" | "error" | "warning" | "neutral";
+
+/**
+ * Tono Studio del veredicto multipunto (D-475, D-476): «No cumple» manda (error) aunque falte evidencia;
+ * «No evaluable» es aviso; «Cumple» sólo es verde sin cobertura parcial (con ella, aviso: nunca se
+ * enseña en verde un veredicto incompleto). Cualquier otro valor, neutro.
+ */
+export function multipointVerdictTone(
+  veredictoGlobal: string | null | undefined,
+  coberturaParcial: boolean | null | undefined,
+): MultipointVerdictTone {
+  if (veredictoGlobal === "no_cumple") return "error";
+  if (veredictoGlobal === "no_evaluable") return "warning";
+  if (veredictoGlobal === "cumple") return coberturaParcial === true ? "warning" : "success";
+  return "neutral";
+}
+
+const MULTIPOINT_ACTIONS: readonly string[] = ["ejecutar", "heredar", "reintentar"];
+
+function nonEmptyString(v: unknown): v is string {
+  return typeof v === "string" && v.trim() !== "";
+}
+
+function finiteNonNegative(v: unknown): boolean {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+function isStringList(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+function nullOrRecord(v: unknown): boolean {
+  return v === undefined || v === null || isPlainRecord(v);
+}
+
+/** Motivo por el que una fila de `resumen.modos` no se puede enseñar, o `null`. */
+function unreadableMultipointMode(m: unknown, i: number): string | null {
+  const at = `resumen.modos[${i}]`;
+  if (!isPlainRecord(m)) return at;
+  if (!nonEmptyString(m.mode_id)) return `${at}.mode_id`;
+  if (typeof m.accion !== "string" || !MULTIPOINT_ACTIONS.includes(m.accion)) return `${at}.accion`;
+  if (!finiteNonNegative(m.coste_estimado)) return `${at}.coste_estimado`;
+  // Un modo heredado tiene que decir de qué corrida sale (D-477, D-480); si no, la persona aprobaría a ciegas.
+  if (m.accion === "heredar" && !isPlainRecord(m.origen)) return `${at}.origen`;
+  if (!nullOrRecord(m.origen)) return `${at}.origen`;
+  if (!nullOrRecord(m.intento_anterior)) return `${at}.intento_anterior`;
+  if (m.historial_intentos !== undefined && !isRecordList(m.historial_intentos)) return `${at}.historial_intentos`;
+  if (m.requisitos_incumplidos !== undefined && !isStringList(m.requisitos_incumplidos)) return `${at}.requisitos_incumplidos`;
+  return null;
+}
+
+/**
+ * Motivo (corto, la ruta del campo) por el que la carga de la tarjeta HITL de
+ * `system_multipoint_campaign_run` (23-05, D-479) no se puede leer, o `null` si es legible. Contrato fijo:
+ * `{kind, ref, plan_hash, request_sha256, resumen: {modos, coste_total, deriva_aceptada, avisos}}`, con el
+ * resumen ANIDADO (unos `modos` en la raíz son ilegibles). Cada modo trae `mode_id`, una `accion` de
+ * `ejecutar`/`heredar`/`reintentar` y un `coste_estimado` finito ≥ 0; `coste_total` también.
+ *
+ * Misma dirección segura del fallo que `unreadableDraftBlocks` (D-115, FE-CR-02): la puerta de aprobación y
+ * el cuerpo de la tarjeta usan esta función, así que una forma rara bloquea la aprobación en vez de ocultar
+ * el coste, el origen de lo heredado o la deriva. Pura: sin React, i18n ni DOM.
+ */
+export function unreadableMultipointHitl(payload: unknown): string | null {
+  if (!isPlainRecord(payload)) return "payload";
+  if (payload.kind !== "system_multipoint_campaign_run") return "kind";
+  if (!nonEmptyString(payload.ref)) return "ref";
+  if (!nonEmptyString(payload.plan_hash)) return "plan_hash";
+  if (!nonEmptyString(payload.request_sha256)) return "request_sha256";
+  const resumen = payload.resumen;
+  if (!isPlainRecord(resumen)) return "resumen";
+  if (!Array.isArray(resumen.modos) || resumen.modos.length === 0) return "resumen.modos";
+  for (let i = 0; i < resumen.modos.length; i += 1) {
+    const why = unreadableMultipointMode(resumen.modos[i], i);
+    if (why) return why;
+  }
+  if (!finiteNonNegative(resumen.coste_total)) return "resumen.coste_total";
+  if (!isStringList(resumen.deriva_aceptada)) return "resumen.deriva_aceptada";
+  if (!Array.isArray(resumen.avisos) || !resumen.avisos.every((a) => typeof a === "string" || isPlainRecord(a))) {
+    return "resumen.avisos";
+  }
+  return null;
 }

@@ -82,6 +82,10 @@ import {
   pickMaxResidual,
   resolveIbdGraph,
   unreadableDraftBlocks,
+  // Fase 23
+  layoutStateMachine,
+  multipointVerdictTone,
+  unreadableMultipointHitl,
 } from "./systemsModel";
 import type { ResidualRow } from "./systemsTypes";
 
@@ -1813,6 +1817,187 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     "hoja_externa",
     "integracion",
   ]);
+}
+
+// ── Fase 23: reglas, máquina de estados, tono multipunto y tarjeta HITL multipunto ──────────
+
+{
+  const fase23 = [
+    "modo_inalcanzable",
+    "transicion_sin_disparador",
+    "modo_sin_requisitos",
+    "funcion_activa_sin_componente",
+    "modo_inicial_faltante",
+    "modo_inicial_duplicado",
+    "escenario_tramo_sin_camino",
+    "funcion_modo_fuera_de_padre",
+    "requisito_modo_sin_funcion",
+    "modo_sin_evidencia",
+    "cobertura_parcial",
+    "sin_modos_cuantitativos",
+  ];
+  const all: readonly string[] = SYSTEM_RULES;
+  for (const r of fase23) {
+    assert.ok(all.includes(r), `falta la regla ${r}`);
+    assert.equal(ruleCopyKey(r), `systems.rules.${r}`);
+  }
+  assert.equal(new Set(SYSTEM_RULES).size, SYSTEM_RULES.length, "sin reglas repetidas tras la fase 23");
+  // Las secciones de las fases 24–26 siguen avisando como inactivas.
+  assert.ok(all.includes("seccion_fase_inactiva"));
+}
+
+{
+  // Lineal con ciclo: INI → NOM → ESP → NOM (vuelta), y un bucle en ESP.
+  const modes = [
+    { id: "M-NOM" },
+    { id: "M-INI", inicial: true },
+    { id: "M-ESP" },
+    { id: "M-NOM" }, // repetido: manda la primera aparición
+  ];
+  const transitions = [
+    { id: "T1", from_mode: "M-INI", to_mode: "M-NOM" },
+    { id: "T2", from_mode: "M-NOM", to_mode: "M-ESP" },
+    { id: "T3", from_mode: "M-ESP", to_mode: "M-NOM" },
+    { id: "T4", from_mode: "M-ESP", to_mode: "M-ESP" },
+    { id: "T5", from_mode: "M-ESP", to_mode: "M-ROTO" }, // extremo desconocido: no se dibuja
+  ];
+  const a = layoutStateMachine(modes, transitions);
+  const b = layoutStateMachine(modes, transitions);
+  assert.deepEqual(a, b, "determinista");
+  const at = (id: string) => a.nodes.find((n) => n.id === id)!;
+  assert.equal(a.nodes.length, 3);
+  assert.deepEqual([at("M-INI").layer, at("M-NOM").layer, at("M-ESP").layer], [0, 1, 2]);
+  assert.equal(at("M-INI").inicial, true);
+  assert.deepEqual({ x: at("M-INI").x, y: at("M-INI").y }, { x: 40, y: 40 });
+  assert.deepEqual({ x: at("M-ESP").x, y: at("M-ESP").y }, { x: 40 + 2 * 220, y: 40 });
+  assert.deepEqual(a.edges.map((e) => e.id), ["T1", "T2", "T3", "T4"]);
+  const edge = (id: string) => a.edges.find((e) => e.id === id)!;
+  assert.equal(edge("T3").back, true);
+  assert.equal(edge("T3").self, false);
+  assert.equal(edge("T4").self, true);
+  assert.equal(edge("T4").back, false);
+  assert.equal(edge("T1").back, false);
+  assert.equal(a.width, 40 * 2 + 2 * 220);
+  assert.equal(a.height, 40 * 2);
+
+  // Desconectado e inalcanzable: sin iniciales arranca en el primero declarado; lo que falta va a la derecha.
+  const d = layoutStateMachine(
+    [{ id: "A" }, { id: "B" }, { id: "C" }, { id: "D" }],
+    [
+      { from_mode: "A", to_mode: "B" },
+      { from_mode: "A", to_mode: "D" },
+      { from_mode: "C", to_mode: "A" },
+    ],
+    { colGap: 100, rowGap: 50, margin: 10 },
+  );
+  const dl = (id: string) => d.nodes.find((n) => n.id === id)!;
+  assert.deepEqual([dl("A").layer, dl("B").layer, dl("D").layer, dl("C").layer], [0, 1, 1, 2]);
+  assert.deepEqual([dl("B").index, dl("D").index], [0, 1]);
+  assert.deepEqual({ x: dl("D").x, y: dl("D").y }, { x: 110, y: 60 });
+  assert.equal(d.edges.find((e) => e.from === "C")!.back, true, "C → A vuelve a una columna anterior");
+  assert.deepEqual(layoutStateMachine([], []), { nodes: [], edges: [], width: 0, height: 0 });
+  // Un anillo grande no se cuelga y cada modo sale una vez.
+  const ring = Array.from({ length: 200 }, (_, i) => ({ id: `M${i}` }));
+  const ringT = ring.map((m, i) => ({ from_mode: m.id, to_mode: ring[(i + 1) % ring.length].id }));
+  const big = layoutStateMachine(ring, ringT);
+  assert.equal(big.nodes.length, 200);
+  assert.equal(new Set(big.nodes.map((n) => n.id)).size, 200);
+  assert.equal(big.edges.filter((e) => e.back).length, 1);
+}
+
+{
+  // D-475: un incumplimiento manda aunque haya cobertura parcial; D-476: falta evidencia → no evaluable.
+  assert.equal(multipointVerdictTone("no_cumple", false), "error");
+  assert.equal(multipointVerdictTone("no_cumple", true), "error");
+  assert.equal(multipointVerdictTone("no_evaluable", true), "warning");
+  assert.equal(multipointVerdictTone("no_evaluable", false), "warning");
+  assert.equal(multipointVerdictTone("cumple", false), "success");
+  assert.equal(multipointVerdictTone("cumple", true), "warning", "nunca verde con cobertura parcial");
+  assert.equal(multipointVerdictTone(null, null), "neutral");
+  assert.equal(multipointVerdictTone("otro", undefined), "neutral");
+}
+
+{
+  const modo = (over: Record<string, unknown> = {}) => ({
+    mode_id: "M-NOM",
+    nombre: "Nominal",
+    accion: "ejecutar",
+    coste_estimado: 12,
+    origen: null,
+    veredicto_heredado: null,
+    requisitos_incumplidos: [],
+    intento_anterior: null,
+    historial_intentos: [],
+    ...over,
+  });
+  const valid = {
+    kind: "system_multipoint_campaign_run",
+    ref: "motor@1.2.0",
+    plan_hash: "a".repeat(64),
+    request_sha256: "b".repeat(64),
+    resumen: {
+      modos: [
+        modo(),
+        modo({
+          mode_id: "M-ARR",
+          accion: "heredar",
+          coste_estimado: 0,
+          origen: { multipoint_id: "mpc-0123456789ab", baseline: { name: "motor", version: "1.1.0" }, bundle_sha256: "c".repeat(64), mode_id: "M-ARR" },
+          veredicto_heredado: "no_cumple",
+          requisitos_incumplidos: ["REQ-T"],
+        }),
+        modo({
+          mode_id: "M-ESP",
+          accion: "reintentar",
+          intento_anterior: { multipoint_id: "mpc-0123456789ab", baseline: { name: "motor", version: "1.1.0" }, estado: "interrumpida", causa: "sandbox caído" },
+        }),
+      ],
+      coste_total: 24,
+      deriva_aceptada: ["comp_a"],
+      avisos: ["aviso", { regla: "x", mensaje: "y" }],
+    },
+  };
+  assert.equal(unreadableMultipointHitl(valid), null);
+  const without = (k: string) => Object.fromEntries(Object.entries(valid).filter(([key]) => key !== k));
+  const withResumen = (over: Record<string, unknown>) => ({ ...valid, resumen: { ...valid.resumen, ...over } });
+  const withMode = (over: Record<string, unknown>) => withResumen({ modos: [modo(over)] });
+  const cases: [unknown, string][] = [
+    [null, "payload"],
+    [[], "payload"],
+    [{ ...valid, kind: "system_campaign_run" }, "kind"],
+    [{ ...valid, ref: "" }, "ref"],
+    [without("plan_hash"), "plan_hash"],
+    [{ ...valid, plan_hash: "  " }, "plan_hash"],
+    [without("request_sha256"), "request_sha256"],
+    [without("resumen"), "resumen"],
+    // `modos` en la raíz, sin anidar: ilegible.
+    [{ ...without("resumen"), modos: valid.resumen.modos, coste_total: 24 }, "resumen"],
+    [{ ...valid, resumen: [] }, "resumen"],
+    [withResumen({ modos: [] }), "resumen.modos"],
+    [withResumen({ modos: "M-NOM" }), "resumen.modos"],
+    [withResumen({ modos: [null] }), "resumen.modos[0]"],
+    [withMode({ mode_id: "" }), "resumen.modos[0].mode_id"],
+    [withMode({ accion: "saltar" }), "resumen.modos[0].accion"],
+    [withMode({ accion: undefined }), "resumen.modos[0].accion"],
+    [withMode({ coste_estimado: -1 }), "resumen.modos[0].coste_estimado"],
+    [withMode({ coste_estimado: Number.NaN }), "resumen.modos[0].coste_estimado"],
+    [withMode({ coste_estimado: "3" }), "resumen.modos[0].coste_estimado"],
+    [withMode({ accion: "heredar", origen: null }), "resumen.modos[0].origen"],
+    [withMode({ origen: "mpc-1" }), "resumen.modos[0].origen"],
+    [withMode({ intento_anterior: "cayó" }), "resumen.modos[0].intento_anterior"],
+    [withMode({ historial_intentos: [1] }), "resumen.modos[0].historial_intentos"],
+    [withMode({ requisitos_incumplidos: [1] }), "resumen.modos[0].requisitos_incumplidos"],
+    [withResumen({ coste_total: Number.POSITIVE_INFINITY }), "resumen.coste_total"],
+    [withResumen({ coste_total: Number.NaN }), "resumen.coste_total"],
+    [withResumen({ coste_total: -5 }), "resumen.coste_total"],
+    [withResumen({ coste_total: undefined }), "resumen.coste_total"],
+    [withResumen({ deriva_aceptada: "comp_a" }), "resumen.deriva_aceptada"],
+    [withResumen({ avisos: null }), "resumen.avisos"],
+    [withResumen({ avisos: [3] }), "resumen.avisos"],
+  ];
+  for (const [bad, why] of cases) assert.equal(unreadableMultipointHitl(bad), why, JSON.stringify(bad));
+  // Un modo de coste cero y sin listas opcionales sigue siendo legible.
+  assert.equal(unreadableMultipointHitl(withResumen({ modos: [{ mode_id: "M", accion: "ejecutar", coste_estimado: 0 }], coste_total: 0 })), null);
 }
 
 console.log("systems-model: OK");

@@ -17,6 +17,7 @@ import type {
   ApprovalEntry,
   ArchitectureViewResponse,
   ApprovalStatus,
+  BehaviorViewResponse,
   CampaignMonitor,
   CampaignPlan,
   CampaignRequest,
@@ -32,8 +33,16 @@ import type {
   LaunchRequest,
   MigrateSpecResponse,
   MirrorVersion,
+  MultipointCampaignBundle,
+  MultipointCampaignPlan,
+  MultipointCampaignRequest,
+  MultipointCampaignStatus,
+  MultipointLaunchRequest,
+  MultipointLaunchResponse,
   N2Response,
   PublishSuccess,
+  RiskEventEntry,
+  RiskEventRequest,
   SystemDraftRecord,
   SystemSchemaResponse,
   SystemSpecJson,
@@ -206,6 +215,16 @@ export function getSystemN2(name: string, version: string): Promise<N2Response |
  */
 export function getSystemArchitecture(name: string, version: string): Promise<ArchitectureViewResponse | null> {
   return getJson<ArchitectureViewResponse>(`${versionUrl(name, version)}/architecture`);
+}
+
+/**
+ * Comportamiento por modos y estados (fase 23, SYS-56; `GET /behavior` de 23-01): modos con funciones y
+ * requisitos efectivos, transiciones, tramos de escenario, riesgos por modo y resumen multipunto. En 1.0
+ * y 1.1 llega `comportamiento: null` con `mensaje`. `null` si no hay sesión o falla (también el 409
+ * `registro_alterado` del registro de riesgos).
+ */
+export function getSystemBehavior(name: string, version: string): Promise<BehaviorViewResponse | null> {
+  return getJson<BehaviorViewResponse>(`${versionUrl(name, version)}/behavior`);
 }
 
 // ── Validación y publicación ─────────────────────────────────────────────────
@@ -522,6 +541,112 @@ export async function launchCampaign(
   return { ok: true, status: (await res.json()) as CampaignStatus };
 }
 
+// ── Campaña multipunto (fase 23, SYS-57; rutas de 23-04) ─────────────────────
+//
+// Contrato fijado entre olas: `multipoint_id` y `modos` (nunca `mpid` ni `puntos`); los errores de un
+// plan no lanzable llegan en `errores` con 200, como `POST /campaigns/plan`.
+
+function multipointUrl(name: string, version: string, multipointId?: string): string {
+  const base = `${versionUrl(name, version)}/multipoint-campaigns`;
+  return multipointId === undefined ? base : `${base}/${encodeURIComponent(multipointId)}`;
+}
+
+export type PlanMultipointCampaignResult =
+  | { ok: true; plan: MultipointCampaignPlan }
+  | { validationErrors: Finding[]; warnings: Finding[] }
+  | { conflict: Finding };
+
+/** Plan multipunto: qué modo se ejecuta, se hereda o se reintenta y cuánto cuesta (D-477..D-480). */
+export async function planMultipointCampaign(
+  name: string,
+  version: string,
+  req: MultipointCampaignRequest,
+): Promise<PlanMultipointCampaignResult> {
+  const res = await postJson(`${multipointUrl(name, version)}/plan`, req);
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, plan: (await res.json()) as MultipointCampaignPlan };
+}
+
+export type LaunchMultipointCampaignResult =
+  | { ok: true; launch: MultipointLaunchResponse }
+  | { conflict: Finding }
+  | { validationErrors: Finding[]; warnings: Finding[] };
+
+/** Lanza (202) con el `plan_hash` confirmado y la deriva aceptada; un hash obsoleto da 409. */
+export async function launchMultipointCampaign(
+  name: string,
+  version: string,
+  req: MultipointLaunchRequest,
+): Promise<LaunchMultipointCampaignResult> {
+  const res = await postJson(multipointUrl(name, version), req);
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, launch: (await res.json()) as MultipointLaunchResponse };
+}
+
+/** Campañas multipunto de la baseline. Tolerante: `null`. */
+export async function listMultipointCampaigns(name: string, version: string): Promise<MultipointCampaignStatus[] | null> {
+  const body = await getJson<{ campaigns?: MultipointCampaignStatus[] }>(multipointUrl(name, version));
+  if (!body) return null;
+  return Array.isArray(body.campaigns) ? body.campaigns : [];
+}
+
+/** Estado de una campaña multipunto, discriminando el fallo como el monitor (WR-01). */
+export function getMultipointCampaign(
+  name: string,
+  version: string,
+  multipointId: string,
+): Promise<MonitorRead<MultipointCampaignStatus>> {
+  return readJson<MultipointCampaignStatus>(multipointUrl(name, version, multipointId));
+}
+
+/** Bundle sellado: 409 `bundle_alterado` o `campana_en_marcha` llegan como `unreadable`. */
+export function getMultipointCampaignBundle(
+  name: string,
+  version: string,
+  multipointId: string,
+): Promise<MonitorRead<MultipointCampaignBundle>> {
+  return readJson<MultipointCampaignBundle>(`${multipointUrl(name, version, multipointId)}/bundle`);
+}
+
+export type MultipointActionResult<T> = { ok: true; data: T } | { conflict: Finding };
+
+async function multipointAction<T>(url: string): Promise<MultipointActionResult<T>> {
+  const res = await postJson(url, {});
+  if (res.status === 409 || res.status === 422) {
+    return { conflict: firstFinding(await readDetail(res), res.status) };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, data: (await res.json()) as T };
+}
+
+/** Cancelación cooperativa: el punto en marcha para y los pendientes no corren. */
+export function cancelMultipointCampaign(
+  name: string,
+  version: string,
+  multipointId: string,
+): Promise<MultipointActionResult<MultipointCampaignStatus>> {
+  return multipointAction<MultipointCampaignStatus>(`${multipointUrl(name, version, multipointId)}/cancel`);
+}
+
+/** Verifica el bundle multipunto, cada bundle propio por modo y el origen de cada modo heredado. */
+export function verifyMultipointCampaign(
+  name: string,
+  version: string,
+  multipointId: string,
+): Promise<MultipointActionResult<Record<string, unknown>>> {
+  return multipointAction<Record<string, unknown>>(`${multipointUrl(name, version, multipointId)}/verify`);
+}
+
 // ── Veredicto ────────────────────────────────────────────────────────────────
 
 export type EvaluateVerdictResult =
@@ -577,6 +702,21 @@ export async function addWaiver(
   body: { gate: string; regla: string; campo: string; termino: string | null; motivo: string },
 ): Promise<HumanWriteResult<WaiverEntry>> {
   return humanWrite<WaiverEntry>(await postJson(`${versionUrl(name, version)}/waivers`, body));
+}
+
+/**
+ * Anota un evento en el registro de riesgos (`POST /risks`, D-298). Sin autor: sale del JWT (D-301).
+ * `mode_ids` (fase 23, SYS-59) sólo viaja si se pasa: una lista vacía cuenta como enviada en el servidor
+ * (deja el riesgo en todos los modos), así que `undefined` no toca los modos del riesgo.
+ */
+export async function addRiskEvent(
+  name: string,
+  version: string,
+  body: RiskEventRequest,
+): Promise<HumanWriteResult<RiskEventEntry>> {
+  const { mode_ids, ...rest } = body;
+  const payload: RiskEventRequest = mode_ids === undefined ? rest : { ...rest, mode_ids: [...mode_ids] };
+  return humanWrite<RiskEventEntry>(await postJson(`${versionUrl(name, version)}/risks`, payload));
 }
 
 export async function listEvidence(name: string, version: string): Promise<EvidenceEntry[] | null> {

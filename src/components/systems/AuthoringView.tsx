@@ -103,6 +103,7 @@ import { FormMissionSection } from "./FormMissionSection";
 import { FormMoesSection } from "./FormMoesSection";
 import { FormNeedsSection } from "./FormNeedsSection";
 import { FormRequirementsSection } from "./FormRequirementsSection";
+import { FormModesSection } from "./FormModesSection";
 import { FormScenariosSection } from "./FormScenariosSection";
 import { FormStakeholdersSection } from "./FormStakeholdersSection";
 import { FormTreeSection } from "./FormTreeSection";
@@ -711,8 +712,8 @@ export function AuthoringView({
     </div>
   );
 
-  // Stepper de 13 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados), que
-  // apila dos con 20 px de hueco. El paso 13 (revisión) ya ha salido arriba. El 7 (arquitectura
+  // Stepper de 13 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados) y el 5
+  // (modos y transiciones, más escenarios; fase 23), que apilan dos con 20 px de hueco. El paso 13 (revisión) ya ha salido arriba. El 7 (arquitectura
   // funcional y lógica) monta el diagrama y la matriz editables de `FormArchitectureSection`.
   const card = (node: ReactNode) => <SysCard>{node}</SysCard>;
   let cards: ReactNode = null;
@@ -736,7 +737,13 @@ export function AuthoringView({
       cards = card(<FormMoesSection {...sectionProps} />);
       break;
     case 5:
-      cards = card(<FormScenariosSection {...sectionProps} />);
+      // Fase 23: modos y transiciones encima de los escenarios, que los recorren como hitos.
+      cards = (
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          {card(<FormModesSection {...sectionProps} />)}
+          {card(<FormScenariosSection {...sectionProps} />)}
+        </div>
+      );
       break;
     case 6:
       cards = card(<FormRequirementsSection {...sectionProps} />);

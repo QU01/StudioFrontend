@@ -12,8 +12,10 @@
 //   `onCreateLogicalElement` y a `onChangeAllocations` seguidos en el mismo manejador: los dos usan
 //   actualizadores funcionales y el id `LOG-NNN` se genera en el momento de la llamada, para que la
 //   segunda escritura no pise la primera.
-// - Debajo, las tablas de funciones, elementos lógicos y asignaciones. `mode_ids` de una función (fase
-//   23) y cualquier clave que el formulario no edita viajan en la fila original (`PreservedBlock`).
+// - Debajo, las tablas de funciones, elementos lógicos y asignaciones. Cada función elige sus modos
+//   (`mode_ids`, fase 23, D-471, D-472; conjunto sin orden): vacío = hereda los del antecesor más cercano
+//   que los declare (y sin ninguno, todos). Cualquier clave que el formulario no edita viaja en la fila
+//   original (`PreservedBlock`).
 //   La tabla de asignaciones permite quitar las que apuntan a elementos retirados o inexistentes,
 //   que la matriz oculta.
 // - Todo texto de la spec se pinta como texto de React, nunca como HTML (T-21-25).
@@ -47,6 +49,7 @@ import { ArchitectureFlowCanvas, type FunctionFlowRef, type NewFunctionFlow } fr
 import {
   FieldGrid,
   FormHint,
+  MultiNodeField,
   PreservedBlock,
   RowTable,
   SECTION_STACK,
@@ -400,6 +403,19 @@ export function FormArchitectureSection({ form, onChange, errors, preserved }: S
             mono
           />
           <SelectField {...base} field="estado" label={t("systems.form.fields.estado")} value={v.estado} options={estadoOptions(t)} onChange={(x) => setFunction(row.key, { estado: x })} />
+          <MultiNodeField
+            {...base}
+            field="mode_ids"
+            label={t("systems.form.modes.modeIds")}
+            hint={t("systems.form.modes.functionModeIdsHint")}
+            value={v.mode_ids}
+            nodes={form.modes
+              .filter((md) => md.values.estado !== "retirado" || v.mode_ids.includes(md.values.id))
+              .map((md) => ({ id: md.values.id, nombre: md.values.nombre }))}
+            emptyLabel={t("systems.form.fields.noneOption")}
+            emptyHint={t("systems.form.modes.noModes")}
+            onChange={(x) => setFunction(row.key, { mode_ids: x })}
+          />
           <TextField
             {...base}
             field="descripcion"

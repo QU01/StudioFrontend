@@ -10,11 +10,14 @@
 //
 // 2.0 (fase 20, paso 6; SYS-45): «MoE» enlaza el requisito con las medidas de efectividad vigentes
 // (`moe_ids`), sólo en un formulario 2.0 (en uno 1.1 `requirementOut` no lo escribiría). El resto de
-// campos 2.0 que no se editan aquí (`mode_ids`, `variant_tags`, `external_id` de las fases 22–26)
-// viaja intacto y se lista en «Campos que se conservan sin editar».
+// campos 2.0 que no se editan aquí (`variant_tags`, `external_id` de las fases 24–26) viaja intacto y
+// se lista en «Campos que se conservan sin editar».
 //
 // Fase 21 (D-434): «Funciones que lo cumplen» enlaza el requisito con funciones (`function_ids`),
 // también sólo en 2.0. Puede enlazarse a una función padre cuando la cumple el conjunto entero.
+//
+// Fase 23 (D-469): «Modos» limita el requisito a unos modos (`mode_ids`, conjunto sin orden), sólo en
+// 2.0. Vacío = aplica en todos los modos activos.
 
 import { useT } from "@/lib/i18n";
 import { blankRequirementValues, newRowKey, type FormRow, type RequirementValues } from "@/lib/systemsForm";
@@ -79,6 +82,10 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
     const functionNodes = form.functions
       .filter((fn) => fn.values.estado !== "retirado" || v.function_ids.includes(fn.values.id))
       .map((fn) => ({ id: fn.values.id, nombre: fn.values.nombre }));
+    // Modos vigentes, más los retirados que ya estén elegidos.
+    const modeNodes = form.modes
+      .filter((md) => md.values.estado !== "retirado" || v.mode_ids.includes(md.values.id))
+      .map((md) => ({ id: md.values.id, nombre: md.values.nombre }));
     return (
       <FieldGrid>
         <TextField {...base} field="id" label={f("id")} value={v.id} onChange={(x) => setRow(row.key, { id: x })} mono required />
@@ -176,6 +183,19 @@ export function FormRequirementsSection({ form, onChange, errors, preserved }: S
             emptyLabel={f("noneOption")}
             emptyHint={t("systems.form.emptySection", { items: t("systems.form.items.functions") })}
             onChange={(x) => setRow(row.key, { function_ids: x })}
+          />
+        ) : null}
+        {spec20 ? (
+          <MultiNodeField
+            {...base}
+            field="mode_ids"
+            label={t("systems.form.modes.modeIds")}
+            hint={t("systems.form.modes.modeIdsHint")}
+            value={v.mode_ids}
+            nodes={modeNodes}
+            emptyLabel={t("systems.behavior.inspector.requirementGlobal")}
+            emptyHint={t("systems.form.modes.noModes")}
+            onChange={(x) => setRow(row.key, { mode_ids: x })}
           />
         ) : null}
         <MultiNodeField

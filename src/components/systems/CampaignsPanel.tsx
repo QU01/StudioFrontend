@@ -47,6 +47,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { campaignStateLabel, SYS_SELECT_STYLE } from "./GateRail";
+import { hasActiveModes, MultipointCampaignPanel } from "./MultipointCampaignPanel";
 import { ResidualTrendChart } from "./ResidualTrendChart";
 import { RunLink, type RunLinkProps } from "./RunLink";
 import { FilterChip, FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
@@ -99,7 +100,29 @@ function defaultCampaignId(campaigns: CampaignStatus[], initial: string | null):
   return campaigns.find((c) => isRunning(c.estado))?.campaign_id ?? campaigns[0]?.campaign_id ?? null;
 }
 
-export function CampaignsPanel({
+/**
+ * Pestaña Campañas. En una 2.0 con modos activos (fase 23, SYS-57) monta además el panel multipunto
+ * encima del de un solo punto; en 1.0, 1.1 y 2.0 sin modos el panel de un solo punto queda exactamente
+ * como estaba.
+ */
+export function CampaignsPanel(props: CampaignsPanelProps) {
+  if (!hasActiveModes(props.spec)) return <SinglePointCampaigns {...props} />;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <MultipointCampaignPanel
+        name={props.name}
+        version={props.version}
+        spec={props.spec}
+        active={props.active}
+        visible={props.visible}
+        onCampaignFinished={props.onCampaignFinished}
+      />
+      <SinglePointCampaigns {...props} />
+    </div>
+  );
+}
+
+function SinglePointCampaigns({
   name,
   version,
   spec,

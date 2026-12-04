@@ -46,7 +46,9 @@
 //   · Copia de una 2.0 sin tipar (Plan 22-22; D-463, D-448): una baseline 2.0 publicada antes de la
 //     fase 22 (`isUntyped20`: sin puertos ni interfaces cableadas) pasa por `POST /migrate`, que le pone
 //     sus puertos implícitos sin tipo de flujo; un aviso pide elegir el flujo de cada uno antes de
-//     publicar. Una 2.0 tipada se abre tal cual, sin ida y vuelta.
+//     publicar. Una 2.0 tipada se abre tal cual, sin ida y vuelta. Con borrador del servidor no se
+//     materializa nada (GFE-WR-02): un borrador 2.0 de la fase 22 aún sin puertos tiene la misma forma
+//     y su autor puede estar todavía cableando las interfaces.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -237,9 +239,18 @@ function initialState(mode: AuthoringMode): State {
  * puertos implícitos sin tipo de flujo (D-448), e `implicitPorts` lo dice; es la misma regla que aplica
  * el backend a la base de las propuestas de QUO (`_base_para_parche`, plan 22-20). Cualquier otra 2.0 se
  * devuelve tal cual, sin ida y vuelta.
+ *
+ * `materializeUntyped` es `false` con un borrador del servidor (GFE-WR-02): `isUntyped20` mira sólo el
+ * contenido, y un borrador 2.0 de la fase 22 con interfaces y aún sin puertos (su autor todavía no ha
+ * cableado nada) tiene la misma forma que una baseline publicada antes de la fase 22. Sólo la versión
+ * publicada recibe los puertos implícitos; un borrador 2.0 sale tal cual (una 1.x se sigue convirtiendo).
  */
-async function as20(spec: SystemSpecJson): Promise<{ spec: SystemSpecJson; implicitPorts: boolean } | { error: string }> {
-  const untyped = isUntyped20(spec) && Array.isArray(spec.interfaces) && spec.interfaces.length > 0;
+async function as20(
+  spec: SystemSpecJson,
+  materializeUntyped: boolean,
+): Promise<{ spec: SystemSpecJson; implicitPorts: boolean } | { error: string }> {
+  const untyped =
+    materializeUntyped && isUntyped20(spec) && Array.isArray(spec.interfaces) && spec.interfaces.length > 0;
   if (isSpec20(spec) && !untyped) return { spec, implicitPorts: false };
   let out: SystemSpecJson;
   try {
@@ -273,7 +284,8 @@ async function loadCopy(name: string, version: string): Promise<State> {
   const source = draft ? draft.spec : doc.spec;
   const migrate = !isSpec20(source);
   const fromVersion = source.sys_schema_version || "1.0";
-  const converted = await as20(source);
+  // GFE-WR-02: sólo la versión publicada (sin borrador del servidor) recibe los puertos implícitos.
+  const converted = await as20(source, !draft);
   if ("error" in converted) return { phase: "error", migrateError: converted.error, draftLoadFailed: false };
   const versions = catalog?.find((s) => s.name === name)?.versiones ?? [];
   const publishedAt = versions.find((v) => v.version === version)?.published_at ?? null;
@@ -321,7 +333,8 @@ async function loadDraftNew(name: string): Promise<State> {
       draftNotFound: true,
     };
   }
-  const converted = await as20(draft.spec);
+  // GFE-WR-02: el borrador del servidor nunca recibe puertos implícitos por detrás.
+  const converted = await as20(draft.spec, false);
   if ("error" in converted) return { phase: "error", migrateError: converted.error, draftLoadFailed: false };
   const initial = formFromSpec(converted.spec, null, name, "1.0.0");
   return {

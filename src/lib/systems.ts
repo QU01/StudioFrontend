@@ -669,14 +669,21 @@ export async function linkExternalCadBlob(
  * No escribe nada. Cualquier estado distinto de 200 (422 de forma, 409 `registro_alterado`, 5xx) o un
  * fallo de red se lanza: la revisión lo muestra como `systems.external.previewFailed` y deja la
  * publicación deshabilitada, nunca como «sin grupos».
+ *
+ * Con `targetVersion` (la versión que se va a publicar, semver) se envía `version` y el servidor
+ * compara sólo con sus antecesoras, la misma herencia que aplica `POST /publish` (Plan 22-21,
+ * D-464/BE-CR-02); un `baseVersion` que no sea antecesora de ella responde 422 `base_no_antecesora`.
+ * Sin `targetVersion` se conserva la comparación contra todas las publicadas.
  */
 export async function previewExternalSignatures(
   name: string,
   spec: SystemSpecJson,
   baseVersion: string | null = null,
+  targetVersion: string | null = null,
 ): Promise<ExternalSignatureGroupPreview[]> {
   const body: Record<string, unknown> = { spec };
   if (baseVersion !== null) body.base_version = baseVersion;
+  if (targetVersion !== null) body.version = targetVersion;
   const res = await postJson(`${BASE}/${encodeURIComponent(name)}/external-signatures/preview`, body);
   if (!res.ok) throw await apiError(res);
   const data = (await res.json()) as { grupos?: ExternalSignatureGroupPreview[] };

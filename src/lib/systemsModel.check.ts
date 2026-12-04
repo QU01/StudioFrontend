@@ -1762,8 +1762,23 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     { componentes: hojaExterna.componentes },
     { componentes: hojaExterna.componentes, aviso_firma: null },
     { componentes: hojaExterna.componentes, aviso_firma: 3 },
+    // GFE-WR-01: un `artefacto_cad` que no es `null` ni un objeto desaparecería en silencio.
+    { componentes: [{ ...comp, grupos: [{ ...grupo, artefacto_cad: "cad.step" }] }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: [{ ...grupo, artefacto_cad: 7 }] }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: [{ ...grupo, artefacto_cad: [] }] }], aviso_firma: hojaExterna.aviso_firma },
+    { componentes: [{ ...comp, grupos: [{ ...grupo, artefacto_cad: false }] }], aviso_firma: hojaExterna.aviso_firma },
   ]) {
     assert.deepEqual(unreadableDraftBlocks({ ...base, hoja_externa: bad }), ["hoja_externa"], JSON.stringify(bad));
+  }
+  // GFE-WR-01: `artefacto_cad` ausente, `null` o un objeto sigue siendo legible.
+  {
+    const sinCad: Record<string, unknown> = { ...grupo };
+    delete sinCad.artefacto_cad;
+    const cad = { nombre: "brida", source_invocation_id: "inv-1", artifact_sha256: "f".repeat(64) };
+    for (const g of [sinCad, { ...grupo, artefacto_cad: null }, { ...grupo, artefacto_cad: cad }]) {
+      const hoja = { componentes: [{ ...comp, grupos: [g] }], aviso_firma: hojaExterna.aviso_firma };
+      assert.deepEqual(unreadableDraftBlocks({ ...base, hoja_externa: hoja }), [], JSON.stringify(g));
+    }
   }
 
   // integracion malformado.

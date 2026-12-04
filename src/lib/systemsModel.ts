@@ -1970,11 +1970,17 @@ function readableConexiones(v: unknown): boolean {
 
 /**
  * `hoja_externa` (D-460, `_hitl_hoja_externa_summary`): `componentes` → `grupos` → `parametros`, cada nivel
- * una lista de objetos, y el `aviso_firma` del servidor como texto.
+ * una lista de objetos, y el `aviso_firma` del servidor como texto. El `artefacto_cad` de cada grupo, si
+ * viene, es `null` o un objeto (el servidor no emite otra cosa): un texto, un número o una lista harían
+ * desaparecer el artefacto CAD enlazado sin aviso, así que el bloque es ilegible (GFE-WR-01).
  */
 function readableHojaExterna(v: unknown): boolean {
   if (!isPlainRecord(v) || typeof v.aviso_firma !== "string" || !isRecordList(v.componentes)) return false;
-  return v.componentes.every((c) => isRecordList(c.grupos) && c.grupos.every((g) => isRecordList(g.parametros)));
+  const cadOk = (g: Record<string, unknown>) =>
+    !("artefacto_cad" in g) || g.artefacto_cad === null || isPlainRecord(g.artefacto_cad);
+  return v.componentes.every(
+    (c) => isRecordList(c.grupos) && c.grupos.every((g) => isRecordList(g.parametros) && cadOk(g)),
+  );
 }
 
 const INTEGRATION_DIFF_LISTS = [

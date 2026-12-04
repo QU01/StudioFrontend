@@ -45,6 +45,15 @@
 // árbol en el paso 1. El stepper sigue en 13 pasos y el borrador pasa a `schema: 5` (`draftV4toV5` saca
 // las tres secciones de `specExtras`). `pagina` y `tabla` de una fuente salen siempre como entero o
 // `null` (`qse_core.provenance.ParamSource`); `figura`, entero o texto.
+//
+// Comportamiento por modos y estados (fase 23, 23-07; SYS-56, D-465..D-472): `modes` y
+// `mode_transitions` van con los escenarios en el paso 5 (el stepper sigue en 13 pasos) y un requisito,
+// un escenario y una función ganan `mode_ids`. Los `mode_ids` de un escenario son hitos ORDENADOS que
+// pueden repetirse (`[M-NOM, M-ESP, M-NOM]`): sólo se quitan los ítems en blanco, nunca se ordenan ni se
+// deduplican (D-466, D-467). El punto de operación de un modo son pares `{clave, valor, numerico}` (un
+// número vacío o no finito sale `null` para que el servidor lo rechace) y sus magnitudes, filas como las
+// de una hoja sin modelo. El borrador pasa a `schema: 6` (`draftV5toV6` saca las dos secciones de
+// `specExtras` y deja intactas las de las fases 24–26).
 
 import type {
   DecisionJson,
@@ -91,7 +100,10 @@ export type FormSection20 =
   // Fase 22: hojas sin modelo (paso 1), puertos e integración (paso 8).
   | "ports"
   | "external_components"
-  | "integration_steps";
+  | "integration_steps"
+  // Fase 23: modos y transiciones (paso 5, con los escenarios).
+  | "modes"
+  | "mode_transitions";
 
 export type FormStep = FormStep20;
 export type FormSection = FormSection20;
@@ -109,6 +121,8 @@ export const SECTION_STEP: Record<FormSection, FormStep> = {
   needs: 3,
   moes: 4,
   scenarios: 5,
+  modes: 5,
+  mode_transitions: 5,
   requirements: 6,
   functions: 7,
   logical_elements: 7,
@@ -185,6 +199,8 @@ export interface RequirementValues {
   moe_ids: string[];
   /** 2.0 (fase 21, D-434): ids de `functions`. */
   function_ids: string[];
+  /** 2.0 (fase 23, D-469): ids de `modes`; vacío = aplica en todos los modos. */
+  mode_ids: string[];
 }
 
 export interface VariableValues {
@@ -361,9 +377,49 @@ export interface ScenarioValues {
   /** Ordenados: el orden es contenido. */
   pasos: string[];
   need_ids: string[];
+  /** Fase 23 (D-466, D-467): hitos ordenados; se conservan el orden y las repeticiones. */
+  mode_ids: string[];
   estado: string;
   cita: string;
 }
+
+/** Entrada del punto de operación de un modo (escalar sin unidad). */
+export interface ModePointValues {
+  clave: string;
+  /** Texto del control. */
+  valor: string;
+  /** `true`: número (vacío o no finito sale `null`); `false`: texto tal cual. */
+  numerico: boolean;
+}
+
+/** Modo de operación (2.0, fase 23; `SystemMode`). */
+export interface ModeValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  /** Exactamente un modo activo debe ser inicial (D-465; lo juzga el servidor). */
+  inicial: boolean;
+  /** `""` sin estado (sale como `null`). */
+  estado: string;
+  punto_operacion: FormRow<ModePointValues>[];
+  /** Condiciones con unidad (`NamedQuantity`), con su procedencia. */
+  magnitudes: FormRow<ExternalMagnitudeValues>[];
+}
+
+/** Transición entre modos (2.0, fase 23; `ModeTransition`). */
+export interface TransitionValues {
+  id: string;
+  from_mode: string;
+  to_mode: string;
+  /** Disparador; vacío en una transición activa da `transicion_sin_disparador` en el servidor. */
+  trigger: string;
+  /** Condición en texto; no se evalúa. */
+  guard: string;
+  descripcion: string;
+}
+
+export type ModeRow = FormRow<ModeValues>;
+export type TransitionRow = FormRow<TransitionValues>;
 
 export interface ValidationCaseValues {
   id: string;
@@ -392,6 +448,8 @@ export interface FunctionValues {
   salidas: FunctionFlowJson[];
   /** `""` sin estado (sale como `null`). */
   estado: string;
+  /** Fase 23 (D-471, D-472): vacío = hereda los modos del antecesor más cercano que los declare. */
+  mode_ids: string[];
 }
 
 /** Elemento de la arquitectura lógica (2.0, fase 21). */
@@ -455,6 +513,9 @@ export interface SystemForm {
   ports: FormRow<PortValues>[];
   external_components: FormRow<ExternalComponentValues>[];
   integration_steps: FormRow<IntegrationStepValues>[];
+  // 2.0, fase 23
+  modes: FormRow<ModeValues>[];
+  mode_transitions: FormRow<TransitionValues>[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -533,6 +594,19 @@ function put(out: Obj, key: string, value: unknown, original: Obj | null): void 
   out[key] = value;
 }
 
+/**
+ * `mode_ids` (fase 23): vacío no aparece salvo que el original ya traiga la clave, tampoco en una fila
+ * nueva (vacío = valor por defecto del esquema: todos los modos o los heredados). Así copiar sin tocar
+ * nada da el mismo JSON canónico (D-334) y una fila nueva no gana una clave sin contenido.
+ */
+function putModeIds(out: Obj, value: string[], original: Obj | null): void {
+  if (value.length === 0 && !(original && "mode_ids" in original)) {
+    delete out.mode_ids;
+    return;
+  }
+  out.mode_ids = value;
+}
+
 /** Como `put`, para un campo con valor por defecto: si el original no lo traía y vale ese, no aparece. */
 function putDefault(out: Obj, key: string, value: string, original: Obj | null, byDefault: string): void {
   if (original && !(key in original) && value === byDefault) {
@@ -584,6 +658,8 @@ const EDITED_SPEC = [
   "ports",
   "external_components",
   "integration_steps",
+  "modes",
+  "mode_transitions",
 ] as const;
 const EDITED_NEED = [
   "id",
@@ -612,7 +688,19 @@ const EDITED_MOE = [
   "estado",
   "source",
 ] as const;
-const EDITED_SCENARIO = ["id", "nombre", "descripcion", "actor_ids", "pasos", "need_ids", "estado", "source"] as const;
+const EDITED_SCENARIO = [
+  "id",
+  "nombre",
+  "descripcion",
+  "actor_ids",
+  "pasos",
+  "need_ids",
+  "mode_ids",
+  "estado",
+  "source",
+] as const;
+const EDITED_MODE = ["id", "nombre", "descripcion", "inicial", "punto_operacion", "magnitudes", "estado"] as const;
+const EDITED_TRANSITION = ["id", "from_mode", "to_mode", "trigger", "guard", "descripcion"] as const;
 const EDITED_VALIDATION = [
   "id",
   "need_ids",
@@ -654,8 +742,9 @@ const EDITED_REQ = [
   "owner",
   "moe_ids",
   "function_ids",
+  "mode_ids",
 ] as const;
-const EDITED_FUNCTION = ["id", "nombre", "descripcion", "parent_id", "entradas", "salidas", "estado"] as const;
+const EDITED_FUNCTION = ["id", "nombre", "descripcion", "parent_id", "entradas", "salidas", "estado", "mode_ids"] as const;
 const EDITED_LOGICAL = ["id", "nombre", "descripcion", "parent_id", "owner", "estado"] as const;
 const EDITED_ARCH_ALLOC = ["id", "source_id", "source_kind", "target_id", "target_kind", "rationale"] as const;
 /** Único `target_kind` válido para cada `source_kind` (`VALID_ALLOC_KIND_PAIRS` del servidor). */
@@ -736,11 +825,32 @@ export function blankRequirementValues(): RequirementValues {
     owner: "",
     moe_ids: [],
     function_ids: [],
+    mode_ids: [],
   };
 }
 
 export function blankFunctionValues(): FunctionValues {
-  return { id: "", nombre: "", descripcion: "", parent_id: "", entradas: [], salidas: [], estado: "propuesto" };
+  return { id: "", nombre: "", descripcion: "", parent_id: "", entradas: [], salidas: [], estado: "propuesto", mode_ids: [] };
+}
+
+export function blankModePointValues(): ModePointValues {
+  return { clave: "", valor: "", numerico: true };
+}
+
+export function blankModeValues(): ModeValues {
+  return {
+    id: "",
+    nombre: "",
+    descripcion: "",
+    inicial: false,
+    estado: "propuesto",
+    punto_operacion: [],
+    magnitudes: [],
+  };
+}
+
+export function blankTransitionValues(): TransitionValues {
+  return { id: "", from_mode: "", to_mode: "", trigger: "", guard: "", descripcion: "" };
 }
 
 export function blankLogicalElementValues(): LogicalElementValues {
@@ -840,6 +950,16 @@ export function nextIntegrationStepId(rows: readonly FormRow<{ id: string }>[]):
   return nextPrefixedId("INT", rows.map((r) => r.values.id));
 }
 
+/** Id libre para un modo nuevo (`MOD-NNN`). */
+export function nextModeId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("MOD", rows.map((r) => r.values.id));
+}
+
+/** Id libre para una transición nueva (`TRN-NNN`). */
+export function nextTransitionId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("TRN", rows.map((r) => r.values.id));
+}
+
 /**
  * `pagina` o `tabla` de una fuente: entero no negativo o `null`. Sólo dígitos (tras recortar espacios);
  * cualquier otra cosa («Tabla 2», «1.5», «-1») es `null`, nunca un texto (`ParamSource.pagina: int | None`).
@@ -900,7 +1020,17 @@ export function blankMoeValues(): MoeValues {
 }
 
 export function blankScenarioValues(): ScenarioValues {
-  return { id: "", nombre: "", descripcion: "", actor_ids: [], pasos: [], need_ids: [], estado: "propuesto", cita: "" };
+  return {
+    id: "",
+    nombre: "",
+    descripcion: "",
+    actor_ids: [],
+    pasos: [],
+    need_ids: [],
+    mode_ids: [],
+    estado: "propuesto",
+    cita: "",
+  };
 }
 
 export function blankValidationCaseValues(): ValidationCaseValues {
@@ -956,6 +1086,8 @@ export function emptyForm(): SystemForm {
     ports: [],
     external_components: [],
     integration_steps: [],
+    modes: [],
+    mode_transitions: [],
     specExtras: {},
     specKeys: [],
   };
@@ -1004,6 +1136,7 @@ function requirementValues(o: Obj): RequirementValues {
     owner: str(o.owner),
     moe_ids: strings(o.moe_ids),
     function_ids: strings(o.function_ids),
+    mode_ids: strings(o.mode_ids),
   };
 }
 
@@ -1075,6 +1208,7 @@ function scenarioValues(o: Obj): ScenarioValues {
     actor_ids: strings(o.actor_ids),
     pasos: strings(o.pasos),
     need_ids: strings(o.need_ids),
+    mode_ids: strings(o.mode_ids),
     estado: str(o.estado),
     cita: citaOf(o),
   };
@@ -1134,6 +1268,7 @@ function functionValues(o: Obj): FunctionValues {
     entradas: copyFlows(o.entradas),
     salidas: copyFlows(o.salidas),
     estado: str(o.estado),
+    mode_ids: strings(o.mode_ids),
   };
 }
 
@@ -1275,6 +1410,52 @@ function integrationRows(list: unknown): FormRow<IntegrationStepValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `is${i}`, original: o, values: integrationValues(o) }));
 }
 
+/**
+ * Entradas del punto de operación de un modo en el orden del spec. La fila original es `{clave, valor}`
+ * con el valor crudo, para devolverlo tal cual si el control no cambia (no se reescribe `0.10` como `0.1`).
+ */
+function modePointRows(v: unknown, prefix: string): FormRow<ModePointValues>[] {
+  if (!isObj(v)) return [];
+  return Object.entries(v)
+    .filter(([, x]) => typeof x === "string" || typeof x === "number")
+    .map(([clave, valor], j) => ({
+      key: `${prefix}p${j}`,
+      original: { clave, valor },
+      values: { clave, valor: str(valor), numerico: typeof valor === "number" },
+    }));
+}
+
+function modeValues(o: Obj, prefix = "md"): ModeValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    inicial: o.inicial === true,
+    estado: str(o.estado),
+    punto_operacion: modePointRows(o.punto_operacion, prefix),
+    magnitudes: magnitudeRows(o.magnitudes, prefix),
+  };
+}
+
+function transitionValues(o: Obj): TransitionValues {
+  return {
+    id: str(o.id),
+    from_mode: str(o.from_mode),
+    to_mode: str(o.to_mode),
+    trigger: str(o.trigger),
+    guard: str(o.guard),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function modeRows(list: unknown): FormRow<ModeValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `md${i}`, original: o, values: modeValues(o, `md${i}`) }));
+}
+
+function transitionRows(list: unknown): FormRow<TransitionValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `tr${i}`, original: o, values: transitionValues(o) }));
+}
+
 function needRows(list: unknown): FormRow<NeedValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `n${i}`, original: o, values: needValues(o) }));
 }
@@ -1377,6 +1558,8 @@ export function formFromSpec(
     ports: portRows(s.ports),
     external_components: externalRows(s.external_components),
     integration_steps: integrationRows(s.integration_steps),
+    modes: modeRows(s.modes),
+    mode_transitions: transitionRows(s.mode_transitions),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -1511,6 +1694,8 @@ function scenarioOut(row: FormRow<ScenarioValues>): Obj {
   put(out, "actor_ids", [...v.actor_ids], o);
   put(out, "pasos", cleanList(v.pasos), o);
   put(out, "need_ids", [...v.need_ids], o);
+  // Hitos ordenados (D-466, D-467): sólo se quitan los blancos; el orden y las repeticiones son contenido.
+  putModeIds(out, cleanList(v.mode_ids), o);
   put(out, "estado", refOrNull(v.estado), o);
   sourceOut(out, o, v.cita);
   return out;
@@ -1576,6 +1761,7 @@ function requirementOut(row: FormRow<RequirementValues>, schema11: boolean, sche
   if (schema20) {
     put(out, "moe_ids", [...v.moe_ids], o);
     put(out, "function_ids", [...v.function_ids], o);
+    putModeIds(out, cleanList(v.mode_ids), o);
   }
   return out;
 }
@@ -1592,6 +1778,51 @@ function functionOut(row: FormRow<FunctionValues>): Obj {
   put(out, "entradas", v.entradas.map((f) => ({ ...f })), o);
   put(out, "salidas", v.salidas.map((f) => ({ ...f })), o);
   put(out, "estado", refOrNull(v.estado), o);
+  putModeIds(out, cleanList(v.mode_ids), o);
+  return out;
+}
+
+/**
+ * Valor de una entrada del punto de operación: el crudo original si el control no cambió; si no, número
+ * (`null` si está vacío o no es finito, para que el servidor lo rechace) o el texto tal cual.
+ */
+function modePointValue(row: FormRow<ModePointValues>): number | string | null {
+  const o = row.original;
+  const v = row.values;
+  if (o && o.clave === v.clave && str(o.valor) === v.valor && (typeof o.valor === "number") === v.numerico) {
+    return o.valor as number | string;
+  }
+  return v.numerico ? num(v.valor) : v.valor;
+}
+
+function modeOut(row: FormRow<ModeValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "descripcion", v.descripcion, o);
+  put(out, "inicial", v.inicial, o);
+  const point: Obj = {};
+  for (const p of v.punto_operacion) if (p.values.clave.trim() !== "") point[p.values.clave] = modePointValue(p);
+  // Sin entradas no aparece la clave si el original no la traía (como `parametros` de una hoja sin modelo).
+  if (o && !("punto_operacion" in o) && Object.keys(point).length === 0) delete out.punto_operacion;
+  else out.punto_operacion = point;
+  put(out, "magnitudes", v.magnitudes.map(magnitudeOut), o);
+  put(out, "estado", refOrNull(v.estado), o);
+  return out;
+}
+
+function transitionOut(row: FormRow<TransitionValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "from_mode", v.from_mode, o);
+  put(out, "to_mode", v.to_mode, o);
+  put(out, "trigger", v.trigger, o);
+  put(out, "guard", v.guard, o);
+  put(out, "descripcion", v.descripcion, o);
   return out;
 }
 
@@ -1821,6 +2052,8 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
     put(out, "ports", form.ports.map(portOut), keys);
     put(out, "external_components", form.external_components.map(externalOut), keys);
     put(out, "integration_steps", form.integration_steps.map(integrationOut), keys);
+    put(out, "modes", form.modes.map(modeOut), keys);
+    put(out, "mode_transitions", form.mode_transitions.map(transitionOut), keys);
   }
   return out as SystemSpecJson;
 }
@@ -1850,6 +2083,9 @@ export interface PreservedFields {
   ports: Record<string, string[]>;
   external_components: Record<string, string[]>;
   integration_steps: Record<string, string[]>;
+  // 2.0, fase 23
+  modes: Record<string, string[]>;
+  mode_transitions: Record<string, string[]>;
 }
 
 /** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
@@ -1884,6 +2120,8 @@ export function preservedFields(form: SystemForm): PreservedFields {
     ports: {},
     external_components: {},
     integration_steps: {},
+    modes: {},
+    mode_transitions: {},
   };
   const setRow =(bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
@@ -1936,7 +2174,6 @@ export function preservedFields(form: SystemForm): PreservedFields {
   for (const row of form.moes) setRow(res.moes, row.key, extraKeysWithSource(row.original, EDITED_MOE));
   for (const row of form.scenarios) setRow(res.scenarios, row.key, extraKeysWithSource(row.original, EDITED_SCENARIO));
   for (const row of form.validations) setRow(res.validations, row.key, extraKeys(row.original, EDITED_VALIDATION));
-  // `mode_ids` de una función (fase 23) sale aquí: no se edita en el paso 7.
   for (const row of form.functions) setRow(res.functions, row.key, extraKeys(row.original, EDITED_FUNCTION));
   for (const row of form.logical_elements) setRow(res.logical_elements, row.key, extraKeys(row.original, EDITED_LOGICAL));
   for (const row of form.allocations_arch) setRow(res.allocations_arch, row.key, extraKeys(row.original, EDITED_ARCH_ALLOC));
@@ -1954,6 +2191,17 @@ export function preservedFields(form: SystemForm): PreservedFields {
     setRow(res.external_components, row.key, list);
   }
   for (const row of form.integration_steps) setRow(res.integration_steps, row.key, extraKeys(row.original, EDITED_INTEGRATION));
+  for (const row of form.modes) {
+    const list = extraKeys(row.original, EDITED_MODE);
+    for (const mr of row.values.magnitudes) {
+      const mo = mr.original;
+      const at = `magnitudes[${mr.values.nombre}]`;
+      list.push(...extraKeys(mo, EDITED_MAGNITUDE).map((k) => `${at}.${k}`));
+      if (mo && isObj(mo.source)) list.push(...extraKeys(mo.source, EDITED_SOURCE).map((k) => `${at}.source.${k}`));
+    }
+    setRow(res.modes, row.key, list);
+  }
+  for (const row of form.mode_transitions) setRow(res.mode_transitions, row.key, extraKeys(row.original, EDITED_TRANSITION));
   return res;
 }
 
@@ -2048,6 +2296,28 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     req("scenarios", key, "id", v.id);
     req("scenarios", key, "nombre", v.nombre);
     if (v.estado !== "retirado") source("scenarios", key, v.cita, original);
+  }
+  // Paso 5 (fase 23): modos y transiciones. Que haya un único inicial, que cada modo se alcance o que una
+  // transición activa tenga disparador lo juzga el servidor (P2); aquí sólo la forma.
+  for (const { key, values: v } of form.modes) {
+    req("modes", key, "id", v.id);
+    req("modes", key, "nombre", v.nombre);
+    for (const { key: pk, values: p } of v.punto_operacion) {
+      req("modes", pk, "clave", p.clave);
+      if (p.numerico) numeric("modes", pk, "valor", p.valor, true);
+    }
+    for (const { key: mk, values: m } of v.magnitudes) {
+      req("modes", mk, "nombre", m.nombre);
+      numeric("modes", mk, "valor", m.valor, true);
+      req("modes", mk, "unidad", m.unidad);
+      if (m.pagina.trim() !== "" && parseOptionalInt(m.pagina) === null) errs[fieldDomId("modes", mk, "pagina")] = "number";
+      if (m.tabla.trim() !== "" && parseOptionalInt(m.tabla) === null) errs[fieldDomId("modes", mk, "tabla")] = "number";
+    }
+  }
+  for (const { key, values: v } of form.mode_transitions) {
+    req("mode_transitions", key, "id", v.id);
+    req("mode_transitions", key, "from_mode", v.from_mode);
+    req("mode_transitions", key, "to_mode", v.to_mode);
   }
   for (const { key, values: v } of form.requirements) {
     req("requirements", key, "id", v.id);
@@ -2190,6 +2460,8 @@ const SECTION_OF: Record<string, Exclude<FormSection, "general">> = {
   ports: "ports",
   external_components: "external_components",
   integration_steps: "integration_steps",
+  modes: "modes",
+  mode_transitions: "mode_transitions",
 };
 
 /** Campo de una hoja sin modelo o de una magnitud: `source.pagina` → `pagina`, `source` → `cita`. */
@@ -2284,8 +2556,14 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
     };
   }
 
+  // Fase 23: un hallazgo de la sección entera (`modes` de `modo_inicial_faltante`, `mode_transitions`)
+  // es del paso 5 aunque no tenga fila.
+  if (c === "modes" || c === "mode_transitions") {
+    return { step: SECTION_STEP[c], section: c, rowKey: null, subRowKey: null, field: null, domId: null, label: "" };
+  }
+
   const m =
-    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations|functions|logical_elements|allocations_arch|ports|external_components|integration_steps)(.*)$/.exec(
+    /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations|functions|logical_elements|allocations_arch|ports|external_components|integration_steps|modes|mode_transitions)(.*)$/.exec(
       c,
     );
   if (!m) return null;
@@ -2295,7 +2573,8 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   const step = SECTION_STEP[section];
   const loc = (rowKey: string, rowId: string, field: string | null, sub?: { key: string; id: string }): FieldLocation => {
     const target = sub ? sub.key : rowKey;
-    const domField = field ?? (sub ? (section === "interfaces" || section === "external_components" ? "nombre" : "node_id") : "id");
+    const named = section === "interfaces" || section === "external_components" || section === "modes";
+    const domField = field ?? (sub ? (named ? "nombre" : "node_id") : "id");
     return {
       step,
       section,
@@ -2335,7 +2614,25 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
     const row = pick(form.validations, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_VALIDATION, false)) : null;
   }
-  // Paso 7: un flujo (`entradas.N.function_id`…) lleva al campo de la lista; `mode_ids`, sólo a la fila.
+  // Fase 23: `modes[MOD-1].inicial`, `modes[MOD-1].punto_operacion.mach`, una magnitud
+  // (`modes[MOD-1].magnitudes[T].valor`) y `mode_transitions[TRN-1].trigger`.
+  if (section === "modes") {
+    const row = pick(form.modes, sel, (r) => r.values.id);
+    if (!row) return null;
+    if (sel.tail.startsWith("magnitudes")) {
+      const ms = takeSelector(sel.tail.slice("magnitudes".length));
+      if (!ms) return loc(row.key, row.values.id, "magnitudes");
+      const mr = pick(row.values.magnitudes, ms, (r) => r.values.nombre);
+      if (!mr) return loc(row.key, row.values.id, "magnitudes");
+      return loc(row.key, row.values.id, mapSourcedField(ms.tail, EDITED_MAGNITUDE), { key: mr.key, id: mr.values.nombre });
+    }
+    return loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_MODE, false));
+  }
+  if (section === "mode_transitions") {
+    const row = pick(form.mode_transitions, sel, (r) => r.values.id);
+    return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_TRANSITION, false)) : null;
+  }
+  // Paso 7: un flujo (`entradas.N.function_id`…) lleva al campo de la lista; `mode_ids`, a su control.
   if (section === "functions") {
     const row = pick(form.functions, sel, (r) => r.values.id);
     return row ? loc(row.key, row.values.id, mapRowField(sel.tail, EDITED_FUNCTION, false)) : null;
@@ -2458,19 +2755,22 @@ export function serverDraftTarget(mode: AuthoringMode): { name: string; baseVers
   return { name: mode.name, baseVersion: null };
 }
 
+/** Versión del sobre del borrador local (6 desde la fase 23: modos y transiciones). */
+export const DRAFT_SCHEMA = 6 as const;
+
 export function serializeDraft(form: SystemForm): string {
-  return JSON.stringify({ schema: 5, form });
+  return JSON.stringify({ schema: DRAFT_SCHEMA, form });
 }
 
 /**
  * Sobre del borrador local (`localStorage`) con la revisión del borrador del servidor de la que parte
- * el formulario (FE-CR-01, D-464): `{schema: 5, form, server_rev}`. `serverRev` es `null` en el modo
+ * el formulario (FE-CR-01, D-464): `{schema: 6, form, server_rev}`. `serverRev` es `null` en el modo
  * `new` (no hay borrador del servidor) y `0` cuando el formulario no parte de ningún borrador del
  * servidor. La comprobación de cambios sin guardar sigue comparando sólo `serializeDraft(form)`, así que
  * añadir `server_rev` no marca como sucio un formulario sin cambios.
  */
 export function serializeLocalDraft(form: SystemForm, serverRev: number | null): string {
-  return JSON.stringify({ schema: 5, form, server_rev: serverRev });
+  return JSON.stringify({ schema: DRAFT_SCHEMA, form, server_rev: serverRev });
 }
 
 /**
@@ -2604,6 +2904,38 @@ function draftV4toV5(f: Obj): Obj {
   };
 }
 
+/** `mode_ids` de cada fila de una lista del borrador: los suyos si ya los trae, si no los de su original. */
+function withModeIds(list: unknown): unknown {
+  if (!Array.isArray(list)) return list;
+  return list.map((row) => {
+    if (!isObj(row) || !isObj(row.values) || "mode_ids" in row.values) return row;
+    const original = isObj(row.original) ? row.original : null;
+    return { ...row, values: { ...row.values, mode_ids: original ? strings(original.mode_ids) : [] } };
+  });
+}
+
+/**
+ * Formulario de un borrador `schema: 5` (anterior a la fase 23) con la forma del 6. Nada se pierde: en
+ * una copia de una baseline con modos las dos secciones iban en `specExtras`, y de ahí salen las filas
+ * (como en `formFromSpec`); las secciones de las fases 24–26 (`relations`, `variants`, `lifecycle`…) siguen
+ * en `specExtras` tal cual. Los `mode_ids` de un escenario, un requisito o una función sólo estaban en su
+ * fila original: se copian a los valores conservando el orden y las repeticiones de los hitos (D-466). No
+ * es idempotente una vez editadas las filas: un borrador que ya es `schema: 6` no pasa por aquí.
+ */
+export function draftV5toV6(f: Record<string, unknown>): Record<string, unknown> {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const { modes, mode_transitions, ...specExtras } = extras;
+  return {
+    ...f,
+    specExtras: isObj(f.specExtras) ? specExtras : f.specExtras,
+    modes: modeRows(modes),
+    mode_transitions: transitionRows(mode_transitions),
+    scenarios: withModeIds(f.scenarios),
+    requirements: withModeIds(f.requirements),
+    functions: withModeIds(f.functions),
+  };
+}
+
 /** Parámetros de una hoja del borrador: lista de `{clave: texto, valor: escalar}`, o `null`. */
 function draftParams(list: unknown): ExternalParamEntry[] | null {
   if (!Array.isArray(list)) return null;
@@ -2668,8 +3000,8 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16, T-20-20, T-21-18). Un `schema: 1`, `2`, `3` o `4` se migra en cadena al leerlo
- * (1 → 2 → 3 → 4 → 5); uno que ya es 5 se valida tal cual, sin volver a migrarlo. Un borrador es siempre
+ * (T-19-16, T-20-20, T-21-18, T-23-18). Un `schema: 1` a `5` se migra en cadena al leerlo
+ * (1 → 2 → 3 → 4 → 5 → 6); uno que ya es 6 se valida tal cual, sin volver a migrarlo. Un borrador es siempre
  * de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la conversión no
  * inventa contenido (D-394, D-411), tampoco un tipo de flujo (D-448).
  */
@@ -2682,12 +3014,13 @@ export function parseDraft(text: string): SystemForm | null {
   }
   if (!isObj(data) || !isObj(data.form)) return null;
   const schema = data.schema;
-  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5) return null;
+  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5 && schema !== 6) return null;
   let f: Obj = data.form;
   if (schema === 1) f = draftV1toV2(f);
   if (schema <= 2) f = draftV2toV3(f);
   if (schema <= 3) f = draftV3toV4(f);
   if (schema <= 4) f = draftV4toV5(f);
+  if (schema <= 5) f = draftV5toV6(f);
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -2731,6 +3064,14 @@ export function parseDraft(text: string): SystemForm | null {
   });
   const integration_steps = draftRows(f.integration_steps, blankIntegrationStepValues, integrationValues);
   if (!ports || !external_components || !integration_steps) return null;
+  // Fase 23: el punto de operación son subfilas `{clave, valor, numerico}` y las magnitudes, como las de
+  // una hoja sin modelo.
+  const modes = draftRows(f.modes, blankModeValues, (o) => modeValues(o), {
+    punto_operacion: (l) => draftRows(l, blankModePointValues),
+    magnitudes: (l) => draftRows(l, blankExternalMagnitudeValues, magnitudeValues),
+  });
+  const mode_transitions = draftRows(f.mode_transitions, blankTransitionValues, transitionValues);
+  if (!modes || !mode_transitions) return null;
   return {
     registryName,
     version,
@@ -2755,6 +3096,8 @@ export function parseDraft(text: string): SystemForm | null {
     ports,
     external_components,
     integration_steps,
+    modes,
+    mode_transitions,
     specExtras,
     specKeys,
   };
@@ -2806,6 +3149,8 @@ const SECTIONS_20: readonly string[] = [
   "ports",
   "external_components",
   "integration_steps",
+  "modes",
+  "mode_transitions",
 ];
 
 /**
@@ -2820,6 +3165,8 @@ const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "needs", key: "needs" },
   { section: "moes", key: "moes" },
   { section: "scenarios", key: "scenarios" },
+  { section: "modes", key: "modes" },
+  { section: "mode_transitions", key: "mode_transitions" },
   { section: "requirements", key: "requirements" },
   { section: "functions", key: "functions" },
   { section: "logical_elements", key: "logical_elements" },
@@ -2846,6 +3193,11 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   if (!row) return "";
   // Una asignación de arquitectura no tiene nombre: se nombra por sus extremos.
   if (key === "allocations_arch") return `${str(row.source_id)} → ${str(row.target_id)}`;
+  // Una transición tampoco: se nombra por sus modos y su disparador.
+  if (key === "mode_transitions") {
+    const trigger = str(row.trigger);
+    return `${str(row.from_mode)} → ${str(row.to_mode)}${trigger ? ` · ${trigger}` : ""}`;
+  }
   // `titulo` va antes que `texto`: una decisión tiene los dos. Un caso de validación no tiene nombre:
   // se nombra por su criterio.
   for (const k of ["nombre", "titulo", "texto", "parametro", "criterio", "referencia", "descripcion"]) {

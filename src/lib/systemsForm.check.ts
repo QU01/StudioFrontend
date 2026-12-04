@@ -54,6 +54,14 @@ import {
   parseLocalDraft,
   reconcileLocalDraft,
   serializeLocalDraft,
+  // Fase 23 (23-07)
+  DRAFT_SCHEMA,
+  blankModePointValues,
+  blankModeValues,
+  blankTransitionValues,
+  draftV5toV6,
+  nextModeId,
+  nextTransitionId,
   type AuthoringMode,
   type FormSection,
   type SystemForm,
@@ -315,7 +323,7 @@ function toySpec20(): SystemSpecJson {
     ],
     // Fases 21–26: se conservan intactas.
     functions: [{ id: "F-1", nombre: "Propulsar", entradas: [], salidas: [{ nombre: "F", unidad: "N" }] }],
-    modes: [{ id: "MOD-1", nombre: "Ascenso", inicial: true, estado: "activo" }],
+    modes: [{ id: "MOD-1", nombre: "Ascenso", inicial: true, estado: "acordado" }],
     relations: [{ id: "REL-1", tipo: "deriva", origen: "REQ-A", destino: "REQ-SYS" }],
     lifecycle: { etapas: [{ id: "E1", nombre: "Diseño" }], gates: [] },
   };
@@ -381,6 +389,22 @@ function toySpec21(): SystemSpecJson {
 
 const ORIGIN = { version: "1.0.0", sha256: "b".repeat(64), publishedAt: "2026-11-01T10:00:00Z" };
 const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIGIN, "toy", "1.1.0");
+
+/**
+ * Lo que guardaba una vista anterior a la fase 23 (borrador `schema` ≤ 5): `modes` y `mode_transitions`
+ * en `specExtras` y ningún `mode_ids` en los valores de las filas (sólo en su original).
+ */
+function preFase23(f: Record<string, unknown>, spec: SystemSpecJson): void {
+  const extras = f.specExtras as Record<string, unknown>;
+  for (const k of ["modes", "mode_transitions"]) {
+    if (k in spec) extras[k] = spec[k];
+    delete f[k];
+  }
+  for (const k of ["scenarios", "requirements", "functions"]) {
+    const rows = f[k];
+    if (Array.isArray(rows)) for (const r of rows as { values: Record<string, unknown> }[]) delete r.values.mode_ids;
+  }
+}
 
 // ── Ida y vuelta canónica (T-17-39) ──────────────────────────────────────────
 
@@ -703,6 +727,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     needs: 3,
     moes: 4,
     scenarios: 5,
+    modes: 5,
+    mode_transitions: 5,
     requirements: 6,
     functions: 7,
     logical_elements: 7,
@@ -818,15 +844,15 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const form = load();
   assert.equal(formDraftKey(form), "quasar.systems.draft.v1:toy:1.0.0");
   assert.equal(formDraftKey({ ...emptyForm(), registryName: "nuevo" }), "quasar.systems.draft.v1:__new__:scratch");
-  for (const schema of [0, 6, "5", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
+  for (const schema of [0, 7, "5", "6", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
   assert.equal(parseDraft("{no es json"), null);
   assert.equal(parseDraft("null"), null);
   assert.equal(parseDraft("[]"), null);
-  for (const schema of [1, 2, 3, 4, 5]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
+  for (const schema of [1, 2, 3, 4, 5, 6]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
 
-  // Se guarda en `schema: 5` (fase 22); un borrador 1.1 vuelve idéntico.
+  // Se guarda en `schema: 6` (fase 23); un borrador 1.1 vuelve idéntico.
   const form11 = load(toySpec11());
-  assert.equal(JSON.parse(serializeDraft(form11)).schema, 5);
+  assert.equal(JSON.parse(serializeDraft(form11)).schema, 6);
   assert.deepEqual(parseDraft(serializeDraft(form11)), form11);
   assert.deepEqual(parseDraft(serializeDraft(emptyForm())), emptyForm());
   // Un borrador es siempre de una versión por publicar: uno 1.0 pasa a 2.0 (D-394, D-411).
@@ -1069,6 +1095,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     ports: [],
     external_components: [],
     integration_steps: [],
+    modes: [],
+    mode_transitions: [],
   });
 }
 
@@ -1286,15 +1314,17 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   const p = preservedFields(form);
   assert.deepEqual(p.mission, ["source.doi", "source.pagina"]);
   assert.deepEqual(p.stakeholders, { [form.stakeholders[0].key]: ["source.url"] });
-  assert.deepEqual(p.scenarios, { [form.scenarios[0].key]: ["mode_ids"] });
+  // Desde la fase 23 `mode_ids` de un escenario se edita (hitos ordenados): ya no se conserva aparte.
+  assert.deepEqual(p.scenarios, {});
   assert.deepEqual(p.moes, {});
   assert.deepEqual(p.validations, {});
-  // Desde la fase 21 `function_ids` se edita; `mode_ids` (fase 23) sigue conservándose.
-  assert.ok(!p.requirements[form.requirements[0].key].includes("function_ids"));
-  assert.ok(p.requirements[form.requirements[0].key].includes("mode_ids"));
-  assert.ok(!p.requirements[form.requirements[0].key].includes("moe_ids"));
+  // Desde la fase 21 `function_ids` se edita y desde la fase 23 también `mode_ids`.
+  assert.ok(!(p.requirements[form.requirements[0].key] ?? []).includes("function_ids"));
+  assert.ok(!(p.requirements[form.requirements[0].key] ?? []).includes("mode_ids"));
+  assert.ok(!(p.requirements[form.requirements[0].key] ?? []).includes("moe_ids"));
   assert.ok(!(p.needs[form.needs[0].key] ?? []).includes("stakeholder_ids"));
-  for (const k of ["modes", "relations", "lifecycle"]) assert.ok(p.spec.includes(k), k);
+  for (const k of ["relations", "lifecycle"]) assert.ok(p.spec.includes(k), k);
+  assert.ok(!p.spec.includes("modes"), "desde la fase 23 los modos se editan");
   for (const k of ["mission", "stakeholders", "moes", "scenarios", "validations", "functions", "logical_elements", "allocations_arch"]) {
     assert.ok(!p.spec.includes(k), k);
   }
@@ -1399,7 +1429,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(at("moes[MOE-2].unidad"), [4, "moes", m1, "unidad", fieldDomId("moes", m1, "unidad")]);
   const c0 = form.scenarios[0].key;
   assert.deepEqual(at("scenarios.0.pasos.2"), [5, "scenarios", c0, "pasos", fieldDomId("scenarios", c0, "pasos")]);
-  assert.deepEqual(at("scenarios[SCN-1].mode_ids"), [5, "scenarios", c0, null, fieldDomId("scenarios", c0, "id")]);
+  // Fase 23: `mode_ids` de un escenario se edita y lleva a su control.
+  assert.deepEqual(at("scenarios[SCN-1].mode_ids"), [5, "scenarios", c0, "mode_ids", fieldDomId("scenarios", c0, "mode_ids")]);
   const v0 = form.validations[0].key;
   assert.deepEqual(at("validations[VAL-1].metodo"), [11, "validations", v0, "metodo", fieldDomId("validations", v0, "metodo")]);
   const n0 = form.needs[0].key;
@@ -1442,6 +1473,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
       if (k in spec) extras[k] = spec[k];
       delete f[k];
     }
+    preFase23(f, spec);
     for (const r of f.needs as { values: Record<string, unknown> }[]) {
       delete r.values.stakeholder_ids;
       delete r.values.owner;
@@ -1527,6 +1559,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     "needs",
     "moes",
     "scenarios",
+    "modes",
+    "mode_transitions",
     "requirements",
     "functions",
     "logical_elements",
@@ -1568,6 +1602,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     entradas: [{ nombre: "Propulsante", flujo: "material", unidad: "kg/s", function_id: null }],
     salidas: [{ nombre: "F", unidad: "N" }],
     estado: "acordado",
+    mode_ids: ["MOD-1"],
   });
   assert.equal(form.functions[1].values.parent_id, "F-1");
   assert.equal(form.functions[1].values.estado, "", "estado nulo = sin estado");
@@ -1590,7 +1625,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(form.requirements[1].values.function_ids, ["F-1.1", "F-1.2"]);
   assert.equal(form.functions[0].original?.mode_ids !== undefined, true, "mode_ids viaja en la fila original");
   for (const k of ["functions", "logical_elements", "allocations_arch"]) assert.ok(!(k in form.specExtras), k);
-  for (const k of ["modes", "relations", "lifecycle"]) assert.ok(k in form.specExtras, k);
+  for (const k of ["relations", "lifecycle"]) assert.ok(k in form.specExtras, k);
+  assert.ok(!("modes" in form.specExtras), "desde la fase 23 los modos van en sus filas");
 
   assert.equal(canon(specFromForm(form)), canon(toySpec21()), "ida y vuelta 2.1 sin cambios");
   const back = parseDraft(serializeDraft(form));
@@ -1679,7 +1715,8 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
 {
   const form = load(toySpec21());
   const p = preservedFields(form);
-  assert.deepEqual(p.functions, { [form.functions[0].key]: ["mode_ids"] }, "mode_ids vacío no cuenta");
+  // Desde la fase 23 `mode_ids` de una función se edita: ya no se conserva aparte.
+  assert.deepEqual(p.functions, {});
   assert.deepEqual(p.logical_elements, {});
   assert.deepEqual(p.allocations_arch, { [form.allocations_arch[1].key]: ["revisado_por"] });
   assert.ok(!(p.requirements[form.requirements[1].key] ?? []).includes("function_ids"));
@@ -1741,7 +1778,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
   assert.deepEqual(at("functions.2.entradas.0.function_id"), [7, "functions", k2, "entradas", fieldDomId("functions", k2, "entradas")]);
   assert.deepEqual(at("spec.functions[F-1].salidas"), [7, "functions", k0, "salidas", fieldDomId("functions", k0, "salidas")]);
   // `mode_ids` no se edita: el foco va al id de la fila.
-  assert.deepEqual(at("functions[F-1].mode_ids"), [7, "functions", k0, null, fieldDomId("functions", k0, "id")]);
+  assert.deepEqual(at("functions[F-1].mode_ids"), [7, "functions", k0, "mode_ids", fieldDomId("functions", k0, "mode_ids")]);
   const l1 = form.logical_elements[1].key;
   assert.deepEqual(at("logical_elements[LOG-2].owner"), [7, "logical_elements", l1, "owner", fieldDomId("logical_elements", l1, "owner")]);
   assert.deepEqual(at("logical_elements.1"), [7, "logical_elements", l1, null, fieldDomId("logical_elements", l1, "id")]);
@@ -1790,6 +1827,7 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
       if (k in spec) extras[k] = spec[k];
       delete f[k];
     }
+    preFase23(f, spec);
     if (schema === 1) {
       extras.sys_schema_version = spec.sys_schema_version;
       delete f.sysSchemaVersion;
@@ -1812,7 +1850,10 @@ const load = (s: SystemSpecJson = toySpec()): SystemForm => formFromSpec(s, ORIG
     assert.deepEqual(m, load(toySpec21()), `schema ${schema}: la arquitectura sale de specExtras y function_ids de la fila original`);
     assert.equal(canon(specFromForm(m)), canon(toySpec21()), `schema ${schema}`);
     assert.deepEqual(m.functions[0].original?.mode_ids, ["MOD-1"]);
-    for (const k of ["modes", "relations", "lifecycle"]) assert.deepEqual(m.specExtras[k], toySpec21()[k], `${schema}: ${k}`);
+    for (const k of ["relations", "lifecycle"]) assert.deepEqual(m.specExtras[k], toySpec21()[k], `${schema}: ${k}`);
+    // Fase 23: los modos salen de `specExtras` a sus filas (draftV5toV6) y vuelven intactos.
+    assert.equal("modes" in m.specExtras, false);
+    assert.deepEqual(specFromForm(m).modes, toySpec21().modes, `${schema}: modes`);
   }
 
   // Una edición a medias de un borrador `schema: 3` se conserva.
@@ -1976,7 +2017,8 @@ function toySpec22(): SystemSpecJson {
   assert.equal(form.interfaces[0].values.from_port, "PRT-001");
   assert.equal(form.interfaces[1].values.flujo, "");
   for (const k of ["ports", "external_components", "integration_steps"]) assert.ok(!(k in form.specExtras), k);
-  for (const k of ["modes", "relations", "lifecycle"]) assert.ok(k in form.specExtras, k);
+  for (const k of ["relations", "lifecycle"]) assert.ok(k in form.specExtras, k);
+  assert.ok(!("modes" in form.specExtras), "desde la fase 23 los modos van en sus filas");
   const out = specFromForm(form);
   assert.equal(canon(out), canon(toySpec22()));
   // Interfaz migrada (D-448): sigue con `flujo: null`, sin tipo inventado.
@@ -2121,7 +2163,7 @@ function toySpec22(): SystemSpecJson {
   for (const campo of ["ports[NO]", "external_components[EC-9].kind", "integration_steps.7"]) assert.equal(locateField(campo, form), null, campo);
 }
 
-// Borrador `schema: 5`: se escribe con 5 y uno 5 vuelve idéntico sin migrarse otra vez.
+// Borrador del esquema actual (6 desde la fase 23): se escribe con 6 y vuelve idéntico sin migrarse otra vez.
 {
   const form = load(toySpec22());
   // Filas editadas tras cargar: si el 5 pasara otra vez por draftV4toV5, se perderían.
@@ -2131,7 +2173,7 @@ function toySpec22(): SystemSpecJson {
   form.integration_steps[1].values.predecesor_ids = [];
   form.interfaces[1].values.flujo = "termico";
   const text = serializeDraft(form);
-  assert.equal(JSON.parse(text).schema, 5);
+  assert.equal(JSON.parse(text).schema, 6);
   assert.deepEqual(parseDraft(text), form);
   // Un 5 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
   const d = JSON.parse(text) as { form: Record<string, unknown> };
@@ -2168,6 +2210,7 @@ function toySpec22(): SystemSpecJson {
     extras[k] = spec[k];
     delete f[k];
   }
+  preFase23(f, spec);
   for (const r of f.interfaces as { values: Record<string, unknown> }[]) {
     delete r.values.from_port;
     delete r.values.to_port;
@@ -2186,13 +2229,14 @@ function toySpec22(): SystemSpecJson {
   assert.equal(out.interfaces[0].from_port, "PRT-001");
   assert.equal(canon(out), canon(spec));
 
-  // Cadena completa 1 → 5: un borrador `schema: 1` de una copia 2.0 llega con las tres secciones.
+  // Cadena completa 1 → 6: un borrador `schema: 1` de una copia 2.0 llega con las tres secciones.
   const v1 = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
   const ex1 = v1.specExtras as Record<string, unknown>;
   for (const k of ["ports", "external_components", "integration_steps", "functions", "logical_elements", "allocations_arch", "mission", "stakeholders", "moes", "scenarios", "validations", "needs", "verifications", "decisions"]) {
     if (k in spec) ex1[k] = spec[k];
     delete v1[k];
   }
+  preFase23(v1, spec);
   ex1.sys_schema_version = spec.sys_schema_version;
   delete v1.sysSchemaVersion;
   const m1 = parseDraft(JSON.stringify({ schema: 1, form: v1 }));
@@ -2262,16 +2306,16 @@ function toySpec22(): SystemSpecJson {
   assert.equal(canon(specFromForm(antiguo.form)), canon(specFromForm(form)));
   // `server_rev` alterado: negativo, fraccionario o no numérico → `null`.
   for (const raw of [-1, 2.5, "3", true, null, {}]) {
-    const r = parseLocalDraft(JSON.stringify({ schema: 5, form, server_rev: raw }));
+    const r = parseLocalDraft(JSON.stringify({ schema: 6, form, server_rev: raw }));
     assert.ok(r, `server_rev=${JSON.stringify(raw)}`);
     assert.equal(r.serverRev, null, `server_rev=${JSON.stringify(raw)}`);
   }
   // Lo que parseDraft rechaza también lo rechaza parseLocalDraft.
   assert.equal(parseLocalDraft("no es json"), null);
   assert.equal(parseLocalDraft(JSON.stringify({ schema: 99, form, server_rev: 1 })), null);
-  assert.equal(parseLocalDraft(JSON.stringify({ schema: 5, server_rev: 1 })), null);
+  assert.equal(parseLocalDraft(JSON.stringify({ schema: 6, server_rev: 1 })), null);
   // serializeDraft no cambia: la comprobación de cambios sin guardar sigue comparando sólo el formulario.
-  assert.equal(serializeDraft(form), JSON.stringify({ schema: 5, form }));
+  assert.equal(serializeDraft(form), JSON.stringify({ schema: 6, form }));
   assert.equal(serializeDraft(con4.form), serializeDraft(sinRev.form));
 }
 
@@ -2308,6 +2352,357 @@ function toySpec22(): SystemSpecJson {
   );
   assert.equal(isUntyped20({ ...sinTipar, interfaces: [{ ...sinTipar.interfaces[0], from_port: "P-001" }] }), false);
   assert.equal(isUntyped20({ ...sinTipar, interfaces: [{ ...sinTipar.interfaces[0], to_port: "P-002" }] }), false);
+}
+
+// ── Fase 23 (23-07): modos, transiciones, hitos ordenados y borrador `schema: 6` ─────────────────
+
+/** Spec 2.0 con modos (punto de operación, magnitudes con fuente), transiciones y hitos repetidos. */
+function toySpec23(): SystemSpecJson {
+  const s = toySpec20();
+  return {
+    ...s,
+    requirements: [{ ...s.requirements[0], mode_ids: ["M-NOM"] }, s.requirements[1]],
+    scenarios: [
+      {
+        id: "SCN-001",
+        nombre: "Misión tipo",
+        descripcion: "",
+        actor_ids: [],
+        pasos: ["Despegue", "Crucero"],
+        need_ids: [],
+        mode_ids: ["M-NOM", "M-ESP", "M-NOM"],
+        estado: "acordado",
+        source: { cita: "ConOps §3" },
+      },
+    ],
+    modes: [
+      {
+        id: "MOD-001",
+        nombre: "Arranque",
+        descripcion: "Encendido en tierra",
+        inicial: true,
+        punto_operacion: { mach: 0.8, altitud: 10000.5, regimen: "despegue" },
+        magnitudes: [{ nombre: "T_amb", valor: 216.65, unidad: "K", source: { cita: "ISA", doi: "10.1/isa" } }],
+        estado: "acordado",
+        revisado_por: "Ana",
+      },
+      { id: "M-NOM", nombre: "Nominal", estado: "acordado" },
+      { id: "M-ESP", nombre: "Espera" },
+    ],
+    mode_transitions: [
+      { id: "TRN-001", from_mode: "MOD-001", to_mode: "M-NOM", trigger: "ignición", guard: "", descripcion: "" },
+      { id: "TRN-002", from_mode: "M-NOM", to_mode: "M-ESP", trigger: "orden de espera", guard: "T > 300 K" },
+      { id: "TRN-003", from_mode: "M-ESP", to_mode: "M-NOM" },
+    ],
+  };
+}
+
+// Carga, ida y vuelta canónica y valores de los controles.
+{
+  const spec = toySpec23();
+  const form = load(spec);
+  assert.equal(canon(specFromForm(form)), canon(spec), "copiar sin tocar nada da el mismo JSON canónico (D-334)");
+  assert.ok(!("modes" in form.specExtras) && !("mode_transitions" in form.specExtras));
+  for (const k of ["relations", "lifecycle"]) assert.deepEqual(form.specExtras[k], spec[k], k);
+  assert.deepEqual(form.scenarios[0].values.mode_ids, ["M-NOM", "M-ESP", "M-NOM"]);
+  assert.deepEqual(form.requirements[0].values.mode_ids, ["M-NOM"]);
+  assert.deepEqual(form.requirements[1].values.mode_ids, []);
+  assert.deepEqual(form.functions[0].values.mode_ids, []);
+  const m0 = form.modes[0];
+  assert.equal(m0.key, "md0");
+  assert.equal(m0.values.inicial, true);
+  assert.deepEqual(
+    m0.values.punto_operacion.map((r) => r.values),
+    [
+      { clave: "mach", valor: "0.8", numerico: true },
+      { clave: "altitud", valor: "10000.5", numerico: true },
+      { clave: "regimen", valor: "despegue", numerico: false },
+    ],
+  );
+  assert.equal(m0.values.magnitudes[0].values.valor, "216.65");
+  assert.equal(form.modes[1].values.inicial, false);
+  assert.equal(form.modes[2].values.estado, "", "estado ausente = sin estado");
+  assert.deepEqual(form.mode_transitions.map((r) => r.values.trigger), ["ignición", "orden de espera", ""]);
+  assert.equal(nextModeId(form.modes), "MOD-002");
+  assert.equal(nextTransitionId(form.mode_transitions), "TRN-004");
+  // Un modo y una transición sin claves opcionales vuelven sin ganarlas.
+  const out = specFromForm(form);
+  assert.deepEqual(out.modes![2], { id: "M-ESP", nombre: "Espera" });
+  assert.deepEqual(out.mode_transitions![2], { id: "TRN-003", from_mode: "M-ESP", to_mode: "M-NOM" });
+  assert.ok(!("mode_ids" in out.requirements[1]), "mode_ids vacío no aparece si el original no lo traía");
+}
+
+// Hitos ordenados (D-466, D-467): nunca se deduplican ni se ordenan; sólo se quitan los blancos.
+{
+  const form = load(toySpec23());
+  form.scenarios[0].values.mode_ids = ["M-NOM", "", "M-ESP", "M-NOM", "  ", "M-ESP"];
+  assert.deepEqual(specFromForm(form).scenarios![0].mode_ids, ["M-NOM", "M-ESP", "M-NOM", "M-ESP"]);
+  // Repetido inmediato (tramo de cero pasos, A7) también se conserva.
+  form.scenarios[0].values.mode_ids = ["M-NOM", "M-NOM"];
+  assert.deepEqual(specFromForm(form).scenarios![0].mode_ids, ["M-NOM", "M-NOM"]);
+  // Vaciar los hitos de un escenario que los traía deja la clave (vacía).
+  form.scenarios[0].values.mode_ids = [];
+  assert.deepEqual(specFromForm(form).scenarios![0].mode_ids, []);
+  // Una fila nueva sin hitos no gana la clave; con hitos, en su orden.
+  form.scenarios.push({ key: "scN", original: null, values: { ...blankScenarioValues(), id: "SCN-002", nombre: "S2", cita: "c" } });
+  form.scenarios.push({
+    key: "scM",
+    original: null,
+    values: { ...blankScenarioValues(), id: "SCN-003", nombre: "S3", cita: "c", mode_ids: ["M-ESP", "M-NOM", "M-ESP"] },
+  });
+  const sc = specFromForm(form).scenarios!;
+  assert.ok(!("mode_ids" in sc[1]));
+  assert.deepEqual(sc[2].mode_ids, ["M-ESP", "M-NOM", "M-ESP"]);
+  // Requisitos y funciones: lista editada; vacía se mantiene si el original la traía.
+  form.requirements[0].values.mode_ids = [];
+  form.requirements[1].values.mode_ids = ["M-ESP"];
+  form.functions[0].values.mode_ids = ["M-NOM", "M-ESP"];
+  const out = specFromForm(form);
+  assert.deepEqual(out.requirements[0].mode_ids, []);
+  assert.deepEqual(out.requirements[1].mode_ids, ["M-ESP"]);
+  assert.deepEqual(out.functions![0].mode_ids, ["M-NOM", "M-ESP"]);
+  // En una 1.1 no se escribe `mode_ids` de un requisito (el esquema 1.1 no lo admite).
+  const f11 = load(toySpec11());
+  f11.requirements[0].values.mode_ids = ["M-NOM"];
+  assert.ok(!("mode_ids" in specFromForm(f11).requirements[0]));
+}
+
+// Punto de operación y magnitudes: crudo si no cambia, número no finito → `null`, texto tal cual.
+{
+  const form = load(toySpec23());
+  const pts = form.modes[0].values.punto_operacion;
+  pts[0].values.valor = "1e999"; // mach: no finito
+  pts[2].values.valor = "crucero"; // texto editado
+  pts.push({ key: "x1", original: null, values: { clave: "rpm", valor: "12000", numerico: true } });
+  pts.push({ key: "x2", original: null, values: { clave: "nota", valor: "12", numerico: false } });
+  pts.push({ key: "x3", original: null, values: { ...blankModePointValues(), valor: "3" } }); // sin clave: no sale
+  pts.push({ key: "x4", original: null, values: { clave: "vacio", valor: "", numerico: true } });
+  form.modes[0].values.magnitudes[0].values.valor = "abc";
+  const m = specFromForm(form).modes![0];
+  assert.deepEqual(m.punto_operacion, { mach: null, altitud: 10000.5, regimen: "crucero", rpm: 12000, nota: "12", vacio: null });
+  assert.equal(m.magnitudes![0].valor, null, "magnitud no numérica → null para que la rechace el servidor");
+  assert.deepEqual(m.magnitudes![0].source, { cita: "ISA", doi: "10.1/isa" });
+  // Cambiar un número a texto con el mismo control también cambia el valor.
+  const f2 = load(toySpec23());
+  f2.modes[0].values.punto_operacion[0].values.numerico = false;
+  assert.equal(specFromForm(f2).modes![0].punto_operacion!.mach, "0.8");
+  // Sin entradas: la clave sólo se queda si el original la traía.
+  const f3 = load(toySpec23());
+  f3.modes[0].values.punto_operacion = [];
+  f3.modes[1].values.inicial = true;
+  const o3 = specFromForm(f3);
+  assert.deepEqual(o3.modes![0].punto_operacion, {});
+  assert.ok(!("punto_operacion" in o3.modes![1]));
+  assert.equal(o3.modes![1].inicial, true);
+  // Modo y transición nuevos.
+  f3.modes.push({ key: "mdN", original: null, values: { ...blankModeValues(), id: "MOD-002", nombre: "Apagado" } });
+  f3.mode_transitions.push({
+    key: "trN",
+    original: null,
+    values: { ...blankTransitionValues(), id: "TRN-004", from_mode: "M-NOM", to_mode: "MOD-002" },
+  });
+  const o4 = specFromForm(f3);
+  assert.deepEqual(o4.modes![3], {
+    id: "MOD-002",
+    nombre: "Apagado",
+    descripcion: "",
+    inicial: false,
+    punto_operacion: {},
+    magnitudes: [],
+    estado: "propuesto",
+  });
+  assert.deepEqual(o4.mode_transitions![3], {
+    id: "TRN-004",
+    from_mode: "M-NOM",
+    to_mode: "MOD-002",
+    trigger: "",
+    guard: "",
+    descripcion: "",
+  });
+}
+
+// Campos que se conservan, errores de forma y localización (paso 5).
+{
+  const form = load(toySpec23());
+  const p = preservedFields(form);
+  assert.deepEqual(p.modes, { md0: ["revisado_por", "magnitudes[T_amb].source.doi"] });
+  assert.deepEqual(p.mode_transitions, {});
+  assert.deepEqual(p.scenarios, {});
+
+  assert.deepEqual(shapeErrors(form), {});
+  form.modes[1].values.nombre = "";
+  form.modes[0].values.punto_operacion[0].values.valor = "x";
+  form.modes[0].values.punto_operacion[1].values.clave = "";
+  form.modes[0].values.punto_operacion[2].values.valor = "texto libre";
+  form.modes[0].values.magnitudes[0].values.valor = "";
+  form.modes[0].values.magnitudes[0].values.unidad = "";
+  form.mode_transitions[0].values.to_mode = "";
+  form.mode_transitions[1].values.trigger = ""; // sin disparador: lo juzga el servidor (P2), no la forma
+  const [p0, p1] = form.modes[0].values.punto_operacion.map((r) => r.key);
+  const mk = form.modes[0].values.magnitudes[0].key;
+  assert.deepEqual(shapeErrors(form), {
+    [fieldDomId("modes", "md1", "nombre")]: "required",
+    [fieldDomId("modes", p0, "valor")]: "number",
+    [fieldDomId("modes", p1, "clave")]: "required",
+    [fieldDomId("modes", mk, "valor")]: "required",
+    [fieldDomId("modes", mk, "unidad")]: "required",
+    [fieldDomId("mode_transitions", "tr0", "to_mode")]: "required",
+  });
+
+  const f = load(toySpec23());
+  const at = (campo: string) => {
+    const l = locateField(campo, f);
+    return l ? [l.step, l.section, l.rowKey, l.subRowKey, l.field, l.domId] : null;
+  };
+  assert.deepEqual(at("modes[MOD-001]"), [5, "modes", "md0", null, null, fieldDomId("modes", "md0", "id")]);
+  assert.deepEqual(at("modes.1.nombre"), [5, "modes", "md1", null, "nombre", fieldDomId("modes", "md1", "nombre")]);
+  assert.deepEqual(at("modes[MOD-001].inicial"), [5, "modes", "md0", null, "inicial", fieldDomId("modes", "md0", "inicial")]);
+  assert.deepEqual(at("spec.modes[MOD-001].punto_operacion.mach"), [
+    5,
+    "modes",
+    "md0",
+    null,
+    "punto_operacion",
+    fieldDomId("modes", "md0", "punto_operacion"),
+  ]);
+  const mag = f.modes[0].values.magnitudes[0].key;
+  assert.deepEqual(at("modes[MOD-001].magnitudes[T_amb].valor"), [5, "modes", "md0", mag, "valor", fieldDomId("modes", mag, "valor")]);
+  assert.deepEqual(at("modes[MOD-001].magnitudes.0.source.pagina"), [5, "modes", "md0", mag, "pagina", fieldDomId("modes", mag, "pagina")]);
+  assert.deepEqual(at("modes[MOD-001].magnitudes.0"), [5, "modes", "md0", mag, null, fieldDomId("modes", mag, "nombre")]);
+  assert.deepEqual(at("mode_transitions[TRN-001].trigger"), [
+    5,
+    "mode_transitions",
+    "tr0",
+    null,
+    "trigger",
+    fieldDomId("mode_transitions", "tr0", "trigger"),
+  ]);
+  assert.deepEqual(at("mode_transitions.2.from_mode")?.slice(0, 5), [5, "mode_transitions", "tr2", null, "from_mode"]);
+  const sc = f.scenarios[0].key;
+  assert.deepEqual(at("scenarios[SCN-001].mode_ids"), [5, "scenarios", sc, null, "mode_ids", fieldDomId("scenarios", sc, "mode_ids")]);
+  const rq = f.requirements[0].key;
+  assert.deepEqual(at("requirements[REQ-SYS].mode_ids")?.slice(0, 5), [6, "requirements", rq, null, "mode_ids"]);
+  // `modo_inicial_faltante` sale sobre la sección entera: paso 5 sin fila ni control.
+  assert.deepEqual(at("modes"), [5, "modes", null, null, null, null]);
+  assert.deepEqual(at("mode_transitions"), [5, "mode_transitions", null, null, null, null]);
+  for (const campo of ["modes[NO]", "mode_transitions[TRN-9].trigger", "modes.7", "modesx"]) assert.equal(locateField(campo, f), null, campo);
+  const by = findingsByStep(
+    { errors: [{ campo: "modes", regla: "modo_inicial_faltante", mensaje: "" }], warnings: [{ campo: "modes[M-ESP]", regla: "modo_sin_requisitos", mensaje: "" }] },
+    f,
+  );
+  assert.deepEqual(by[5], { errors: 1, warnings: 1 });
+}
+
+// Borrador `schema: 6`: ida y vuelta con filas de modos editadas, sin volver a migrarse.
+{
+  assert.equal(DRAFT_SCHEMA, 6);
+  const form = load(toySpec23());
+  form.modes[0].values.punto_operacion[0].values.valor = "0.85";
+  form.modes[0].values.magnitudes[0].values.valor = "220";
+  form.mode_transitions[2].values.trigger = "fin de espera";
+  form.scenarios[0].values.mode_ids = ["M-NOM", "M-ESP", "M-NOM", "M-ESP"];
+  const text = serializeDraft(form);
+  assert.equal(JSON.parse(text).schema, 6);
+  assert.deepEqual(parseDraft(text), form);
+  assert.equal(JSON.parse(serializeLocalDraft(form, 3)).schema, 6);
+  // Un 6 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
+  const d = JSON.parse(text) as { form: Record<string, unknown> };
+  (d.form.specExtras as Record<string, unknown>).modes = [{ id: "MOD-X", nombre: "x" }];
+  assert.deepEqual(parseDraft(JSON.stringify(d))?.modes, form.modes);
+
+  // Borrador 6 corrupto: `null` sin lanzar.
+  const v6 = (edit: (f: Record<string, unknown>) => void): string => {
+    const x = JSON.parse(text) as { form: Record<string, unknown> };
+    edit(x.form);
+    return JSON.stringify(x);
+  };
+  const values = (f: Record<string, unknown>, k: string, i = 0) => (f[k] as Record<string, unknown>[])[i].values as Record<string, unknown>;
+  const malos6: ((f: Record<string, unknown>) => void)[] = [
+    (f) => delete f.modes,
+    (f) => (f.mode_transitions = {}),
+    (f) => (f.modes = [null]),
+    (f) => (values(f, "modes").inicial = "sí"),
+    (f) => (values(f, "modes").punto_operacion = { mach: 1 }),
+    (f) => (values(f, "modes").punto_operacion = [{ key: "p", original: null, values: { clave: 1 } }]),
+    (f) => (values(f, "modes").punto_operacion = [{ key: "p", original: null, values: { clave: "a", valor: "1", numerico: "sí" } }]),
+    (f) => (values(f, "modes").magnitudes = [{ key: 1 }]),
+    (f) => (values(f, "mode_transitions").trigger = null),
+    (f) => (values(f, "scenarios").mode_ids = ["M-NOM", 3]),
+    (f) => (values(f, "requirements").mode_ids = "M-NOM"),
+  ];
+  malos6.forEach((edit, i) => assert.equal(parseDraft(v6(edit)), null, `schema 6 malo ${i}`));
+}
+
+// `draftV5toV6`: un borrador `schema: 5` con los modos en `specExtras` sube a 6 sin perder nada.
+{
+  const spec = toySpec23();
+  const f = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+  preFase23(f, spec);
+  // Secciones de las fases 24–26 que esta vista todavía no edita: intactas.
+  const extras = f.specExtras as Record<string, unknown>;
+  extras.variants = [{ id: "VAR-1", nombre: "Base" }];
+  assert.ok("modes" in extras && "mode_transitions" in extras);
+  assert.ok(!("mode_ids" in (f.scenarios as { values: Record<string, unknown> }[])[0].values));
+
+  const up = draftV5toV6(f);
+  const upExtras = up.specExtras as Record<string, unknown>;
+  assert.ok(!("modes" in upExtras) && !("mode_transitions" in upExtras));
+  assert.deepEqual(upExtras.relations, spec.relations);
+  assert.deepEqual(upExtras.lifecycle, spec.lifecycle);
+  assert.deepEqual(upExtras.variants, [{ id: "VAR-1", nombre: "Base" }]);
+  assert.deepEqual((up.modes as { values: { id: string } }[]).map((r) => r.values.id), ["MOD-001", "M-NOM", "M-ESP"]);
+  assert.deepEqual((up.mode_transitions as { values: { id: string } }[]).map((r) => r.values.id), ["TRN-001", "TRN-002", "TRN-003"]);
+  const upScn = (up.scenarios as { values: { mode_ids: string[] } }[])[0].values.mode_ids;
+  assert.deepEqual(upScn, ["M-NOM", "M-ESP", "M-NOM"], "los hitos repetidos salen de la fila original en su orden");
+  assert.deepEqual((up.requirements as { values: { mode_ids: string[] } }[]).map((r) => r.values.mode_ids), [["M-NOM"], []]);
+  assert.deepEqual((up.functions as { values: { mode_ids: string[] } }[])[0].values.mode_ids, []);
+  // Pura: no toca el borrador de entrada.
+  assert.ok("modes" in (f.specExtras as Record<string, unknown>));
+
+  // Por `parseDraft`: el mismo formulario que una carga directa (más `variants`, que sigue en specExtras).
+  const m = parseDraft(JSON.stringify({ schema: 5, form: f }));
+  assert.ok(m);
+  const expected = load(spec);
+  expected.specExtras = { ...expected.specExtras, variants: [{ id: "VAR-1", nombre: "Base" }] };
+  assert.deepEqual(m, expected);
+  assert.equal(canon(specFromForm(m)), canon({ ...spec, variants: [{ id: "VAR-1", nombre: "Base" }] }));
+  // Una edición a medias de una fila nueva (sin original) conserva sus valores y sale sin hitos.
+  const g = JSON.parse(JSON.stringify(f)) as Record<string, unknown>;
+  (g.scenarios as unknown[]).push({ key: "scN", original: null, values: { id: "SCN-N", nombre: "Nuevo", cita: "c" } });
+  const mg = parseDraft(JSON.stringify({ schema: 5, form: g }));
+  assert.ok(mg);
+  assert.deepEqual(mg.scenarios[1].values, { ...blankScenarioValues(), id: "SCN-N", nombre: "Nuevo", cita: "c" });
+  // Sin `specExtras` de objeto, el borrador se descarta como antes.
+  assert.equal(parseDraft(JSON.stringify({ schema: 5, form: { ...f, specExtras: null } })), null);
+}
+
+// Diff 2.3: modos y transiciones con el paso 5 (una transición se nombra por sus modos y su disparador).
+{
+  const base = toySpec20();
+  const draft = toySpec23();
+  const diff: SystemDiff = {
+    secciones: {
+      modes: { added: ["M-NOM", "M-ESP"], removed: ["MOD-1"], modified: [] },
+      mode_transitions: { added: ["TRN-001"], removed: [], modified: [] },
+    },
+    resumen: { added: 3, removed: 1, modified: 0 },
+    sin_cambios: false,
+  };
+  const rows = diffRowsBySection(diff, base, draft);
+  const secs = rows.map((r) => r.section);
+  assert.ok(secs.indexOf("scenarios") < secs.indexOf("modes") && secs.indexOf("modes") < secs.indexOf("mode_transitions"));
+  assert.ok(secs.indexOf("mode_transitions") < secs.indexOf("requirements"));
+  const of = (s: string) => rows.find((r) => r.section === s)!;
+  assert.deepEqual(of("modes").added, [
+    { id: "M-NOM", text: "Nominal" },
+    { id: "M-ESP", text: "Espera" },
+  ]);
+  assert.deepEqual(of("modes").removed, [{ id: "MOD-1", text: "Ascenso" }]);
+  assert.deepEqual(of("mode_transitions").added, [{ id: "TRN-001", text: "MOD-001 → M-NOM · ignición" }]);
+  assert.equal(changesByStep(rows)[5], 4);
+  // Una 1.1 sin cambios de modos no enseña las secciones 2.0.
+  const r11 = diffRowsBySection({ secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true }, toySpec11(), toySpec11());
+  assert.ok(!r11.some((r) => r.section === "modes" || r.section === "mode_transitions"));
 }
 
 console.log("systems-form: OK");

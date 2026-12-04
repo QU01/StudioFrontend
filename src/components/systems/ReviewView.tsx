@@ -95,6 +95,9 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   ports: "systems.sections.ports",
   external_components: "systems.sections.external_components",
   integration_steps: "systems.sections.integration_steps",
+  // 2.0, fase 23
+  modes: "systems.sections.modes",
+  mode_transitions: "systems.sections.mode_transitions",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };

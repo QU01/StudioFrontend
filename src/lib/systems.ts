@@ -736,21 +736,22 @@ export async function getSystemDraft(name: string, baseVersion: string | null): 
 /**
  * Guarda el borrador del servidor (`PUT`) y devuelve el registro guardado con su nuevo `rev`.
  *
- * `expectedRev` es la revisión que se abrió: si el servidor ya tiene otra, responde 409 con la regla
- * `borrador_conflicto`, que se lanza como `SystemsApiError` con `status === 409` y
- * `code === "borrador_conflicto"`. Quien llama distingue el conflicto con
- * `err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto"`; no hay
- * otra clase de error para él. Un 422 con hallazgos se lanza igual (`code` = primera regla). Sin autor:
- * `preparado_por` lo pone el servidor.
+ * `expectedRev` es OBLIGATORIO (contrato estricto del Plan 22-21, D-464) y viaja siempre como
+ * `expected_rev`: la revisión del borrador del servidor de la que parte el formulario, o `0` si no partía
+ * de ninguno (el GET dio 404). Si la revisión en disco (el `rev`, o `0` si no hay borrador) es otra, el
+ * servidor responde 409 con la regla `borrador_conflicto` y no escribe nada; se lanza como
+ * `SystemsApiError` con `status === 409` y `code === "borrador_conflicto"`. Quien llama distingue el
+ * conflicto con `err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto"`
+ * (por regla, no por campo). Un 409 `borrador_ilegible` o un 422 con hallazgos se lanzan igual
+ * (`code` = primera regla). Sin autor: `preparado_por` lo pone el servidor.
  */
 export async function saveSystemDraft(
   name: string,
   baseVersion: string | null,
   spec: SystemSpecJson,
-  expectedRev?: number | null,
+  expectedRev: number,
 ): Promise<SystemDraftRecord> {
-  const body: Record<string, unknown> = { spec };
-  if (expectedRev !== undefined && expectedRev !== null) body.expected_rev = expectedRev;
+  const body: Record<string, unknown> = { spec, expected_rev: expectedRev };
   const res = await fetchWithAuth(draftUrl(name, baseVersion), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -760,9 +761,18 @@ export async function saveSystemDraft(
   return (await res.json()) as SystemDraftRecord;
 }
 
-/** Borra el borrador del servidor. 200, 204 y 404 (ya no estaba) resuelven; el resto lanza `SystemsApiError`. */
-export async function deleteSystemDraft(name: string, baseVersion: string | null): Promise<void> {
-  const res = await fetchWithAuth(draftUrl(name, baseVersion), { method: "DELETE" });
+/**
+ * Borra el borrador del servidor sólo si sigue en la revisión `expectedRev` (FE-WR-01, Plan 22-21,
+ * D-464). `expectedRev` es OBLIGATORIO y viaja como `?expected_rev=<n>`.
+ *
+ * Contrato: 200 `{deleted: true}` (borrado), 200 `{deleted: false}` (ya no había borrador, con cualquier
+ * revisión), 204 y 404 resuelven. Un 409 `borrador_conflicto` (la revisión en disco es otra: QUO u otra
+ * pestaña guardó entre medias) NO borra nada y se lanza como `SystemsApiError` con `status === 409` y
+ * `code === "borrador_conflicto"`, igual que el PUT; el resto (`borrador_ilegible`, 422…) también lanza.
+ */
+export async function deleteSystemDraft(name: string, baseVersion: string | null, expectedRev: number): Promise<void> {
+  const query = `?expected_rev=${encodeURIComponent(String(expectedRev))}`;
+  const res = await fetchWithAuth(`${draftUrl(name, baseVersion)}${query}`, { method: "DELETE" });
   if (res.status === 200 || res.status === 204 || res.status === 404) return;
   throw await apiError(res);
 }

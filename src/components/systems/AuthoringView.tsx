@@ -31,6 +31,22 @@
 //     que un 409 `borrador_conflicto` no pisa nada y las ediciones siguen en el borrador local. El
 //     guardado local con espera no cambia y no hay sincronización automática con el servidor. Al
 //     publicar se borra el borrador del servidor de la versión reemplazada.
+//   · Revisión de partida (Plan 22-22; FE-CR-01, FE-WR-01, D-464, T-22-45, T-22-46): `baseRev` es la
+//     revisión del borrador del servidor sobre la que está construido el formulario abierto (`null` en
+//     `new`, `0` sin borrador del servidor) y es la que viaja como `expected_rev` en «Guardar borrador»,
+//     también en el primer guardado. El borrador local guarda esa revisión (`server_rev` en el sobre de
+//     `serializeLocalDraft`; la comprobación de cambios sigue comparando sólo `serializeDraft`). Si al
+//     entrar el borrador local parte de otra revisión que la del servidor (o no la conoce y hay borrador
+//     del servidor), no se ofrece un «Continuar» liso: un aviso con las dos revisiones ofrece abrir el
+//     borrador del servidor descartando los cambios locales o seguir con ellos, y seguir conserva la
+//     revisión antigua, así que guardar sólo puede dar el 409, nunca pisar el borrador más nuevo (p. ej.
+//     una propuesta de QUO aceptada). Publicar borra el borrador del servidor sólo con `expected_rev =
+//     baseRev` y «Descartar borrador del servidor» sólo con la revisión en pantalla; con 409 el borrador
+//     se conserva y se avisa.
+//   · Copia de una 2.0 sin tipar (Plan 22-22; D-463, D-448): una baseline 2.0 publicada antes de la
+//     fase 22 (`isUntyped20`: sin puertos ni interfaces cableadas) pasa por `POST /migrate`, que le pone
+//     sus puertos implícitos sin tipo de flujo; un aviso pide elegir el flujo de cada uno antes de
+//     publicar. Una 2.0 tipada se abre tal cual, sin ida y vuelta.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -58,9 +74,12 @@ import {
   emptyForm,
   fieldDomId,
   formFromSpec,
-  parseDraft,
+  isUntyped20,
+  parseLocalDraft,
   preservedFields,
+  reconcileLocalDraft,
   serializeDraft,
+  serializeLocalDraft,
   serverDraftTarget,
   shapeErrors,
   specFromForm,
@@ -108,9 +127,22 @@ type Ready = {
    * `null` si ya era 2.0.
    */
   migratedFrom: { v: string; from: string } | null;
-  /** Borrador encontrado al entrar, pendiente de «Continuar» o «Empezar de nuevo». */
-  pendingDraft: SystemForm | null;
-  /** Borrador del servidor abierto (`rev` esperado al guardar y quién lo preparó); `null` si no hay. */
+  /**
+   * Versión copiada que era una 2.0 anterior a los puertos tipados y a la que `POST /migrate` ha puesto
+   * sus puertos implícitos sin tipo de flujo (D-463, D-448); `null` si no.
+   */
+  implicitPortsFrom: string | null;
+  /**
+   * Borrador local encontrado al entrar, pendiente de decisión, con la revisión del borrador del
+   * servidor de la que parte (`null` si no se conoce: modo `new` o un borrador anterior a 22-22).
+   */
+  pendingDraft: { form: SystemForm; serverRev: number | null } | null;
+  /**
+   * Revisión del borrador del servidor sobre la que está construido `form` (FE-CR-01, D-464): viaja como
+   * `expected_rev` al guardar y al borrar tras publicar. `null` en `new`, `0` sin borrador del servidor.
+   */
+  baseRev: number | null;
+  /** Borrador del servidor abierto (`rev` actual y quién lo preparó); `null` si no hay. */
   serverDraft: ServerDraftInfo | null;
   /** `draft-new` sin borrador en el servidor (404): el formulario empieza vacío con ese nombre. */
   draftNotFound: boolean;
@@ -143,10 +175,10 @@ function storageKey(mode: AuthoringMode): string {
   return authoringStorageKey(mode);
 }
 
-function readDraft(key: string): SystemForm | null {
+function readDraft(key: string): { form: SystemForm; serverRev: number | null } | null {
   try {
     const text = window.localStorage.getItem(key);
-    return text ? parseDraft(text) : null;
+    return text ? parseLocalDraft(text) : null;
   } catch {
     return null;
   }
@@ -191,22 +223,33 @@ function initialState(mode: AuthoringMode): State {
     form: initial,
     baseSpec: null,
     migratedFrom: null,
+    implicitPortsFrom: null,
     pendingDraft,
+    baseRev: null,
     serverDraft: null,
     draftNotFound: false,
   };
 }
 
-/** Spec en 2.0: tal cual si ya lo es; si no, la conversión del servidor (o el motivo de que fallara). */
-async function as20(spec: SystemSpecJson): Promise<{ spec: SystemSpecJson } | { error: string }> {
-  if (isSpec20(spec)) return { spec };
+/**
+ * Spec en 2.0: una 1.0 o 1.1, la conversión del servidor (o el motivo de que fallara). Una 2.0 sin tipar
+ * con al menos una interfaz (`isUntyped20`, D-463) también pasa por `POST /migrate`, que le pone sus
+ * puertos implícitos sin tipo de flujo (D-448), e `implicitPorts` lo dice; es la misma regla que aplica
+ * el backend a la base de las propuestas de QUO (`_base_para_parche`, plan 22-20). Cualquier otra 2.0 se
+ * devuelve tal cual, sin ida y vuelta.
+ */
+async function as20(spec: SystemSpecJson): Promise<{ spec: SystemSpecJson; implicitPorts: boolean } | { error: string }> {
+  const untyped = isUntyped20(spec) && Array.isArray(spec.interfaces) && spec.interfaces.length > 0;
+  if (isSpec20(spec) && !untyped) return { spec, implicitPorts: false };
   let out: SystemSpecJson;
   try {
     out = (await migrateSpec(spec, "2.0")).spec;
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
-  return isSpec20(out) ? { spec: out } : { error: `sys_schema_version = ${out?.sys_schema_version ?? "null"}` };
+  return isSpec20(out)
+    ? { spec: out, implicitPorts: untyped }
+    : { error: `sys_schema_version = ${out?.sys_schema_version ?? "null"}` };
 }
 
 /**
@@ -246,7 +289,9 @@ async function loadCopy(name: string, version: string): Promise<State> {
     form: initial,
     baseSpec: doc.spec,
     migratedFrom: migrate && !draft ? { v: version, from: fromVersion } : null,
+    implicitPortsFrom: converted.implicitPorts ? version : null,
     pendingDraft: readDraft(authoringStorageKey({ kind: "copy", name, version })),
+    baseRev: draft ? draft.rev : 0,
     serverDraft: draft ? draftInfo(draft) : null,
     draftNotFound: false,
   };
@@ -269,7 +314,9 @@ async function loadDraftNew(name: string): Promise<State> {
       form: initial,
       baseSpec: null,
       migratedFrom: null,
+      implicitPortsFrom: null,
       pendingDraft,
+      baseRev: 0,
       serverDraft: null,
       draftNotFound: true,
     };
@@ -283,7 +330,9 @@ async function loadDraftNew(name: string): Promise<State> {
     form: initial,
     baseSpec: null,
     migratedFrom: null,
+    implicitPortsFrom: null,
     pendingDraft,
+    baseRev: draft.rev,
     serverDraft: draftInfo(draft),
     draftNotFound: false,
   };
@@ -348,20 +397,24 @@ export function AuthoringView({
   const formText = useMemo(() => (form ? serializeDraft(form) : ""), [form]);
   const dirty = form !== null && formText !== initialText;
   const pending = ready?.pendingDraft != null;
+  const baseRev = ready?.baseRev ?? null;
+  // Sobre del borrador local: el formulario y la revisión del servidor de la que parte (FE-CR-01). La
+  // comprobación de cambios de arriba sigue comparando sólo `serializeDraft`.
+  const localText = useMemo(() => (form ? serializeLocalDraft(form, baseRev) : ""), [form, baseRev]);
 
   // Borrador: guardado con espera; sin `setState` (sólo `localStorage`).
   useEffect(() => {
     if (!form || pending) return;
     const id = window.setTimeout(() => {
       try {
-        if (dirty) window.localStorage.setItem(key, formText);
+        if (dirty) window.localStorage.setItem(key, localText);
         else window.localStorage.removeItem(key);
       } catch {
         // Cuota llena o sin almacenamiento: el formulario sigue en memoria (T-17-46).
       }
     }, DRAFT_SAVE_MS);
     return () => window.clearTimeout(id);
-  }, [form, formText, dirty, pending, key]);
+  }, [form, localText, dirty, pending, key]);
 
   // «Ir al campo» y primer error: foco, desplazamiento y anillo 2 s. Sólo toca el DOM.
   useEffect(() => {
@@ -431,18 +484,22 @@ export function AuthoringView({
   };
 
   // «Guardar borrador»: único camino de escritura al borrador del servidor (sin temporizador). Siempre
-  // con el `rev` esperado, 0 si al abrir no había: un borrador creado entre medias (p. ej. al aceptar
-  // una tarjeta de QUO) responde 409 en vez de quedar pisado (T-22-32b).
+  // con la revisión sobre la que está construido el formulario (`baseRev`, 0 si no partía de ningún
+  // borrador del servidor): un borrador creado o cambiado entre medias (p. ej. al aceptar una tarjeta de
+  // QUO) responde 409 en vez de quedar pisado (T-22-32b, FE-CR-01, D-464).
   const saveServerDraft = async () => {
     if (target === null || !form || draftSaving) return;
     const sent = form;
     setDraftSaving(true);
     try {
-      const saved = await saveSystemDraft(target.name, target.baseVersion, specFromForm(sent), ready?.serverDraft?.rev ?? 0);
+      const saved = await saveSystemDraft(target.name, target.baseVersion, specFromForm(sent), ready?.baseRev ?? 0);
       // Lo enviado pasa a ser el punto de partida: el guardado local borra su clave solo si no queda
-      // nada sin guardar (lo editado durante el guardado sigue contando como cambio).
+      // nada sin guardar (lo editado durante el guardado sigue contando como cambio) y, si queda, la
+      // guarda con la nueva revisión de partida.
       setState((s) =>
-        s.phase === "ready" ? { ...s, initial: sent, serverDraft: draftInfo(saved), draftNotFound: false } : s,
+        s.phase === "ready"
+          ? { ...s, initial: sent, baseRev: saved.rev, serverDraft: draftInfo(saved), draftNotFound: false }
+          : s,
       );
       setDraftConflict(false);
       toast.success(t("systems.form.draftSync.saved", { rev: saved.rev }));
@@ -459,25 +516,36 @@ export function AuthoringView({
     }
   };
 
+  // «Descartar borrador del servidor»: sólo la revisión que se ve en pantalla (FE-WR-01, D-464). Si en el
+  // servidor ya hay otra, 409: no se borra nada, no se recarga y sale el aviso de conflicto.
   const confirmServerDiscard = async () => {
     if (target === null) return;
     setServerDiscardOpen(false);
     try {
-      await deleteSystemDraft(target.name, target.baseVersion);
+      await deleteSystemDraft(target.name, target.baseVersion, ready?.serverDraft?.rev ?? 0);
       toast.success(t("systems.form.draftSync.discarded"));
       // Recarga: la versión publicada en `copy`, el formulario vacío con su nombre en `draft-new`.
       reload();
-    } catch {
-      toast.error(t("systems.form.draftSync.discardFailed"));
+    } catch (err) {
+      if (err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto") {
+        setDraftConflict(true);
+      } else {
+        toast.error(t("systems.form.draftSync.discardFailed"));
+      }
     }
   };
 
   // Tras publicar, el borrador del servidor de la versión reemplazada sobra (sin esperarlo, como el
-  // espejo de ReviewView).
+  // espejo de ReviewView), pero sólo si sigue en la revisión de la que parte lo publicado (`baseRev`,
+  // FE-WR-01, D-464, T-22-46): si QUO u otra pestaña lo cambió después, 409 y se conserva con un aviso.
   const handlePublished = (data: PublishSuccess) => {
     if (target !== null) {
-      void deleteSystemDraft(target.name, target.baseVersion).catch(() => {
-        toast.error(t("systems.form.draftSync.discardFailed"));
+      void deleteSystemDraft(target.name, target.baseVersion, ready?.baseRev ?? 0).catch((err: unknown) => {
+        if (err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto") {
+          toast.warning(t("systems.form.draftSync.keptNewer"));
+        } else {
+          toast.error(t("systems.form.draftSync.discardFailed"));
+        }
       });
     }
     onPublished(data);
@@ -606,6 +674,12 @@ export function AuthoringView({
   const steps: AuthoringStep[] = ALL_STEPS.map((s) => ({ step: s, errors: errorsByStep[s] }));
   const visibleErrors = showErrors ? errors : {};
   const sectionProps = { form, onChange: update, errors: visibleErrors, preserved };
+  // Borrador local pendiente frente a la revisión actual del borrador del servidor (FE-CR-01, D-464);
+  // `null` en el modo `new` (sin borrador del servidor: el aviso de siempre).
+  const reconciled =
+    target !== null && ready?.pendingDraft
+      ? reconcileLocalDraft(ready.pendingDraft.serverRev, ready.serverDraft?.rev ?? 0)
+      : null;
 
   const header = (
     <div>
@@ -679,7 +753,47 @@ export function AuthoringView({
         onSelectStep={pending ? () => undefined : setStep}
         header={header}
       >
-        {pending && ready?.pendingDraft ? (
+        {pending && ready?.pendingDraft && reconciled?.status === "stale" ? (
+          // FE-CR-01, D-464: el borrador local parte de otra revisión que la del servidor. Nunca un
+          // «Continuar» liso: abrir el del servidor o seguir con los cambios locales sobre su revisión
+          // antigua (guardar sólo podrá dar el 409, nunca pisar el más nuevo).
+          <div role="alert">
+            <Notice tone="warn">
+              <span className="flex flex-wrap items-center" style={{ gap: 12 }}>
+                <span>
+                  {t("systems.form.draftSync.localStale", {
+                    from: ready.pendingDraft.serverRev === null ? "—" : String(ready.pendingDraft.serverRev),
+                    to: String(ready.serverDraft?.rev ?? 0),
+                  })}
+                </span>
+                <SysButton
+                  variant="primary"
+                  size="compact"
+                  onClick={() => {
+                    removeDraft(key);
+                    setState((s) => (s.phase === "ready" ? { ...s, pendingDraft: null } : s));
+                  }}
+                >
+                  {t("systems.form.draftSync.openServer")}
+                </SysButton>
+                <SysButton
+                  variant="secondary"
+                  size="compact"
+                  onClick={() => {
+                    const keptRev = reconciled.baseRev;
+                    setState((s) =>
+                      s.phase === "ready" && s.pendingDraft
+                        ? { ...s, form: s.pendingDraft.form, baseRev: keptRev, pendingDraft: null }
+                        : s,
+                    );
+                  }}
+                >
+                  {t("systems.form.draftSync.keepLocal")}
+                </SysButton>
+              </span>
+            </Notice>
+          </div>
+        ) : pending && ready?.pendingDraft ? (
           <Notice tone="info">
             <span className="flex flex-wrap items-center" style={{ gap: 12 }}>
               <span>{t("systems.form.draftFound")}</span>
@@ -689,9 +803,16 @@ export function AuthoringView({
               <SysButton
                 variant="primary"
                 size="compact"
-                onClick={() =>
-                  setState((s) => (s.phase === "ready" && s.pendingDraft ? { ...s, form: s.pendingDraft, pendingDraft: null } : s))
-                }
+                onClick={() => {
+                  // Modo `new`: sin borrador del servidor, `baseRev` sigue en `null`. Con borrador del
+                  // servidor (estado `same`), la revisión reconciliada.
+                  const sameRev = reconciled ? reconciled.baseRev : null;
+                  setState((s) =>
+                    s.phase === "ready" && s.pendingDraft
+                      ? { ...s, form: s.pendingDraft.form, baseRev: sameRev ?? s.baseRev, pendingDraft: null }
+                      : s,
+                  );
+                }}
               >
                 {t("systems.form.draftContinue")}
               </SysButton>
@@ -713,6 +834,9 @@ export function AuthoringView({
               <Notice tone="info">
                 {t("systems.form.migrated20", { v: ready.migratedFrom.v, from: ready.migratedFrom.from })}
               </Notice>
+            ) : null}
+            {ready?.implicitPortsFrom ? (
+              <Notice tone="info">{t("systems.form.implicitPorts20", { v: ready.implicitPortsFrom })}</Notice>
             ) : null}
             {ready?.draftNotFound ? <Notice tone="info">{t("systems.form.draftSync.notFound")}</Notice> : null}
             {ready?.serverDraft && ready.serverDraft.preparadoPor.length > 0 ? (

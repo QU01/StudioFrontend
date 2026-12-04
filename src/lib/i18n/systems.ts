@@ -190,6 +190,8 @@ export const systemsEn = {
       "Only a person agrees on needs, requirements, measures of effectiveness, scenarios and decisions: what you publish as agreed stays in the baseline under your name.",
     migrated20:
       "v{v} uses schema {from} and opens here in 2.0, the one new versions are published with. Nothing was made up: the mission, stakeholders, measures of effectiveness, scenarios and validation cases start empty, and the published version does not change.",
+    implicitPorts20:
+      "Version {v} is a 2.0 from before typed ports: its implicit ports were created without a flow type. Choose the flow of each one before publishing.",
     migrateFailed20: "Could not convert v{v} to schema 2.0: {message}",
     removeMission: "Remove the mission",
     missionEmpty: "No mission: G1 will warn on publishing.",
@@ -408,6 +410,11 @@ export const systemsEn = {
       discardFailed: "Could not delete the server draft",
       preparedBy: "Prepared by {autor}",
       notFound: "There is no server draft for this system yet; the form starts empty.",
+      localStale:
+        "Your local changes start from rev. {from} of the server draft, which is now at rev. {to} with changes you have not seen (for example, an accepted QUO proposal). If you keep your local changes, the server will refuse to save them on top.",
+      openServer: "Open the server draft and discard my local changes",
+      keepLocal: "Keep my local changes",
+      keptNewer: "The server draft has changes made after what you published, so it was kept.",
     },
   },
   review: {
@@ -1543,6 +1550,8 @@ export const systemsEs: Widen<typeof systemsEn> = {
       "Sólo una persona acuerda necesidades, requisitos, medidas de efectividad, escenarios y decisiones: lo que publiques como acordado queda en la baseline a tu nombre.",
     migrated20:
       "v{v} usa el esquema {from} y aquí se abre en 2.0, con el que se publican las versiones nuevas. No se ha inventado nada: la misión, los interesados, las medidas de efectividad, los escenarios y los casos de validación empiezan vacíos, y la versión publicada no cambia.",
+    implicitPorts20:
+      "La versión {v} es una 2.0 anterior a los puertos tipados: se han creado sus puertos implícitos sin tipo de flujo. Elige el flujo de cada uno antes de publicar.",
     migrateFailed20: "No se pudo convertir v{v} al esquema 2.0: {message}",
     removeMission: "Quitar la misión",
     missionEmpty: "Sin misión: G1 avisará al publicar.",
@@ -1761,6 +1770,11 @@ export const systemsEs: Widen<typeof systemsEn> = {
       discardFailed: "No se pudo borrar el borrador del servidor",
       preparedBy: "Preparado por {autor}",
       notFound: "Aún no hay borrador en el servidor para este sistema; el formulario empieza vacío.",
+      localStale:
+        "Tus cambios locales parten de la rev. {from} del borrador del servidor, que ahora está en la rev. {to} con cambios que no has visto (por ejemplo, una propuesta de QUO aceptada). Si sigues con tus cambios locales, el servidor rechazará guardarlos encima.",
+      openServer: "Abrir el borrador del servidor y descartar mis cambios locales",
+      keepLocal: "Seguir con mis cambios locales",
+      keptNewer: "El borrador del servidor tiene cambios posteriores a lo que has publicado y se ha conservado.",
     },
   },
   review: {

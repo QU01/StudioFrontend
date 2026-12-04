@@ -60,6 +60,8 @@ export type SignaturePreviewReport = {
 export interface ExternalSignaturePanelProps {
   systemName: string;
   baseVersion: string | null;
+  /** Versión que se va a publicar (semver) o `null` mientras no lo sea: acota la herencia a sus antecesoras. */
+  targetVersion: string | null;
   spec: SystemSpecJson;
   previewKey: string;
   preview: SignaturePreviewReport | null;
@@ -275,6 +277,7 @@ export function ExternalDocumentControls({
 export function ExternalSignaturePanel({
   systemName,
   baseVersion,
+  targetVersion,
   spec,
   previewKey,
   preview,
@@ -291,7 +294,7 @@ export function ExternalSignaturePanel({
   // «cargando» se deriva de que el informe no responda a la clave actual.
   useEffect(() => {
     let cancelled = false;
-    previewExternalSignatures(systemName, spec, baseVersion).then(
+    previewExternalSignatures(systemName, spec, baseVersion, targetVersion).then(
       (groups) => {
         if (!cancelled) onGroupsChange({ key: previewKey, groups, error: null });
       },
@@ -302,7 +305,7 @@ export function ExternalSignaturePanel({
     return () => {
       cancelled = true;
     };
-  }, [previewKey, systemName, spec, baseVersion, onGroupsChange]);
+  }, [previewKey, systemName, spec, baseVersion, targetVersion, onGroupsChange]);
 
   const loading = preview?.key !== previewKey;
   const groups = !loading && preview ? preview.groups : null;

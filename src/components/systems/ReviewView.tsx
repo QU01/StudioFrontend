@@ -19,6 +19,8 @@
 //     `signaturesReady`, que sirve al botón y a la petición: el informe de la vista previa tiene que
 //     responder a la `previewKey` actual y traer grupos, y todo grupo no `heredada` necesita una
 //     confirmación con las mismas `grupo_sha256` y `evidencia_sha256`. Se envían exactamente esas.
+//   · BE-CR-02 (D-464, Plan 22-23): la vista previa manda la versión que se publica (sólo si es semver)
+//     y así usa las antecesoras de esa versión, las mismas de las que hereda `POST /publish`.
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleX, Minus, PenLine, Plus, Upload } from "lucide-react";
@@ -166,10 +168,13 @@ export function ReviewView({
   const [confirmations, setConfirmations] = useState<Record<string, ExternalSignatureConfirm>>({});
   const [signatureNotice, setSignatureNotice] = useState<"incomplete" | "stale" | null>(null);
   const baseVersion = form.origin?.version ?? null;
+  // Versión destino de la vista previa: sólo un semver completo; mientras se escribe se omite.
+  const trimmedVersion = form.version.trim();
+  const targetVersion = /^\d+\.\d+\.\d+$/.test(trimmedVersion) ? trimmedVersion : null;
   const externalComponents = request.spec.external_components;
   const previewKey = useMemo(
-    () => JSON.stringify([form.registryName, baseVersion, externalComponents ?? [], signatureRetry]),
-    [form.registryName, baseVersion, externalComponents, signatureRetry],
+    () => JSON.stringify([form.registryName, baseVersion, targetVersion, externalComponents ?? [], signatureRetry]),
+    [form.registryName, baseVersion, targetVersion, externalComponents, signatureRetry],
   );
 
   // Validación en el servidor al montarse y en cada cambio (con «Reintentar»). Sin setState
@@ -414,6 +419,7 @@ export function ReviewView({
       <ExternalSignaturePanel
         systemName={form.registryName}
         baseVersion={baseVersion}
+        targetVersion={targetVersion}
         spec={request.spec}
         previewKey={previewKey}
         preview={signaturePreview}

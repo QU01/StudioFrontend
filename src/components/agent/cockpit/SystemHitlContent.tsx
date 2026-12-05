@@ -33,7 +33,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { Badge, Notice, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
-import { unreadableDraftBlocks, unreadableMultipointHitl, type DraftReviewBlock } from "@/lib/systemsModel";
+import { riskModeChange, unreadableDraftBlocks, unreadableMultipointHitl, type DraftReviewBlock } from "@/lib/systemsModel";
 import { agentMeta } from "../agentMeta";
 import { DiffView, type DiffSection } from "./DiffView";
 import { readEditSections } from "./EditHitlContent";
@@ -168,6 +168,9 @@ export function systemHitlBlockedReason(payload: unknown, t: Translate, tool: st
     if (typeof p.accion !== "string" || !RISK_ACTIONS.has(p.accion)) return t("agent.riskEdit.blocked");
     if (asNumber(p.p) === null || asNumber(p.i) === null) return t("agent.riskEdit.blocked");
     if (p.blocking === true) return t("agent.riskEdit.blocked");
+    // FE-CR-01: `mode_ids` (o `riesgo.mode_ids_actual`) con forma ilegible bloquea; la lista vacía
+    // («todos los modos») NO. Mismo predicado que `RiskBody`, así la puerta y el cuerpo no divergen.
+    if (riskModeChange(p).kind === "unreadable") return t("agent.riskEdit.blocked");
     return null;
   }
   if (tool === DRAFT_TOOL) {
@@ -652,11 +655,20 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
   const high = score !== null && threshold !== null && score >= threshold;
   const description = row ? asString(row.descripcion) : "";
   const anchors = row ? [asString(row.node_id), asString(row.req_id)].filter(Boolean).join(" · ") : "";
-  // Modos ligados (fase 23, SYS-59): sólo si `mode_ids` es una lista NO vacía de textos; otra forma no se pinta.
-  const modeIds =
-    Array.isArray(p.mode_ids) && p.mode_ids.length > 0 && p.mode_ids.every((m) => typeof m === "string" && m.trim() !== "")
-      ? (p.mode_ids as string[])
-      : null;
+  // Modos ligados (fase 23, SYS-59; FE-CR-01): el mismo predicado que la puerta de aprobación. La lista vacía
+  // se pinta como «Todos los modos» (y, si retira una restricción, con aviso); una forma ilegible avisa y bloquea.
+  const modos = riskModeChange(p);
+  const modeChips = (ids: string[], tag: string) =>
+    ids.length === 0 ? (
+      <Badge tone="dim">{t("systems.hitl.riskAllModes")}</Badge>
+    ) : (
+      ids.map((m, i) => (
+        <Badge key={`${tag}-${i}-${m}`} tone="dim">
+          {m}
+        </Badge>
+      ))
+    );
+  const sameModes = (a: string[], b: string[]) => a.length === b.length && a.every((m, i) => m === b[i]);
   return (
     <div data-edit-kind="system_risk_propose" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <Body>{t("agent.riskEdit.intro", { id, ref })}</Body>
@@ -671,17 +683,25 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
           <span style={monoStyle}>{anchors}</span>
         </Field>
       ) : null}
-      {modeIds ? (
+      {modos.kind === "unreadable" ? <Notice tone="err">{t("systems.hitl.riskModesUnreadable")}</Notice> : null}
+      {modos.kind === "set" ? (
         <Field label={t("systems.hitl.riskModes")}>
-          <span data-risk-modes="" style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
-            {modeIds.map((m, i) => (
-              <Badge key={`${i}-${m}`} tone="dim">
-                {m}
-              </Badge>
-            ))}
+          <span
+            data-risk-modes=""
+            data-risk-modes-widened={modos.widened ? "true" : "false"}
+            style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}
+          >
+            {modos.before !== null && !sameModes(modos.before, modos.after) ? (
+              <>
+                {modeChips(modos.before, "antes")}
+                <span style={monoStyle}>→</span>
+              </>
+            ) : null}
+            {modeChips(modos.after, "despues")}
           </span>
         </Field>
       ) : null}
+      {modos.kind === "set" && modos.widened ? <Notice tone="warn">{t("systems.hitl.riskModesWidened")}</Notice> : null}
       <Field label="P">
         <span style={monoStyle}>{scoreChange(row ? asNumber(row.p_actual) : null, prob)}</span>
       </Field>

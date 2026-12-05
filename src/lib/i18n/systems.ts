@@ -1534,6 +1534,9 @@ export const systemsEn = {
       unreadable: "The campaign proposal arrived in an unreadable form ({field}); it cannot be approved.",
     },
     riskModes: "Linked modes",
+    riskAllModes: "All modes",
+    riskModesWidened: "Applies in every mode (mode restriction removed)",
+    riskModesUnreadable: "The linked modes arrived in an unreadable form; this change cannot be approved.",
   },
   behavior: {
     title: "Behavior by modes and states",
@@ -3160,6 +3163,9 @@ export const systemsEs: Widen<typeof systemsEn> = {
       unreadable: "La propuesta de campaña ha llegado con una forma ilegible ({field}); no se puede aprobar.",
     },
     riskModes: "Modos ligados",
+    riskAllModes: "Todos los modos",
+    riskModesWidened: "Aplica en todos los modos (restricción retirada)",
+    riskModesUnreadable: "Los modos ligados llegaron con una forma ilegible; este cambio no se puede aprobar.",
   },
   behavior: {
     title: "Comportamiento por modos y estados",

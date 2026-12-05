@@ -86,6 +86,7 @@ import {
   layoutStateMachine,
   multipointVerdictTone,
   unreadableMultipointHitl,
+  riskModeChange,
 } from "./systemsModel";
 import type { ResidualRow } from "./systemsTypes";
 
@@ -1998,6 +1999,51 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
   for (const [bad, why] of cases) assert.equal(unreadableMultipointHitl(bad), why, JSON.stringify(bad));
   // Un modo de coste cero y sin listas opcionales sigue siendo legible.
   assert.equal(unreadableMultipointHitl(withResumen({ modos: [{ mode_id: "M", accion: "ejecutar", coste_estimado: 0 }], coste_total: 0 })), null);
+}
+
+// ── 23-14 (FE-CR-01): riskModeChange, un solo predicado para el cuerpo y la puerta de la tarjeta de riesgo ──
+{
+  const puntuar = (extra: Record<string, unknown>, riesgo?: Record<string, unknown>) => ({
+    kind: "system_risk_propose",
+    accion: "puntuar",
+    riesgo: { id: "RSK-900", ...(riesgo ?? {}) },
+    ...extra,
+  });
+  // Sin objeto o sin la clave mode_ids: no hay cambio de modos que pintar.
+  assert.deepEqual(riskModeChange(null), { kind: "absent" });
+  assert.deepEqual(riskModeChange("x"), { kind: "absent" });
+  assert.deepEqual(riskModeChange(puntuar({})), { kind: "absent" });
+  // mode_ids que no es una lista de textos no en blanco: ilegible.
+  for (const bad of ["CRU", null, 3, ["CRU", ""], ["  "], ["CRU", 3]]) {
+    assert.deepEqual(riskModeChange(puntuar({ mode_ids: bad })), { kind: "unreadable" }, JSON.stringify(bad));
+  }
+  // [] en un puntuar sin los modos vigentes: ensancha (no se sabe si ya estaba en todos).
+  assert.deepEqual(riskModeChange(puntuar({ mode_ids: [] })), { kind: "set", after: [], before: null, widened: true });
+  // [] en un crear: no hay restricción que retirar.
+  assert.deepEqual(
+    riskModeChange({ kind: "system_risk_propose", accion: "crear", riesgo: { id: "RSK-900" }, mode_ids: [] }),
+    { kind: "set", after: [], before: null, widened: false },
+  );
+  // [] con los modos vigentes ["CRU"]: antes → después y ensancha; con [] ya estaba en todos.
+  assert.deepEqual(riskModeChange(puntuar({ mode_ids: [] }, { mode_ids_actual: ["CRU"] })), {
+    kind: "set", after: [], before: ["CRU"], widened: true,
+  });
+  assert.deepEqual(riskModeChange(puntuar({ mode_ids: [] }, { mode_ids_actual: [] })), {
+    kind: "set", after: [], before: [], widened: false,
+  });
+  // Cambio de un modo a otro: no ensancha.
+  assert.deepEqual(riskModeChange(puntuar({ mode_ids: ["CRU"] }, { mode_ids_actual: ["DES"] })), {
+    kind: "set", after: ["CRU"], before: ["DES"], widened: false,
+  });
+  // mode_ids_actual presente y mal formado: ilegible.
+  for (const bad of ["CRU", null, [3], [""], ["DES", " "]]) {
+    assert.deepEqual(riskModeChange(puntuar({ mode_ids: ["CRU"] }, { mode_ids_actual: bad })), { kind: "unreadable" }, JSON.stringify(bad));
+  }
+  // Devuelve copias, no las listas del payload.
+  const after = ["CRU"];
+  const before = ["DES"];
+  const r = riskModeChange(puntuar({ mode_ids: after }, { mode_ids_actual: before }));
+  assert.ok(r.kind === "set" && r.after !== after && r.before !== before);
 }
 
 console.log("systems-model: OK");

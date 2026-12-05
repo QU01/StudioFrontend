@@ -2238,3 +2238,38 @@ export function unreadableMultipointHitl(payload: unknown): string | null {
   }
   return null;
 }
+
+/** Cambio de modos de una propuesta `system_risk_propose` (23-14, FE-CR-01). */
+export type RiskModeChange =
+  | { kind: "absent" }
+  | { kind: "unreadable" }
+  | { kind: "set"; after: string[]; before: string[] | null; widened: boolean };
+
+function modeIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (!value.every((v) => typeof v === "string" && v.trim() !== "")) return null;
+  return [...(value as string[])];
+}
+
+/**
+ * Qué hace con los modos una propuesta de riesgo (FE-CR-01): `absent` si no trae `mode_ids`, `unreadable` si
+ * `mode_ids` (o `riesgo.mode_ids_actual`) no es una lista de textos no en blanco, o `set` con el después, el
+ * antes (los modos vigentes de un `puntuar`, si llegan) y si ensancha el riesgo a todos los modos. La lista
+ * vacía es legítima («en todos los modos») y no es ilegible.
+ *
+ * Un solo predicado para la puerta de aprobación y el cuerpo de la tarjeta, como `unreadableDraftBlocks`
+ * (D-115, FE-CR-02): lo ilegible bloquea en vez de ocultarse. Pura: sin React, i18n ni DOM.
+ */
+export function riskModeChange(payload: unknown): RiskModeChange {
+  if (!isPlainRecord(payload) || !("mode_ids" in payload)) return { kind: "absent" };
+  const after = modeIdList(payload.mode_ids);
+  if (after === null) return { kind: "unreadable" };
+  let before: string[] | null = null;
+  const riesgo = payload.riesgo;
+  if (isPlainRecord(riesgo) && "mode_ids_actual" in riesgo) {
+    before = modeIdList(riesgo.mode_ids_actual);
+    if (before === null) return { kind: "unreadable" };
+  }
+  const widened = after.length === 0 && payload.accion === "puntuar" && (before === null || before.length > 0);
+  return { kind: "set", after, before, widened };
+}

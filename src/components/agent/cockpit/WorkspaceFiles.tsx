@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, Eye, FolderOpen, RefreshCw } from "lucide-react";
+import { Download, ExternalLink, Eye, FileDown, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 import {
   WORKSPACE_OPENERS,
   downloadSessionFile,
+  downloadSessionFileAsPdf,
   getWorkspaceOpeners,
+  isMarkdownPath,
   listSessionFiles,
   openSessionWorkspace,
   type SessionFile,
@@ -154,6 +156,20 @@ export function WorkspaceFiles() {
       const ok = await downloadSessionFile(sessionId, path);
       setBajando(null);
       if (!ok) setFallo(t("cards.cockpit.workspaceFiles.downloadFailed", { path }));
+    },
+    [sessionId, t],
+  );
+
+  /** Ruta del `.md` que se está exportando a PDF (`null` = ninguna). */
+  const [exportando, setExportando] = useState<string | null>(null);
+  const exportarPdf = useCallback(
+    async (path: string) => {
+      if (!sessionId) return;
+      setExportando(path);
+      setFallo(null);
+      const ok = await downloadSessionFileAsPdf(sessionId, path);
+      setExportando(null);
+      if (!ok) setFallo(t("cards.cockpit.workspaceFiles.pdfFailed", { path }));
     },
     [sessionId, t],
   );
@@ -414,6 +430,19 @@ export function WorkspaceFiles() {
                     style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2, color: "var(--ink-muted)", flexShrink: 0 }}
                   >
                     <Eye size={13} />
+                  </button>
+                )}
+                {isMarkdownPath(f.path) && (
+                  <button
+                    type="button"
+                    onClick={() => void exportarPdf(f.path)}
+                    disabled={exportando === f.path}
+                    aria-label={t("cards.cockpit.workspaceFiles.exportPdfAria", { path: f.path })}
+                    title={t("cards.cockpit.workspaceFiles.exportPdf")}
+                    className="hitl-focusable disabled:opacity-40"
+                    style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2, color: "var(--ink-muted)", flexShrink: 0 }}
+                  >
+                    {exportando === f.path ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
                   </button>
                 )}
                 <button

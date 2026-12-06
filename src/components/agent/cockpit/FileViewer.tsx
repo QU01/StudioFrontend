@@ -2,8 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Loader2, X } from "lucide-react";
-import { downloadSessionFile, readSessionFileText, type SessionFile } from "@/lib/agent-api";
+import { Download, FileDown, Loader2, X } from "lucide-react";
+import {
+  downloadSessionFile,
+  downloadSessionFileAsPdf,
+  readSessionFileText,
+  type SessionFile,
+} from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
 import { AgentMarkdown } from "../AgentMarkdown";
 
@@ -56,6 +61,8 @@ export function FileViewer({
   /** `null` = cargando. */
   const [contenido, setContenido] = useState<{ text: string } | { error: string } | null>(null);
   const [bajando, setBajando] = useState(false);
+  const [exportando, setExportando] = useState(false);
+  const [falloPdf, setFalloPdf] = useState(false);
   const esMarkdown = MARKDOWN_EXTENSIONS.has(extensionOf(file.path));
 
   useEffect(() => {
@@ -80,6 +87,15 @@ export function FileViewer({
     setBajando(true);
     await downloadSessionFile(sessionId, file.path);
     setBajando(false);
+  };
+
+  /** Markdown → PDF generado por el backend (mismo motor que `export_document` de QUO). */
+  const exportarPdf = async () => {
+    setExportando(true);
+    setFalloPdf(false);
+    const ok = await downloadSessionFileAsPdf(sessionId, file.path);
+    setExportando(false);
+    if (!ok) setFalloPdf(true);
   };
 
   return createPortal(
@@ -142,6 +158,24 @@ export function FileViewer({
           <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10px", color: "var(--ink-dim)" }}>
             {tamano(file.size)}
           </span>
+          {falloPdf && (
+            <span role="alert" style={{ fontSize: "11px", color: "var(--error)" }}>
+              {t("cards.cockpit.fileViewer.pdfFailed")}
+            </span>
+          )}
+          {esMarkdown && (
+            <button
+              type="button"
+              onClick={() => void exportarPdf()}
+              disabled={exportando}
+              aria-label={t("cards.cockpit.fileViewer.exportPdf")}
+              title={t("cards.cockpit.fileViewer.exportPdf")}
+              className="hitl-focusable disabled:opacity-40"
+              style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: 4 }}
+            >
+              {exportando ? <Loader2 size={14} className="animate-spin" /> : <FileDown size={14} />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void descargar()}

@@ -969,6 +969,40 @@ export async function downloadSessionFile(sessionId: string, path: string): Prom
   }
 }
 
+/** Extensiones Markdown que se pueden exportar a PDF (`GET /sessions/{id}/pdf/{path}`). */
+export function isMarkdownPath(path: string): boolean {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  return ext === "md" || ext === "markdown";
+}
+
+/**
+ * Exporta un Markdown del workspace del chat a PDF y lo descarga. El backend lo genera al
+ * vuelo con el mismo motor que la tool `export_document` de QUO, sin escribirlo en
+ * `outputs/`. El nombre se pone aquí (`<nombre>.pdf`), sin depender de la cabecera.
+ */
+export async function downloadSessionFileAsPdf(sessionId: string, path: string): Promise<boolean> {
+  try {
+    const ruta = path.split("/").map(encodeURIComponent).join("/");
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/pdf/${ruta}`
+    );
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const base = (path.split("/").pop() || "documento").replace(/\.(md|markdown)$/i, "");
+    a.download = `${base}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Cap del visor: un fichero de texto mayor se ofrece sólo como descarga. */
 export const FILE_VIEWER_MAX_BYTES = 2 * 1024 * 1024;
 

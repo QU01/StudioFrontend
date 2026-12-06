@@ -21,6 +21,10 @@ import { PhysicsNodeConfig } from "./PhysicsNodeConfig";
 import { PhycoreDesignNodeConfig } from "./PhycoreDesignNodeConfig";
 import { CadGeometryNodeConfig } from "./CadGeometryNodeConfig";
 import { LoadEmbeddingsConfig } from "./LoadEmbeddingsConfig";
+import { VizChart } from "./viz/VizChart";
+import { DataGrid } from "./viz/DataGrid";
+import { CommitText, Switch as VizSwitch } from "./viz/VizOptionsPanel";
+import { LEGEND_POSITIONS, PALETTE_NAMES, normalizeVizOptions, numberOrNull } from "@/lib/pipeline/vizChart";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
@@ -865,24 +869,7 @@ function NodeConfig({
       return <InverseDesignSection params={params} numericColumns={numericColumns} onChange={onChange} />;
 
     case "visualizeOutput":
-      return (
-        <div className="space-y-3">
-          <LabeledRow label={t("pipeline.config.visualizeOutput.chartType")} param="chart_type">
-            <select className={selectClass} value={String(params.chart_type ?? "scatter")} onChange={(e) => set("chart_type", e.target.value)}>
-              {[["scatter", t("pipeline.config.visualizeOutput.scatter")], ["bar", t("pipeline.config.visualizeOutput.bar")], ["line", t("pipeline.config.visualizeOutput.line")], ["histogram", t("pipeline.config.visualizeOutput.histogram")]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </LabeledRow>
-          <LabeledRow label={t("pipeline.config.visualizeOutput.xColumn")} param="x_col">
-            <ColumnSelect value={String(params.x_col ?? "")} onChange={(v) => set("x_col", v)} placeholder={t("pipeline.config.visualizeOutput.select")} columns={columnNames} />
-          </LabeledRow>
-          <LabeledRow label={t("pipeline.config.visualizeOutput.yColumn")} param="y_col">
-            <ColumnSelect value={String(params.y_col ?? "")} onChange={(v) => set("y_col", v)} placeholder={t("pipeline.config.visualizeOutput.selectOptional")} columns={columnNames} />
-          </LabeledRow>
-          <LabeledRow label={t("pipeline.config.visualizeOutput.colorColumnOptional")} param="color_col">
-            <ColumnSelect value={String(params.color_col ?? "")} onChange={(v) => set("color_col", v)} placeholder={t("pipeline.config.visualizeOutput.none")} columns={columnNames} />
-          </LabeledRow>
-        </div>
-      );
+      return <VisualizeOutputSection params={params} columnNames={columnNames} set={set} />;
 
     case "customPython":
       return <CustomPythonSection params={params} onChange={onChange} />;
@@ -1250,9 +1237,134 @@ function ExportPDFResult({ metrics }: { metrics: Record<string, unknown> }) {
   );
 }
 
+const VIZ = "pipeline.config.visualizeOutput";
+
+function VizGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3 border-t border-[var(--border)] pt-3 first:border-t-0 first:pt-0">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-dim)]">{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function VizToggle({ label, param, checked, onChange }: { label: string; param: string; checked: boolean; onChange: (v: boolean) => void }) {
+  const ctx = useContext(FieldContext);
+  return (
+    <div className="flex items-center justify-between gap-3 text-[12.5px] text-[var(--ink-muted)]" data-field={param}>
+      {label}
+      <VizSwitch checked={checked} onChange={onChange} label={label} disabled={ctx.readOnly} />
+    </div>
+  );
+}
+
+/** Límite de eje: se confirma al salir del campo para poder escribir «-» o «1.» a medias. */
+function VizNumber({ label, param, value, onCommit }: { label: string; param: string; value: number | null; onCommit: (v: number | null) => void }) {
+  const ctx = useContext(FieldContext);
+  const id = `cfg-${ctx.nodeId}-${param}`;
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-field={param}>
+      <label htmlFor={id} style={ctx.active ? { ...labelStyle, fontSize: "12px", fontWeight: 600, textTransform: "none", letterSpacing: 0, fontFamily: "inherit", color: "var(--ink-muted)" } : labelStyle}>{label}</label>
+      <CommitText id={id} value={value == null ? "" : String(value)} placeholder="auto" mono numeric disabled={ctx.readOnly}
+        onCommit={(raw) => onCommit(numberOrNull(raw.replace(",", ".")))} />
+    </div>
+  );
+}
+
+/** visualizeOutput: datos (requieren ejecutar) y presentación (etiquetas, leyenda, ejes y estilo). */
+function VisualizeOutputSection({ params, columnNames, set }: {
+  params: Record<string, unknown>; columnNames: string[]; set: (key: string, value: unknown) => void;
+}) {
+  const t = useT();
+  const o = normalizeVizOptions(params);
+  const isHist = o.chart_type === "histogram";
+  return (
+    <div className="space-y-4">
+      <VizGroup title={t(`${VIZ}.sectionData`)}>
+        <LabeledRow label={t(`${VIZ}.chartType`)} param="chart_type">
+          <select className={selectClass} value={o.chart_type} onChange={(e) => set("chart_type", e.target.value)}>
+            {[["scatter", t(`${VIZ}.scatter`)], ["bar", t(`${VIZ}.bar`)], ["line", t(`${VIZ}.line`)], ["histogram", t(`${VIZ}.histogram`)]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.xColumn`)} param="x_col">
+          <ColumnSelect value={o.x_col} onChange={(v) => set("x_col", v)} placeholder={t(`${VIZ}.select`)} columns={columnNames} />
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.yColumn`)} param="y_col">
+          <ColumnSelect value={o.y_col} onChange={(v) => set("y_col", v)} placeholder={t(`${VIZ}.selectOptional`)} columns={columnNames} />
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.colorColumnOptional`)} param="color_col">
+          <ColumnSelect value={o.color_col} onChange={(v) => set("color_col", v)} placeholder={t(`${VIZ}.none`)} columns={columnNames} />
+        </LabeledRow>
+        {isHist && (
+          <LabeledRow label={t(`${VIZ}.bins`)} param="bins">
+            <input type="number" className={inputClass} min={0} max={500} placeholder={t(`${VIZ}.binsAuto`)} value={o.bins || ""} onChange={(e) => set("bins", Math.max(0, Math.round(Number(e.target.value) || 0)))} />
+          </LabeledRow>
+        )}
+      </VizGroup>
+
+      <VizGroup title={t(`${VIZ}.sectionLabels`)}>
+        <LabeledRow label={t(`${VIZ}.title`)} param="title">
+          <input type="text" className={inputClass} value={o.title} placeholder={t(`${VIZ}.noTitle`)} onChange={(e) => set("title", e.target.value)} />
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.subtitle`)} param="subtitle">
+          <input type="text" className={inputClass} value={o.subtitle} placeholder={t(`${VIZ}.optional`)} onChange={(e) => set("subtitle", e.target.value)} />
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.xLabel`)} param="x_label">
+          <input type="text" className={inputClass} value={o.x_label} placeholder={o.x_col || t(`${VIZ}.optional`)} onChange={(e) => set("x_label", e.target.value)} />
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.yLabel`)} param="y_label">
+          <input type="text" className={inputClass} value={o.y_label} placeholder={isHist ? "Count" : o.y_col || t(`${VIZ}.optional`)} onChange={(e) => set("y_label", e.target.value)} />
+        </LabeledRow>
+      </VizGroup>
+
+      <VizGroup title={t(`${VIZ}.sectionLegend`)}>
+        <VizToggle label={t(`${VIZ}.showLegend`)} param="show_legend" checked={o.show_legend} onChange={(v) => set("show_legend", v)} />
+        <LabeledRow label={t(`${VIZ}.legendPosition`)} param="legend_position">
+          <select className={selectClass} value={o.legend_position} disabled={!o.show_legend} onChange={(e) => set("legend_position", e.target.value)}>
+            {LEGEND_POSITIONS.map((pos) => <option key={pos} value={pos}>{t(`${VIZ}.legend_${pos}`)}</option>)}
+          </select>
+        </LabeledRow>
+        <LabeledRow label={t(`${VIZ}.legendTitle`)} param="legend_title">
+          <input type="text" className={inputClass} value={o.legend_title} placeholder={o.color_col || t(`${VIZ}.optional`)} onChange={(e) => set("legend_title", e.target.value)} />
+        </LabeledRow>
+      </VizGroup>
+
+      <VizGroup title={t(`${VIZ}.sectionAxes`)}>
+        <VizToggle label={t(`${VIZ}.showGrid`)} param="show_grid" checked={o.show_grid} onChange={(v) => set("show_grid", v)} />
+        <VizToggle label={t(`${VIZ}.logX`)} param="log_x" checked={o.log_x} onChange={(v) => set("log_x", v)} />
+        <VizToggle label={t(`${VIZ}.logY`)} param="log_y" checked={o.log_y} onChange={(v) => set("log_y", v)} />
+        <div className="grid grid-cols-2 gap-2">
+          <VizNumber label={t(`${VIZ}.xMin`)} param="x_min" value={o.x_min} onCommit={(v) => set("x_min", v)} />
+          <VizNumber label={t(`${VIZ}.xMax`)} param="x_max" value={o.x_max} onCommit={(v) => set("x_max", v)} />
+          <VizNumber label={t(`${VIZ}.yMin`)} param="y_min" value={o.y_min} onCommit={(v) => set("y_min", v)} />
+          <VizNumber label={t(`${VIZ}.yMax`)} param="y_max" value={o.y_max} onCommit={(v) => set("y_max", v)} />
+        </div>
+      </VizGroup>
+
+      <VizGroup title={t(`${VIZ}.sectionStyle`)}>
+        <LabeledRow label={t(`${VIZ}.palette`)} param="palette">
+          <select className={selectClass} value={o.palette} onChange={(e) => set("palette", e.target.value)}>
+            {PALETTE_NAMES.map((name) => <option key={name} value={name}>{t(`${VIZ}.palette_${name}`)}</option>)}
+          </select>
+        </LabeledRow>
+        <div className="grid grid-cols-2 gap-2">
+          <LabeledRow label={t(`${VIZ}.markerSize`)} param="marker_size">
+            <input type="number" className={inputClass} min={1} max={40} value={o.marker_size} onChange={(e) => set("marker_size", Number(e.target.value))} />
+          </LabeledRow>
+          <LabeledRow label={t(`${VIZ}.opacity`)} param="opacity">
+            <input type="number" className={inputClass} min={0.05} max={1} step={0.05} value={o.opacity} onChange={(e) => set("opacity", Number(e.target.value))} />
+          </LabeledRow>
+        </div>
+      </VizGroup>
+    </div>
+  );
+}
+
 function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKind: string, nodeId: string }) {
   const t = useT();
   const runId = usePipelineStore(s => s.run.manifest?.run_id ?? s.run.runId);
+  // visualizeOutput: la presentación sigue a los parámetros vivos del nodo sin volver a ejecutar.
+  const liveParams = usePipelineStore(s => s.graph.nodes.find(n => n.id === nodeId)?.params);
   if (result.status === "error") {
     return (
       <div className="flex items-center gap-2 p-4 text-[var(--error)] text-sm">
@@ -1409,8 +1521,16 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
   }
 
   // ── Visualize Output: render chart ─────────────────────────────────────────
+  if (result.chart && nodeKind === "visualizeOutput") {
+    return (
+      <div className="h-full overflow-auto p-3 custom-scrollbar">
+        <VizChart chart={result.chart} params={liveParams ?? null} height={340} compact />
+      </div>
+    );
+  }
   if (result.chart) {
     const { traces, layout } = result.chart;
+    const axis = (name: "xaxis" | "yaxis") => ({ ...((layout as Record<string, Record<string, unknown>>)[name] ?? {}), gridcolor: "rgba(245,247,250,0.06)" });
     return (
       <div className="p-2 overflow-auto h-full custom-scrollbar">
         <Plot
@@ -1422,9 +1542,8 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
             paper_bgcolor: "transparent",
             plot_bgcolor: "var(--surface-2)",
             font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 },
-            xaxis: { ...(layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
-            yaxis: { ...(layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: "color-mix(in oklch, var(--ink-primary) 5%, transparent)" },
-            legend: { bgcolor: "transparent", font: { color: "color-mix(in oklch, var(--ink-primary) 50%, transparent)", size: 12 } },
+            xaxis: axis("xaxis"),
+            yaxis: axis("yaxis"),
           } as never}
           config={{ displayModeBar: false, responsive: true }}
           style={{ width: "100%" }}
@@ -1699,27 +1818,8 @@ function PreviewTable({ result, nodeKind, nodeId }: { result: NodeResult, nodeKi
           </div>
         </div>
       )}
-      <div className="px-2 pb-4">
-        <table className="w-full text-[12px] border-collapse" style={{ minWidth: "max-content" }}>
-          <thead className="sticky top-0 bg-[var(--surface-2)]">
-            <tr>
-              {cols.map((c) => (
-                <th key={c} className="px-2 py-2 text-left text-[var(--ink-dim)] font-semibold border-b border-[var(--border)] whitespace-nowrap">{c}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {result.preview.map((row, i) => (
-              <tr key={i} className="border-b border-[var(--border)] hover:bg-[var(--surface-3)]">
-                {cols.map((c) => (
-                  <td key={c} className="px-2 py-1 text-[var(--ink-muted)] whitespace-nowrap max-w-[120px] overflow-hidden text-ellipsis">
-                    {row[c] == null ? <span className="text-[var(--ink-dim)] italic">{t("pipeline.config.results.null")}</span> : String(row[c])}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="flex min-h-[200px] flex-col px-2 pb-4">
+        <DataGrid columns={cols} rows={result.preview.map((row) => cols.map((c) => row[c]))} compact />
       </div>
     </div>
   );

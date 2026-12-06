@@ -160,8 +160,14 @@ bothLocales("visualize node with a source loads its result",
   () => h(DataPreviewModal, { nodeKind: "visualizeOutput", result: { status: "success" }, onClose: noop, source, api: fakeApi }),
   "Cargando el resultado del nodo…", "Loading the node result…");
 const chartResult: NodeResult = { status: "success", chart: { chart_type: "scatter", traces: [], layout: { xaxis: {}, yaxis: {} } } };
-bothLocales("visualize node with its chart", () => h(DataPreviewModal, { nodeKind: "visualizeOutput", result: chartResult, onClose: noop }),
-  "Gráfico Scatter", "Scatter chart");
+// El nodo de visualización: pestañas Gráfico/Tabla y panel de opciones (sólo lectura sin nodo editable).
+const { esHtml: vizEs, enHtml: vizEn } = bothLocales("visualize node with its chart",
+  () => h(DataPreviewModal, { nodeKind: "visualizeOutput", result: chartResult, onClose: noop }),
+  "Opciones del gráfico", "Chart options");
+for (const [html, copy] of [[vizEs, ["Gráfico", "Tabla", "Título", "Leyenda", "Escala logarítmica en X", "Sólo lectura"]],
+  [vizEn, ["Chart", "Table", "Title", "Legend", "Logarithmic X scale", "Read-only"]]] as const) {
+  for (const text of copy) assert.ok(html.includes(text), `visualize modal shows «${text}»`);
+}
 assert.ok(!render(h(DataPreviewModal, { nodeKind: "dataSource", result: { status: "success" }, onClose: noop, source, api: fakeApi }), "es").includes("Cargando el resultado"),
   "a table node asks for no extras");
 

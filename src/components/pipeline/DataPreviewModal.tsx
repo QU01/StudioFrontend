@@ -18,7 +18,12 @@ import { CadNodeView } from "@/components/pipeline/run/CadNodeView";
 import { Badge, Notice } from "@/components/phy/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import type { PipelineApi } from "@/lib/pipeline/api";
-import { usePipelineStore } from "@/stores/pipeline";
+import { isPipelineLocked, usePipelineStore } from "@/stores/pipeline";
+import { createParamsChangeHandler } from "@/components/pipeline/canvas/CanvasTab";
+import { VizChart } from "@/components/pipeline/viz/VizChart";
+import { VizOptionsPanel } from "@/components/pipeline/viz/VizOptionsPanel";
+import { DataGrid, DataGridOptionsContext } from "@/components/pipeline/viz/DataGrid";
+import { effectiveVizOptions } from "@/lib/pipeline/vizChart";
 
 import { exportPipelineModel, API_BASE } from "@/lib/api";
 import { fetchWithAuth } from "@/lib/auth";
@@ -52,9 +57,6 @@ interface DataPreviewModalProps {
   api?: Pick<PipelineApi, "getNodeOutput" | "getNodeResult">;
 }
 
-// Un valor nulo se muestra con su nombre técnico, igual que en el dataset original.
-const NULL_CELL = "null";
-
 // Los gráficos de Plotly no resuelven `var(--x)`: se leen los tokens del documento al pintar y, fuera del
 // navegador, se usa el mismo tono en notación rgb().
 function tokenColor(name: string, fallback: string): string {
@@ -82,44 +84,19 @@ function plotTheme(): PlotTheme {
 const PLOT_INK = "rgba(255,255,255,0.5)";
 const PLOT_GRID = "rgba(255,255,255,0.06)";
 
+/** Título de un layout de Plotly: cadena o `{text}` (figuras nuevas de visualizeOutput). */
+function layoutTitle(title: unknown): string {
+  if (title && typeof title === "object" && "text" in title) return String((title as { text?: unknown }).text ?? "");
+  return typeof title === "string" ? title : "";
+}
+
 function plotBase(theme: PlotTheme) {
   return { paper_bgcolor: "transparent", plot_bgcolor: theme.surface, font: { color: PLOT_INK, size: 12 } };
 }
 
 // ── Data table ────────────────────────────────────────────────────────────────
-function GridTable({ columns, rows, startIndex = 0 }: { columns: string[]; rows: unknown[][]; startIndex?: number }) {
-  const t = useT();
-  if (rows.length === 0) {
-    return <p className="text-[var(--ink-dim)] text-[12px] p-4">{t("pipeline.modals.dataPreview.noRows")}</p>;
-  }
-  return (
-    <div className="overflow-auto flex-1 custom-scrollbar">
-      <table className="text-[12px] border-collapse w-full" style={{ minWidth: "max-content" }}>
-        <thead className="sticky top-0 z-10" style={{ background: "var(--surface-2)" }}>
-          <tr>
-            <th className="px-3 py-2 text-[var(--ink-dim)] font-semibold border-b border-white/10 text-right w-10">#</th>
-            {columns.map((c) => (
-              <th key={c} className="px-3 py-2 text-left text-[var(--ink-muted)] font-semibold border-b border-white/10 whitespace-nowrap">
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i} className="border-b border-white/5 hover:bg-white/5 transition-colors">
-              <td className="px-3 py-2 text-[var(--ink-dim)] text-right">{startIndex + i + 1}</td>
-              {columns.map((c, j) => (
-                <td key={c} className="px-3 py-2 text-[var(--ink-muted)] whitespace-nowrap max-w-[220px] overflow-hidden text-ellipsis">
-                  {row[j] == null ? <span className="text-[var(--ink-dim)] italic">{NULL_CELL}</span> : String(row[j])}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+function GridTable({ columns, rows, startIndex = 0, paged = false }: { columns: string[]; rows: unknown[][]; startIndex?: number; paged?: boolean }) {
+  return <DataGrid columns={columns} rows={rows} startIndex={startIndex} paged={paged} />;
 }
 
 function DataTable({ rows }: { rows: Record<string, unknown>[] }) {
@@ -180,7 +157,7 @@ export function OutputView({ view, onPrev, onNext }: { view: OutputViewState; on
           <button type="button" onClick={onNext} disabled={!hasNext} className={control}>{t("pipeline.modals.dataPreview.output.next")}</button>
         </div>
       </div>
-      <GridTable columns={page.columns} rows={page.rows} startIndex={offset} />
+      <GridTable columns={page.columns} rows={page.rows} startIndex={offset} paged={page.total > page.rows.length} />
     </>
   );
 }
@@ -457,7 +434,7 @@ function ModelCharts({ result, nodeKind, runId, nodeId }: { result: NodeResult; 
       {result.chart && (
         <div>
           <SectionHeader>
-            {result.chart.layout?.title?.toString() || t("pipeline.modals.dataPreview.visualization")}
+            {layoutTitle(result.chart.layout?.title) || t("pipeline.modals.dataPreview.visualization")}
           </SectionHeader>
           <Plot
             data={result.chart.traces as never[]}
@@ -582,12 +559,18 @@ const MODEL_KINDS: NodeKind[] = ["trainModel", "clusterModel", "trainNeuralNetwo
 
 const RESULT_KINDS: NodeKind[] = [...MODEL_KINDS, "phycoreDesign", "cadGeometry"];
 
-export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source, api }: DataPreviewModalProps) {
+export function DataPreviewModal({ nodeKind, nodeLabel, result: baseResult, onClose, source, api }: DataPreviewModalProps) {
   const t = useT();
   const { locale } = useLocale();
   const storeApi = usePipelineStore((s) => s.api);
   const outputApi = api ?? storeApi;
   const [activeTab, setActiveTab] = useState<"train" | "test">("train");
+  const [chartView, setChartView] = useState<"chart" | "table">("chart");
+  // visualizeOutput: las opciones de presentación se leen de los parámetros VIVOS del nodo y se editan aquí.
+  const vizNodeId = nodeKind === "visualizeOutput" ? source?.nodeId ?? ((baseResult as { id?: string }).id || "") : "";
+  const vizParams = usePipelineStore((s) => (vizNodeId ? s.graph.nodes.find((n) => n.id === vizNodeId)?.params : undefined));
+  const vizLocked = usePipelineStore((s) => isPipelineLocked(s) || Boolean(s.run.readOnlyRunId));
+  const applyUserOps = usePipelineStore((s) => s.applyUserOps);
 
   // Con `source` los extras del nodo (gráfico, métricas…) se piden a la corrida guardada, no a la memoria del navegador.
   const resultRunId = RESULT_KINDS.includes(nodeKind) ? source?.runId : undefined;
@@ -665,7 +648,6 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 
-  const theme = plotTheme();
   const number = (value: number) => value.toLocaleString(locale);
   const tabClass = "px-4 py-3 text-[12px] uppercase tracking-widest font-semibold flex-1 border-b-2";
   const tabStyle = (active: boolean): React.CSSProperties => ({
@@ -688,11 +670,11 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
         aria-label={meta.label}
         className="relative flex flex-col rounded-2xl overflow-hidden"
         style={{
-          width: "min(96vw, 1100px)",
+          width: isChartNode ? "min(96vw, 1240px)" : "min(96vw, 1100px)",
           height: "min(90vh, 820px)",
-          background: "var(--surface-2)",
-          border: `1px solid ${meta.color}44`,
-          boxShadow: `0 0 60px ${meta.color}22, 0 24px 80px rgba(0,0,0,0.6)`,
+          background: "var(--surface-1)",
+          border: "1px solid var(--border)",
+          boxShadow: "0 24px 80px rgba(0,0,0,0.6)",
           animation: "modalIn 0.18s ease-out",
         }}
         onClick={(e) => e.stopPropagation()}
@@ -705,35 +687,45 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
         `}</style>
 
         {/* Header */}
-        <div
-          className="flex items-center gap-3 px-6 py-4 shrink-0"
-          style={{
-            background: `linear-gradient(to right, ${meta.color}18, transparent)`,
-            borderBottom: `1px solid ${meta.color}33`,
-            borderLeft: `4px solid ${meta.color}`,
-          }}
-        >
-          <Icon size={18} style={{ color: meta.color }} />
-          <div className="flex-1">
-            <div className="text-[var(--ink-primary)] font-semibold text-[16px]">{meta.label}</div>
-            <div className="text-[12px] uppercase tracking-widest font-semibold mt-0.5" style={{ color: meta.color }}>
-              {meta.category}
+        <div className="flex shrink-0 items-center gap-4 border-b border-[var(--border)] py-3.5 pl-5 pr-4">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+            style={{ background: `${meta.color}24`, border: `1px solid ${meta.color}59`, color: meta.color }}>
+            <Icon size={18} aria-hidden="true" />
+          </div>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex items-center gap-2">
+              <h2 className="m-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">{nodeLabel || meta.label}</h2>
+              <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em]" style={{ color: meta.color, background: `${meta.color}1F` }}>
+                {meta.category}
+              </span>
             </div>
+            {result.rows != null && (
+              <span className="text-[12px] text-[var(--ink-dim)]">
+                {t("pipeline.modals.dataPreview.rowsCols", { rows: number(result.rows), cols: result.cols ?? 0 })}
+              </span>
+            )}
           </div>
 
-          {/* Summary badge */}
-          {result.rows != null && (
-            <div className="text-[12px] text-[var(--ink-muted)] bg-white/5 rounded-lg px-3 py-1">
-              {t("pipeline.modals.dataPreview.rowsCols", { rows: number(result.rows), cols: result.cols ?? 0 })}
+          {isChartNode && result.status === "success" && (
+            <div role="tablist" aria-label={t("pipeline.config.visualizeOutput.viewTabs")}
+              className="ml-4 flex gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface-0)] p-[3px]">
+              {(["chart", "table"] as const).map((view) => (
+                <button key={view} type="button" role="tab" aria-selected={chartView === view} onClick={() => setChartView(view)}
+                  className="flex h-[30px] items-center gap-1.5 rounded-md px-3 text-[13px] font-medium transition-colors"
+                  style={{ background: chartView === view ? "var(--surface-3)" : "transparent", color: chartView === view ? "var(--ink-primary)" : "var(--ink-muted)" }}>
+                  {view === "chart" ? <LineChart size={14} aria-hidden="true" /> : <Table size={14} aria-hidden="true" />}
+                  {t(`pipeline.config.visualizeOutput.${view === "chart" ? "tabChart" : "tabTable"}`)}
+                </button>
+              ))}
             </div>
           )}
 
           <button
             onClick={onClose}
-            className="p-2 rounded-lg hover:bg-white/10 transition-colors text-[var(--ink-dim)] hover:text-[var(--ink-primary)]"
+            className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-white/10 hover:text-[var(--ink-primary)]"
             aria-label={t("pipeline.modals.dataPreview.close")}
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
@@ -762,26 +754,29 @@ export function DataPreviewModal({ nodeKind, result: baseResult, onClose, source
           <div className={`flex flex-1 min-h-0 ${isModelNode ? "divide-x divide-white/5" : ""} ${isCadNode && source ? "hidden" : ""}`}>
 
             {/* Left: model metrics + charts OR full chart for visualizeOutput */}
-            {isChartNode && result.chart ? (
-              <div className="flex-1 flex flex-col p-4 overflow-y-auto custom-scrollbar">
-                <SectionHeader>
-                  {t("pipeline.modals.dataPreview.chartOf", { type: result.chart.chart_type.charAt(0).toUpperCase() + result.chart.chart_type.slice(1) })}
-                </SectionHeader>
-                <Plot
-                  data={result.chart.traces as never[]}
-                  layout={{
-                    ...(result.chart.layout as object),
-                    ...plotBase(theme),
-                    height: 520,
-                    autosize: true,
-                    margin: { t: 20, b: 60, l: 60, r: 20 },
-                    xaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).xaxis, gridcolor: PLOT_GRID },
-                    yaxis: { ...(result.chart.layout as Record<string, Record<string, unknown>>).yaxis, gridcolor: PLOT_GRID },
-                    legend: { bgcolor: "transparent", font: { color: PLOT_INK, size: 12 } },
-                  } as never}
-                  config={{ displayModeBar: true, displaylogo: false, responsive: true }}
-                  style={{ width: "100%" }}
-                />
+            {isChartNode && chartView === "table" ? (
+              <div className="flex min-w-0 flex-1 flex-col">
+                <DataGridOptionsContext.Provider value>
+                  {source ? <RunOutputPanel source={source} api={outputApi} /> : <DataTable rows={activeRows} />}
+                </DataGridOptionsContext.Provider>
+              </div>
+            ) : isChartNode && result.chart ? (
+              <div className="flex min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col px-6 pb-4 pt-5">
+                  <VizChart chart={result.chart} params={vizParams ?? null} />
+                </div>
+                <aside aria-label={t("pipeline.config.visualizeOutput.optionsTitle")}
+                  className="custom-scrollbar w-[320px] shrink-0 overflow-y-auto border-l border-[var(--border)]">
+                  <VizOptionsPanel
+                    options={effectiveVizOptions(result.chart, vizParams ?? null)}
+                    disabled={!vizParams || vizLocked}
+                    note={!vizParams || vizLocked ? t("pipeline.config.visualizeOutput.lockedNote") : t("pipeline.config.visualizeOutput.dataNeedsRun")}
+                    onChange={(patch) => {
+                      if (!vizNodeId || !vizParams) return;
+                      void createParamsChangeHandler(applyUserOps, t("pipeline.config.visualizeOutput.optionsTitle"))(vizNodeId, { ...vizParams, ...patch });
+                    }}
+                  />
+                </aside>
               </div>
             ) : isChartNode && resultState ? (
               <div className="flex-1 flex flex-col">

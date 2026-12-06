@@ -185,6 +185,8 @@ export interface NodeResult {
     chart_type: string;
     traces: Record<string, unknown>[];
     layout: Record<string, unknown>;
+    /** visualizeOutput: parámetros normalizados con los que se dibujó (pipeline/viz.py). */
+    options?: Record<string, unknown>;
   };
   // Multi-output custom Python nodes: one entry per named DataFrame output
   outputs_meta?: Record<string, {

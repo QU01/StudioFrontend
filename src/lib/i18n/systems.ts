@@ -115,6 +115,64 @@ const rulesEn = {
   cobertura_parcial: "Partial coverage: mandatory evidence is missing in some mode",
   sin_modos_cuantitativos:
     "No mode has quantitative requirements: there is nothing to run in a multipoint campaign",
+  // Fase 24 (2.0): traza tipada, contratos de hooks, auditoría e intercambio.
+  relacion_extremo_inexistente: "A relation end does not exist: fix the id or remove the relation",
+  relacion_extremo_ambiguo: "The id of a relation end exists in several sections: state its section",
+  relacion_seccion_invalida: "The section of a relation end cannot hold related elements: pick another section",
+  relacion_autorreferencia: "A relation cannot join an element to itself: change one end or remove it",
+  relacion_duplicada: "The same relation is declared twice: remove the repeated one",
+  relacion_inusual:
+    "Unusual pair for this relation type: it is a warning and does not prevent publishing; check that it is intended",
+  relacion_redundante: "The relation repeats what a link field already says: you can remove it",
+  ciclo_relaciones: "These relations form a cycle: break it or explain the reason in the rationale of one of them",
+  hook_sin_contrato:
+    "The hook has code but no declared contract: confirm what it reads and writes before publishing",
+  hook_contrato_incompleto:
+    "The hook contract does not cover everything the code reads or writes: confirm the missing dependencies before publishing",
+  hook_contrato_duplicado: "The hook has more than one contract: keep a single one before publishing",
+  hook_senal_inexistente:
+    "The hook contract names signals that do not exist in the model: fix them before publishing",
+  hook_contrato_sin_codigo: "The contract describes a hook that has no code: remove the contract or add the code",
+  hook_senal_probable_no_declarada:
+    "The hook probably reads a signal that its contract does not declare: confirm the dependency before publishing",
+  hook_senal_sin_uso: "The contract declares a signal that the hook code does not seem to use: check it",
+  hook_senal_unidad_incompatible:
+    "The unit declared in the contract does not match the unit of the model: confirm the dependency before publishing",
+  auditoria_elemento_huerfano: "Element with no relation to the rest of the model: link it or retire it",
+  auditoria_cadena_incompleta: "The chain from need to evidence of this requirement is incomplete: close the missing links",
+  auditoria_cobertura_insuficiente: "Not every current requirement has this matrix column covered: close the gaps",
+  auditoria_ciclo_justificado: "Cycle justified by its rationale: check that the reason still holds",
+  auditoria_relacion_fuera_de_matriz:
+    "The relation appears in the trace but the VCRM or the Validation Matrix does not read it: use the link field",
+  elemento_inexistente: "The element does not exist in this baseline or draft",
+  elemento_ambiguo: "The id exists in several sections: choose the section of the element",
+  elemento_requerido: "Choose an element to analyse its impact",
+  elemento_invalido: "The element id is not valid",
+  seccion_invalida: "The section is not one that holds elements of the trace",
+  evidencia_no_disponible: "The evidence of the baseline is not available: the trace is shown without it",
+  reqif_anidamiento: "The ReqIF file nests elements too deeply: export it again without the extra nesting",
+  reqif_borrador_invalido: "The import would leave the draft with an invalid shape: nothing was applied",
+  reqif_codificacion: "The ReqIF file is not UTF-8: export it again in UTF-8",
+  reqif_copia_inexistente: "The stored copy of the file is gone: analyse the file again",
+  reqif_decision_invalida: "A decision is not valid for this item: choose one of the allowed options",
+  reqif_decision_pendiente: "Some items still need a decision: decide every conflict and suggestion",
+  reqif_demasiado_grande: "The ReqIF file is larger than allowed: split it or reduce it",
+  reqif_demasiados_requisitos: "The file has more requirements than a system can hold: split it",
+  reqif_dtd_no_permitido: "The file declares a DTD or entities, which are not allowed: export it without them",
+  reqif_profundidad: "The hierarchy of the file is too deep: flatten it and export it again",
+  reqif_propuesta_obsoleta: "The draft or the file changed since the analysis: analyse the file again",
+  reqif_sin_requisitos: "The file has no requirements to import",
+  reqif_texto_demasiado_largo: "The external text is longer than allowed: adopt it truncated or skip it",
+  reqif_xml_invalido: "The file is not valid ReqIF XML: check the export of the source tool",
+  reqif_zip_cifrado: "The .reqifz archive is encrypted: export it without encryption",
+  reqif_zip_invalido: "The .reqifz archive cannot be read: export it again",
+  reqif_zip_miembros: "The .reqifz archive must hold exactly one .reqif file: export it again",
+  reqif_zip_ratio: "The .reqifz archive expands too much: export it again without extra content",
+  reqif_zip_ruta: "The .reqifz archive contains an unsafe path: export it again",
+  reqif_zip_tamano: "The .reqif file inside the archive is larger than allowed: split it",
+  campo_no_permitido: "The request carries a field that is not allowed: the author always comes from the session",
+  sysml_requiere_2_0: "SysML v2 export requires a 2.0 baseline: migrate the system and publish it first",
+  baseline_sin_fecha: "The baseline has no publication date in the index: it cannot be exported",
 } as const satisfies Record<SystemRule, string>;
 
 export const systemsEn = {
@@ -2557,6 +2615,66 @@ export const systemsEs: Widen<typeof systemsEn> = {
     cobertura_parcial: "Cobertura parcial: falta evidencia obligatoria en algún modo",
     sin_modos_cuantitativos:
       "Ningún modo tiene requisitos cuantitativos: no hay nada que ejecutar en una campaña multipunto",
+    // Fase 24 (2.0): traza tipada, contratos de hooks, auditoría e intercambio.
+    relacion_extremo_inexistente: "Un extremo de la relación no existe: corrige el id o elimina la relación",
+    relacion_extremo_ambiguo: "El id de un extremo existe en varias secciones: indica su sección",
+    relacion_seccion_invalida: "La sección de un extremo no tiene elementos relacionables: elige otra sección",
+    relacion_autorreferencia: "Una relación no puede unir un elemento consigo mismo: cambia un extremo o elimínala",
+    relacion_duplicada: "La misma relación está declarada dos veces: elimina la repetida",
+    relacion_inusual:
+      "Par inusual para este tipo de relación: es un aviso y permite publicar; comprueba que es lo que quieres",
+    relacion_redundante: "La relación repite lo que ya dice un campo de enlace: puedes quitarla",
+    ciclo_relaciones: "Estas relaciones forman un ciclo: rómpelo o explica el motivo en el rationale de una de ellas",
+    hook_sin_contrato:
+      "El hook tiene código y no declara contrato: confirma qué lee y qué escribe antes de publicar",
+    hook_contrato_incompleto:
+      "El contrato del hook no cubre todo lo que el código lee o escribe: confirma las dependencias que faltan antes de publicar",
+    hook_contrato_duplicado: "El hook tiene más de un contrato: deja uno solo antes de publicar",
+    hook_senal_inexistente:
+      "El contrato del hook nombra señales que no existen en el modelo: corrígelas antes de publicar",
+    hook_contrato_sin_codigo: "El contrato describe un hook sin código: quita el contrato o añade el código",
+    hook_senal_probable_no_declarada:
+      "El hook probablemente lee una señal que su contrato no declara: confirma la dependencia antes de publicar",
+    hook_senal_sin_uso: "El contrato declara una señal que el código del hook no parece usar: revísala",
+    hook_senal_unidad_incompatible:
+      "La unidad declarada en el contrato no coincide con la del modelo: confirma la dependencia antes de publicar",
+    auditoria_elemento_huerfano: "Elemento sin ninguna relación con el resto del modelo: enlázalo o retíralo",
+    auditoria_cadena_incompleta:
+      "La cadena desde la necesidad hasta la evidencia de este requisito está incompleta: cierra los eslabones que faltan",
+    auditoria_cobertura_insuficiente:
+      "No todos los requisitos vigentes tienen cubierta esta columna de la matriz: cierra los huecos",
+    auditoria_ciclo_justificado: "Ciclo justificado por su rationale: comprueba que el motivo sigue valiendo",
+    auditoria_relacion_fuera_de_matriz:
+      "La relación sale en la traza, pero la VCRM o la Matriz de Validación no la leen: usa el campo de enlace",
+    elemento_inexistente: "El elemento no existe en esta baseline o borrador",
+    elemento_ambiguo: "El id existe en varias secciones: elige la sección del elemento",
+    elemento_requerido: "Elige un elemento para analizar su impacto",
+    elemento_invalido: "El id del elemento no es válido",
+    seccion_invalida: "La sección no es una de las que tienen elementos de la traza",
+    evidencia_no_disponible: "La evidencia de la baseline no está disponible: la traza se muestra sin ella",
+    reqif_anidamiento: "El fichero ReqIF anida elementos demasiado: vuelve a exportarlo sin ese anidamiento",
+    reqif_borrador_invalido: "La importación dejaría el borrador con una forma no válida: no se ha aplicado nada",
+    reqif_codificacion: "El fichero ReqIF no está en UTF-8: vuelve a exportarlo en UTF-8",
+    reqif_copia_inexistente: "Ya no está la copia guardada del fichero: vuelve a analizarlo",
+    reqif_decision_invalida: "Una decisión no vale para este elemento: elige una de las opciones permitidas",
+    reqif_decision_pendiente: "Faltan decisiones: decide cada conflicto y cada sugerencia",
+    reqif_demasiado_grande: "El fichero ReqIF supera el tamaño permitido: divídelo o redúcelo",
+    reqif_demasiados_requisitos: "El fichero tiene más requisitos de los que admite un sistema: divídelo",
+    reqif_dtd_no_permitido: "El fichero declara una DTD o entidades, que no se admiten: expórtalo sin ellas",
+    reqif_profundidad: "La jerarquía del fichero es demasiado profunda: aplánala y vuelve a exportarlo",
+    reqif_propuesta_obsoleta: "El borrador o el fichero han cambiado desde el análisis: vuelve a analizar el fichero",
+    reqif_sin_requisitos: "El fichero no tiene requisitos que importar",
+    reqif_texto_demasiado_largo: "El texto externo supera el largo permitido: adóptalo truncado u omítelo",
+    reqif_xml_invalido: "El fichero no es XML ReqIF válido: revisa la exportación de la herramienta de origen",
+    reqif_zip_cifrado: "El archivo .reqifz está cifrado: expórtalo sin cifrar",
+    reqif_zip_invalido: "El archivo .reqifz no se puede leer: vuelve a exportarlo",
+    reqif_zip_miembros: "El archivo .reqifz debe contener exactamente un fichero .reqif: vuelve a exportarlo",
+    reqif_zip_ratio: "El archivo .reqifz se expande demasiado: vuelve a exportarlo sin contenido de más",
+    reqif_zip_ruta: "El archivo .reqifz contiene una ruta insegura: vuelve a exportarlo",
+    reqif_zip_tamano: "El fichero .reqif del archivo supera el tamaño permitido: divídelo",
+    campo_no_permitido: "La petición lleva un campo que no se admite: el autor siempre sale de la sesión",
+    sysml_requiere_2_0: "La exportación SysML v2 requiere una baseline 2.0: migra el sistema y publícalo antes",
+    baseline_sin_fecha: "La baseline no tiene fecha de publicación en el índice: no se puede exportar",
   },
   n2: {
     highlight: "Resaltado: {node} · {n} interfaces",

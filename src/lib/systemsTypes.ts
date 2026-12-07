@@ -1841,3 +1841,461 @@ export interface MirrorVersion {
     [key: string]: unknown;
   };
 }
+
+// ── Fase 24: traza tipada, impacto, contratos de hooks e intercambio (SYS-60..SYS-63) ──
+//
+// Espejo de las rutas de 24-02 (`GET /{name}/{version}/hook-io`, `POST /{name}/hook-io`), 24-04
+// (`GET /{name}/{version}/trace`, `POST /{name}/trace`), 24-05 (`GET /{name}/{version}/impact`,
+// `POST /{name}/impact`), 24-07 (`POST /{name}/{base}/reqif-import/preview` y `/apply`) y 24-08
+// (`GET /{name}/{version}/sysml-coverage`). Las claves son las del servidor, en español tal cual viajan.
+// Ningún texto de aquí es HTML: son datos que la vista pinta como texto.
+
+/** Los siete tipos de relación del esquema 2.0 (`TipoRelacion` de `qse_core/spec20.py`). */
+export type RelationType = "deriva" | "refina" | "satisface" | "verifica" | "valida" | "asigna" | "traza";
+
+/** De dónde sale una arista: un campo de enlace, una relación de `relations` o las dos a la vez. */
+export type RelationOrigin = "implicita" | "explicita" | "ambas";
+
+/** Extremo de una arista: un elemento se nombra por `(seccion, id)` (dos secciones pueden repetir id). */
+export interface TraceEndpoint {
+  seccion: string;
+  id: string;
+}
+
+/** Procedencia de una arista: `{campo}`, `{relacion}` o `{hook: "allocation_src", allocation_sha256}`. */
+export interface TraceProvenance {
+  campo?: string;
+  relacion?: string;
+  hook?: string;
+  allocation_sha256?: string;
+  [key: string]: unknown;
+}
+
+/** Arista de `relations.resolve_relations` con el motivo de `inusual` (sólo en las que sostiene una explícita). */
+export interface TraceRelation {
+  /** Id de la primera relación explícita que la sostiene; `null` en una implícita. */
+  id: string | null;
+  tipo: RelationType;
+  source: TraceEndpoint;
+  target: TraceEndpoint;
+  origen: RelationOrigin;
+  procedencia: TraceProvenance[];
+  rationale: string | null;
+  inusual: string | null;
+}
+
+/** Nodo de la vista: un elemento del índice o un derivado del hook de asignación que es extremo de una arista. */
+export interface TraceNode {
+  seccion: string;
+  id: string;
+  nombre: string;
+  estado: string | null;
+  retirado: boolean;
+}
+
+/** Columnas de la matriz de trazabilidad, en su orden. */
+export type TraceMatrixColumn = "origen" | "satisface" | "verifica" | "valida";
+
+/** Entrada de una celda. `arista` indexa `traza.relaciones` (lista completa: puede pasar del recorte). */
+export interface TraceMatrixEntry {
+  seccion: string;
+  id: string;
+  origen: RelationOrigin;
+  relacion_id: string | null;
+  /** Campo de enlace de una implícita; `null` en una sólo explícita. */
+  campo: string | null;
+  arista: number;
+  directo: boolean;
+  /** A14: una relación sólo explícita satisface/verifica/valida o un retirado salen sin contar. */
+  cuenta: boolean;
+}
+
+export interface TraceMatrixRow {
+  id: string;
+  texto: string;
+  estado: string | null;
+  celdas: Record<TraceMatrixColumn, TraceMatrixEntry[]>;
+  /** Huecos propios de la fila (`sin_origen`, `sin_satisface`, `sin_verifica`, `sin_valida`). */
+  huecos: string[];
+}
+
+export interface TraceMatrix {
+  filas: TraceMatrixRow[];
+  totales: {
+    requisitos: number;
+    cubiertos: Record<TraceMatrixColumn, number>;
+    huecos: Record<string, number>;
+    completos: number;
+  };
+}
+
+export interface TraceCoverage {
+  requisitos: number;
+  /** `pct` es `null` sin requisitos vigentes. */
+  columnas: Record<TraceMatrixColumn, { cubiertos: number; pct: number | null }>;
+  huecos: Record<string, number>;
+  completos: number;
+  pct_completos: number | null;
+}
+
+/** Estado del contrato de un hook (`hook_io.contract_status`); `no_aplica` en una baseline 1.0/1.1. */
+export type HookContractStatus = "sin_codigo" | "sin_contrato" | "incompleto" | "completo" | "no_aplica";
+
+/** Tipo de señal de un contrato de hook. */
+export type HookSignalKind = "parametro" | "qoi" | "salida" | "derivado";
+
+/** Sentido de una señal respecto al hook. */
+export type HookSignalDirection = "entrada" | "salida";
+
+/** Señal leída o escrita por un hook (análisis estático), o declarada en un contrato. */
+export interface HookSignal {
+  tipo: HookSignalKind | string;
+  ref: string;
+  node_id: string | null;
+  unidad?: string | null;
+  certeza?: "determinada" | "probable" | string;
+  lineas?: number[];
+  sentido?: HookSignalDirection;
+  descripcion?: string | null;
+  [key: string]: unknown;
+}
+
+/** Acceso que el análisis no puede resolver (clave variable); lleva `sentido` desde 24-02. */
+export interface HookIndeterminate {
+  linea: number | null;
+  contenedor: { tipo: string; node_id: string | null };
+  motivo: string;
+  sentido: HookSignalDirection;
+}
+
+/** Contrato de hook (forma de `HookContract`): lo que la propuesta sugiere y el ingeniero confirma. */
+export interface HookContractJson {
+  hook: string;
+  inputs: HookSignal[];
+  outputs: HookSignal[];
+  descripcion: string;
+}
+
+/** Fila de `contract_status`: lo que lee y escribe un hook y lo que falta por confirmar. */
+export interface HookIoEntry {
+  hook: string;
+  tiene_codigo: boolean;
+  tiene_contrato: boolean;
+  estado: HookContractStatus;
+  mensaje: string | null;
+  faltan: HookSignal[];
+  indeterminados_sin_comodin: HookIndeterminate[];
+  probables_no_declaradas: HookSignal[];
+  sin_uso: HookSignal[];
+  inexistentes: HookSignal[];
+  unidades_incompatibles: HookSignal[];
+  estructurales: { clave: string; lineas: number[] }[];
+  analisis: {
+    lecturas?: HookSignal[];
+    escrituras?: HookSignal[];
+    indeterminados?: HookIndeterminate[];
+    estructurales?: { clave: string; lineas: number[] }[];
+    [key: string]: unknown;
+  };
+  /** `null` sin código. */
+  propuesta: HookContractJson | null;
+  /** Contrato declarado de un hook sin código; `null` en el resto. */
+  contrato: HookContractJson | null;
+}
+
+/** `GET /{name}/{version}/hook-io` y `POST /{name}/hook-io` (24-02, D-487). */
+export interface HookIoResponse {
+  ref: string;
+  sys_schema_version: string | null;
+  hooks: HookIoEntry[];
+  vocabulario: { parametros: number; qois: number; nodos: number; salidas: number };
+}
+
+/** Roles de un nodo del hilo (`trace_view.ROLES_HILO`). */
+export type TraceThreadRole =
+  | "origen"
+  | "ascendiente"
+  | "raiz"
+  | "descendiente"
+  | "satisface"
+  | "asignado"
+  | "verifica"
+  | "valida";
+
+/** Nodo del hilo de un elemento: `padre` es el nodo del que cuelga; `arista` indexa `traza.relaciones`. */
+export interface TraceThreadNode {
+  seccion: string;
+  id: string;
+  nombre: string;
+  nivel: number;
+  rol: TraceThreadRole;
+  padre: TraceEndpoint | null;
+  arista: number | null;
+  procedencia: TraceProvenance[];
+  /** Copia de la VCRM o de la Matriz de Validación, `"sin_evaluar"` o `null` si el nodo no es un caso. */
+  evidencia: Record<string, unknown> | string | null;
+  notas: string[];
+  /** Un caso de validación que llega por una MoE la nombra aquí. */
+  via?: TraceEndpoint;
+}
+
+export interface TraceThread {
+  raiz: TraceEndpoint;
+  nodos: TraceThreadNode[];
+  aristas: number[];
+  notas: string[];
+  truncado: boolean;
+  total_nodos: number;
+}
+
+export interface TraceView {
+  nodos: TraceNode[];
+  relaciones: TraceRelation[];
+  matriz: TraceMatrix;
+  cobertura: TraceCoverage;
+  hooks: HookIoEntry[];
+  /** `null` sin `element_id`. */
+  hilo: TraceThread | null;
+  truncado: { nodos: boolean; relaciones: boolean };
+  total_nodos: number;
+  total_relaciones: number;
+}
+
+/** Severidades de la auditoría (`trace_view.SEVERIDADES`), de más a menos grave. */
+export type AuditSeverity = "bloquea" | "aviso" | "info";
+
+export interface AuditFinding {
+  regla: string;
+  severidad: AuditSeverity;
+  campo: string;
+  explicacion: string;
+  /** `patch` es JSON Patch sólo para lo mecánico; nadie lo aplica sin una tarjeta (D-496). */
+  correccion: { descripcion: string; patch: Record<string, unknown>[] | null };
+  fuente: string;
+}
+
+export interface TraceAudit {
+  hallazgos: AuditFinding[];
+  resumen: Record<AuditSeverity, number>;
+  truncado: boolean;
+}
+
+/** Nota de la respuesta de la traza (p. ej. `evidencia_no_disponible`). */
+export interface TraceNote {
+  campo: string;
+  regla: string;
+  mensaje: string;
+}
+
+/**
+ * `GET /{name}/{version}/trace` y `POST /{name}/trace` (24-04, D-482..D-485, D-494). En 1.0 y 1.1
+ * `traza` es `null` y llega `mensaje`; `auditoria` sólo con `auditoria=true`.
+ */
+export interface TraceViewResponse {
+  ref: string;
+  sys_schema_version: string | null;
+  traza: TraceView | null;
+  mensaje?: string;
+  notas: TraceNote[];
+  auditoria?: TraceAudit;
+}
+
+/** Etiqueta de un resultado de impacto, de más a menos cierta (`impact.ETIQUETAS`). */
+export type ImpactLabel = "directo" | "indirecto" | "potencial";
+
+/**
+ * Paso de un camino de impacto: el nodo al que se llega y la arista «un cambio en el anterior afecta a
+ * éste». `arista.tipo` puede ser un tipo de relación o uno del grafo de dependencias (`contencion`,
+ * `interfaz`, `puerto`, `cantidad`, `presupuesto`, `entrada_hook`, `salida_hook`, `comodin_hook`,
+ * `senal_no_declarada`, `hook_sin_contrato`, `lectura_estructural`…).
+ */
+export interface ImpactStep {
+  seccion: string;
+  id: string;
+  arista: {
+    tipo: string;
+    procedencia: Record<string, unknown>[];
+    cierta: boolean;
+    /** Sólo en las inciertas. */
+    motivo: string | null;
+  };
+}
+
+export interface ImpactResult {
+  seccion: string;
+  id: string;
+  nombre: string;
+  retirado: boolean;
+  etiqueta: ImpactLabel;
+  saltos: number;
+  /** Un paso por arista, sin el elemento de partida (va en `elemento`). */
+  camino: ImpactStep[];
+  incertidumbre: string[];
+}
+
+/** Hook cuyo impacto no se puede conocer entero (D-488): sin contrato o con el contrato incompleto. */
+export interface ImpactIncomplete {
+  hook: string;
+  motivo: string;
+  detalle: string | null;
+}
+
+/** Prevuelo de campaña (`impact.preflight`, D-489): qué sigue vigente, qué repetir y qué revisa una persona. */
+export interface ImpactPreflight {
+  ref: string;
+  modal: boolean;
+  vigentes: Record<string, unknown>[];
+  repetir: Record<string, unknown>[];
+  revision_humana: Record<string, unknown>[];
+  /** `null` en una campaña de un punto; lista (quizá vacía) en una modal. */
+  modos: Record<string, unknown>[] | null;
+  bloqueos: Record<string, unknown>[];
+  notas: string[];
+}
+
+/**
+ * `GET /{name}/{version}/impact` y `POST /{name}/impact` (24-05, D-486, D-488, D-489). Con `campana=true`
+ * llega `preflight`; sin `element_id` la respuesta es sólo `{ref, preflight}` y el resto falta.
+ */
+export interface ImpactResponse {
+  ref: string;
+  sys_schema_version?: string | null;
+  elemento?: { seccion: string; id: string; nombre: string };
+  resultados?: ImpactResult[];
+  resumen?: Record<ImpactLabel, number>;
+  evidencias_a_reevaluar?: { seccion: string; id: string; etiqueta: ImpactLabel }[];
+  impacto_incompleto?: ImpactIncomplete[];
+  truncado?: { resultados: boolean; caminos: boolean; aristas: boolean };
+  total?: number;
+  preflight?: ImpactPreflight;
+}
+
+/** Clase de un item de la propuesta ReqIF (`reqif_import.CLASES`). */
+export type ReqifItemClass =
+  | "nuevo"
+  | "sin_cambios"
+  | "solo_fuera"
+  | "solo_local"
+  | "conflicto"
+  | "sugerencia"
+  | "retirada_propuesta";
+
+/**
+ * Decisión sobre un item (`reqif_import.DECISIONES`). El servidor también admite `rechazar_sugerencia`
+ * como alias de `omitir` en una sugerencia; la interfaz sólo ofrece `omitir` (24-07, D-24-06-1).
+ */
+export type ReqifDecisionName =
+  | "adoptar_externo"
+  | "conservar_local"
+  | "crear"
+  | "omitir"
+  | "confirmar_sugerencia"
+  | "retirar"
+  | "conservar";
+
+/** Las dos salidas de un contenido que difiere al confirmar una sugerencia (D-491). */
+export type ReqifResolution = "adoptar_externo" | "conservar_local";
+
+export interface ReqifCandidate {
+  local_id: string;
+  ratio?: number | null;
+  [key: string]: unknown;
+}
+
+/** Impacto de retirar un requisito (resumen de `impact.analyze`); `null` si no se pudo calcular. */
+export interface ReqifRetirementImpact {
+  resumen: Record<ImpactLabel, number>;
+  total: number;
+  impacto_incompleto: ImpactIncomplete[];
+  evidencias_a_reevaluar: { seccion: string; id: string; etiqueta: ImpactLabel }[] | null;
+}
+
+export interface ReqifItem {
+  /** IDENTIFIER del fichero o `local:<id>` en una retirada. */
+  clave: string;
+  clase: ReqifItemClass;
+  local_id: string | null;
+  id_propuesto: string | null;
+  /** Requisito del fichero con `campos` en términos de Studio; `null` en una retirada. */
+  externo: ({ identifier: string; campos: Record<string, unknown>; texto?: string; texto_largo?: boolean } & Record<string, unknown>) | null;
+  local: { id: string; estado: string | null; campos: Record<string, unknown> } | null;
+  base: Record<string, unknown> | null;
+  campos_cambiados: string[];
+  coincidencia: { via: string | null; ratio: number | null; candidatos: ReqifCandidate[] };
+  decision_por_defecto: ReqifDecisionName | null;
+  decisiones_permitidas: ReqifDecisionName[];
+  /** Reglas que impiden adoptar sin más (`reqif_texto_demasiado_largo`). */
+  bloqueos: string[];
+  /** Sólo en las retiradas de la vista previa. Pasado el tope de 200, `null` con `impacto_omitido`. */
+  impacto?: ReqifRetirementImpact | null;
+  impacto_omitido?: boolean;
+}
+
+/** `POST /{name}/{base}/reqif-import/preview` (24-06, 24-07, D-490). */
+export interface ReqifProposal {
+  file_sha256: string;
+  draft_rev: number;
+  fuente: Record<string, unknown> & { clave?: string; es_de_studio?: boolean };
+  resumen: Record<ReqifItemClass | "no_adoptables", number>;
+  items: ReqifItem[];
+  atributos_sin_correspondencia: Record<string, unknown>[];
+  contenido_perdido: Record<string, unknown>[];
+  /** No se compararon todos los requisitos: hay que decirlo en la vista (D-24-06-3). */
+  sugerencias_truncadas: boolean;
+  proposal_sha256: string;
+  copia: Record<string, unknown> & { sha256?: string };
+  base_version: string;
+}
+
+/** Decisión enviada por item; sin autor (sale del token, T-24-52). */
+export interface ReqifDecision {
+  decision: ReqifDecisionName;
+  candidato?: string;
+  resolucion?: ReqifResolution;
+  id?: string;
+  tipo?: string;
+  truncar?: boolean;
+}
+
+/** Cuerpo de `POST /{name}/{base}/reqif-import/apply` (`ReqifApplyRequest`). */
+export interface ReqifApplyRequest {
+  file_sha256: string;
+  proposal_sha256: string;
+  expected_rev: number;
+  decisiones: Record<string, ReqifDecision>;
+}
+
+/** 200 de `POST /{name}/{base}/reqif-import/apply` (24-07, D-491, D-492). */
+export interface ReqifApplyResult {
+  draft_rev: number;
+  draft_rev_antes: number;
+  sin_cambios: boolean;
+  cambios: Record<string, Record<string, unknown> & { decision?: string }>;
+  resumen: Record<string, unknown>;
+  impactos: Record<string, ReqifRetirementImpact | null>;
+  entrada: { seq: number; sha256: string };
+}
+
+/** Estado de una familia en la cobertura SysML (`sysml_export.ESTADOS_COBERTURA`). */
+export type SysmlCoverageState = "exportado" | "con_perdida" | "parcial" | "fuera" | "sin_elementos";
+
+export interface SysmlCoverageRow {
+  familia: string;
+  /** `exportados + con_perdida + fuera === elementos`. */
+  elementos: number;
+  exportados: number;
+  con_perdida: number;
+  fuera: number;
+  estado: SysmlCoverageState;
+  nota: string;
+  fuera_detalle: { seccion: string; id: string; nota: string }[];
+}
+
+/** `GET /{name}/{version}/sysml-coverage` (24-08, D-493). */
+export interface SysmlCoverage {
+  version_norma: string;
+  familias: SysmlCoverageRow[];
+  totales: { elementos: number; exportados: number; con_perdida: number; fuera: number };
+  no_representable: { registro: string; nota: string }[];
+  notas: string[];
+}

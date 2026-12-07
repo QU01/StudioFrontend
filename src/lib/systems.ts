@@ -29,6 +29,9 @@ import type {
   ExternalSignatureGroupPreview,
   ExternalSignaturesResponse,
   Finding,
+  HookIoResponse,
+  ImpactPreflight,
+  ImpactResponse,
   IterationSummary,
   LaunchRequest,
   MigrateSpecResponse,
@@ -41,13 +44,18 @@ import type {
   MultipointLaunchResponse,
   N2Response,
   PublishSuccess,
+  ReqifApplyRequest,
+  ReqifApplyResult,
+  ReqifProposal,
   RiskEventEntry,
   RiskEventRequest,
+  SysmlCoverage,
   SystemDraftRecord,
   SystemSchemaResponse,
   SystemSpecJson,
   SystemValidationResponse,
   SystemVersionResponse,
+  TraceViewResponse,
   ValidateResponse,
   ValidationEntry,
   Verdict,
@@ -225,6 +233,131 @@ export function getSystemArchitecture(name: string, version: string): Promise<Ar
  */
 export function getSystemBehavior(name: string, version: string): Promise<BehaviorViewResponse | null> {
   return getJson<BehaviorViewResponse>(`${versionUrl(name, version)}/behavior`);
+}
+
+// ── Traza, impacto y contratos de hooks (fase 24, SYS-60, SYS-61, SYS-63) ─────────────────────
+//
+// Lecturas tolerantes como `getSystemBehavior`: el cuerpo tipado o `null` (sin sesión, red o un estado no
+// 2xx, también 404 `elemento_inexistente` y 422 `elemento_ambiguo`). La vista comprueba la forma con los
+// lectores `unreadable*` de `systemsModel.ts` antes de pintar nada (fallo cerrado, T-24-49). Ningún
+// cuerpo lleva autor; ningún texto que devuelven es HTML.
+
+/** Opciones de la búsqueda de un elemento: `section` sólo hace falta si el id está en varias secciones. */
+export interface TraceQuery {
+  elementId?: string;
+  section?: string;
+  auditoria?: boolean;
+}
+
+function traceQueryString(params: Record<string, string | boolean | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === "" || v === false) continue;
+    qs.set(k, v === true ? "true" : v);
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : "";
+}
+
+/**
+ * Vista de traza de una baseline (`GET /{name}/{version}/trace`, 24-04): nodos, relaciones tipadas, matriz,
+ * cobertura, contratos de hooks y, con `elementId`, el hilo hasta la evidencia; `auditoria` añade los
+ * hallazgos. En 1.0 y 1.1 llega `traza: null` con `mensaje`. Estados: 200; 404 baseline o
+ * `elemento_inexistente`; 422 `path_component`, `elemento_invalido`, `seccion_invalida`, `elemento_ambiguo`
+ * (todos dan `null`).
+ */
+export function getSystemTrace(name: string, version: string, query: TraceQuery = {}): Promise<TraceViewResponse | null> {
+  const qs = traceQueryString({ element_id: query.elementId, section: query.section, auditoria: query.auditoria });
+  return getJson<TraceViewResponse>(`${versionUrl(name, version)}/trace${qs}`);
+}
+
+/** POST tolerante: el cuerpo tipado o `null` (sin sesión, red o cualquier estado no 2xx). */
+async function postJsonTolerant<T>(url: string, body: unknown): Promise<T | null> {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await postJson(url, body);
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * La misma vista de traza sobre un borrador (`POST /{name}/trace`, 24-04): `{spec, element_id, section,
+ * auditoria}`; sin evidencia ni derivados. Estados: 200; 404 `elemento_inexistente`; 422 de forma, de tope,
+ * `elemento_invalido`, `seccion_invalida` o `elemento_ambiguo` (todos dan `null`).
+ */
+export function postDraftTrace(name: string, spec: SystemSpecJson, query: TraceQuery = {}): Promise<TraceViewResponse | null> {
+  return postJsonTolerant<TraceViewResponse>(`${BASE}/${encodeURIComponent(name)}/trace`, {
+    spec,
+    element_id: query.elementId ?? "",
+    section: query.section ?? "",
+    auditoria: query.auditoria === true,
+  });
+}
+
+/**
+ * Impacto de cambiar un elemento (`GET /{name}/{version}/impact`, 24-05): resultados directo / indirecto /
+ * potencial con su camino e incertidumbre, `impacto_incompleto` y `truncado`. `section` admite también
+ * `derivados` y las pseudosecciones `parametro`, `qoi`, `salida` y `hook`. Estados: 200; 404 baseline o
+ * `elemento_inexistente`; 422 `elemento_requerido`, `elemento_invalido`, `seccion_invalida`,
+ * `elemento_ambiguo` (todos dan `null`).
+ */
+export function getSystemImpact(
+  name: string,
+  version: string,
+  elementId: string,
+  section = "",
+): Promise<ImpactResponse | null> {
+  const qs = traceQueryString({ element_id: elementId, section });
+  return getJson<ImpactResponse>(`${versionUrl(name, version)}/impact${qs}`);
+}
+
+/**
+ * Impacto sobre un borrador (`POST /{name}/impact`, 24-05): `{spec, element_id, section}`, sin prevuelo ni
+ * derivados. Estados: 200; 404 `elemento_inexistente`; 422 de forma, de tope, `elemento_requerido`,
+ * `elemento_invalido`, `seccion_invalida` o `elemento_ambiguo` (todos dan `null`).
+ */
+export function postDraftImpact(
+  name: string,
+  spec: SystemSpecJson,
+  elementId: string,
+  section = "",
+): Promise<ImpactResponse | null> {
+  return postJsonTolerant<ImpactResponse>(`${BASE}/${encodeURIComponent(name)}/impact`, {
+    spec,
+    element_id: elementId,
+    section,
+  });
+}
+
+/**
+ * Prevuelo de campaña (`GET /{name}/{version}/impact?campana=true` sin elemento, 24-05, D-489): qué evidencia
+ * sigue vigente, qué hay que repetir y qué revisa una persona. Devuelve el bloque `preflight` o `null` (sin
+ * sesión, fallo o una respuesta sin el bloque). Sólo informa: no decide ni bloquea el lanzamiento.
+ */
+export async function getCampaignPreflight(name: string, version: string): Promise<ImpactPreflight | null> {
+  const body = await getJson<ImpactResponse>(`${versionUrl(name, version)}/impact?campana=true`);
+  const preflight = body?.preflight;
+  return preflight && typeof preflight === "object" ? preflight : null;
+}
+
+/**
+ * Qué lee y escribe cada hook de la baseline (`GET /{name}/{version}/hook-io`, 24-02, D-487): estado del
+ * contrato, lo que falta, los indeterminados con su `sentido` y la propuesta; `no_aplica` en 1.0/1.1.
+ * Estados: 200; 404; 422 `path_component` (dan `null`).
+ */
+export function getHookIo(name: string, version: string): Promise<HookIoResponse | null> {
+  return getJson<HookIoResponse>(`${versionUrl(name, version)}/hook-io`);
+}
+
+/**
+ * Lo mismo sobre un borrador (`POST /{name}/hook-io`, 24-02): `{spec}`. Estados: 200; 422 de forma, de tope o
+ * con un campo de más (dan `null`).
+ */
+export function postDraftHookIo(name: string, spec: SystemSpecJson): Promise<HookIoResponse | null> {
+  return postJsonTolerant<HookIoResponse>(`${BASE}/${encodeURIComponent(name)}/hook-io`, { spec });
 }
 
 // ── Validación y publicación ─────────────────────────────────────────────────
@@ -1033,6 +1166,107 @@ export async function downloadSystemReport(name: string, version: string, campai
     const a = document.createElement("a");
     a.href = url;
     a.download = `${name}_${version}.pdf`.replace(/[^\w.@-]+/g, "_");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ── Intercambio: importación ReqIF y exportación SysML v2 (fase 24, SYS-62, D-490..D-493) ──────
+
+/**
+ * Resultado de la importación ReqIF: el cuerpo, o el rechazo del servidor con su estado y TODAS sus reglas
+ * (`errors`: el 422 de decisiones trae una por item, con `clave`). `regla`/`mensaje` son los del primero.
+ * 403 `sin_autor`; 404 `baseline_inexistente`, `borrador_inexistente`, `reqif_copia_inexistente`; 409
+ * `reqif_propuesta_obsoleta`, `borrador_conflicto`, `borrador_ilegible`, `registro_alterado`; 413
+ * `reqif_demasiado_grande`, `reqif_zip_tamano`; 422 cualquier otra regla `reqif_*`, `campo_no_permitido` o
+ * `evidencia_demasiado_grande`. Otro estado lanza `SystemsApiError`.
+ */
+export type ReqifImportResult<T> =
+  | { ok: true; data: T }
+  | { rejected: true; status: number; regla: string; mensaje: string; errors: Finding[] };
+
+const REQIF_REJECTED_STATUSES: ReadonlySet<number> = new Set([403, 404, 409, 413, 422]);
+
+async function reqifResult<T>(res: Response): Promise<ReqifImportResult<T>> {
+  if (REQIF_REJECTED_STATUSES.has(res.status)) {
+    const d = await readDetail(res);
+    const first = firstFinding(d, res.status);
+    return { rejected: true, status: res.status, regla: first.regla, mensaje: first.mensaje, errors: d.errors };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, data: (await res.json()) as T };
+}
+
+/** `{BASE}/{name}/{base}/reqif-import/{paso}`; `baseVersion === null` es un sistema nuevo (`_new`), como el borrador. */
+function reqifImportUrl(name: string, baseVersion: string | null, paso: "preview" | "apply"): string {
+  const base = baseVersion === null ? "_new" : baseVersion;
+  return `${BASE}/${encodeURIComponent(name)}/${encodeURIComponent(base)}/reqif-import/${paso}`;
+}
+
+/**
+ * Propuesta de importar un `.reqif`/`.reqifz` sobre el borrador del servidor
+ * (`POST /{name}/{base}/reqif-import/preview`, 24-06/24-07, D-490). Multipart con el único campo `fichero`,
+ * como `addEvidence`; sin autor (sale del token, T-24-52). Sólo guarda la copia del fichero.
+ */
+export async function previewReqifImport(
+  name: string,
+  baseVersion: string | null,
+  file: File,
+): Promise<ReqifImportResult<ReqifProposal>> {
+  const form = new FormData();
+  form.append("fichero", file, file.name);
+  const res = await fetchWithAuth(reqifImportUrl(name, baseVersion, "preview"), { method: "POST", body: form });
+  return reqifResult<ReqifProposal>(res);
+}
+
+/**
+ * Aplica las decisiones (`POST /{name}/{base}/reqif-import/apply`, 24-07, D-491, D-492). El cuerpo lleva sólo
+ * `file_sha256`, `proposal_sha256`, `expected_rev` y `decisiones` (un campo de más es 422; un autor, 422
+ * `campo_no_permitido`). Un 409 se distingue por `regla` (`reqif_propuesta_obsoleta` frente a
+ * `borrador_conflicto`).
+ */
+export async function applyReqifImport(
+  name: string,
+  baseVersion: string | null,
+  body: ReqifApplyRequest,
+): Promise<ReqifImportResult<ReqifApplyResult>> {
+  const payload: ReqifApplyRequest = {
+    file_sha256: body.file_sha256,
+    proposal_sha256: body.proposal_sha256,
+    expected_rev: body.expected_rev,
+    decisiones: body.decisiones,
+  };
+  const res = await postJson(reqifImportUrl(name, baseVersion, "apply"), payload);
+  return reqifResult<ReqifApplyResult>(res);
+}
+
+/**
+ * Cobertura de la exportación SysML v2 (`GET /{name}/{version}/sysml-coverage`, 24-08, D-493). Estados: 200;
+ * 404; 409 `baseline_sin_fecha`, `sysml_requiere_2_0` o registro alterado; 422 `path_component` (dan `null`).
+ */
+export function getSysmlCoverage(name: string, version: string): Promise<SysmlCoverage | null> {
+  return getJson<SysmlCoverage>(`${versionUrl(name, version)}/sysml-coverage`);
+}
+
+/**
+ * Descarga la baseline en SysML v2 (`GET …/model.sysml`, texto) o como archivo KerML (`GET …/model.kpar`,
+ * ZIP), 24-08. Como `downloadSystemReport`: se guarda sin interpretar y el nombre del fichero va saneado.
+ * `false` ante cualquier fallo (404, 409 `baseline_sin_fecha` o `sysml_requiere_2_0`, red).
+ */
+export async function downloadSysmlModel(name: string, version: string, kind: "sysml" | "kpar"): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${versionUrl(name, version)}/model.${kind}`);
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}-${version}.${kind}`.replace(/[^\w.-]+/g, "_");
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -10,6 +10,7 @@ import type {
   ArchitectureCoverageSummary,
   ArchitectureNamedRef,
   ArchitectureRequirementTrace,
+  AuditSeverity,
   BoundaryFunctionFlowJson,
   CampaignEstado,
   CampaignMonitor,
@@ -19,18 +20,21 @@ import type {
   ExternalComponentJson,
   FunctionFlowJson,
   Gate,
+  ImpactLabel,
   InterfaceJson,
   LogicalElementJson,
   NeedJson,
   PortJson,
   ProductNodeJson,
   QuantityJson,
+  RelationType,
   RequirementJson,
   ResidualRow,
   SystemFunctionJson,
   SystemSpecJson,
   TipoFlujo,
   TpmElement,
+  TraceEndpoint,
   VcrmCaseRow,
   ValidationNeedRow,
   VcrmRow,
@@ -261,6 +265,63 @@ export const SYSTEM_RULES = [
   "modo_sin_evidencia",
   "cobertura_parcial",
   "sin_modos_cuantitativos",
+  // Fase 24 (2.0): traza tipada, contratos de hooks, auditoría e intercambio (SYS-60..SYS-63).
+  // Relaciones (24-01); `traza_enlace_a_retirado` e `id_duplicado` ya están arriba.
+  "relacion_extremo_inexistente",
+  "relacion_extremo_ambiguo",
+  "relacion_seccion_invalida",
+  "relacion_autorreferencia",
+  "relacion_duplicada",
+  "relacion_inusual",
+  "relacion_redundante",
+  "ciclo_relaciones",
+  // Contratos de hooks (24-02, 24-03).
+  "hook_sin_contrato",
+  "hook_contrato_incompleto",
+  "hook_contrato_duplicado",
+  "hook_senal_inexistente",
+  "hook_contrato_sin_codigo",
+  "hook_senal_probable_no_declarada",
+  "hook_senal_sin_uso",
+  "hook_senal_unidad_incompatible",
+  // Auditoría de la traza (24-04, D-494).
+  "auditoria_elemento_huerfano",
+  "auditoria_cadena_incompleta",
+  "auditoria_cobertura_insuficiente",
+  "auditoria_ciclo_justificado",
+  "auditoria_relacion_fuera_de_matriz",
+  // Búsqueda del elemento en traza e impacto (24-04, 24-05) y nota de la vista de traza.
+  "elemento_inexistente",
+  "elemento_ambiguo",
+  "elemento_requerido",
+  "elemento_invalido",
+  "seccion_invalida",
+  "evidencia_no_disponible",
+  // Importación ReqIF (24-06, 24-07).
+  "reqif_anidamiento",
+  "reqif_borrador_invalido",
+  "reqif_codificacion",
+  "reqif_copia_inexistente",
+  "reqif_decision_invalida",
+  "reqif_decision_pendiente",
+  "reqif_demasiado_grande",
+  "reqif_demasiados_requisitos",
+  "reqif_dtd_no_permitido",
+  "reqif_profundidad",
+  "reqif_propuesta_obsoleta",
+  "reqif_sin_requisitos",
+  "reqif_texto_demasiado_largo",
+  "reqif_xml_invalido",
+  "reqif_zip_cifrado",
+  "reqif_zip_invalido",
+  "reqif_zip_miembros",
+  "reqif_zip_ratio",
+  "reqif_zip_ruta",
+  "reqif_zip_tamano",
+  "campo_no_permitido",
+  // Exportación SysML v2 (24-08).
+  "sysml_requiere_2_0",
+  "baseline_sin_fecha",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -270,6 +331,33 @@ const RULE_SET: ReadonlySet<string> = new Set(SYSTEM_RULES);
 /** Clave i18n del texto de una regla; `null` si no tiene (se enseña el código del servidor). */
 export function ruleCopyKey(regla: string | null | undefined): string | null {
   return regla && RULE_SET.has(regla) ? `systems.rules.${regla}` : null;
+}
+
+// ── Vocabularios de la fase 24 (traza, impacto y auditoría) ──────────────────
+
+/** Los siete tipos de relación del esquema 2.0, en el orden de `TipoRelacion` (`qse_core/spec20.py`). */
+export const RELATION_TYPES = ["deriva", "refina", "satisface", "verifica", "valida", "asigna", "traza"] as const satisfies readonly RelationType[];
+
+/** Etiquetas de impacto de más a menos cierta (`impact.ETIQUETAS`, D-486). */
+export const IMPACT_LABELS = ["directo", "indirecto", "potencial"] as const satisfies readonly ImpactLabel[];
+
+/** Severidades de la auditoría de más a menos grave (`trace_view.SEVERIDADES`, D-495). */
+export const AUDIT_SEVERITIES = ["bloquea", "aviso", "info"] as const satisfies readonly AuditSeverity[];
+
+/**
+ * Clave estable de un elemento de la traza: `(seccion, id)` como JSON de un par, así un id de pseudosección
+ * con `:` o `.` (`'<nodo>:<ruta>'`) nunca choca con otra partición de sección e id.
+ */
+export function traceKey(seccion: string, id: string): string {
+  return JSON.stringify([seccion, id]);
+}
+
+/**
+ * Clave estable de una arista: `(tipo, origen, destino)`, la misma identidad que da
+ * `relations.resolve_relations` (una arista por terna). No usa `id`: es `null` en las implícitas.
+ */
+export function relationKey(relation: { tipo: string; source: TraceEndpoint; target: TraceEndpoint }): string {
+  return JSON.stringify([relation.tipo, relation.source.seccion, relation.source.id, relation.target.seccion, relation.target.id]);
 }
 
 // ── Estado de los nodos del árbol (D-336) ────────────────────────────────────

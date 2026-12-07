@@ -91,9 +91,37 @@ import {
   AUDIT_SEVERITIES,
   IMPACT_LABELS,
   RELATION_TYPES,
+  THREAD_GROUP_LIMIT,
+  cellKey,
+  groupThreadBranches,
+  impactPathHighlights,
+  layoutTraceGraph,
   relationKey,
+  reqifDecisionState,
+  selectionFromCell,
+  selectionFromNode,
+  selectionFromRelation,
+  selectionHighlights,
+  sysmlCoverageTotals,
+  threadGroupKey,
   traceKey,
+  unreadableHookIo,
+  unreadableImpact,
+  unreadableReqifProposal,
+  unreadableSysmlCoverage,
+  unreadableTraceView,
 } from "./systemsModel";
+import type {
+  ImpactResult,
+  ReqifItem,
+  ReqifProposal,
+  SysmlCoverage,
+  TraceRelation,
+  TraceThread,
+  TraceThreadNode,
+  TraceView,
+  TraceViewResponse,
+} from "./systemsTypes";
 import type { ResidualRow } from "./systemsTypes";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -2149,6 +2177,536 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     relationKey(rel),
     relationKey({ ...rel, source: { seccion: "product_tree", id: "F-1" } }),
   );
+}
+
+// ── Fase 24, capa pura: fixtures de traza ──
+const rel24 = (
+  tipo: TraceRelation["tipo"],
+  source: [string, string],
+  target: [string, string],
+  extra: Partial<TraceRelation> = {},
+): TraceRelation => ({
+  id: null,
+  tipo,
+  source: { seccion: source[0], id: source[1] },
+  target: { seccion: target[0], id: target[1] },
+  origen: "implicita",
+  procedencia: [{ campo: "x" }],
+  rationale: null,
+  inusual: null,
+  ...extra,
+});
+const entry24 = (seccion: string, id: string, arista: number, directo = true, cuenta = true) => ({
+  seccion,
+  id,
+  origen: "implicita" as const,
+  relacion_id: null,
+  campo: "x",
+  arista,
+  directo,
+  cuenta,
+});
+const trace24: TraceView = {
+  nodos: [
+    { seccion: "needs", id: "N-1", nombre: "Necesidad", estado: null, retirado: false },
+    { seccion: "requirements", id: "R-1", nombre: "R1", estado: "acordado", retirado: false },
+    { seccion: "requirements", id: "R-2", nombre: "R2", estado: "propuesto", retirado: false },
+    { seccion: "functions", id: "F-1", nombre: "F1", estado: null, retirado: false },
+    { seccion: "verifications", id: "V-1", nombre: "V1", estado: null, retirado: false },
+    { seccion: "validations", id: "VAL-1", nombre: "VAL1", estado: null, retirado: false },
+  ],
+  relaciones: [
+    rel24("deriva", ["requirements", "R-1"], ["needs", "N-1"]),
+    rel24("satisface", ["functions", "F-1"], ["requirements", "R-1"]),
+    rel24("verifica", ["verifications", "V-1"], ["requirements", "R-1"]),
+    rel24("valida", ["validations", "VAL-1"], ["needs", "N-1"]),
+    rel24("deriva", ["requirements", "R-2"], ["requirements", "R-1"], { id: "REL-1", origen: "explicita", procedencia: [{ relacion: "REL-1" }] }),
+  ],
+  matriz: {
+    filas: [
+      {
+        id: "R-1",
+        texto: "R1",
+        estado: "acordado",
+        celdas: {
+          origen: [entry24("needs", "N-1", 0)],
+          satisface: [entry24("functions", "F-1", 1)],
+          verifica: [entry24("verifications", "V-1", 2)],
+          valida: [entry24("validations", "VAL-1", 3)],
+        },
+        huecos: [],
+      },
+      {
+        id: "R-2",
+        texto: "R2",
+        estado: "propuesto",
+        // Índice 99: arista recortada por el servidor; nunca se resuelve contra la lista devuelta.
+        celdas: { origen: [entry24("needs", "N-1", 0, false)], satisface: [entry24("functions", "F-9", 99)], verifica: [], valida: [] },
+        huecos: ["sin_verifica", "sin_valida"],
+      },
+    ],
+    totales: {
+      requisitos: 2,
+      cubiertos: { origen: 2, satisface: 2, verifica: 1, valida: 1 },
+      huecos: { sin_origen: 0, sin_satisface: 0, sin_verifica: 1, sin_valida: 1 },
+      completos: 1,
+    },
+  },
+  cobertura: {
+    requisitos: 2,
+    columnas: {
+      origen: { cubiertos: 2, pct: 100 },
+      satisface: { cubiertos: 2, pct: 100 },
+      verifica: { cubiertos: 1, pct: 50 },
+      valida: { cubiertos: 1, pct: 50 },
+    },
+    huecos: { sin_origen: 0, sin_satisface: 0, sin_verifica: 1, sin_valida: 1 },
+    completos: 1,
+    pct_completos: 50,
+  },
+  hooks: [
+    {
+      hook: "allocation_src",
+      tiene_codigo: false,
+      tiene_contrato: false,
+      estado: "sin_codigo",
+      mensaje: null,
+      faltan: [],
+      indeterminados_sin_comodin: [],
+      probables_no_declaradas: [],
+      sin_uso: [],
+      inexistentes: [],
+      unidades_incompatibles: [],
+      estructurales: [],
+      analisis: { lecturas: [], escrituras: [], indeterminados: [], estructurales: [] },
+      propuesta: null,
+      contrato: null,
+    },
+  ],
+  hilo: null,
+  truncado: { nodos: false, relaciones: false },
+  total_nodos: 6,
+  total_relaciones: 5,
+};
+const traceResponse24: TraceViewResponse = { ref: "toy@1.0.0", sys_schema_version: "2.0", traza: trace24, notas: [] };
+const sortedKeys = (s: ReadonlySet<string>) => [...s].sort();
+const rk = (i: number) => relationKey(trace24.relaciones[i]);
+
+// unreadableTraceView: fallo cerrado ante cualquier forma que el cliente no sabe leer.
+{
+  assert.equal(unreadableTraceView(traceResponse24), null);
+  assert.equal(
+    unreadableTraceView({ ...traceResponse24, notas: [{ campo: "evidencia", regla: "evidencia_no_disponible", mensaje: "m" }] }),
+    null,
+  );
+  // 1.x: cuerpo nulo con mensaje.
+  assert.equal(unreadableTraceView({ ref: "toy@1.0.0", sys_schema_version: "1.1", traza: null, mensaje: "requiere 2.0", notas: [] }), null);
+  const conTraza = (traza: Record<string, unknown>) => ({ ...traceResponse24, traza: { ...trace24, ...traza } });
+  const bad: [unknown, string][] = [
+    [null, "respuesta"],
+    [{ ...traceResponse24, notas: undefined }, "notas"],
+    [{ ...traceResponse24, traza: null }, "mensaje"],
+    [conTraza({ relaciones: undefined }), "traza.relaciones"],
+    [conTraza({ nodos: "x" }), "traza.nodos"],
+    [conTraza({ relaciones: [{ ...trace24.relaciones[0], tipo: "contiene" }] }), "traza.relaciones[0].tipo"],
+    [conTraza({ relaciones: [{ ...trace24.relaciones[0], origen: "inventada" }] }), "traza.relaciones[0].origen"],
+    [conTraza({ relaciones: [{ ...trace24.relaciones[0], target: { seccion: "needs" } }] }), "traza.relaciones[0].target"],
+    [conTraza({ nodos: [{ id: "N-1", nombre: "x", estado: null, retirado: false }] }), "traza.nodos[0]"],
+    [conTraza({ matriz: { ...trace24.matriz, filas: [{ id: "R-1", texto: "", estado: null, huecos: [] }] } }), "traza.matriz.filas[0].celdas"],
+    [conTraza({ truncado: undefined }), "traza.truncado"],
+    [conTraza({ hooks: [{ ...trace24.hooks[0], estado: "raro" }] }), "traza.hooks[0].estado"],
+  ];
+  for (const [payload, why] of bad) assert.equal(unreadableTraceView(payload), why, why);
+  // Auditoría con una severidad desconocida: ilegible.
+  const auditoria = {
+    hallazgos: [{ regla: "relacion_inusual", severidad: "aviso", campo: "relations[REL-1]", explicacion: "e", correccion: { descripcion: "d", patch: null }, fuente: "validador" }],
+    resumen: { bloquea: 0, aviso: 1, info: 0 },
+    truncado: false,
+  };
+  assert.equal(unreadableTraceView({ ...traceResponse24, auditoria }), null);
+  assert.equal(
+    unreadableTraceView({ ...traceResponse24, auditoria: { ...auditoria, hallazgos: [{ ...auditoria.hallazgos[0], severidad: "grave" }] } }),
+    "auditoria.hallazgos[0].severidad",
+  );
+}
+
+// D-484: selección compartida grafo ⇄ matriz, en los dos sentidos.
+{
+  const empty = selectionHighlights(trace24, null);
+  assert.equal(empty.nodes.size + empty.relations.size + empty.cells.size, 0);
+
+  // Un elemento: su nodo, las relaciones que lo tocan y las celdas de su fila y de las columnas donde sale.
+  const r1 = selectionHighlights(trace24, { kind: "elemento", seccion: "requirements", id: "R-1" });
+  assert.deepEqual(sortedKeys(r1.nodes), [traceKey("requirements", "R-1")]);
+  assert.deepEqual(sortedKeys(r1.relations), [rk(0), rk(1), rk(2), rk(4)].sort());
+  assert.deepEqual(
+    sortedKeys(r1.cells),
+    ["origen", "satisface", "verifica", "valida"].map((c) => cellKey("R-1", c as "origen")).sort(),
+  );
+  const n1 = selectionHighlights(trace24, { kind: "elemento", seccion: "needs", id: "N-1" });
+  assert.deepEqual(sortedKeys(n1.relations), [rk(0), rk(3)].sort());
+  assert.deepEqual(sortedKeys(n1.cells), [cellKey("R-1", "origen"), cellKey("R-2", "origen")].sort());
+
+  // Una relación: ella, sus dos extremos y las celdas que la usan (la deriva hacia N-1 sale en dos filas).
+  const s1 = selectionHighlights(trace24, { kind: "relacion", key: rk(1) });
+  assert.deepEqual(sortedKeys(s1.relations), [rk(1)]);
+  assert.deepEqual(sortedKeys(s1.nodes), [traceKey("functions", "F-1"), traceKey("requirements", "R-1")].sort());
+  assert.deepEqual(sortedKeys(s1.cells), [cellKey("R-1", "satisface")]);
+  const d0 = selectionHighlights(trace24, { kind: "relacion", key: rk(0) });
+  assert.deepEqual(sortedKeys(d0.cells), [cellKey("R-1", "origen"), cellKey("R-2", "origen")].sort());
+
+  // Una celda: ella, su requisito y cada relación y extremo que hay detrás; un índice recortado se ignora.
+  const c1 = selectionHighlights(trace24, { kind: "celda", requisito: "R-1", columna: "satisface" });
+  assert.deepEqual(sortedKeys(c1.cells), [cellKey("R-1", "satisface")]);
+  assert.deepEqual(sortedKeys(c1.relations), [rk(1)]);
+  assert.deepEqual(sortedKeys(c1.nodes), [traceKey("functions", "F-1"), traceKey("requirements", "R-1")].sort());
+  const c2 = selectionHighlights(trace24, { kind: "celda", requisito: "R-2", columna: "satisface" });
+  assert.deepEqual(sortedKeys(c2.relations), []);
+  assert.deepEqual(sortedKeys(c2.nodes), [traceKey("functions", "F-9"), traceKey("requirements", "R-2")].sort());
+
+  // Ida y vuelta: seleccionar en la matriz y leer el grafo da lo mismo que seleccionar en el grafo.
+  for (const s of [c1, s1]) {
+    assert.deepEqual(sortedKeys(s.nodes), sortedKeys(c1.nodes));
+    assert.deepEqual(sortedKeys(s.relations), sortedKeys(s1.relations));
+    assert.deepEqual(sortedKeys(s.cells), sortedKeys(s1.cells));
+  }
+  // La relación seleccionada en el grafo resalta la celda y la celda resalta esa relación.
+  assert.ok(s1.cells.has(cellKey("R-1", "satisface")) && c1.relations.has(rk(1)));
+
+  // Clic → selección; el mismo clic otra vez la quita.
+  const sel = selectionFromNode(null, "requirements", "R-1");
+  assert.deepEqual(sel, { kind: "elemento", seccion: "requirements", id: "R-1" });
+  assert.equal(selectionFromNode(sel, "requirements", "R-1"), null);
+  assert.deepEqual(selectionFromNode(sel, "needs", "N-1"), { kind: "elemento", seccion: "needs", id: "N-1" });
+  const selR = selectionFromRelation(sel, trace24.relaciones[1]);
+  assert.deepEqual(selR, { kind: "relacion", key: rk(1) });
+  assert.equal(selectionFromRelation(selR, trace24.relaciones[1]), null);
+  const selC = selectionFromCell(selR, "R-1", "satisface");
+  assert.deepEqual(selC, { kind: "celda", requisito: "R-1", columna: "satisface" });
+  assert.equal(selectionFromCell(selC, "R-1", "satisface"), null);
+  // Un elemento y una celda del mismo id no se confunden.
+  assert.deepEqual(selectionFromNode(selC, "requirements", "R-1"), sel);
+}
+
+// D-485: agrupación de ramas largas del hilo, cada grupo expandible por separado.
+{
+  const root = { seccion: "requirements", id: "REQ-R" };
+  const node = (seccion: string, id: string, rol: TraceThreadNode["rol"], padre: { seccion: string; id: string } | null, nivel = 1): TraceThreadNode => ({
+    seccion, id, nombre: id, nivel, rol, padre, arista: null, procedencia: [], evidencia: null, notas: [],
+  });
+  const nodos: TraceThreadNode[] = [
+    node("requirements", "REQ-R", "raiz", null, 0),
+    node("needs", "N-1", "origen", root, -1),
+    // Doce verificaciones: evidencia, siempre a la vista aunque pasen del límite.
+    ...Array.from({ length: 12 }, (_, i) => node("verifications", `V-${i + 1}`, "verifica", root)),
+    // Nueve hijos: pasan del límite y se agrupan.
+    ...Array.from({ length: 9 }, (_, i) => node("requirements", `D-${i + 1}`, "descendiente", root)),
+    node("functions", "S-1", "satisface", { seccion: "requirements", id: "D-9" }, 2),
+    // Ocho funciones que satisfacen a la raíz: otro grupo, independiente.
+    ...Array.from({ length: 8 }, (_, i) => node("functions", `F-${i + 1}`, "satisface", root)),
+  ];
+  const hilo: TraceThread = { raiz: root, nodos, aristas: [], notas: [], truncado: false, total_nodos: nodos.length };
+  const ids = (g: ReturnType<typeof groupThreadBranches>) => g.nodes.map((n) => n.id);
+  const gDesc = threadGroupKey(root, "descendiente");
+  const gSat = threadGroupKey(root, "satisface");
+
+  assert.equal(THREAD_GROUP_LIMIT, 6);
+  const collapsed = groupThreadBranches(hilo, new Set());
+  for (let i = 1; i <= 12; i += 1) assert.ok(ids(collapsed).includes(`V-${i}`), `V-${i} visible`);
+  assert.ok(ids(collapsed).includes("N-1") && ids(collapsed).includes("REQ-R"));
+  assert.deepEqual(ids(collapsed).filter((id) => id.startsWith("D-")), ["D-1", "D-2", "D-3", "D-4", "D-5", "D-6"]);
+  assert.ok(!ids(collapsed).includes("S-1"), "el hijo de un nodo oculto también se oculta");
+  assert.deepEqual(ids(collapsed).filter((id) => id.startsWith("F-")), ["F-1", "F-2", "F-3", "F-4", "F-5", "F-6"]);
+  const groups = new Map(collapsed.groups.map((g) => [g.key, g]));
+  assert.equal(groups.get(gDesc)?.ocultos, 3);
+  assert.equal(groups.get(gDesc)?.expandido, false);
+  assert.equal(groups.get(gSat)?.ocultos, 2);
+  assert.equal(collapsed.groups.length, 2, "las verificaciones no forman grupo");
+
+  // Expandir un grupo no expande el otro.
+  const open = groupThreadBranches(hilo, new Set([gDesc]));
+  assert.deepEqual(ids(open).filter((id) => id.startsWith("D-")).length, 9);
+  assert.ok(ids(open).includes("S-1"));
+  assert.deepEqual(ids(open).filter((id) => id.startsWith("F-")).length, 6);
+  assert.equal(open.groups.find((g) => g.key === gDesc)?.expandido, true);
+  assert.equal(open.groups.find((g) => g.key === gSat)?.expandido, false);
+
+  // El camino hasta el elemento seleccionado nunca queda dentro de un grupo.
+  const toS1 = groupThreadBranches(hilo, new Set(), { selected: { seccion: "functions", id: "S-1" } });
+  assert.ok(ids(toS1).includes("D-9") && ids(toS1).includes("S-1"));
+  assert.equal(toS1.groups.find((g) => g.key === gDesc)?.ocultos, 2);
+
+  // Una evidencia que cuelga de una rama agrupable mantiene visible esa rama.
+  const conValidacion: TraceThread = {
+    ...hilo,
+    nodos: [...nodos, node("validations", "VAL-1", "valida", { seccion: "requirements", id: "D-8" }, 2)],
+  };
+  const ev = groupThreadBranches(conValidacion, new Set());
+  assert.ok(ids(ev).includes("D-8") && ids(ev).includes("VAL-1"));
+
+  // Hasta el límite no hay grupo; el aviso de recorte del servidor se conserva.
+  const corto: TraceThread = { ...hilo, nodos: nodos.filter((n) => !n.id.startsWith("D-7") && !n.id.startsWith("D-8") && !n.id.startsWith("D-9") && n.id !== "S-1"), truncado: true, total_nodos: 999 };
+  const g6 = groupThreadBranches(corto, new Set());
+  assert.equal(g6.groups.find((g) => g.key === gDesc), undefined);
+  assert.equal(g6.truncado, true);
+  assert.equal(g6.total_nodos, 999);
+}
+
+// layoutTraceGraph: capas por dirección, ciclos sin bucle, determinista y acotado.
+{
+  const nodes = [
+    { seccion: "functions", id: "F-1" },
+    { seccion: "requirements", id: "R-1" },
+    { seccion: "needs", id: "N-1" },
+  ];
+  const rels = [trace24.relaciones[0], trace24.relaciones[1]];
+  const lay = layoutTraceGraph(nodes, rels);
+  const layer = (l: ReturnType<typeof layoutTraceGraph>, s: string, id: string) => l.nodes.find((n) => n.key === traceKey(s, id))?.layer;
+  // La necesidad a la izquierda, el requisito que deriva de ella y la función que lo satisface después.
+  assert.equal(layer(lay, "needs", "N-1"), 0);
+  assert.equal(layer(lay, "requirements", "R-1"), 1);
+  assert.equal(layer(lay, "functions", "F-1"), 2);
+
+  // Ciclo A→B→C→A más un nodo suelto y un extremo desconocido: todos colocados, sin bucle.
+  const cyc = ["A", "B", "C", "D"].map((id) => ({ seccion: "requirements", id }));
+  const cycRels = [
+    rel24("deriva", ["requirements", "A"], ["requirements", "B"]),
+    rel24("deriva", ["requirements", "B"], ["requirements", "C"]),
+    rel24("deriva", ["requirements", "C"], ["requirements", "A"]),
+    rel24("deriva", ["requirements", "C"], ["requirements", "ZZ"]),
+  ];
+  const l1 = layoutTraceGraph(cyc, cycRels);
+  assert.equal(l1.nodes.length, 4);
+  assert.equal(new Set(l1.nodes.map((n) => n.key)).size, 4);
+  assert.deepEqual(layoutTraceGraph(cyc, cycRels), l1, "determinista");
+  for (const n of l1.nodes) assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y));
+
+  // 5.000 nodos en anillo con cuerdas: todos colocados y en tiempo acotado.
+  const big = Array.from({ length: 5000 }, (_, i) => ({ seccion: "requirements", id: `R${i}` }));
+  const bigRels: TraceRelation[] = [];
+  for (let i = 0; i < 5000; i += 1) {
+    bigRels.push(rel24("deriva", ["requirements", `R${i}`], ["requirements", `R${(i + 1) % 5000}`]));
+    bigRels.push(rel24("refina", ["requirements", `R${i}`], ["requirements", `R${(i * 7) % 5000}`]));
+  }
+  const t0 = Date.now();
+  const lb = layoutTraceGraph(big, bigRels);
+  assert.ok(Date.now() - t0 < 3000, "layout acotado");
+  assert.equal(lb.nodes.length, 5000);
+  assert.equal(new Set(lb.nodes.map((n) => n.key)).size, 5000);
+}
+
+// D-486 / D-497: el camino de un resultado de impacto, listo para abrir en el grafo.
+{
+  const n1 = { seccion: "needs", id: "N-1" };
+  const viaRelaciones: ImpactResult = {
+    seccion: "functions",
+    id: "F-1",
+    nombre: "F1",
+    retirado: false,
+    etiqueta: "indirecto",
+    saltos: 2,
+    camino: [
+      { seccion: "requirements", id: "R-1", arista: { tipo: "deriva", procedencia: [], cierta: true, motivo: null } },
+      { seccion: "functions", id: "F-1", arista: { tipo: "satisface", procedencia: [], cierta: true, motivo: null } },
+    ],
+    incertidumbre: [],
+  };
+  const p1 = impactPathHighlights(viaRelaciones, n1, trace24.relaciones);
+  assert.deepEqual(p1.nodes, [traceKey("needs", "N-1"), traceKey("requirements", "R-1"), traceKey("functions", "F-1")]);
+  // La deriva viaja al revés (cambiar la necesidad afecta al requisito); la satisface, en el sentido que exista.
+  assert.deepEqual(p1.relations, [rk(0), rk(1)]);
+  assert.deepEqual(p1.uncertain, []);
+
+  // Por un hook con comodín: el paso incierto lleva su motivo; los pasos sin relación del grafo no la inventan.
+  const motivo = "comodín en inputs del contrato de integration_src (línea 4)";
+  const viaHook: ImpactResult = {
+    seccion: "salida",
+    id: "motor:out.empuje",
+    nombre: "motor:out.empuje",
+    retirado: false,
+    etiqueta: "potencial",
+    saltos: 3,
+    camino: [
+      { seccion: "qoi", id: "empuje", arista: { tipo: "cantidad", procedencia: [], cierta: true, motivo: null } },
+      { seccion: "hook", id: "integration_src", arista: { tipo: "comodin_hook", procedencia: [], cierta: false, motivo } },
+      { seccion: "salida", id: "motor:out.empuje", arista: { tipo: "salida_hook", procedencia: [], cierta: true, motivo: null } },
+    ],
+    incertidumbre: [motivo],
+  };
+  const p2 = impactPathHighlights(viaHook, { seccion: "requirements", id: "R-1" }, trace24.relaciones);
+  assert.equal(p2.nodes.length, 4);
+  assert.deepEqual(p2.relations, []);
+  assert.equal(p2.steps[1].relation, null);
+  assert.deepEqual(p2.uncertain, [{ step: 1, node: traceKey("hook", "integration_src"), relation: null, motivo }]);
+
+  const sinCamino = impactPathHighlights({ ...viaHook, camino: [], incertidumbre: [] }, n1, trace24.relaciones);
+  assert.deepEqual(sinCamino, { nodes: [], relations: [], steps: [], uncertain: [] });
+}
+
+// unreadableImpact / unreadableHookIo / unreadableSysmlCoverage: fallo cerrado de cada carga.
+{
+  const impact = {
+    ref: "toy@1.0.0",
+    sys_schema_version: "2.0",
+    elemento: { seccion: "needs", id: "N-1", nombre: "Necesidad" },
+    resultados: [
+      {
+        seccion: "requirements", id: "R-1", nombre: "R1", retirado: false, etiqueta: "directo", saltos: 1,
+        camino: [{ seccion: "requirements", id: "R-1", arista: { tipo: "deriva", procedencia: [], cierta: true, motivo: null } }],
+        incertidumbre: [],
+      },
+    ],
+    resumen: { directo: 1, indirecto: 0, potencial: 0 },
+    evidencias_a_reevaluar: [],
+    impacto_incompleto: [{ hook: "integration_src", motivo: "el hook no declara entradas y salidas", detalle: null }],
+    truncado: { resultados: false, caminos: false, aristas: false },
+    total: 1,
+  };
+  const preflight = { ref: "toy@1.0.0", modal: false, vigentes: [], repetir: [], revision_humana: [], modos: null, bloqueos: [], notas: [] };
+  assert.equal(unreadableImpact(impact), null);
+  assert.equal(unreadableImpact({ ref: "toy@1.0.0", preflight }), null, "sólo el prevuelo");
+  assert.equal(unreadableImpact({ ...impact, preflight }), null);
+  assert.equal(unreadableImpact({ ref: "toy@1.0.0" }), "resultados");
+  assert.equal(unreadableImpact({ ...impact, resultados: [{ ...impact.resultados[0], etiqueta: "quizas" }] }), "resultados[0].etiqueta");
+  assert.equal(unreadableImpact({ ...impact, impacto_incompleto: true }), "impacto_incompleto");
+  assert.equal(unreadableImpact({ ...impact, truncado: { resultados: false, caminos: false } }), "truncado");
+  assert.equal(unreadableImpact({ ...impact, preflight: { ...preflight, vigentes: null } }), "preflight.vigentes");
+
+  const hookIo = { ref: "toy@1.0.0", sys_schema_version: "2.0", hooks: trace24.hooks, vocabulario: { parametros: 1, qois: 2, nodos: 3, salidas: 4 } };
+  assert.equal(unreadableHookIo(hookIo), null);
+  assert.equal(unreadableHookIo({ ...hookIo, hooks: [{ ...trace24.hooks[0], estado: "raro" }] }), "hooks[0].estado");
+  assert.equal(
+    unreadableHookIo({ ...hookIo, hooks: [{ ...trace24.hooks[0], indeterminados_sin_comodin: [{ linea: 3, contenedor: { tipo: "parametro", node_id: null }, motivo: "m", sentido: "arriba" }] }] }),
+    "hooks[0].indeterminados_sin_comodin[0]",
+  );
+  assert.equal(unreadableHookIo({ ...hookIo, vocabulario: null }), "vocabulario");
+
+  const cov: SysmlCoverage = {
+    version_norma: "SysML v2.0",
+    familias: [
+      { familia: "requirements", elementos: 3, exportados: 2, con_perdida: 1, fuera: 0, estado: "con_perdida", nota: "n", fuera_detalle: [] },
+      { familia: "hooks", elementos: 1, exportados: 0, con_perdida: 0, fuera: 1, estado: "fuera", nota: "n", fuera_detalle: [{ seccion: "x", id: "y", nota: "z" }] },
+    ],
+    totales: { elementos: 4, exportados: 2, con_perdida: 1, fuera: 1 },
+    no_representable: [{ registro: "aprobaciones", nota: "n" }],
+    notas: ["nota"],
+  };
+  assert.equal(unreadableSysmlCoverage(cov), null);
+  assert.equal(unreadableSysmlCoverage({ ...cov, familias: [{ ...cov.familias[0], exportados: "2" }] }), "familias[0].exportados");
+  assert.equal(unreadableSysmlCoverage({ ...cov, familias: [{ ...cov.familias[0], estado: "medio" }] }), "familias[0].estado");
+
+  // sysmlCoverageTotals: suma las columnas y compara con los totales del servidor.
+  const ok = sysmlCoverageTotals(cov);
+  assert.deepEqual(ok.totals, { elementos: 4, exportados: 2, con_perdida: 1, fuera: 1 });
+  assert.equal(ok.consistent, true);
+  assert.deepEqual(ok.mismatches, []);
+  const bad = sysmlCoverageTotals({ ...cov, totales: { ...cov.totales, exportados: 3 }, familias: [{ ...cov.familias[0], fuera: 1 }, cov.familias[1]] });
+  assert.equal(bad.consistent, false);
+  assert.ok(bad.mismatches.includes("totales.exportados"));
+  assert.ok(bad.mismatches.includes("familias[0]"));
+}
+
+// ReqIF: lector de la propuesta y estado de las decisiones (D-490..D-492).
+{
+  const item = (clave: string, clase: ReqifItem["clase"], extra: Partial<ReqifItem> = {}): ReqifItem => {
+    const defecto: Record<ReqifItem["clase"], ReqifItem["decision_por_defecto"]> = {
+      nuevo: "crear", sin_cambios: null, solo_fuera: "adoptar_externo", solo_local: null,
+      conflicto: null, sugerencia: null, retirada_propuesta: "conservar",
+    };
+    const permitidas: Record<ReqifItem["clase"], ReqifItem["decisiones_permitidas"]> = {
+      nuevo: ["crear", "omitir"], sin_cambios: [], solo_fuera: ["adoptar_externo", "conservar_local"], solo_local: [],
+      conflicto: ["adoptar_externo", "conservar_local"], sugerencia: ["confirmar_sugerencia", "crear", "omitir"],
+      retirada_propuesta: ["retirar", "conservar"],
+    };
+    return {
+      clave, clase, local_id: null, id_propuesto: null,
+      externo: clase === "retirada_propuesta" ? null : { identifier: clave, campos: { texto: "t" } },
+      local: null, base: null, campos_cambiados: [],
+      coincidencia: { via: null, ratio: null, candidatos: [] },
+      decision_por_defecto: defecto[clase], decisiones_permitidas: permitidas[clase], bloqueos: [],
+      ...extra,
+    };
+  };
+  const proposal: ReqifProposal = {
+    file_sha256: "a".repeat(64),
+    draft_rev: 3,
+    fuente: { clave: "fuente", es_de_studio: false },
+    resumen: { nuevo: 2, sin_cambios: 1, solo_fuera: 1, solo_local: 1, conflicto: 1, sugerencia: 1, retirada_propuesta: 1, no_adoptables: 1 },
+    items: [
+      item("N1", "nuevo", { id_propuesto: "REQ-IMP-1" }),
+      item("N2", "nuevo", { id_propuesto: "REQ-IMP-2", bloqueos: ["reqif_texto_demasiado_largo"] }),
+      item("S", "sin_cambios", { local_id: "REQ-1" }),
+      item("SF", "solo_fuera", { local_id: "REQ-2" }),
+      item("SL", "solo_local", { local_id: "REQ-3" }),
+      item("C", "conflicto", { local_id: "REQ-4" }),
+      item("G", "sugerencia", { coincidencia: { via: "contenido", ratio: 0.9, candidatos: [{ local_id: "REQ-9", ratio: 0.9 }] } }),
+      item("local:REQ-5", "retirada_propuesta", { local_id: "REQ-5", impacto: null, impacto_omitido: true }),
+    ],
+    atributos_sin_correspondencia: [],
+    contenido_perdido: [],
+    sugerencias_truncadas: true,
+    proposal_sha256: "b".repeat(64),
+    copia: { sha256: "a".repeat(64) },
+    base_version: "1.0.0",
+  };
+  assert.equal(unreadableReqifProposal(proposal), null);
+  assert.equal(unreadableReqifProposal({ ...proposal, items: [{ ...proposal.items[0], clase: "rara" }] }), "items[0].clase");
+  assert.equal(
+    unreadableReqifProposal({ ...proposal, items: [{ ...proposal.items[0], decisiones_permitidas: ["crear", "borrar"] }] }),
+    "items[0].decisiones_permitidas",
+  );
+  assert.equal(unreadableReqifProposal({ ...proposal, sugerencias_truncadas: undefined }), "sugerencias_truncadas");
+  assert.equal(unreadableReqifProposal({ ...proposal, draft_rev: "3" }), "draft_rev");
+
+  // Sin decisiones: conflicto y sugerencia pendientes; el nuevo bloqueado que se crearía sin truncar, inválido.
+  const s0 = reqifDecisionState(proposal, {});
+  assert.deepEqual(s0.pending, ["C", "G"]);
+  assert.deepEqual(s0.invalid, ["N2"]);
+  assert.equal(s0.canApply, false);
+  assert.deepEqual(s0.retirements, []);
+  assert.deepEqual(Object.keys(s0.body.decisiones).sort(), ["N1", "N2", "SF", "local:REQ-5"].sort());
+  assert.deepEqual(s0.body.decisiones["local:REQ-5"], { decision: "conservar" });
+
+  // Todo decidido: se puede aplicar, la retirada se lista y el cuerpo lleva hashes y revisión, nunca autor.
+  const s1 = reqifDecisionState(proposal, {
+    C: { decision: "conservar_local" },
+    G: { decision: "confirmar_sugerencia", candidato: "REQ-9", resolucion: "conservar_local" },
+    N2: { decision: "crear", truncar: true },
+    "local:REQ-5": { decision: "retirar" },
+  });
+  assert.deepEqual(s1.pending, []);
+  assert.deepEqual(s1.invalid, []);
+  assert.equal(s1.canApply, true);
+  assert.deepEqual(s1.retirements, ["REQ-5"]);
+  assert.equal(s1.body.file_sha256, "a".repeat(64));
+  assert.equal(s1.body.proposal_sha256, "b".repeat(64));
+  assert.equal(s1.body.expected_rev, 3);
+  assert.ok(!("autor" in s1.body));
+  assert.deepEqual(s1.body.decisiones.N1, { decision: "crear" });
+  assert.deepEqual(s1.body.decisiones.N2, { decision: "crear", truncar: true });
+  assert.deepEqual(s1.body.decisiones.G, { decision: "confirmar_sugerencia", candidato: "REQ-9", resolucion: "conservar_local" });
+
+  // Una decisión no permitida (sobre un item informativo, o un candidato que no está) es inválida y no viaja.
+  const s2 = reqifDecisionState(proposal, {
+    S: { decision: "conservar" },
+    C: { decision: "omitir" },
+    G: { decision: "confirmar_sugerencia", candidato: "REQ-0" },
+    N2: { decision: "omitir" },
+  });
+  assert.deepEqual(s2.invalid, ["S", "C", "G"]);
+  assert.ok(!("S" in s2.body.decisiones));
+  assert.equal(s2.canApply, false);
+  // Un bloqueado que confirma una sugerencia adoptando el texto externo sin truncar es inválido.
+  const bloqueada: ReqifProposal = {
+    ...proposal,
+    items: proposal.items.map((it) => (it.clave === "G" ? { ...it, bloqueos: ["reqif_texto_demasiado_largo"] } : it)),
+  };
+  const s3 = reqifDecisionState(bloqueada, {
+    C: { decision: "adoptar_externo" },
+    G: { decision: "confirmar_sugerencia", candidato: "REQ-9", resolucion: "adoptar_externo" },
+    N2: { decision: "omitir" },
+  });
+  assert.deepEqual(s3.invalid, ["G"]);
 }
 
 console.log("systems-model: OK");

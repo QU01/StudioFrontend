@@ -20,7 +20,9 @@ import type {
   ExternalComponentJson,
   FunctionFlowJson,
   Gate,
+  HookContractStatus,
   ImpactLabel,
+  ImpactResult,
   InterfaceJson,
   LogicalElementJson,
   NeedJson,
@@ -28,13 +30,26 @@ import type {
   ProductNodeJson,
   QuantityJson,
   RelationType,
+  ReqifApplyRequest,
+  ReqifDecision,
+  ReqifDecisionName,
+  ReqifItemClass,
+  ReqifProposal,
   RequirementJson,
   ResidualRow,
+  SysmlCoverage,
+  SysmlCoverageState,
   SystemFunctionJson,
   SystemSpecJson,
   TipoFlujo,
   TpmElement,
   TraceEndpoint,
+  TraceMatrixColumn,
+  TraceRelation,
+  TraceThread,
+  TraceThreadNode,
+  TraceThreadRole,
+  TraceView,
   VcrmCaseRow,
   ValidationNeedRow,
   VcrmRow,
@@ -2360,4 +2375,849 @@ export function riskModeChange(payload: unknown): RiskModeChange {
   }
   const widened = after.length === 0 && payload.accion === "puntuar" && (before === null || before.length > 0);
   return { kind: "set", after, before, widened };
+}
+
+// ── Fase 24: traza, impacto e intercambio (SYS-60..SYS-63; D-484, D-485, D-486, D-491, D-492, D-497) ──
+//
+// Todo puro: sin DOM, red, reloj ni azar. Los componentes de las Pantallas 6 y del editor sólo pintan lo
+// que deciden estas funciones. Los textos que llegan del servidor o de un fichero se devuelven como
+// cadenas, nunca como HTML (T-24-50).
+
+const RELATION_ORIGINS: ReadonlySet<string> = new Set(["implicita", "explicita", "ambas"]);
+const TRACE_COLUMNS = ["origen", "satisface", "verifica", "valida"] as const satisfies readonly TraceMatrixColumn[];
+const THREAD_ROLES: ReadonlySet<string> = new Set([
+  "origen",
+  "ascendiente",
+  "raiz",
+  "descendiente",
+  "satisface",
+  "asignado",
+  "verifica",
+  "valida",
+] satisfies TraceThreadRole[]);
+const HOOK_STATUSES: ReadonlySet<string> = new Set([
+  "sin_codigo",
+  "sin_contrato",
+  "incompleto",
+  "completo",
+  "no_aplica",
+] satisfies HookContractStatus[]);
+const REQIF_CLASSES: ReadonlySet<string> = new Set([
+  "nuevo",
+  "sin_cambios",
+  "solo_fuera",
+  "solo_local",
+  "conflicto",
+  "sugerencia",
+  "retirada_propuesta",
+] satisfies ReqifItemClass[]);
+const REQIF_DECISIONS: ReadonlySet<string> = new Set([
+  "adoptar_externo",
+  "conservar_local",
+  "crear",
+  "omitir",
+  "confirmar_sugerencia",
+  "retirar",
+  "conservar",
+] satisfies ReqifDecisionName[]);
+const SYSML_STATES: ReadonlySet<string> = new Set([
+  "exportado",
+  "con_perdida",
+  "parcial",
+  "fuera",
+  "sin_elementos",
+] satisfies SysmlCoverageState[]);
+const RELATION_TYPE_SET: ReadonlySet<string> = new Set(RELATION_TYPES);
+const IMPACT_LABEL_SET: ReadonlySet<string> = new Set(IMPACT_LABELS);
+const AUDIT_SEVERITY_SET: ReadonlySet<string> = new Set(AUDIT_SEVERITIES);
+
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isStrOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isEndpoint = (v: unknown): v is Record<string, unknown> & TraceEndpoint =>
+  isPlainRecord(v) && isStr(v.seccion) && isStr(v.id);
+
+/** Primer índice de `list` que no cumple `ok` con su motivo, o `null` si todos cumplen. */
+function firstBad(list: readonly unknown[], path: string, check: (item: unknown, at: string) => string | null): string | null {
+  for (let i = 0; i < list.length; i += 1) {
+    const why = check(list[i], `${path}[${i}]`);
+    if (why !== null) return why;
+  }
+  return null;
+}
+
+function unreadableStringList(v: unknown, path: string): string | null {
+  if (!Array.isArray(v)) return path;
+  return firstBad(v, path, (s, at) => (isStr(s) ? null : at));
+}
+
+function unreadableRelation(r: unknown, at: string): string | null {
+  if (!isPlainRecord(r)) return at;
+  if (!isStr(r.tipo) || !RELATION_TYPE_SET.has(r.tipo)) return `${at}.tipo`;
+  if (!isStr(r.origen) || !RELATION_ORIGINS.has(r.origen)) return `${at}.origen`;
+  if (!isEndpoint(r.source)) return `${at}.source`;
+  if (!isEndpoint(r.target)) return `${at}.target`;
+  if (!isStrOrNull(r.id)) return `${at}.id`;
+  if (!Array.isArray(r.procedencia)) return `${at}.procedencia`;
+  if (r.inusual !== undefined && !isStrOrNull(r.inusual)) return `${at}.inusual`;
+  return null;
+}
+
+function unreadableMatrixRow(row: unknown, at: string): string | null {
+  if (!isPlainRecord(row) || !isStr(row.id)) return at;
+  if (!isPlainRecord(row.celdas)) return `${at}.celdas`;
+  const celdas = row.celdas;
+  for (const col of TRACE_COLUMNS) {
+    const cell = celdas[col];
+    if (!Array.isArray(cell)) return `${at}.celdas.${col}`;
+    const why = firstBad(cell, `${at}.celdas.${col}`, (e, eat) =>
+      isEndpoint(e) && isCount(e.arista) && isBool(e.cuenta) && isBool(e.directo) ? null : eat,
+    );
+    if (why !== null) return why;
+  }
+  return unreadableStringList(row.huecos, `${at}.huecos`);
+}
+
+function unreadableHookEntry(h: unknown, at: string): string | null {
+  if (!isPlainRecord(h) || !isStr(h.hook)) return at;
+  if (!isStr(h.estado) || !HOOK_STATUSES.has(h.estado)) return `${at}.estado`;
+  if (!isBool(h.tiene_codigo) || !isBool(h.tiene_contrato)) return `${at}.tiene_codigo`;
+  for (const k of ["faltan", "probables_no_declaradas", "sin_uso", "inexistentes", "unidades_incompatibles"] as const) {
+    const list = h[k];
+    if (!Array.isArray(list)) return `${at}.${k}`;
+    const why = firstBad(list, `${at}.${k}`, (s, sat) => (isPlainRecord(s) && isStr(s.tipo) && isStr(s.ref) ? null : sat));
+    if (why !== null) return why;
+  }
+  const indet = h.indeterminados_sin_comodin;
+  if (!Array.isArray(indet)) return `${at}.indeterminados_sin_comodin`;
+  const whyIndet = firstBad(indet, `${at}.indeterminados_sin_comodin`, (i, iat) =>
+    isPlainRecord(i) && isPlainRecord(i.contenedor) && isStr(i.motivo) && (i.sentido === "entrada" || i.sentido === "salida")
+      ? null
+      : iat,
+  );
+  if (whyIndet !== null) return whyIndet;
+  for (const k of ["propuesta", "contrato"] as const) {
+    const c = h[k];
+    if (c !== null && c !== undefined && !(isPlainRecord(c) && Array.isArray(c.inputs) && Array.isArray(c.outputs))) return `${at}.${k}`;
+  }
+  return null;
+}
+
+function unreadableThread(hilo: unknown, at: string): string | null {
+  if (!isPlainRecord(hilo)) return at;
+  if (!isEndpoint(hilo.raiz)) return `${at}.raiz`;
+  if (!Array.isArray(hilo.nodos)) return `${at}.nodos`;
+  const why = firstBad(hilo.nodos, `${at}.nodos`, (n, nat) => {
+    if (!isEndpoint(n)) return nat;
+    if (!isStr(n.rol) || !THREAD_ROLES.has(n.rol)) return `${nat}.rol`;
+    if (!isNum(n.nivel)) return `${nat}.nivel`;
+    if (n.padre !== null && !isEndpoint(n.padre)) return `${nat}.padre`;
+    if (n.arista !== null && !isCount(n.arista)) return `${nat}.arista`;
+    return unreadableStringList(n.notas, `${nat}.notas`);
+  });
+  if (why !== null) return why;
+  if (!Array.isArray(hilo.aristas) || !hilo.aristas.every(isCount)) return `${at}.aristas`;
+  if (!isBool(hilo.truncado)) return `${at}.truncado`;
+  if (!isCount(hilo.total_nodos)) return `${at}.total_nodos`;
+  return unreadableStringList(hilo.notas, `${at}.notas`);
+}
+
+function unreadableAudit(a: unknown, at: string): string | null {
+  if (!isPlainRecord(a) || !Array.isArray(a.hallazgos)) return at;
+  const why = firstBad(a.hallazgos, `${at}.hallazgos`, (f, fat) => {
+    if (!isPlainRecord(f) || !isStr(f.regla) || !isStr(f.campo)) return fat;
+    if (!isStr(f.severidad) || !AUDIT_SEVERITY_SET.has(f.severidad)) return `${fat}.severidad`;
+    if (!isPlainRecord(f.correccion) || !isStr(f.correccion.descripcion)) return `${fat}.correccion`;
+    return null;
+  });
+  if (why !== null) return why;
+  if (!isPlainRecord(a.resumen)) return `${at}.resumen`;
+  return isBool(a.truncado) ? null : `${at}.truncado`;
+}
+
+/**
+ * Motivo por el que una respuesta de la traza (`GET/POST …/trace`) no se puede pintar, o `null` si se puede.
+ * Fallo cerrado (T-24-49): una lista que falta, un tipo de relación, un origen, un rol o una severidad que el
+ * cliente no conoce, un extremo sin sección o sin id o una fila de la matriz sin sus celdas son error; la
+ * vista enseña el estado de error en vez de una traza parcial. La forma 1.x (`traza: null` con `mensaje`) es
+ * legible.
+ */
+export function unreadableTraceView(payload: unknown): string | null {
+  if (!isPlainRecord(payload) || !isStr(payload.ref)) return "respuesta";
+  if (!Array.isArray(payload.notas)) return "notas";
+  const whyNotas = firstBad(payload.notas, "notas", (n, at) => (isPlainRecord(n) && isStr(n.regla) && isStr(n.mensaje) ? null : at));
+  if (whyNotas !== null) return whyNotas;
+  if (payload.auditoria !== undefined) {
+    const whyAudit = unreadableAudit(payload.auditoria, "auditoria");
+    if (whyAudit !== null) return whyAudit;
+  }
+  const traza = payload.traza;
+  if (traza === null) return isStr(payload.mensaje) ? null : "mensaje";
+  if (!isPlainRecord(traza)) return "traza";
+  if (!Array.isArray(traza.nodos)) return "traza.nodos";
+  const whyNodes = firstBad(traza.nodos, "traza.nodos", (n, at) =>
+    isEndpoint(n) && isStr(n.nombre) && isBool(n.retirado) ? null : at,
+  );
+  if (whyNodes !== null) return whyNodes;
+  if (!Array.isArray(traza.relaciones)) return "traza.relaciones";
+  const whyRels = firstBad(traza.relaciones, "traza.relaciones", unreadableRelation);
+  if (whyRels !== null) return whyRels;
+  if (!isPlainRecord(traza.matriz) || !Array.isArray(traza.matriz.filas)) return "traza.matriz";
+  const whyRows = firstBad(traza.matriz.filas, "traza.matriz.filas", unreadableMatrixRow);
+  if (whyRows !== null) return whyRows;
+  if (!isPlainRecord(traza.cobertura) || !isPlainRecord(traza.cobertura.columnas)) return "traza.cobertura";
+  if (!Array.isArray(traza.hooks)) return "traza.hooks";
+  const whyHooks = firstBad(traza.hooks, "traza.hooks", unreadableHookEntry);
+  if (whyHooks !== null) return whyHooks;
+  if (traza.hilo !== null) {
+    const whyThread = unreadableThread(traza.hilo, "traza.hilo");
+    if (whyThread !== null) return whyThread;
+  }
+  const t = traza.truncado;
+  if (!isPlainRecord(t) || !isBool(t.nodos) || !isBool(t.relaciones)) return "traza.truncado";
+  if (!isCount(traza.total_nodos)) return "traza.total_nodos";
+  if (!isCount(traza.total_relaciones)) return "traza.total_relaciones";
+  return null;
+}
+
+/** Motivo por el que un prevuelo de campaña (`preflight`, D-489) no se puede pintar, o `null`. */
+export function unreadablePreflight(p: unknown, at = "preflight"): string | null {
+  if (!isPlainRecord(p)) return at;
+  if (!isBool(p.modal)) return `${at}.modal`;
+  for (const k of ["vigentes", "repetir", "revision_humana", "bloqueos"] as const) {
+    const list = p[k];
+    if (!Array.isArray(list) || !list.every(isPlainRecord)) return `${at}.${k}`;
+  }
+  if (p.modos !== null && !(Array.isArray(p.modos) && p.modos.every(isPlainRecord))) return `${at}.modos`;
+  return unreadableStringList(p.notas, `${at}.notas`);
+}
+
+/**
+ * Motivo por el que una respuesta de impacto (`GET/POST …/impact`) no se puede pintar, o `null`. Acepta la
+ * respuesta de sólo prevuelo (`{ref, preflight}`). Una etiqueta desconocida, un camino sin forma, un
+ * `impacto_incompleto` que no es lista o un `truncado` sin sus tres marcas son error (T-24-49). El `tipo` de
+ * cada paso no se juzga contra `RELATION_TYPES`: el grafo de dependencias tiene más (contención, interfaz,
+ * hooks…).
+ */
+export function unreadableImpact(payload: unknown): string | null {
+  if (!isPlainRecord(payload) || !isStr(payload.ref)) return "respuesta";
+  if (payload.preflight !== undefined) {
+    const whyPre = unreadablePreflight(payload.preflight);
+    if (whyPre !== null) return whyPre;
+    if (payload.resultados === undefined) return null;
+  }
+  if (!Array.isArray(payload.resultados)) return "resultados";
+  if (!isEndpoint(payload.elemento)) return "elemento";
+  const whyRes = firstBad(payload.resultados, "resultados", (r, at) => {
+    if (!isEndpoint(r)) return at;
+    if (!isStr(r.etiqueta) || !IMPACT_LABEL_SET.has(r.etiqueta)) return `${at}.etiqueta`;
+    if (!isCount(r.saltos)) return `${at}.saltos`;
+    if (!Array.isArray(r.camino)) return `${at}.camino`;
+    const whyStep = firstBad(r.camino, `${at}.camino`, (s, sat) => {
+      if (!isEndpoint(s)) return sat;
+      const a = s.arista;
+      return isPlainRecord(a) && isStr(a.tipo) && isBool(a.cierta) && isStrOrNull(a.motivo) ? null : `${sat}.arista`;
+    });
+    if (whyStep !== null) return whyStep;
+    return unreadableStringList(r.incertidumbre, `${at}.incertidumbre`);
+  });
+  if (whyRes !== null) return whyRes;
+  if (!isPlainRecord(payload.resumen) || !IMPACT_LABELS.every((l) => isCount((payload.resumen as Record<string, unknown>)[l]))) {
+    return "resumen";
+  }
+  const inc = payload.impacto_incompleto;
+  if (!Array.isArray(inc) || !inc.every((i) => isPlainRecord(i) && isStr(i.hook) && isStr(i.motivo))) return "impacto_incompleto";
+  const t = payload.truncado;
+  if (!isPlainRecord(t) || !isBool(t.resultados) || !isBool(t.caminos) || !isBool(t.aristas)) return "truncado";
+  if (!isCount(payload.total)) return "total";
+  return null;
+}
+
+/** Motivo por el que una respuesta de `hook-io` no se puede pintar, o `null` (estado o sentido desconocido…). */
+export function unreadableHookIo(payload: unknown): string | null {
+  if (!isPlainRecord(payload) || !isStr(payload.ref)) return "respuesta";
+  if (!Array.isArray(payload.hooks)) return "hooks";
+  const why = firstBad(payload.hooks, "hooks", unreadableHookEntry);
+  if (why !== null) return why;
+  const v = payload.vocabulario;
+  if (!isPlainRecord(v) || !["parametros", "qois", "nodos", "salidas"].every((k) => isCount(v[k]))) return "vocabulario";
+  return null;
+}
+
+/**
+ * Motivo por el que una propuesta de importación ReqIF no se puede pintar, o `null`. Una clase o una decisión
+ * que el cliente no conoce, unos hashes que faltan, una revisión que no es entera o una marca
+ * `sugerencias_truncadas` ausente son error: nunca se enseña una propuesta parcial como completa.
+ */
+export function unreadableReqifProposal(payload: unknown): string | null {
+  if (!isPlainRecord(payload)) return "respuesta";
+  if (!isStr(payload.file_sha256)) return "file_sha256";
+  if (!isStr(payload.proposal_sha256)) return "proposal_sha256";
+  if (!isCount(payload.draft_rev)) return "draft_rev";
+  if (!isBool(payload.sugerencias_truncadas)) return "sugerencias_truncadas";
+  if (!isPlainRecord(payload.resumen)) return "resumen";
+  if (!Array.isArray(payload.contenido_perdido)) return "contenido_perdido";
+  if (!Array.isArray(payload.atributos_sin_correspondencia)) return "atributos_sin_correspondencia";
+  if (!Array.isArray(payload.items)) return "items";
+  return firstBad(payload.items, "items", (it, at) => {
+    if (!isPlainRecord(it) || !isStr(it.clave)) return at;
+    if (!isStr(it.clase) || !REQIF_CLASSES.has(it.clase)) return `${at}.clase`;
+    const d = it.decision_por_defecto;
+    if (d !== null && !(isStr(d) && REQIF_DECISIONS.has(d))) return `${at}.decision_por_defecto`;
+    const allowed = it.decisiones_permitidas;
+    if (!Array.isArray(allowed) || !allowed.every((x) => isStr(x) && REQIF_DECISIONS.has(x))) return `${at}.decisiones_permitidas`;
+    const whyBlocks = unreadableStringList(it.bloqueos, `${at}.bloqueos`);
+    if (whyBlocks !== null) return whyBlocks;
+    const c = it.coincidencia;
+    if (!isPlainRecord(c) || !Array.isArray(c.candidatos) || !c.candidatos.every((k) => isPlainRecord(k) && isStr(k.local_id))) {
+      return `${at}.coincidencia`;
+    }
+    if (it.externo !== null && !(isPlainRecord(it.externo) && isPlainRecord(it.externo.campos))) return `${at}.externo`;
+    if (it.local !== null && !(isPlainRecord(it.local) && isStr(it.local.id))) return `${at}.local`;
+    if (!isStrOrNull(it.local_id) || !isStrOrNull(it.id_propuesto)) return `${at}.local_id`;
+    if (it.impacto !== undefined && it.impacto !== null && !(isPlainRecord(it.impacto) && isCount(it.impacto.total))) {
+      return `${at}.impacto`;
+    }
+    if (it.impacto_omitido !== undefined && !isBool(it.impacto_omitido)) return `${at}.impacto_omitido`;
+    return null;
+  });
+}
+
+/** Motivo por el que un informe de cobertura SysML no se puede pintar, o `null` (cuenta no numérica, estado…). */
+export function unreadableSysmlCoverage(payload: unknown): string | null {
+  if (!isPlainRecord(payload)) return "respuesta";
+  if (!isStr(payload.version_norma)) return "version_norma";
+  if (!Array.isArray(payload.familias)) return "familias";
+  const why = firstBad(payload.familias, "familias", (f, at) => {
+    if (!isPlainRecord(f) || !isStr(f.familia)) return at;
+    for (const k of ["elementos", "exportados", "con_perdida", "fuera"] as const) {
+      if (!isCount(f[k])) return `${at}.${k}`;
+    }
+    if (!isStr(f.estado) || !SYSML_STATES.has(f.estado)) return `${at}.estado`;
+    if (!isStr(f.nota)) return `${at}.nota`;
+    return Array.isArray(f.fuera_detalle) ? null : `${at}.fuera_detalle`;
+  });
+  if (why !== null) return why;
+  const t = payload.totales;
+  if (!isPlainRecord(t) || !["elementos", "exportados", "con_perdida", "fuera"].every((k) => isCount(t[k]))) return "totales";
+  if (!Array.isArray(payload.no_representable)) return "no_representable";
+  return unreadableStringList(payload.notas, "notas");
+}
+
+// ── Selección compartida grafo ⇄ matriz (D-484) ──
+
+/** Lo seleccionado en la Pantalla 6: un elemento, una relación (por `relationKey`) o una celda de la matriz. */
+export type TraceSelection =
+  | { kind: "elemento"; seccion: string; id: string }
+  | { kind: "relacion"; key: string }
+  | { kind: "celda"; requisito: string; columna: TraceMatrixColumn };
+
+/** Lo que hay que resaltar en el grafo (nodos y aristas) y en la matriz (celdas). */
+export interface TraceHighlights {
+  nodes: ReadonlySet<string>;
+  relations: ReadonlySet<string>;
+  cells: ReadonlySet<string>;
+}
+
+/** Clave estable de una celda de la matriz: requisito y columna. */
+export function cellKey(requisito: string, columna: TraceMatrixColumn): string {
+  return JSON.stringify([requisito, columna]);
+}
+
+/**
+ * Resaltado de una selección, el mismo para el grafo y para la matriz. Un elemento: su nodo, las relaciones
+ * que lo tocan y las celdas de su fila (si es un requisito) y de las columnas donde sale. Una relación: ella,
+ * sus dos extremos y las celdas que la usan. Una celda: ella, su requisito y cada relación y extremo que hay
+ * detrás. Las celdas señalan relaciones por su índice en la lista COMPLETA del servidor: un índice que pasa de
+ * la lista devuelta (traza recortada) no se resuelve, pero su extremo sí se resalta.
+ */
+export function selectionHighlights(view: TraceView, selection: TraceSelection | null): TraceHighlights {
+  const nodes = new Set<string>();
+  const relations = new Set<string>();
+  const cells = new Set<string>();
+  if (selection === null) return { nodes, relations, cells };
+  const rels = view.relaciones;
+  const addRelation = (r: TraceRelation) => {
+    relations.add(relationKey(r));
+    nodes.add(traceKey(r.source.seccion, r.source.id));
+    nodes.add(traceKey(r.target.seccion, r.target.id));
+  };
+  if (selection.kind === "elemento") {
+    const { seccion, id } = selection;
+    nodes.add(traceKey(seccion, id));
+    for (const r of rels) {
+      const touches =
+        (r.source.seccion === seccion && r.source.id === id) || (r.target.seccion === seccion && r.target.id === id);
+      if (touches) relations.add(relationKey(r));
+    }
+    for (const row of view.matriz.filas) {
+      for (const col of TRACE_COLUMNS) {
+        const own = seccion === "requirements" && row.id === id;
+        if (own || row.celdas[col].some((e) => e.seccion === seccion && e.id === id)) cells.add(cellKey(row.id, col));
+      }
+    }
+  } else if (selection.kind === "relacion") {
+    let index = -1;
+    for (let i = 0; i < rels.length; i += 1) {
+      if (relationKey(rels[i]) === selection.key) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) return { nodes, relations, cells };
+    addRelation(rels[index]);
+    for (const row of view.matriz.filas) {
+      for (const col of TRACE_COLUMNS) {
+        if (row.celdas[col].some((e) => e.arista === index)) cells.add(cellKey(row.id, col));
+      }
+    }
+  } else {
+    const row = view.matriz.filas.find((f) => f.id === selection.requisito);
+    if (row === undefined) return { nodes, relations, cells };
+    cells.add(cellKey(row.id, selection.columna));
+    nodes.add(traceKey("requirements", row.id));
+    for (const e of row.celdas[selection.columna]) {
+      nodes.add(traceKey(e.seccion, e.id));
+      const r = e.arista < rels.length ? rels[e.arista] : undefined;
+      if (r !== undefined) addRelation(r);
+    }
+  }
+  return { nodes, relations, cells };
+}
+
+/** Selección tras un clic en un nodo del grafo; el mismo nodo otra vez la quita. */
+export function selectionFromNode(current: TraceSelection | null, seccion: string, id: string): TraceSelection | null {
+  if (current?.kind === "elemento" && current.seccion === seccion && current.id === id) return null;
+  return { kind: "elemento", seccion, id };
+}
+
+/** Selección tras un clic en una arista; la misma otra vez la quita. */
+export function selectionFromRelation(
+  current: TraceSelection | null,
+  relation: { tipo: string; source: TraceEndpoint; target: TraceEndpoint },
+): TraceSelection | null {
+  const key = relationKey(relation);
+  if (current?.kind === "relacion" && current.key === key) return null;
+  return { kind: "relacion", key };
+}
+
+/** Selección tras un clic en una celda de la matriz; la misma otra vez la quita. */
+export function selectionFromCell(
+  current: TraceSelection | null,
+  requisito: string,
+  columna: TraceMatrixColumn,
+): TraceSelection | null {
+  if (current?.kind === "celda" && current.requisito === requisito && current.columna === columna) return null;
+  return { kind: "celda", requisito, columna };
+}
+
+// ── Hilo con ramas agrupadas (D-485) ──
+
+/** Hijos de un mismo rol por encima de los cuales un nodo del hilo agrupa el resto. */
+export const THREAD_GROUP_LIMIT = 6;
+
+/** Roles que nunca se esconden en un grupo: el camino hacia el origen y la evidencia de V&V. */
+const THREAD_PROTECTED_ROLES: ReadonlySet<string> = new Set(["raiz", "origen", "ascendiente", "verifica", "valida"]);
+
+/** Clave estable del grupo de hijos de `padre` con el rol `rol`. */
+export function threadGroupKey(padre: TraceEndpoint, rol: TraceThreadRole): string {
+  return JSON.stringify(["grupo", padre.seccion, padre.id, rol]);
+}
+
+/** Grupo de ramas: cuántos hijos esconde (`ocultos`) y si está expandido. */
+export interface ThreadGroup {
+  key: string;
+  padre: TraceEndpoint;
+  rol: TraceThreadRole;
+  ocultos: number;
+  expandido: boolean;
+}
+
+export interface GroupedThread {
+  /** Nodos visibles, en el orden del servidor. */
+  nodes: TraceThreadNode[];
+  /** Grupos que existen (expandidos o no), en el orden en que aparece su primer hijo. */
+  groups: ThreadGroup[];
+  truncado: boolean;
+  total_nodos: number;
+}
+
+/**
+ * Agrupa las ramas largas del hilo (D-485). Un nodo con más de `limit` hijos de un mismo rol enseña los
+ * primeros y un grupo con los demás; con su clave en `expanded` el grupo enseña todos y los demás grupos
+ * siguen cerrados. Nunca se esconden la raíz, el camino hasta la necesidad de origen, la evidencia de
+ * verificación y validación ni el camino hasta `selected`; tampoco un nodo del que cuelga algo de eso (así la
+ * evidencia nunca queda sin su rama). Lo que cuelga de un nodo escondido también se esconde. Lineal en el
+ * número de nodos; conserva la marca de recorte del servidor.
+ */
+export function groupThreadBranches(
+  hilo: TraceThread,
+  expanded: ReadonlySet<string>,
+  options: { limit?: number; selected?: TraceEndpoint | null } = {},
+): GroupedThread {
+  const limit = options.limit ?? THREAD_GROUP_LIMIT;
+  const nodes = hilo.nodos;
+  const byKey = new Map<string, number>();
+  nodes.forEach((n, i) => {
+    const k = traceKey(n.seccion, n.id);
+    if (!byKey.has(k)) byKey.set(k, i);
+  });
+  const parentIndex = nodes.map((n) => (n.padre ? (byKey.get(traceKey(n.padre.seccion, n.padre.id)) ?? -1) : -1));
+
+  // Protegidos: roles fijos y el elemento seleccionado, con todos sus ascendientes (subida acotada).
+  const keep = new Array<boolean>(nodes.length).fill(false);
+  const protectUp = (start: number) => {
+    let cur = start;
+    let steps = 0;
+    while (cur >= 0 && !keep[cur] && steps <= nodes.length) {
+      keep[cur] = true;
+      cur = parentIndex[cur];
+      steps += 1;
+    }
+  };
+  nodes.forEach((n, i) => {
+    if (THREAD_PROTECTED_ROLES.has(n.rol)) protectUp(i);
+  });
+  const sel = options.selected;
+  if (sel) {
+    const i = byKey.get(traceKey(sel.seccion, sel.id));
+    if (i !== undefined) protectUp(i);
+  }
+
+  // Hijos por (padre, rol) en orden; los que pasan del límite y no están protegidos se esconden.
+  const buckets = new Map<string, number[]>();
+  const bucketOrder: string[] = [];
+  nodes.forEach((n, i) => {
+    if (n.padre === null) return;
+    const gk = threadGroupKey(n.padre, n.rol);
+    let list = buckets.get(gk);
+    if (list === undefined) {
+      list = [];
+      buckets.set(gk, list);
+      bucketOrder.push(gk);
+    }
+    list.push(i);
+  });
+  const hidden = new Array<boolean>(nodes.length).fill(false);
+  const groups: ThreadGroup[] = [];
+  for (const gk of bucketOrder) {
+    const members = buckets.get(gk)!;
+    if (members.length <= limit) continue;
+    const groupable = members.filter((i) => !keep[i]);
+    const toHide = groupable.slice(limit);
+    if (toHide.length === 0) continue;
+    const first = nodes[members[0]];
+    const isOpen = expanded.has(gk);
+    groups.push({ key: gk, padre: first.padre!, rol: first.rol, ocultos: toHide.length, expandido: isOpen });
+    if (!isOpen) for (const i of toHide) hidden[i] = true;
+  }
+
+  // Visible si no está escondido y su padre es visible (un padre que no llegó por el recorte cuenta como visible).
+  const visible = new Array<boolean | undefined>(nodes.length).fill(undefined);
+  const resolve = (start: number): boolean => {
+    const chain: number[] = [];
+    let cur = start;
+    let result = true;
+    while (cur >= 0) {
+      const known = visible[cur];
+      if (known !== undefined) {
+        result = known;
+        break;
+      }
+      if (hidden[cur]) {
+        result = false;
+        visible[cur] = false;
+        break;
+      }
+      if (chain.length > nodes.length) break;
+      chain.push(cur);
+      cur = parentIndex[cur];
+    }
+    for (const c of chain) visible[c] = result;
+    return visible[start] ?? result;
+  };
+  const out = nodes.filter((_, i) => resolve(i));
+  return { nodes: out, groups, truncado: hilo.truncado, total_nodos: hilo.total_nodos };
+}
+
+// ── Layout del grafo de traza ──
+
+export interface TraceGraphLayoutNode {
+  key: string;
+  seccion: string;
+  id: string;
+  layer: number;
+  index: number;
+  x: number;
+  y: number;
+}
+
+export interface TraceGraphLayout {
+  nodes: TraceGraphLayoutNode[];
+  width: number;
+  height: number;
+}
+
+export interface TraceGraphLayoutOptions {
+  colGap?: number;
+  rowGap?: number;
+  margin?: number;
+}
+
+/**
+ * Coloca el grafo de traza por capas de izquierda a derecha, sin dependencias y de forma determinista. Cada
+ * arista va del destino al origen de la relación (la necesidad a la izquierda, lo que deriva de ella, lo que
+ * lo satisface y lo que lo verifica después): orden de Kahn con capa = camino más largo desde las fuentes. Si
+ * quedan nodos en un ciclo, se rompe por el primero declarado que falte y se sigue: cada nodo y cada arista se
+ * procesan una vez (O(V+E)), así que nunca hace bucle. Ids repetidos: manda el primero; una relación con un
+ * extremo desconocido o sobre sí misma no cuenta. Devuelve sólo posiciones.
+ */
+export function layoutTraceGraph(
+  nodes: readonly TraceEndpoint[],
+  relations: readonly { source: TraceEndpoint; target: TraceEndpoint }[],
+  options: TraceGraphLayoutOptions = {},
+): TraceGraphLayout {
+  const colGap = options.colGap ?? 260;
+  const rowGap = options.rowGap ?? 70;
+  const margin = options.margin ?? 40;
+  const order: TraceEndpoint[] = [];
+  const indexOf = new Map<string, number>();
+  for (const n of nodes) {
+    const k = traceKey(n.seccion, n.id);
+    if (indexOf.has(k)) continue;
+    indexOf.set(k, order.length);
+    order.push(n);
+  }
+  const count = order.length;
+  const out: number[][] = Array.from({ length: count }, () => []);
+  const indegree = new Array<number>(count).fill(0);
+  for (const r of relations) {
+    const from = indexOf.get(traceKey(r.target.seccion, r.target.id));
+    const to = indexOf.get(traceKey(r.source.seccion, r.source.id));
+    if (from === undefined || to === undefined || from === to) continue;
+    out[from].push(to);
+    indegree[to] += 1;
+  }
+  const layer = new Array<number>(count).fill(0);
+  const done = new Array<boolean>(count).fill(false);
+  const sequence: number[] = [];
+  const queue: number[] = [];
+  for (let i = 0; i < count; i += 1) if (indegree[i] === 0) queue.push(i);
+  let head = 0;
+  let scan = 0;
+  while (sequence.length < count) {
+    if (head === queue.length) {
+      // Ciclo: se rompe por el primer nodo declarado que aún no se ha colocado.
+      while (scan < count && done[scan]) scan += 1;
+      queue.push(scan);
+      indegree[scan] = 0;
+    }
+    const cur = queue[head];
+    head += 1;
+    if (done[cur]) continue;
+    done[cur] = true;
+    sequence.push(cur);
+    for (const nxt of out[cur]) {
+      if (done[nxt]) continue;
+      if (layer[cur] + 1 > layer[nxt]) layer[nxt] = layer[cur] + 1;
+      indegree[nxt] -= 1;
+      if (indegree[nxt] === 0) queue.push(nxt);
+    }
+  }
+  const rowsPerLayer: number[] = [];
+  const placed: TraceGraphLayoutNode[] = [];
+  let maxLayer = -1;
+  for (const i of sequence) {
+    const l = layer[i];
+    const index = rowsPerLayer[l] ?? 0;
+    rowsPerLayer[l] = index + 1;
+    if (l > maxLayer) maxLayer = l;
+    const n = order[i];
+    placed.push({ key: traceKey(n.seccion, n.id), seccion: n.seccion, id: n.id, layer: l, index, x: margin + l * colGap, y: margin + index * rowGap });
+  }
+  const rows = rowsPerLayer.reduce((mx, v) => Math.max(mx, v ?? 0), 0);
+  return {
+    nodes: placed,
+    width: maxLayer < 0 ? 0 : margin * 2 + maxLayer * colGap,
+    height: rows === 0 ? 0 : margin * 2 + (rows - 1) * rowGap,
+  };
+}
+
+// ── Camino de impacto en el grafo (D-486, D-497) ──
+
+export interface ImpactPathStep {
+  node: string;
+  /** Arista del grafo de traza que corresponde al paso, o `null` si el paso no es una relación tipada. */
+  relation: string | null;
+  cierta: boolean;
+  motivo: string | null;
+}
+
+export interface ImpactPathHighlight {
+  /** Nodos en orden, empezando por el elemento cambiado. Pueden incluir pseudosecciones fuera del grafo. */
+  nodes: string[];
+  /** Aristas del grafo de traza del camino, en orden (sólo las que existen). */
+  relations: string[];
+  steps: ImpactPathStep[];
+  /** Pasos inciertos con su motivo: `step` es su índice en `steps`. */
+  uncertain: { step: number; node: string; relation: string | null; motivo: string }[];
+}
+
+const ONLY_TOWARDS_ORIGIN: ReadonlySet<string> = new Set(["deriva", "refina"]);
+
+/**
+ * Camino de un resultado de impacto listo para «abrir en el grafo» (D-497): las claves de nodo en orden
+ * (desde `elemento`, que el camino no incluye) y las de las aristas de la traza por las que pasa. Cada paso
+ * dice «un cambio en el anterior afecta a éste»: en `deriva` y `refina` la relación de la traza va del nodo
+ * del paso al anterior; en el resto se busca la orientación que exista en `relations`. Un paso de contención,
+ * interfaz, cantidad o hook no tiene arista en la traza (`relation: null`). Los pasos inciertos salen en
+ * `uncertain` con su motivo. Sin camino, todo vacío.
+ */
+export function impactPathHighlights(
+  result: ImpactResult,
+  elemento: TraceEndpoint,
+  relations: readonly { tipo: string; source: TraceEndpoint; target: TraceEndpoint }[],
+): ImpactPathHighlight {
+  if (result.camino.length === 0) return { nodes: [], relations: [], steps: [], uncertain: [] };
+  const known = new Set(relations.map((r) => relationKey(r)));
+  const nodes = [traceKey(elemento.seccion, elemento.id)];
+  const relKeys: string[] = [];
+  const steps: ImpactPathStep[] = [];
+  const uncertain: ImpactPathHighlight["uncertain"] = [];
+  let prev: TraceEndpoint = elemento;
+  result.camino.forEach((step, i) => {
+    const node = traceKey(step.seccion, step.id);
+    const tipo = step.arista.tipo;
+    let relation: string | null = null;
+    if (RELATION_TYPE_SET.has(tipo)) {
+      const here = { seccion: step.seccion, id: step.id };
+      const reverse = relationKey({ tipo, source: here, target: prev });
+      const forward = relationKey({ tipo, source: prev, target: here });
+      if (known.has(reverse)) relation = reverse;
+      else if (!ONLY_TOWARDS_ORIGIN.has(tipo) && known.has(forward)) relation = forward;
+    }
+    nodes.push(node);
+    if (relation !== null) relKeys.push(relation);
+    steps.push({ node, relation, cierta: step.arista.cierta, motivo: step.arista.motivo });
+    if (!step.arista.cierta) uncertain.push({ step: i, node, relation, motivo: step.arista.motivo ?? "" });
+    prev = { seccion: step.seccion, id: step.id };
+  });
+  return { nodes, relations: relKeys, steps, uncertain };
+}
+
+// ── Decisiones de la importación ReqIF (D-491, D-492) ──
+
+export interface ReqifDecisionStateResult {
+  /** Claves de conflictos y sugerencias sin decisión. */
+  pending: string[];
+  /** Claves con una decisión que el servidor rechazaría (no permitida, candidato ajeno, texto largo sin truncar). */
+  invalid: string[];
+  canApply: boolean;
+  /** Ids locales que se retirarán: sólo las retiradas decididas como `retirar` (la ausencia nunca retira). */
+  retirements: string[];
+  /** Cuerpo de `applyReqifImport` con las decisiones por defecto rellenas; nunca lleva autor. */
+  body: ReqifApplyRequest;
+}
+
+/**
+ * Estado de las decisiones de una propuesta ReqIF. Cada item toma la decisión elegida o la de por defecto; un
+ * conflicto o una sugerencia sin decisión está pendiente; es inválida una decisión fuera de
+ * `decisiones_permitidas` (también en un item informativo, que no admite ninguna), una confirmación sin un
+ * candidato de la lista y una que adoptaría un texto bloqueado (`reqif_texto_demasiado_largo`) sin
+ * `truncar`. El cuerpo sólo lleva decisiones de items que admiten alguna, con los campos opcionales que cada
+ * una admite. Límite conocido: si el contenido difiere, una confirmación sin `resolucion` sólo la detecta el
+ * servidor (`reqif_decision_pendiente`), que la vista marca en su item.
+ */
+export function reqifDecisionState(
+  proposal: ReqifProposal,
+  decisions: Readonly<Record<string, ReqifDecision>>,
+): ReqifDecisionStateResult {
+  const pending: string[] = [];
+  const invalid: string[] = [];
+  const retirements: string[] = [];
+  const decisiones: Record<string, ReqifDecision> = {};
+  for (const item of proposal.items) {
+    const chosen = Object.prototype.hasOwnProperty.call(decisions, item.clave) ? decisions[item.clave] : undefined;
+    const allowed = item.decisiones_permitidas;
+    if (chosen === undefined) {
+      const fallback = item.decision_por_defecto;
+      if (fallback === null) {
+        if (item.clase === "conflicto" || item.clase === "sugerencia") pending.push(item.clave);
+        continue;
+      }
+      const adoptsText = fallback === "crear" || fallback === "adoptar_externo";
+      if (adoptsText && item.bloqueos.includes("reqif_texto_demasiado_largo")) invalid.push(item.clave);
+      decisiones[item.clave] = { decision: fallback };
+      if (fallback === "retirar" && item.local_id) retirements.push(item.local_id);
+      continue;
+    }
+    const name = chosen.decision;
+    if (!allowed.includes(name)) {
+      invalid.push(item.clave);
+      continue;
+    }
+    const clean: ReqifDecision = { decision: name };
+    let bad = false;
+    if (name === "confirmar_sugerencia") {
+      const ids = item.coincidencia.candidatos.map((c) => c.local_id);
+      if (!chosen.candidato || !ids.includes(chosen.candidato)) bad = true;
+      else clean.candidato = chosen.candidato;
+      if (chosen.resolucion !== undefined) clean.resolucion = chosen.resolucion;
+    }
+    if (name === "crear") {
+      if (chosen.id !== undefined) clean.id = chosen.id;
+      if (chosen.tipo !== undefined) clean.tipo = chosen.tipo;
+    }
+    if (chosen.truncar === true) clean.truncar = true;
+    const adoptsText =
+      name === "crear" || name === "adoptar_externo" || (name === "confirmar_sugerencia" && clean.resolucion === "adoptar_externo");
+    if (adoptsText && item.bloqueos.includes("reqif_texto_demasiado_largo") && clean.truncar !== true) bad = true;
+    if (bad) {
+      invalid.push(item.clave);
+      continue;
+    }
+    decisiones[item.clave] = clean;
+    if (name === "retirar" && item.local_id) retirements.push(item.local_id);
+  }
+  return {
+    pending,
+    invalid,
+    canApply: pending.length === 0 && invalid.length === 0,
+    retirements,
+    body: {
+      file_sha256: proposal.file_sha256,
+      proposal_sha256: proposal.proposal_sha256,
+      expected_rev: proposal.draft_rev,
+      decisiones,
+    },
+  };
+}
+
+// ── Cobertura SysML (D-493) ──
+
+export interface SysmlCoverageTotalsResult {
+  totals: { elementos: number; exportados: number; con_perdida: number; fuera: number };
+  /** `true` si las columnas suman los totales del servidor y cada familia cuadra. */
+  consistent: boolean;
+  /** `totales.<columna>` que no coincide con la suma, o `familias[i]` cuyas tres cuentas no suman sus elementos. */
+  mismatches: string[];
+}
+
+/** Suma las columnas del informe y las compara con los totales del servidor y con cada familia. */
+export function sysmlCoverageTotals(coverage: SysmlCoverage): SysmlCoverageTotalsResult {
+  const totals = { elementos: 0, exportados: 0, con_perdida: 0, fuera: 0 };
+  const mismatches: string[] = [];
+  coverage.familias.forEach((f, i) => {
+    totals.elementos += f.elementos;
+    totals.exportados += f.exportados;
+    totals.con_perdida += f.con_perdida;
+    totals.fuera += f.fuera;
+    if (f.exportados + f.con_perdida + f.fuera !== f.elementos) mismatches.push(`familias[${i}]`);
+  });
+  for (const k of ["elementos", "exportados", "con_perdida", "fuera"] as const) {
+    if (coverage.totales[k] !== totals[k]) mismatches.push(`totales.${k}`);
+  }
+  return { totals, consistent: mismatches.length === 0, mismatches };
 }

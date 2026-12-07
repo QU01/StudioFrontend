@@ -2139,6 +2139,15 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     "reqif_zip_ruta",
     "reqif_zip_tamano",
     "campo_no_permitido",
+    // Reglas anteriores que devuelven las rutas de la fase (borrador, registro, ruta, tope del fichero).
+    "baseline_inexistente",
+    "borrador_inexistente",
+    "borrador_ilegible",
+    "borrador_conflicto",
+    "registro_alterado",
+    "path_component",
+    "evidencia_demasiado_grande",
+    "sin_autor",
     // Exportación SysML v2 (24-08).
     "sysml_requiere_2_0",
     "baseline_sin_fecha",

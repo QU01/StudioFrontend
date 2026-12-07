@@ -334,6 +334,14 @@ export const SYSTEM_RULES = [
   "reqif_zip_ruta",
   "reqif_zip_tamano",
   "campo_no_permitido",
+  // Reglas anteriores a la fase que devuelven sus rutas (borrador, registro, ruta y tope del fichero).
+  "baseline_inexistente",
+  "borrador_inexistente",
+  "borrador_ilegible",
+  "borrador_conflicto",
+  "registro_alterado",
+  "path_component",
+  "evidencia_demasiado_grande",
   // Exportación SysML v2 (24-08).
   "sysml_requiere_2_0",
   "baseline_sin_fecha",

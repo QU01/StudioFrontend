@@ -87,6 +87,12 @@ import {
   multipointVerdictTone,
   unreadableMultipointHitl,
   riskModeChange,
+  // Fase 24
+  AUDIT_SEVERITIES,
+  IMPACT_LABELS,
+  RELATION_TYPES,
+  relationKey,
+  traceKey,
 } from "./systemsModel";
 import type { ResidualRow } from "./systemsTypes";
 
@@ -2044,6 +2050,105 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
   const before = ["DES"];
   const r = riskModeChange(puntuar({ mode_ids: after }, { mode_ids_actual: before }));
   assert.ok(r.kind === "set" && r.after !== after && r.before !== before);
+}
+
+// ── Fase 24: traza, impacto e intercambio (SYS-60..SYS-62, D-482..D-497) ──────────────────────
+
+// Códigos de regla que la fase puede enseñar: todos con texto en `systems.rules` (24-01..24-08).
+{
+  const fase24 = [
+    // Relaciones (24-01) y el aviso G1 de enlaces a retirados (ya existía desde la fase 17).
+    "relacion_extremo_inexistente",
+    "relacion_extremo_ambiguo",
+    "relacion_seccion_invalida",
+    "relacion_autorreferencia",
+    "relacion_duplicada",
+    "relacion_inusual",
+    "relacion_redundante",
+    "ciclo_relaciones",
+    "traza_enlace_a_retirado",
+    // Contratos de hooks (24-02, 24-03).
+    "hook_sin_contrato",
+    "hook_contrato_incompleto",
+    "hook_contrato_duplicado",
+    "hook_senal_inexistente",
+    "hook_contrato_sin_codigo",
+    "hook_senal_probable_no_declarada",
+    "hook_senal_sin_uso",
+    "hook_senal_unidad_incompatible",
+    // Auditoría de la traza (24-04).
+    "auditoria_elemento_huerfano",
+    "auditoria_cadena_incompleta",
+    "auditoria_cobertura_insuficiente",
+    "auditoria_ciclo_justificado",
+    "auditoria_relacion_fuera_de_matriz",
+    // Búsqueda del elemento en traza e impacto (24-04, 24-05) y notas de la vista.
+    "elemento_inexistente",
+    "elemento_ambiguo",
+    "elemento_requerido",
+    "elemento_invalido",
+    "seccion_invalida",
+    "evidencia_no_disponible",
+    // Importación ReqIF (24-06, 24-07).
+    "reqif_anidamiento",
+    "reqif_borrador_invalido",
+    "reqif_codificacion",
+    "reqif_copia_inexistente",
+    "reqif_decision_invalida",
+    "reqif_decision_pendiente",
+    "reqif_demasiado_grande",
+    "reqif_demasiados_requisitos",
+    "reqif_dtd_no_permitido",
+    "reqif_profundidad",
+    "reqif_propuesta_obsoleta",
+    "reqif_sin_requisitos",
+    "reqif_texto_demasiado_largo",
+    "reqif_xml_invalido",
+    "reqif_zip_cifrado",
+    "reqif_zip_invalido",
+    "reqif_zip_miembros",
+    "reqif_zip_ratio",
+    "reqif_zip_ruta",
+    "reqif_zip_tamano",
+    "campo_no_permitido",
+    // Exportación SysML v2 (24-08).
+    "sysml_requiere_2_0",
+    "baseline_sin_fecha",
+  ];
+  const known = new Set<string>(SYSTEM_RULES);
+  for (const code of fase24) {
+    assert.ok(known.has(code), `falta ${code} en SYSTEM_RULES`);
+    assert.equal(ruleCopyKey(code), `systems.rules.${code}`);
+  }
+  // Sin códigos repetidos en la tabla (un repetido rompería las dos tablas de textos).
+  assert.equal(new Set(SYSTEM_RULES).size, SYSTEM_RULES.length);
+}
+
+// Vocabularios cerrados: el orden es contrato (TipoRelacion de qse_core, ETIQUETAS de impact, SEVERIDADES).
+{
+  assert.deepEqual([...RELATION_TYPES], ["deriva", "refina", "satisface", "verifica", "valida", "asigna", "traza"]);
+  assert.deepEqual([...IMPACT_LABELS], ["directo", "indirecto", "potencial"]);
+  assert.deepEqual([...AUDIT_SEVERITIES], ["bloquea", "aviso", "info"]);
+}
+
+// traceKey / relationKey: estables y sin confundir secciones ni ids con separadores.
+{
+  assert.equal(traceKey("requirements", "REQ-1"), traceKey("requirements", "REQ-1"));
+  assert.notEqual(traceKey("requirements", "X"), traceKey("functions", "X"));
+  // Un id de pseudosección lleva ':' y '.': la clave no puede colisionar con otra partición.
+  assert.notEqual(traceKey("salida", "a:b.c"), traceKey("salida:a", "b.c"));
+  const rel = {
+    tipo: "satisface" as const,
+    source: { seccion: "functions", id: "F-1" },
+    target: { seccion: "requirements", id: "REQ-1" },
+  };
+  assert.equal(relationKey(rel), relationKey({ ...rel }));
+  assert.notEqual(relationKey(rel), relationKey({ ...rel, tipo: "verifica" }));
+  assert.notEqual(relationKey(rel), relationKey({ ...rel, source: rel.target, target: rel.source }));
+  assert.notEqual(
+    relationKey(rel),
+    relationKey({ ...rel, source: { seccion: "product_tree", id: "F-1" } }),
+  );
 }
 
 console.log("systems-model: OK");

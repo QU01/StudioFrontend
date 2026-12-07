@@ -65,6 +65,7 @@ import type {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArchitecturePanel, type ArchitectureFocus } from "./ArchitecturePanel";
 import { BehaviorPanel } from "./BehaviorPanel";
+import { TraceabilityPanel } from "./TraceabilityPanel";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
@@ -98,6 +99,7 @@ export type WorkspaceTab =
   | "campaigns"
   | "vcrm"
   | "validation"
+  | "traceability"
   | "decisions";
 
 /** Pestañas del espacio de trabajo; Necesidades y Decisiones, sólo en una baseline 1.1. */
@@ -118,7 +120,8 @@ const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
  * va justo detrás de «Verificación (VCRM)». Las dos nuevas ocultan el árbol (20-UI-SPEC §S4′).
  * «Arquitectura» (fase 21) va justo detrás de «Requisitos» y también oculta el árbol. «Comportamiento»
  * (fase 23, Pantalla 5: máquina de estados e inspector del modo) va detrás de «Arquitectura» y oculta
- * el árbol: 11 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
+ * el árbol. «Trazabilidad» (fase 24, Pantalla 6: grafo tipado, matriz y hilo de un requisito) va justo
+ * detrás de «Validación» y oculta el árbol: 12 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
  */
 const TABS_2_0: typeof TABS = [
   { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
@@ -132,6 +135,7 @@ const TABS_2_0: typeof TABS = [
       : [x],
   ),
   { id: "validation", labelKey: "systems.ws.tabs.validation", tree: false },
+  { id: "traceability", labelKey: "systems.ws.tabs.traceability", tree: false },
   ...TABS.filter((x) => x.id === "decisions"),
 ];
 
@@ -1036,6 +1040,8 @@ export function WorkspaceView({
             <ArchitecturePanel name={name} version={version} spec={spec} focus={archFocus} />
           ) : currentTab === "behavior" && is20 ? (
             <BehaviorPanel name={name} version={version} spec={spec} />
+          ) : currentTab === "traceability" && is20 ? (
+            <TraceabilityPanel name={name} version={version} spec={spec} />
           ) : currentTab === "interfaces" && is20 ? (
             // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo
             // estén a la vista a la vez y compartan la interfaz seleccionada; la N2 sigue debajo.

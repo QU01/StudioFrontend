@@ -7,7 +7,7 @@
 // con `node`; NO se importa desde la app. Imprime `systems-form: OK` al final.
 
 import assert from "node:assert/strict";
-import type { Finding, SystemDiff, SystemSpecJson } from "./systemsTypes";
+import type { Finding, HookIoEntry, HookSignal, SystemDiff, SystemSpecJson } from "./systemsTypes";
 import {
   FORM_STEPS,
   MISSION_ROW,
@@ -68,6 +68,11 @@ import {
   blankRelationValues,
   draftV6toV7,
   nextRelationId,
+  // Fase 24 (24-16)
+  applyHookProposal,
+  hookCardDomId,
+  hookContractGaps,
+  mergeHookProposal,
   type AuthoringMode,
   type FormSection,
   type SystemForm,
@@ -3008,6 +3013,202 @@ function toySpec24(): SystemSpecJson {
   assert.deepEqual(of("hook_contracts").added, [{ id: "allocation_src", text: "Reparte la masa" }]);
   assert.equal(changesByStep(rows)[13], 3);
   assert.equal(changesByStep(rows)[REVIEW_STEP], 1, "los riesgos siguen contando en la revisión");
+}
+
+// ── Fase 24 (24-16): propuesta del análisis de un hook → contrato declarado (D-487, D-488) ────────────
+
+/**
+ * Fila de `contract_status` de un hook con dos lecturas determinadas, una probable, una escritura y, con
+ * `indet`, una lectura indeterminada (clave variable sobre los parámetros). La propuesta tiene la forma de
+ * `hook_io.propose_contract`: las concretas más un comodín por contenedor indeterminado.
+ */
+function hookEntry(hook: string, indet = true): HookIoEntry {
+  const lecturas: HookSignal[] = [
+    { tipo: "parametro", ref: "masa", node_id: "comp_a", unidad: "kg", certeza: "determinada", lineas: [2] },
+    { tipo: "parametro", ref: "pc", node_id: null, unidad: "Pa", certeza: "determinada", lineas: [3] },
+    { tipo: "qoi", ref: "isp", node_id: null, unidad: "s", certeza: "probable", lineas: [5] },
+  ];
+  const escrituras: HookSignal[] = [
+    { tipo: "derivado", ref: "margen", node_id: null, unidad: null, certeza: "determinada", lineas: [7] },
+  ];
+  const indeterminados = indet
+    ? [{ linea: 4, contenedor: { tipo: "parametro", node_id: null }, motivo: "clave variable k", sentido: "entrada" as const }]
+    : [];
+  return {
+    hook,
+    tiene_codigo: true,
+    tiene_contrato: false,
+    estado: "sin_contrato",
+    mensaje: null,
+    faltan: [],
+    indeterminados_sin_comodin: [],
+    probables_no_declaradas: [],
+    sin_uso: [],
+    inexistentes: [],
+    unidades_incompatibles: [],
+    estructurales: [],
+    analisis: { lecturas, escrituras, indeterminados, estructurales: [] },
+    propuesta: {
+      hook,
+      inputs: [
+        { tipo: "parametro", ref: "masa", node_id: "comp_a", unidad: "kg", descripcion: "determinada, línea 2" },
+        { tipo: "parametro", ref: "pc", node_id: null, unidad: "Pa", descripcion: "determinada, línea 3" },
+        { tipo: "qoi", ref: "isp", node_id: null, unidad: "s", descripcion: "probable, línea 5" },
+        ...(indet ? [{ tipo: "parametro", ref: "*", node_id: null, unidad: null, descripcion: "indeterminado, línea 4: clave variable k" }] : []),
+      ],
+      outputs: [{ tipo: "derivado", ref: "margen", node_id: null, unidad: null, descripcion: "determinada, línea 7" }],
+      descripcion: "Propuesta del análisis estático de Studio (D-487): revísala y confírmala",
+    },
+    contrato: null,
+  };
+}
+
+const noGaps = { missingCertain: [], missingProbable: [], uncovered: [], notFound: [] };
+
+// applyHookProposal: el contrato del hook queda con las señales de la propuesta; la clave de la fila y la
+// descripción del ingeniero se conservan; nada más cambia y la entrada no se toca.
+{
+  const form = load(toySpec24());
+  const before = JSON.stringify(form);
+  const hk = form.hookContracts[0].key;
+  const entry = hookEntry("allocation_src");
+  const out = applyHookProposal(form, "allocation_src", entry.propuesta);
+  assert.equal(JSON.stringify(form), before, "applyHookProposal no muta el formulario de entrada");
+  assert.notEqual(out, form);
+  assert.equal(out.hookContracts.length, 1);
+  const row = out.hookContracts[0];
+  assert.equal(row.key, hk, "se conserva la clave de la fila del contrato");
+  assert.equal(row.values.hook, "allocation_src");
+  assert.equal(row.values.descripcion, "Reparte la masa", "se conserva la descripción del ingeniero");
+  assert.deepEqual(
+    row.values.inputs.map((r) => [r.values.tipo, r.values.ref, r.values.node_id, r.values.unidad]),
+    [
+      ["parametro", "masa", "comp_a", "kg"],
+      ["parametro", "pc", "", "Pa"],
+      ["qoi", "isp", "", "s"],
+      ["parametro", "*", "", ""],
+    ],
+  );
+  assert.deepEqual(row.values.outputs.map((r) => [r.values.tipo, r.values.ref]), [["derivado", "margen"]]);
+  // Las demás secciones son las mismas referencias.
+  assert.equal(out.relations, form.relations);
+  assert.equal(out.tree, form.tree);
+  assert.equal(out.specExtras, form.specExtras);
+  // Una señal nueva sale sin node_id ni unidad vacíos (nunca "").
+  const spec = specFromForm(out);
+  assert.deepEqual(spec.hook_contracts![0].inputs[3], { tipo: "parametro", ref: "*", descripcion: "indeterminado, línea 4: clave variable k" });
+  assert.deepEqual(spec.hook_contracts![0].inputs[1], { tipo: "parametro", ref: "pc", unidad: "Pa", descripcion: "determinada, línea 3" });
+
+  // Un hook sin contrato gana uno nuevo con la descripción de la propuesta; el otro contrato no cambia.
+  const out2 = applyHookProposal(form, "integration_src", hookEntry("integration_src").propuesta);
+  assert.equal(out2.hookContracts.length, 2);
+  assert.equal(out2.hookContracts[0], form.hookContracts[0]);
+  assert.equal(out2.hookContracts[1].values.hook, "integration_src");
+  assert.equal(out2.hookContracts[1].original, null);
+  assert.equal(out2.hookContracts[1].values.descripcion, hookEntry("integration_src").propuesta!.descripcion);
+  assert.equal(out2.hookContracts[1].values.inputs.length, 4);
+
+  // Sin código no hay propuesta: el formulario queda tal cual.
+  assert.equal(applyHookProposal(form, "allocation_src", null), form);
+}
+
+// mergeHookProposal: sólo añade lo que falta (tipo, ref, nodo y sentido), nunca reescribe una fila
+// editada, y aplicarlo dos veces no cambia nada la segunda.
+{
+  const form = load(toySpec24());
+  const before = JSON.stringify(form);
+  const entry = hookEntry("allocation_src");
+  const masa = form.hookContracts[0].values.inputs[0];
+  const once = mergeHookProposal(form, "allocation_src", entry.propuesta);
+  assert.equal(JSON.stringify(form), before, "mergeHookProposal no muta el formulario de entrada");
+  const ins = once.hookContracts[0].values.inputs;
+  assert.deepEqual(ins.map((r) => r.values.ref), ["masa", "isp", "pc", "*"]);
+  assert.equal(ins[0], masa, "la fila editada (descripción «Masa seca») queda intacta");
+  assert.equal(ins[0].values.descripcion, "Masa seca");
+  assert.deepEqual(once.hookContracts[0].values.outputs.map((r) => r.values.ref), ["margen"], "la salida ya declarada no se repite");
+  assert.equal(once.hookContracts[0].key, form.hookContracts[0].key);
+  assert.equal(once.hookContracts[0].values.descripcion, "Reparte la masa");
+  const twice = mergeHookProposal(once, "allocation_src", entry.propuesta);
+  assert.deepEqual(twice, once, "fusionar dos veces es idempotente");
+  assert.equal(twice, once, "la segunda fusión devuelve el mismo formulario");
+  // Un nodo distinto es otra señal: masa sin nodo no es masa de comp_a.
+  const otro = load(toySpec24());
+  otro.hookContracts[0].values.inputs[0].values.node_id = "";
+  const m2 = mergeHookProposal(otro, "allocation_src", entry.propuesta);
+  assert.deepEqual(m2.hookContracts[0].values.inputs.map((r) => `${r.values.ref}@${r.values.node_id}`), ["masa@", "isp@", "masa@comp_a", "pc@", "*@"]);
+  // Sin contrato: crea uno con lo propuesto; sin propuesta: nada.
+  const m3 = mergeHookProposal(form, "integration_src", hookEntry("integration_src").propuesta);
+  assert.equal(m3.hookContracts.length, 2);
+  assert.equal(m3.hookContracts[1].values.outputs.length, 1);
+  assert.equal(mergeHookProposal(form, "allocation_src", null), form);
+}
+
+// hookContractGaps: lo que falta por declarar y lo declarado que el análisis no encuentra, con la misma
+// cobertura que el servidor (un comodín cubre su contenedor; una señal sin nodo vale para cualquiera).
+{
+  const form = load(toySpec24());
+  const full = hookEntry("allocation_src", false);
+  const applied = applyHookProposal(form, "allocation_src", full.propuesta).hookContracts[0].values;
+  assert.deepEqual(hookContractGaps(applied, full), noGaps, "contrato igual a una propuesta determinada: sin huecos");
+  const withIndet = hookEntry("allocation_src");
+  const appliedIndet = applyHookProposal(form, "allocation_src", withIndet.propuesta).hookContracts[0].values;
+  assert.deepEqual(hookContractGaps(appliedIndet, withIndet), noGaps, "con el comodín propuesto el indeterminado queda reconocido");
+
+  // Quitar una determinada y la probable, y declarar algo que el código no usa.
+  const edited = {
+    ...applied,
+    inputs: [
+      ...applied.inputs.filter((r) => r.values.ref !== "pc" && r.values.ref !== "isp"),
+      { key: "x", original: null, values: { tipo: "qoi", ref: "empuje", node_id: "", unidad: "", descripcion: "" } },
+    ],
+  };
+  const g = hookContractGaps(edited, full);
+  assert.deepEqual(g.missingCertain.map((s) => [s.ref, s.sentido]), [["pc", "entrada"]]);
+  assert.deepEqual(g.missingProbable.map((s) => s.ref), ["isp"]);
+  assert.deepEqual(g.uncovered, []);
+  assert.deepEqual(g.notFound.map((n) => [n.direction, n.row.values.ref]), [["inputs", "empuje"]]);
+
+  // El contrato de toySpec24 frente al análisis con indeterminado: falta pc y el comodín.
+  const g2 = hookContractGaps(form.hookContracts[0].values, withIndet);
+  assert.deepEqual(g2.missingCertain.map((s) => s.ref), ["pc"]);
+  assert.deepEqual(g2.missingProbable, []);
+  assert.deepEqual(g2.uncovered.map((i) => [i.linea, i.contenedor.tipo]), [[4, "parametro"]]);
+  assert.deepEqual(g2.notFound, []);
+
+  // Un comodín de parámetros sin nodo cubre las lecturas concretas de parámetros (como `_cubre`).
+  const wild = {
+    ...applied,
+    inputs: [
+      { key: "w", original: null, values: { tipo: "parametro", ref: "*", node_id: "", unidad: "", descripcion: "" } },
+      ...applied.inputs.filter((r) => r.values.tipo === "qoi"),
+    ],
+  };
+  assert.deepEqual(hookContractGaps(wild, withIndet), noGaps);
+  // Un comodín de otro nodo no cubre el contenedor sin nodo.
+  const wrongNode = { ...wild, inputs: [{ ...wild.inputs[0], values: { ...wild.inputs[0].values, node_id: "comp_b" } }, ...wild.inputs.slice(1)] };
+  const g3 = hookContractGaps(wrongNode, withIndet);
+  assert.deepEqual(g3.missingCertain.map((s) => s.ref), ["masa", "pc"]);
+  assert.equal(g3.uncovered.length, 1);
+  // Sin contrato: todo lo concreto falta; sin código: nada que comparar.
+  const g4 = hookContractGaps(null, withIndet);
+  assert.deepEqual([g4.missingCertain.length, g4.missingProbable.length, g4.uncovered.length, g4.notFound.length], [3, 1, 1, 0]);
+  const sinCodigo: HookIoEntry = { ...withIndet, tiene_codigo: false, estado: "sin_codigo", propuesta: null };
+  assert.deepEqual(hookContractGaps(form.hookContracts[0].values, sinCodigo), noGaps);
+}
+
+// `hook_sin_contrato` nombra el hook a secas (`allocation_src`): lleva al paso 13 y a la tarjeta del hook.
+{
+  const form = load(toySpec24());
+  const hk = form.hookContracts[0].key;
+  const at = (campo: string) => {
+    const l = locateField(campo, form);
+    return l ? [l.step, l.section, l.rowKey, l.subRowKey, l.field, l.domId] : null;
+  };
+  assert.deepEqual(at("allocation_src"), [13, "hook_contracts", hk, null, null, hookCardDomId("allocation_src")]);
+  assert.deepEqual(at("spec.integration_src"), [13, "hook_contracts", null, null, null, hookCardDomId("integration_src")]);
+  assert.notEqual(hookCardDomId("allocation_src"), hookCardDomId("integration_src"));
+  const by = findingsByStep({ errors: [{ campo: "integration_src", regla: "hook_sin_contrato", mensaje: "" }], warnings: [] }, form);
+  assert.deepEqual(by[13], { errors: 1, warnings: 0 });
 }
 
 console.log("systems-form: OK");

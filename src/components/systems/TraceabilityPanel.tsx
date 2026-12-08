@@ -20,9 +20,14 @@
 //   abre por sí solo. Mientras se inspecciona algo dentro del hilo (una relación, una celda, otro nodo
 //   que no es requisito) el hilo sigue a la vista; otro requisito lo cambia y quitar la selección (o
 //   «Volver a la vista general») vuelve a la vista general. Un hilo recortado lo avisa.
+// - 24-14 (D-486, D-488, D-497): «Impacto de este elemento» junto a la tira de detalle fija el elemento de la
+//   vista de impacto (una selección de elemento, no de relación ni de celda). «Abrir en el grafo» de una cadena
+//   guarda su camino: el grafo pasa a enseñar los nodos del camino y sus vecinos de la vista ya cargada, con
+//   los pasos numerados (`path` de TraceGraphCanvas). Quitar la selección quita el camino. Debajo, el estado
+//   de los contratos de los hooks de la vista cargada.
 // - Todo texto del servidor o de la spec se pinta como texto de React, nunca como HTML (T-24-53).
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CircleAlert } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { getSystemTrace } from "@/lib/systems";
@@ -37,9 +42,11 @@ import {
   selectionHighlights,
   traceKey,
   unreadableTraceView,
+  type ImpactPathHighlight,
   type TraceSelection,
 } from "@/lib/systemsModel";
 import type {
+  ImpactResult,
   RelationType,
   SystemSpecJson,
   TraceEndpoint,
@@ -50,7 +57,9 @@ import type {
   TraceViewResponse,
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
-import { TraceGraphCanvas, traceEndpointLabel, traceRelationSentence } from "./TraceGraphCanvas";
+import { HookContractsStatus } from "./HookContractsStatus";
+import { ImpactView } from "./ImpactView";
+import { TRACE_GRAPH_MAX_NODES, TraceGraphCanvas, traceEndpointLabel, traceRelationSentence } from "./TraceGraphCanvas";
 import { TraceMatrix } from "./TraceMatrix";
 import { FOCUS_RING, SysButton, SysCard, TONES } from "./ui";
 
@@ -272,6 +281,11 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
   const [thread, setThread] = useState<ThreadLoad | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<RelationType>>(() => new Set());
+  // Vista de impacto (24-14): el elemento lo fija «Impacto de este elemento», no cada clic en el grafo.
+  const [impactTarget, setImpactTarget] = useState<TraceEndpoint | null>(null);
+  // Camino abierto en el grafo (D-497) con el resultado al que llega.
+  const [openPath, setOpenPath] = useState<{ highlight: ImpactPathHighlight; target: ImpactResult } | null>(null);
+  const graphRef = useRef<HTMLDivElement>(null);
 
   // Traza de la versión publicada. El «loading» lo pone «Reintentar», no el efecto.
   useEffect(() => {
@@ -341,8 +355,41 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
     [hilo, expanded, selSeccion, selId],
   );
 
+  // Nombres de la vista general, para la vista de impacto.
+  const overviewNames = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of overview?.nodos ?? []) {
+      const k = traceKey(n.seccion, n.id);
+      if (!m.has(k) && n.nombre) m.set(k, n.nombre);
+    }
+    return m;
+  }, [overview]);
+
   const drawn = useMemo(() => {
     if (!view) return { nodes: [] as TraceNode[], relations: [] as TraceRelation[] };
+    if (openPath && overview) {
+      // D-497: el grafo enseña los nodos del camino y sus vecinos directos sacados de la vista ya cargada (sin
+      // ruta nueva). Si los vecinos pasan del tope del lienzo, sólo el camino. Las relaciones del camino se
+      // dibujan aunque su tipo esté oculto por los chips.
+      const want = new Set(openPath.highlight.nodes);
+      const withNeighbours = new Set(want);
+      for (const r of overview.relaciones) {
+        const s = traceKey(r.source.seccion, r.source.id);
+        const d = traceKey(r.target.seccion, r.target.id);
+        if (want.has(s)) withNeighbours.add(d);
+        if (want.has(d)) withNeighbours.add(s);
+      }
+      const keep = withNeighbours.size <= TRACE_GRAPH_MAX_NODES ? withNeighbours : want;
+      const pathRelations = new Set(openPath.highlight.relations);
+      const nodes = overview.nodos.filter((n) => keep.has(traceKey(n.seccion, n.id)));
+      const relations = overview.relaciones.filter(
+        (r) =>
+          keep.has(traceKey(r.source.seccion, r.source.id)) &&
+          keep.has(traceKey(r.target.seccion, r.target.id)) &&
+          (!hiddenTypes.has(r.tipo) || pathRelations.has(relationKey(r))),
+      );
+      return { nodes, relations };
+    }
     if (grouped && hilo) {
       const nodes: TraceNode[] = grouped.nodes.map(
         (n) => nodeByKey.get(traceKey(n.seccion, n.id)) ?? { seccion: n.seccion, id: n.id, nombre: n.nombre, estado: null, retirado: false },
@@ -355,7 +402,7 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
       return { nodes, relations };
     }
     return { nodes: view.nodos, relations: view.relaciones.filter((r) => !hiddenTypes.has(r.tipo)) };
-  }, [view, grouped, hilo, nodeByKey, hiddenTypes]);
+  }, [view, openPath, overview, grouped, hilo, nodeByKey, hiddenTypes]);
 
   const typeCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -380,6 +427,8 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
     if (next === null) {
       setThreadRoot(null);
       setExpanded(new Set());
+      // Quitar la selección quita también el camino abierto en el grafo.
+      setOpenPath(null);
       return;
     }
     if (next.kind === "elemento" && next.seccion === "requirements") {
@@ -470,12 +519,25 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
   // nodos (el resaltado de la raíz sólo cubre sus aristas directas). Otra selección dentro del hilo sí atenúa
   // el resto; la matriz conserva siempre el resaltado completo de la selección.
   const rootSelected =
+    openPath === null &&
     grouped !== null &&
     threadRoot !== null &&
     selection?.kind === "elemento" &&
     selection.seccion === threadRoot.seccion &&
     selection.id === threadRoot.id;
   const canvasHighlights = rootSelected ? { nodes: new Set<string>(), relations: new Set<string>(), cells: highlights.cells } : highlights;
+
+  const nameOf = (seccion: string, id: string) => overviewNames.get(traceKey(seccion, id)) ?? null;
+  const openImpact = () => {
+    if (!selectedElement) return;
+    setImpactTarget(selectedElement);
+    setOpenPath(null);
+  };
+  const closeImpact = () => {
+    setImpactTarget(null);
+    setOpenPath(null);
+  };
+  const pathTargetLabel = openPath ? traceEndpointLabel(t, openPath.target, openPath.target.nombre || null) : "";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -620,12 +682,23 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
 
           {/* Grafo y matriz: lado a lado en pantallas anchas, uno encima de otro en estrechas */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: "3 1 560px", minWidth: 0 }}>
-              <h3 style={H4}>{grouped ? t("systems.trace.panel.threadGraph") : t("systems.trace.panel.graph")}</h3>
+            <div ref={graphRef} style={{ display: "flex", flexDirection: "column", gap: 8, flex: "3 1 560px", minWidth: 0 }}>
+              <h3 style={H4}>{grouped && !openPath ? t("systems.trace.panel.threadGraph") : t("systems.trace.panel.graph")}</h3>
+              {openPath ? (
+                <Notice tone="info">
+                  <span role="status">{t("systems.impact.pathShown", { element: pathTargetLabel })}</span>
+                  <span>
+                    <SysButton variant="secondary" size="compact" onClick={() => setOpenPath(null)}>
+                      {t("systems.impact.pathClose")}
+                    </SysButton>
+                  </span>
+                </Notice>
+              ) : null}
               <TraceGraphCanvas
                 nodes={drawn.nodes}
                 relations={drawn.relations}
-                groups={grouped?.groups ?? []}
+                groups={openPath ? [] : (grouped?.groups ?? [])}
+                path={openPath?.highlight ?? null}
                 highlights={canvasHighlights}
                 selectedNodeKey={selectedNodeKey}
                 selectedRelationKey={selectedRelationKey}
@@ -658,15 +731,36 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
             }}
           >
             <SelectionDetails view={view} selection={selection} nodeByKey={nodeByKey} />
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
+              <SysButton variant="secondary" size="compact" disabled={selectedElement === null} onClick={openImpact}>
+                {t("systems.impact.trigger")}
+              </SysButton>
+              {selectedElement === null ? <span style={HINT}>{t("systems.impact.triggerHint")}</span> : null}
+            </div>
           </div>
         </div>
       </SysCard>
 
       {/*
-        ── Ranura de las vistas siguientes de la fase ──
-        Aquí montan 24-14 (vista de impacto: «abrir en el grafo» con `impactPathHighlights` y la prop
-        `path` de TraceGraphCanvas) y 24-16 (tarjeta de intercambio ReqIF / SysML). Vacía en 24-13.
+        ── Vistas siguientes de la fase ──
+        24-14: la vista de impacto (D-486, D-497) entrega con «Abrir en el grafo» el camino de
+        `impactPathHighlights` que el panel pasa a TraceGraphCanvas (`path`), y el estado de los contratos de
+        los hooks (D-488). 24-16 monta aquí la tarjeta de intercambio ReqIF / SysML.
       */}
+      <ImpactView
+        key={impactTarget ? traceKey(impactTarget.seccion, impactTarget.id) : "\u0000ninguno"}
+        name={name}
+        version={version}
+        element={impactTarget}
+        relations={overview.relaciones}
+        nameOf={nameOf}
+        onOpenInGraph={(highlight, target) => {
+          setOpenPath({ highlight, target });
+          graphRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+        onClose={closeImpact}
+      />
+      <HookContractsStatus hooks={overview.hooks} />
     </div>
   );
 }

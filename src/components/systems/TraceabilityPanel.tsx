@@ -21,7 +21,8 @@
 //   que no es requisito) el hilo sigue a la vista; otro requisito lo cambia y quitar la selección (o
 //   «Volver a la vista general») vuelve a la vista general. Un hilo recortado lo avisa.
 // - 24-14 (D-486, D-488, D-497): «Impacto de este elemento» junto a la tira de detalle fija el elemento de la
-//   vista de impacto (una selección de elemento, no de relación ni de celda). «Abrir en el grafo» de una cadena
+//   vista de impacto (una selección de elemento, no de relación ni de celda); «O una entrada del modelo» elige
+//   un parámetro de ciclo, una QoI de sistema o un hook, que el grafo no dibuja. «Abrir en el grafo» de una cadena
 //   guarda su camino: el grafo pasa a enseñar los nodos del camino y sus vecinos de la vista ya cargada, con
 //   los pasos numerados (`path` de TraceGraphCanvas). Quitar la selección quita el camino. Debajo, el estado
 //   de los contratos de los hooks de la vista cargada.
@@ -71,7 +72,7 @@ const HINT: CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.4, color: "
 export interface TraceabilityPanelProps {
   name: string;
   version: string;
-  /** La spec de la versión (las vistas siguientes de la fase la usan; aquí la traza viene del servidor). */
+  /** La spec de la versión: la traza viene del servidor; de aquí salen los parámetros de ciclo y las QoI del selector de impacto. */
   spec: SystemSpecJson;
 }
 
@@ -271,7 +272,7 @@ function SelectionDetails({
 // ── Panel ────────────────────────────────────────────────────────────────────
 
 /** Pestaña «Trazabilidad» (Pantalla 6): grafo y matriz con una selección compartida y el hilo de un requisito. */
-export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
+export function TraceabilityPanel({ name, version, spec }: TraceabilityPanelProps) {
   const t = useT();
   const [load, setLoad] = useState<TraceLoad>({ status: "loading" });
   const [tick, setTick] = useState(0);
@@ -537,6 +538,19 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
     setImpactTarget(null);
     setOpenPath(null);
   };
+  // Entradas del modelo que el grafo de traza no dibuja y el impacto sí acepta (pseudosecciones de 24-05):
+  // parámetros de ciclo (`metadatos.parametros_ciclo`), QoI de sistema por nombre y hooks de la vista cargada.
+  const pseudoOptions: { seccion: "parametro" | "qoi" | "hook"; id: string; value: string }[] = [];
+  const ciclo = spec.metadatos && typeof spec.metadatos === "object" ? spec.metadatos.parametros_ciclo : null;
+  if (ciclo && typeof ciclo === "object" && !Array.isArray(ciclo)) {
+    for (const nombre of Object.keys(ciclo)) pseudoOptions.push({ seccion: "parametro", id: nombre, value: JSON.stringify(["parametro", nombre]) });
+  }
+  for (const q of Array.isArray(spec.qois_sistema) ? spec.qois_sistema : []) {
+    const nombre = q && typeof q === "object" ? (q as { nombre?: unknown }).nombre : null;
+    if (typeof nombre === "string" && nombre) pseudoOptions.push({ seccion: "qoi", id: nombre, value: JSON.stringify(["qoi", nombre]) });
+  }
+  for (const h of overview.hooks) pseudoOptions.push({ seccion: "hook", id: h.hook, value: JSON.stringify(["hook", h.hook]) });
+
   const pathTargetLabel = openPath ? traceEndpointLabel(t, openPath.target, openPath.target.nombre || null) : "";
 
   return (
@@ -736,6 +750,45 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
                 {t("systems.impact.trigger")}
               </SysButton>
               {selectedElement === null ? <span style={HINT}>{t("systems.impact.triggerHint")}</span> : null}
+              {pseudoOptions.length > 0 ? (
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink-primary)" }}>
+                  <span>{t("systems.impact.pseudoPicker")}</span>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const hit = pseudoOptions.find((o) => o.value === e.target.value);
+                      if (!hit) return;
+                      setImpactTarget({ seccion: hit.seccion, id: hit.id });
+                      setOpenPath(null);
+                    }}
+                    className={FOCUS_RING}
+                    style={{
+                      height: 32,
+                      maxWidth: 280,
+                      borderRadius: 8,
+                      border: "1px solid var(--sys-control-border, #2C3746)",
+                      background: "var(--surface-3)",
+                      color: "var(--ink-primary)",
+                      padding: "0 8px",
+                      fontSize: 13,
+                    }}
+                  >
+                    <option value="">{t("systems.impact.pseudoNone")}</option>
+                    {(["parametro", "qoi", "hook"] as const).map((seccion) => {
+                      const group = pseudoOptions.filter((o) => o.seccion === seccion);
+                      return group.length === 0 ? null : (
+                        <optgroup key={seccion} label={t(`systems.impact.pseudoGroup.${seccion}`)}>
+                          {group.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.id}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                  </select>
+                </label>
+              ) : null}
             </div>
           </div>
         </div>

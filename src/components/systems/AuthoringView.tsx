@@ -50,6 +50,11 @@
 //     publicar. Una 2.0 tipada se abre tal cual, sin ida y vuelta. Con borrador del servidor no se
 //     materializa nada (GFE-WR-02): un borrador 2.0 de la fase 22 aún sin puertos tiene la misma forma
 //     y su autor puede estar todavía cableando las interfaces.
+//   · Importar ReqIF (fase 24, 24-17, D-490..D-492): en el paso 6, con destino de borrador del servidor,
+//     «Importar ReqIF» abre `ReqifImportDialog`, que compara contra el borrador GUARDADO (con cambios sin
+//     guardar, o sin borrador aún en `draft-new`, ofrece «Guardar borrador») y, tras aplicar, recarga el
+//     borrador del servidor con `reload()`. Si quedaban cambios sin guardar, el borrador local parte de la
+//     revisión anterior y sale el aviso de borrador desfasado de siempre.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -112,6 +117,7 @@ import { FormTreeSection } from "./FormTreeSection";
 import { FormValidationsSection } from "./FormValidationsSection";
 import { FormVerificationsSection } from "./FormVerificationsSection";
 import type { FieldErrors } from "./FormFields";
+import { ReqifImportDialog } from "./ReqifImportDialog";
 import { ReviewView } from "./ReviewView";
 import { SysButton, SysCard } from "./ui";
 
@@ -377,6 +383,8 @@ export function AuthoringView({
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftConflict, setDraftConflict] = useState(false);
   const [serverDiscardOpen, setServerDiscardOpen] = useState(false);
+  // «Importar ReqIF» (24-17): el diálogo se monta sólo abierto, así cada apertura empieza de cero.
+  const [reqifOpen, setReqifOpen] = useState(false);
 
   // Copia: versión de origen exacta + catálogo con retiradas (para la versión propuesta) + borrador
   // del servidor. `draft-new`: sólo el borrador del servidor del sistema sin versión publicada.
@@ -749,7 +757,24 @@ export function AuthoringView({
       );
       break;
     case 6:
-      cards = card(<FormRequirementsSection {...sectionProps} />);
+      // 24-17: «Importar ReqIF» encima de los requisitos, sólo con destino de borrador del servidor (la
+      // importación compara contra él y escribe en él).
+      cards =
+        target !== null ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div className="flex flex-wrap items-center justify-between" style={{ gap: 12 }}>
+              <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--ink-muted)", margin: 0, maxWidth: 720 }}>
+                {t("systems.reqifImport.actionHelp")}
+              </p>
+              <SysButton variant="secondary" size="compact" disabled={draftSaving} onClick={() => setReqifOpen(true)}>
+                {t("systems.reqifImport.action")}
+              </SysButton>
+            </div>
+            {card(<FormRequirementsSection {...sectionProps} />)}
+          </div>
+        ) : (
+          card(<FormRequirementsSection {...sectionProps} />)
+        );
       break;
     case 7:
       cards = card(<FormArchitectureSection {...sectionProps} />);
@@ -929,6 +954,23 @@ export function AuthoringView({
       </AuthoringFrame>
       {discardDialog}
       {serverDiscardDialog}
+      {reqifOpen && target !== null ? (
+        <ReqifImportDialog
+          open
+          name={target.name}
+          baseVersion={target.baseVersion}
+          // Sin borrador en `draft-new` el servidor responde 404 `borrador_inexistente`: hay que guardarlo antes.
+          hasUnsavedChanges={dirty || (target.baseVersion === null && !ready?.serverDraft)}
+          savingDraft={draftSaving}
+          onSaveDraft={() => void saveServerDraft()}
+          onApplied={() => {
+            setReqifOpen(false);
+            reload();
+          }}
+          onClose={() => setReqifOpen(false)}
+          localRequirementText={(id) => form.requirements.find((r) => r.values.id === id)?.values.texto ?? null}
+        />
+      ) : null}
     </>
   );
 }

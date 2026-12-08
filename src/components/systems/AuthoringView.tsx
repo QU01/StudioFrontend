@@ -14,11 +14,11 @@
 //     `draftKey(null, null)` (sistema nuevo) o `draftKey(name, versiónOrigen)` (copia), igual que
 //     `formDraftKey` de 17-11, que lo borra al publicar. Si al entrar hay un borrador válido se ofrece
 //     continuarlo o empezar de nuevo. Si `localStorage` falla, el formulario sigue en memoria.
-//   · Stepper único de 13 pasos (20-UI-SPEC §S2′, [C-8]; fase 21): 1 árbol y datos generales, 2 misión
+//   · Stepper único de 14 pasos (20-UI-SPEC §S2′, [C-8]; fase 21; fase 24): 1 árbol y datos generales, 2 misión
 //     e interesados (dos tarjetas), 3 necesidades, 4 MoE, 5 escenarios ConOps, 6 requisitos,
 //     7 arquitectura funcional y lógica (diagrama y matriz editables), 8 interfaces, 9 presupuestos,
-//     10 casos de verificación, 11 casos de validación, 12 decisiones. «Guardar y revisar» lleva al primer error de
-//     forma (y lo enfoca) o a la revisión. Paso 13 (`REVIEW_STEP`): `ReviewView` con el formulario.
+//     10 casos de verificación, 11 casos de validación, 12 decisiones, 13 trazabilidad (relaciones tipadas, fase 24). «Guardar y revisar» lleva al primer error de
+//     forma (y lo enfoca) o a la revisión. Paso 14 (`REVIEW_STEP`): `ReviewView` con el formulario.
 //   · «Ir al campo»: cambia de paso, enfoca el control, lo desplaza a la vista y lo resalta 2 s con
 //     el anillo electric (sin transición con `prefers-reduced-motion`). El efecto sólo toca el DOM.
 //   · Salir con cambios pide confirmar el descarte.
@@ -102,6 +102,7 @@ import { FormInterfacesSection } from "./FormInterfacesSection";
 import { FormMissionSection } from "./FormMissionSection";
 import { FormMoesSection } from "./FormMoesSection";
 import { FormNeedsSection } from "./FormNeedsSection";
+import { FormRelationsSection } from "./FormRelationsSection";
 import { FormRequirementsSection } from "./FormRequirementsSection";
 import { FormModesSection } from "./FormModesSection";
 import { FormScenariosSection } from "./FormScenariosSection";
@@ -712,9 +713,10 @@ export function AuthoringView({
     </div>
   );
 
-  // Stepper de 13 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados) y el 5
-  // (modos y transiciones, más escenarios; fase 23), que apilan dos con 20 px de hueco. El paso 13 (revisión) ya ha salido arriba. El 7 (arquitectura
-  // funcional y lógica) monta el diagrama y la matriz editables de `FormArchitectureSection`.
+  // Stepper de 14 pasos [C-8]: cada paso es una tarjeta, salvo el 2 (misión e interesados) y el 5
+  // (modos y transiciones, más escenarios; fase 23), que apilan dos con 20 px de hueco. El paso 14 (revisión) ya ha salido arriba. El 7 (arquitectura
+  // funcional y lógica) monta el diagrama y la matriz editables de `FormArchitectureSection`; el 13
+  // (trazabilidad, fase 24) la matriz editable de `FormRelationsSection`.
   const card = (node: ReactNode) => <SysCard>{node}</SysCard>;
   let cards: ReactNode = null;
   switch (step) {
@@ -765,6 +767,15 @@ export function AuthoringView({
       break;
     case 12:
       cards = card(<FormDecisionsSection {...sectionProps} />);
+      break;
+    case 13:
+      // Fase 24 (24-15): «Trazabilidad», relaciones tipadas explícitas con la matriz editable. La tarjeta de
+      // los contratos de los hooks (24-16) va debajo, en este mismo paso.
+      cards = (
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          {card(<FormRelationsSection {...sectionProps} />)}
+        </div>
+      );
       break;
   }
 

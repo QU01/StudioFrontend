@@ -14,15 +14,20 @@
 //   flechas. La celda y la fila seleccionadas (`aria-pressed`) y las resaltadas desde el grafo se ven
 //   distintas y lo anuncian en texto. La selección sube por `onSelectCell` y `onSelectRow`; el resaltado
 //   llega de `selectionHighlights`, el mismo que recibe el grafo (D-484).
-// - De sólo lectura aquí: `editable` y sus callbacks los implementa 24-15 (autoría); sin la marca no se
-//   puede editar nada.
-// - Todo texto del spec o del servidor se pinta como texto de React, nunca como HTML (T-24-53).
+// - Modo de edición (24-15, autoría; D-484) tras `editable`: cada celda gana «Añadir» (llama a
+//   `onAddRelation` con el requisito de la fila y el tipo de su columna: origen → deriva, satisfecho por →
+//   satisface, verificado por → verifica, validado por → valida) y cada chip de una relación explícita
+//   que sigue en el borrador gana «Quitar» (`onRemoveRelation` con su id). Una derivada sólo dice de qué
+//   campo de enlace sale y no se puede quitar aquí. Los controles van junto al botón de la celda, nunca
+//   dentro (no hay botones anidados). Sin `editable` la matriz es la de sólo lectura de siempre.
+// - Todo texto del spec o del servidor se pinta como texto de React, nunca como HTML (T-24-53, T-24-61).
 
 import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, Plus, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { cellKey, traceKey, type TraceHighlights, type TraceSelection } from "@/lib/systemsModel";
 import type {
+  RelationType,
   TraceCoverage,
   TraceMatrix as TraceMatrixData,
   TraceMatrixColumn,
@@ -50,12 +55,80 @@ export interface TraceMatrixProps {
   onSelectRow: (requisito: string) => void;
   /** Autoría (24-15): sin esta marca la matriz es de sólo lectura. */
   editable?: boolean;
-  onAddEntry?: (requisito: string, columna: TraceMatrixColumn) => void;
-  onRemoveEntry?: (requisito: string, columna: TraceMatrixColumn, entry: TraceMatrixEntry) => void;
+  /** «Añadir» de una celda: requisito de la fila, tipo de relación de la columna y la columna. */
+  onAddRelation?: (requisito: string, tipo: RelationType, columna: TraceMatrixColumn) => void;
+  /** «Quitar» de un chip de relación explícita: su id. */
+  onRemoveRelation?: (relacionId: string) => void;
+  /** Ids de las relaciones explícitas que siguen en el borrador; sin la lista, toda explícita con id. */
+  removableIds?: ReadonlySet<string>;
 }
+
+/** Tipo de relación que añade cada columna (D-484). */
+export const COLUMN_RELATION_TYPE: Record<TraceMatrixColumn, RelationType> = {
+  origen: "deriva",
+  satisface: "satisface",
+  verifica: "verifica",
+  valida: "valida",
+};
 
 function gapCode(columna: TraceMatrixColumn): string {
   return `sin_${columna}`;
+}
+
+/**
+ * Chip de la matriz en edición: el de siempre, más «Quitar» si es una explícita que sigue en el borrador
+ * o «de {campo}» si la deriva Studio de un campo de enlace (no se puede quitar aquí).
+ */
+function EditableEntry({
+  entry,
+  label,
+  notCounted,
+  removable,
+  onRemove,
+}: {
+  entry: TraceMatrixEntry;
+  label: string;
+  notCounted: string;
+  removable: boolean;
+  onRemove: (id: string) => void;
+}) {
+  const t = useT();
+  const derived = entry.origen === "implicita" || entry.origen === "ambas";
+  const relId = entry.relacion_id;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+      <EntryChip entry={entry} label={label} notCounted={notCounted} />
+      {derived ? (
+        <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+          {entry.campo
+            ? t("systems.form.relations.matrix.derivedFrom", { field: entry.campo })
+            : t("systems.form.relations.matrix.derived")}
+        </span>
+      ) : null}
+      {relId !== null && removable ? (
+        <button
+          type="button"
+          onClick={() => onRemove(relId)}
+          aria-label={t("systems.form.relations.matrix.remove", { id: relId })}
+          title={t("systems.form.relations.matrix.remove", { id: relId })}
+          className={`inline-flex items-center justify-center ${FOCUS_RING}`}
+          style={{
+            width: 24,
+            height: 24,
+            borderRadius: 6,
+            border: "1px solid var(--sys-control-border, #2C3746)",
+            background: "transparent",
+            color: "var(--ink-muted)",
+            cursor: "pointer",
+          }}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      ) : derived && relId === null ? (
+        <span className="sr-only">{t("systems.form.relations.matrix.notRemovable")}</span>
+      ) : null}
+    </span>
+  );
 }
 
 const KNOWN_GAPS: ReadonlySet<string> = new Set(COLUMNS.map(gapCode));
@@ -85,9 +158,11 @@ function EntryChip({ entry, label, notCounted }: { entry: TraceMatrixEntry; labe
   );
 }
 
-/** Matriz de trazabilidad de sólo lectura con cobertura, huecos y celdas seleccionables. */
+/** Matriz de trazabilidad con cobertura, huecos y celdas seleccionables; editable en la autoría (24-15). */
 export function TraceMatrix(props: TraceMatrixProps) {
   const { matrix, coverage, highlights, selection, retiredIds, onSelectCell, onSelectRow } = props;
+  const { editable, onAddRelation, onRemoveRelation, removableIds } = props;
+  const editing = editable === true;
   const t = useT();
   const [onlyGaps, setOnlyGaps] = useState(false);
   const tableRef = useRef<HTMLTableElement | null>(null);
@@ -331,6 +406,99 @@ export function TraceMatrix(props: TraceMatrixProps) {
                       const selected = selectedCell === key;
                       const highlighted = !selected && highlights.cells.has(key);
                       const gap = row.huecos.includes(gapCode(c));
+                      if (editing) {
+                        // Edición: el botón de la celda (selección) sin chips dentro; los chips con «Quitar» y
+                        // «Añadir» van a su lado, para no anidar botones.
+                        return (
+                          <td key={c} style={bodyCell}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "0 0 6px" }}>
+                              <button
+                                type="button"
+                                data-r={r}
+                                data-c={ci + 1}
+                                aria-pressed={selected}
+                                onClick={() => onSelectCell(row.id, c)}
+                                className={FOCUS_RING}
+                                style={{
+                                  width: "100%",
+                                  minHeight: 32,
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  alignItems: "flex-start",
+                                  gap: 2,
+                                  padding: "4px 8px",
+                                  border: selected ? `2px solid ${SEL_BORDER}` : "2px solid transparent",
+                                  background: selected ? SEL_BG : highlighted ? HL_BG : gap ? TONES.warning.emphasis?.bg : "transparent",
+                                  color: "var(--ink-primary)",
+                                  textAlign: "left",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <span className="sr-only">
+                                  {t("systems.trace.matrix.cellAria", { requirement: row.id, column: columnLabel(c), n: entries.length })}
+                                </span>
+                                <span style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                                  {entries.length > 0 ? t("systems.trace.matrix.count", { n: entries.length }) : t("systems.common.none")}
+                                </span>
+                                {gap ? (
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: TONES.warning.text }}>
+                                    <CircleAlert size={13} aria-hidden="true" />
+                                    {t(`systems.trace.matrix.gap.${gapCode(c)}`)}
+                                  </span>
+                                ) : null}
+                                {highlighted ? <span className="sr-only">{t("systems.trace.matrix.highlighted")}</span> : null}
+                              </button>
+                              {entries.length > 0 ? (
+                                <span style={{ display: "flex", flexDirection: "column", gap: 4, padding: "0 8px" }}>
+                                  {entries.map((e, ei) => (
+                                    <EditableEntry
+                                      key={`${e.seccion}\u0000${e.id}\u0000${ei}`}
+                                      entry={e}
+                                      label={traceSectionLabel(t, e.seccion)}
+                                      notCounted={notCounted}
+                                      removable={
+                                        onRemoveRelation !== undefined &&
+                                        e.relacion_id !== null &&
+                                        e.origen !== "implicita" &&
+                                        (removableIds === undefined || removableIds.has(e.relacion_id))
+                                      }
+                                      onRemove={(id) => onRemoveRelation?.(id)}
+                                    />
+                                  ))}
+                                </span>
+                              ) : null}
+                              {onAddRelation ? (
+                                <span style={{ padding: "0 8px" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => onAddRelation(row.id, COLUMN_RELATION_TYPE[c], c)}
+                                    aria-label={t("systems.form.relations.matrix.addAria", {
+                                      type: t(`systems.trace.relationType.${COLUMN_RELATION_TYPE[c]}`),
+                                      requirement: row.id,
+                                      column: columnLabel(c),
+                                    })}
+                                    className={`inline-flex items-center ${FOCUS_RING}`}
+                                    style={{
+                                      gap: 4,
+                                      minHeight: 28,
+                                      padding: "0 8px",
+                                      borderRadius: 8,
+                                      border: "1px dashed var(--sys-control-border, #2C3746)",
+                                      background: "transparent",
+                                      color: "var(--ink-muted)",
+                                      fontSize: 12,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    <Plus size={12} aria-hidden="true" />
+                                    {t("systems.form.relations.matrix.add")}
+                                  </button>
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                        );
+                      }
                       return (
                         <td key={c} style={bodyCell}>
                           <button

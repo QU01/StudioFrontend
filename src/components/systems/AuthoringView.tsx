@@ -101,6 +101,7 @@ import { FormDecisionsSection } from "./FormDecisionsSection";
 import { FormInterfacesSection } from "./FormInterfacesSection";
 import { FormMissionSection } from "./FormMissionSection";
 import { FormMoesSection } from "./FormMoesSection";
+import { FormHookContractsSection } from "./FormHookContractsSection";
 import { FormNeedsSection } from "./FormNeedsSection";
 import { FormRelationsSection } from "./FormRelationsSection";
 import { FormRequirementsSection } from "./FormRequirementsSection";
@@ -769,11 +770,12 @@ export function AuthoringView({
       cards = card(<FormDecisionsSection {...sectionProps} />);
       break;
     case 13:
-      // Fase 24 (24-15): «Trazabilidad», relaciones tipadas explícitas con la matriz editable. La tarjeta de
-      // los contratos de los hooks (24-16) va debajo, en este mismo paso.
+      // Fase 24: «Trazabilidad», relaciones tipadas explícitas con la matriz editable (24-15) y, debajo, los
+      // contratos de los hooks con la propuesta del análisis del servidor (24-16, D-487/D-488).
       cards = (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           {card(<FormRelationsSection {...sectionProps} />)}
+          {card(<FormHookContractsSection {...sectionProps} />)}
         </div>
       );
       break;

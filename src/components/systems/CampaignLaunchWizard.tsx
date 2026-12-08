@@ -31,6 +31,7 @@ import type {
 import { Notice } from "@/components/phy/ui";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SYS_SELECT_STYLE } from "./GateRail";
+import { CampaignPreflight } from "./CampaignPreflight";
 import { FOCUS_RING, SysButton } from "./ui";
 
 const MONO = "var(--quasar-font-mono)";
@@ -704,6 +705,8 @@ export function CampaignLaunchWizard({
     const goReason = !launchable ? t("systems.launch.notLaunchable") : !allAccepted ? t("systems.launch.acceptHint") : null;
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        {/* Prevuelo (24-14, D-489): sólo informa; no cambia la petición, el plan ni el lanzamiento. */}
+        <CampaignPreflight name={name} version={version} active />
         <span
           style={{
             alignSelf: "flex-start",

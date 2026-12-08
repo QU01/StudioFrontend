@@ -44,6 +44,7 @@ import type {
 import { Notice } from "@/components/phy/ui";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SYS_SELECT_STYLE } from "./GateRail";
+import { CampaignPreflight } from "./CampaignPreflight";
 import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
 
 /** Cadencia del sondeo (la de `CampaignsPanel`; local para no importar en círculo). */
@@ -554,6 +555,8 @@ function MultipointWizard({
 
       {plan ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }} data-multipoint-plan="">
+          {/* Prevuelo (24-14, D-489): sólo informa; no cambia la petición, el plan ni el lanzamiento. */}
+          <CampaignPreflight name={name} version={version} active />
           {typeof plan.plan_hash === "string" && plan.plan_hash ? (
             <span style={monoStyle}>{t("systems.multipoint.planHash", { hash: plan.plan_hash.slice(0, 12) })}</span>
           ) : null}

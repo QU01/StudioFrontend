@@ -70,6 +70,10 @@ import type {
   DiffSectionName,
   Finding,
   FunctionFlowJson,
+  HookContractJson,
+  HookIndeterminate,
+  HookIoEntry,
+  HookSignal,
   NeedJson,
   SystemDiff,
   SystemSpecJson,
@@ -929,6 +933,183 @@ export function blankHookSignalValues(): HookSignalValues {
 
 export function blankHookContractValues(): HookContractValues {
   return { hook: "allocation_src", inputs: [], outputs: [], descripcion: "" };
+}
+
+// ── Propuesta del análisis de un hook → contrato declarado (fase 24, 24-16; D-487, D-488) ─────────────
+//
+// La propuesta (`HookIoEntry.propuesta`, `hook_io.propose_contract`) nunca entra sola en el borrador: el
+// paso «Trazabilidad» llama a estas funciones sólo desde la acción del ingeniero (A3: un contrato presente
+// es la confirmación). Son puras: sin DOM, sin red y sin reloj (salvo `newRowKey` para filas nuevas).
+
+/** Comodín de un contenedor indeterminado (`hook_io.COMODIN`, A15). */
+export const HOOK_WILDCARD = "*";
+
+/** Lado del contrato: `inputs` (lo que lee el hook) u `outputs` (lo que escribe). */
+export type HookContractSide = "inputs" | "outputs";
+
+/** Id del DOM de la tarjeta de un hook en el paso 13 (destino de «Ir al campo» de `hook_sin_contrato`). */
+export function hookCardDomId(hook: string): string {
+  return fieldDomId("hook_contracts", `hook-${hook}`, "card");
+}
+
+/** Valores de formulario de una señal del servidor (`null` → `""`, que nunca sale como `""`). */
+function signalValuesOf(s: HookSignal): HookSignalValues {
+  const txt = (v: unknown) => (typeof v === "string" ? v : "");
+  return { tipo: txt(s.tipo), ref: txt(s.ref), node_id: txt(s.node_id), unidad: txt(s.unidad), descripcion: txt(s.descripcion) };
+}
+
+/** Identidad de una señal para fusionar: tipo, ref y nodo (el sentido lo da la lista). */
+function signalIdentity(v: { tipo: string; ref: string; node_id: string }): string {
+  return JSON.stringify([v.tipo, v.ref.trim(), v.node_id.trim()]);
+}
+
+function newSignalRow(values: HookSignalValues): FormRow<HookSignalValues> {
+  return { key: newRowKey("hs"), original: null, values };
+}
+
+/** Sustituye (o añade al final) el PRIMER contrato del hook, que es el que manda en el servidor. */
+function withContract(form: SystemForm, hook: string, row: FormRow<HookContractValues>): SystemForm {
+  const at = form.hookContracts.findIndex((r) => r.values.hook === hook);
+  const hookContracts = at < 0 ? [...form.hookContracts, row] : form.hookContracts.map((r, i) => (i === at ? row : r));
+  return { ...form, hookContracts };
+}
+
+/**
+ * «Usar la propuesta»: el contrato de `hook` queda con exactamente las entradas y salidas de `proposal`.
+ * Se conservan la clave de la fila del contrato, su original y la descripción que escribió el ingeniero
+ * (si estaba vacía, la de la propuesta); una señal propuesta que ya estaba declarada reutiliza la clave y
+ * el original de su fila, con los valores de la propuesta. Sin propuesta (hook sin código) devuelve `form`.
+ */
+export function applyHookProposal(form: SystemForm, hook: string, proposal: HookContractJson | null): SystemForm {
+  if (!proposal) return form;
+  const current = form.hookContracts.find((r) => r.values.hook === hook) ?? null;
+  const side = (list: HookSignal[], existing: FormRow<HookSignalValues>[]): FormRow<HookSignalValues>[] => {
+    const pool = [...existing];
+    return (list ?? []).map((s) => {
+      const values = signalValuesOf(s);
+      const at = pool.findIndex((r) => signalIdentity(r.values) === signalIdentity(values));
+      if (at < 0) return newSignalRow(values);
+      const [reused] = pool.splice(at, 1);
+      return { key: reused.key, original: reused.original, values };
+    });
+  };
+  const values: HookContractValues = {
+    hook,
+    inputs: side(proposal.inputs, current?.values.inputs ?? []),
+    outputs: side(proposal.outputs, current?.values.outputs ?? []),
+    descripcion: current && current.values.descripcion.trim() !== "" ? current.values.descripcion : (proposal.descripcion ?? ""),
+  };
+  const row: FormRow<HookContractValues> = current
+    ? { key: current.key, original: current.original, values }
+    : { key: newRowKey("hc"), original: null, values };
+  return withContract(form, hook, row);
+}
+
+/**
+ * «Añadir lo que falta»: suma al contrato de `hook` las señales propuestas que no tiene (misma lista, tipo,
+ * ref y nodo), al final y en el orden de la propuesta; nunca quita ni reescribe una fila. Si no añade nada
+ * devuelve `form` tal cual (aplicarla dos veces no cambia nada la segunda). Sin contrato, crea uno con lo
+ * propuesto y la descripción de la propuesta.
+ */
+export function mergeHookProposal(form: SystemForm, hook: string, proposal: HookContractJson | null): SystemForm {
+  if (!proposal) return form;
+  const current = form.hookContracts.find((r) => r.values.hook === hook) ?? null;
+  const missing = (list: HookSignal[], existing: FormRow<HookSignalValues>[]): FormRow<HookSignalValues>[] => {
+    const seen = new Set(existing.map((r) => signalIdentity(r.values)));
+    const out: FormRow<HookSignalValues>[] = [];
+    for (const s of list ?? []) {
+      const values = signalValuesOf(s);
+      const id = signalIdentity(values);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(newSignalRow(values));
+    }
+    return out;
+  };
+  const addIn = missing(proposal.inputs, current?.values.inputs ?? []);
+  const addOut = missing(proposal.outputs, current?.values.outputs ?? []);
+  if (addIn.length === 0 && addOut.length === 0) return form;
+  if (!current) {
+    return withContract(form, hook, {
+      key: newRowKey("hc"),
+      original: null,
+      values: { hook, inputs: addIn, outputs: addOut, descripcion: proposal.descripcion ?? "" },
+    });
+  }
+  return withContract(form, hook, {
+    ...current,
+    values: { ...current.values, inputs: [...current.values.inputs, ...addIn], outputs: [...current.values.outputs, ...addOut] },
+  });
+}
+
+/** Huecos entre el contrato del formulario y el análisis del servidor de un hook. */
+export interface HookContractGaps {
+  /** Lecturas o escrituras determinadas que ninguna fila cubre (con `sentido`). */
+  missingCertain: HookSignal[];
+  /** Lecturas probables (coincidencia literal) que ninguna fila cubre. */
+  missingProbable: HookSignal[];
+  /** Accesos indeterminados sin comodín de su contenedor en el lado de su `sentido`. */
+  uncovered: HookIndeterminate[];
+  /** Filas declaradas que el análisis no encuentra en el código (ni por un acceso indeterminado). */
+  notFound: { direction: HookContractSide; row: FormRow<HookSignalValues> }[];
+}
+
+interface DeclaredSignal {
+  tipo: string;
+  ref: string;
+  node: string | null;
+}
+
+/**
+ * Ayuda de lectura del paso 13: lo que falta y lo que sobra en las filas del contrato frente a la fila del
+ * servidor del hook (`HookIoEntry.analisis`). Usa la misma cobertura que `hook_io._cubre`,
+ * `_cubre_contenedor` y `_usada`: un comodín (`*`) cubre su contenedor y una fila sin nodo vale para
+ * cualquier nodo. No decide nada: la completitud y los hallazgos son del servidor (A2, T-24-64). Un hook
+ * sin código no tiene nada que comparar. `contract` `null` = sin contrato.
+ */
+export function hookContractGaps(
+  contract: Pick<HookContractValues, "inputs" | "outputs"> | null,
+  entry: HookIoEntry,
+): HookContractGaps {
+  const gaps: HookContractGaps = { missingCertain: [], missingProbable: [], uncovered: [], notFound: [] };
+  if (!entry.tiene_codigo) return gaps;
+  const analysis = entry.analisis ?? {};
+  const signals: Record<HookContractSide, HookSignal[]> = {
+    inputs: Array.isArray(analysis.lecturas) ? analysis.lecturas : [],
+    outputs: Array.isArray(analysis.escrituras) ? analysis.escrituras : [],
+  };
+  const indeterminate = Array.isArray(analysis.indeterminados) ? analysis.indeterminados : [];
+  const declaredOf = (r: FormRow<HookSignalValues>): DeclaredSignal => ({
+    tipo: r.values.tipo,
+    ref: r.values.ref.trim(),
+    node: r.values.node_id.trim() || null,
+  });
+  const covers = (d: DeclaredSignal, tipo: unknown, ref: unknown, node: string | null) =>
+    d.tipo === tipo && (d.ref === HOOK_WILDCARD || d.ref === ref) && (d.node === null || d.node === node);
+  const coversContainer = (d: DeclaredSignal, i: HookIndeterminate) =>
+    d.tipo === i.contenedor.tipo && d.ref === HOOK_WILDCARD && (d.node === null || d.node === (i.contenedor.node_id ?? null));
+  for (const side of ["inputs", "outputs"] as const) {
+    const rows = contract ? contract[side] : [];
+    const decl = rows.map(declaredOf);
+    const sentido = side === "inputs" ? "entrada" : "salida";
+    const indet = indeterminate.filter((i) => (i.sentido ?? "entrada") === sentido);
+    for (const s of signals[side]) {
+      const node = s.node_id ?? null;
+      if (decl.some((d) => covers(d, s.tipo, s.ref, node))) continue;
+      (s.certeza === "determinada" ? gaps.missingCertain : gaps.missingProbable).push({ ...s, sentido });
+    }
+    for (const i of indet) {
+      if (!decl.some((d) => coversContainer(d, i))) gaps.uncovered.push(i);
+    }
+    rows.forEach((row, at) => {
+      const d = decl[at];
+      const used =
+        signals[side].some((s) => covers(d, s.tipo, s.ref, s.node_id ?? null)) ||
+        indet.some((i) => i.contenedor.tipo === d.tipo && (i.contenedor.node_id == null || d.node === null || d.node === i.contenedor.node_id));
+      if (!used) gaps.notFound.push({ direction: side, row });
+    });
+  }
+  return gaps;
 }
 
 export function blankLogicalElementValues(): LogicalElementValues {
@@ -2777,6 +2958,21 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   // Fase 24: `relations[REL-1].target_id`, `relations.0` (forma), `hook_contracts[allocation_src]`, una señal
   // (`hook_contracts[allocation_src].inputs.1.unidad`) y la sección entera. El servidor nombra la fila por su
   // id o su hook entre corchetes; un id que el formulario ya no tiene sigue siendo del paso 13, sin fila.
+  // 24-16: `hook_sin_contrato` nombra el hook a secas (`allocation_src`); lleva a la tarjeta del hook en el
+  // paso 13 (exista o no ya su contrato), que es donde se confirma (D-488).
+  if (c === "allocation_src" || c === "integration_src") {
+    const row = form.hookContracts.find((r) => r.values.hook === c) ?? null;
+    return {
+      step: SECTION_STEP.hook_contracts,
+      section: "hook_contracts",
+      rowKey: row?.key ?? null,
+      subRowKey: null,
+      field: null,
+      domId: hookCardDomId(c),
+      label: c,
+    };
+  }
+
   const tm = /^(relations|hook_contracts)(.*)$/.exec(c);
   if (tm) {
     const section: "relations" | "hook_contracts" = tm[1] === "relations" ? "relations" : "hook_contracts";

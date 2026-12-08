@@ -299,6 +299,25 @@ export interface SystemSpecJson {
   // 2.0, fase 23 (SYS-56): modos de operación y transiciones.
   modes?: SystemModeJson[];
   mode_transitions?: ModeTransitionJson[];
+  // 2.0, fase 24 (SYS-60, SYS-61): relaciones tipadas explícitas y contratos de los hooks. Las
+  // implícitas no se escriben nunca aquí: el servidor las deriva al leer (D-482).
+  relations?: TypedRelationJson[];
+  hook_contracts?: HookContractJson[];
+  [key: string]: unknown;
+}
+
+/**
+ * Relación tipada explícita (`TypedRelation` de `qse_core/spec20.py`). `source_section` y
+ * `target_section` sólo hacen falta cuando dos secciones repiten el id; vacías no se escriben.
+ */
+export interface TypedRelationJson {
+  id: string;
+  tipo: RelationType | string;
+  source_id: string;
+  target_id: string;
+  source_section?: string | null;
+  target_section?: string | null;
+  rationale?: string;
   [key: string]: unknown;
 }
 
@@ -1182,7 +1201,10 @@ export type DiffSectionName =
   | "integration_steps"
   // 2.0, fase 23
   | "modes"
-  | "mode_transitions";
+  | "mode_transitions"
+  // 2.0, fase 24 (`qse_core.diff`: relaciones por id, contratos por hook)
+  | "relations"
+  | "hook_contracts";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */

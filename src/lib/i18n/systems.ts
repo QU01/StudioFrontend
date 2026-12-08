@@ -239,6 +239,7 @@ export const systemsEn = {
       verifications: "Verification cases",
       decisions: "Decisions",
       architecture: "Functional and logical architecture",
+      traceability: "Traceability",
       review: "Review",
     },
     add: "Add {item}",
@@ -993,6 +994,8 @@ export const systemsEn = {
     integration_steps: "Integration sequence",
     modes: "Modes",
     mode_transitions: "Mode transitions",
+    relations: "Typed relations",
+    hook_contracts: "Hook contracts",
   },
   rules: rulesEn,
   n2: {
@@ -2063,6 +2066,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
       verifications: "Casos de verificación",
       decisions: "Decisiones",
       architecture: "Arquitectura funcional y lógica",
+      traceability: "Trazabilidad",
       review: "Revisión",
     },
     add: "Añadir {item}",
@@ -2817,6 +2821,8 @@ export const systemsEs: Widen<typeof systemsEn> = {
     integration_steps: "Secuencia de integración",
     modes: "Modos",
     mode_transitions: "Transiciones entre modos",
+    relations: "Relaciones tipadas",
+    hook_contracts: "Contratos de los hooks",
   },
   rules: {
     sin_necesidades: "La baseline no declara ninguna necesidad vigente",

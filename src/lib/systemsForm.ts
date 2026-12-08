@@ -54,6 +54,16 @@
 // número vacío o no finito sale `null` para que el servidor lo rechace) y sus magnitudes, filas como las
 // de una hoja sin modelo. El borrador pasa a `schema: 6` (`draftV5toV6` saca las dos secciones de
 // `specExtras` y deja intactas las de las fases 24–26).
+//
+// Trazabilidad tipada (fase 24, 24-15; SYS-60, SYS-61, D-482..D-484, D-488): `relations` (las relaciones
+// EXPLÍCITAS; las implícitas las deriva el servidor al leer y nunca se escriben) y `hook_contracts` (con
+// sus señales `inputs`/`outputs` como subfilas) van en un paso propio, «Trazabilidad» (13), antes de la
+// revisión, que pasa al 14. Una sección de extremo (`source_section`, `target_section`) o un `node_id` /
+// `unidad` de una señal vacíos no salen como `""`: se omiten (o quedan `null` si el original traía
+// `null`). Una fila sin id, tipo o extremo se conserva y sale tal cual: el borrador puede estar incompleto
+// y el servidor la juzga (A14). El borrador pasa a `schema: 7` (`draftV6toV7` saca las dos secciones de
+// `specExtras`); las secciones de las fases 25–26 (`variants`, `lifecycle`…) siguen viajando en
+// `specExtras`.
 
 import type {
   DecisionJson,
@@ -69,13 +79,16 @@ import type {
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
-/** Paso de la revisión: el último (13 en 2.0 desde la fase 21; 12 en §S2′). */
-export const REVIEW_STEP = 13 as const;
+/** Paso de la revisión: el último (14 en 2.0 desde la fase 24; 13 desde la fase 21; 12 en §S2′). */
+export const REVIEW_STEP = 14 as const;
+
+/** Paso «Trazabilidad» (fase 24): relaciones tipadas explícitas y contratos de los hooks. */
+export const TRACEABILITY_STEP = 13 as const;
 
 /** Pasos de la vista 1.1 (fase 19); sólo se conserva el tipo. */
 export type FormStep11 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
-export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 export type FormSection11 =
   | "general"
   | "tree"
@@ -103,7 +116,10 @@ export type FormSection20 =
   | "integration_steps"
   // Fase 23: modos y transiciones (paso 5, con los escenarios).
   | "modes"
-  | "mode_transitions";
+  | "mode_transitions"
+  // Fase 24: relaciones tipadas explícitas y contratos de los hooks (paso 13, «Trazabilidad»).
+  | "relations"
+  | "hook_contracts";
 
 export type FormStep = FormStep20;
 export type FormSection = FormSection20;
@@ -134,6 +150,8 @@ export const SECTION_STEP: Record<FormSection, FormStep> = {
   verifications: 10,
   validations: 11,
   decisions: 12,
+  relations: 13,
+  hook_contracts: 13,
 };
 
 export interface FormRow<T> {
@@ -421,6 +439,43 @@ export interface TransitionValues {
 export type ModeRow = FormRow<ModeValues>;
 export type TransitionRow = FormRow<TransitionValues>;
 
+/**
+ * Relación tipada EXPLÍCITA (2.0, fase 24; `TypedRelation`). Las secciones de extremo `""` = sin
+ * declarar (no salen). Ningún campo es obligatorio en el cliente: el servidor juzga la fila (A14, D-488).
+ */
+export interface RelationValues {
+  id: string;
+  /** Uno de `RELATION_TYPES` (los cinco de D-483 primero); otro texto llega tal cual al servidor. */
+  tipo: string;
+  source_id: string;
+  source_section: string;
+  target_id: string;
+  target_section: string;
+  rationale: string;
+}
+
+/** Señal que un hook lee o escribe (`HookSignal`). `node_id` y `unidad` `""` = sin declarar. */
+export interface HookSignalValues {
+  /** `parametro`, `qoi`, `salida` o `derivado`. */
+  tipo: string;
+  ref: string;
+  node_id: string;
+  unidad: string;
+  descripcion: string;
+}
+
+/** Contrato de un hook (`HookContract`): lo que declara leer y escribir. */
+export interface HookContractValues {
+  /** `allocation_src` o `integration_src`. */
+  hook: string;
+  inputs: FormRow<HookSignalValues>[];
+  outputs: FormRow<HookSignalValues>[];
+  descripcion: string;
+}
+
+export type RelationRow = FormRow<RelationValues>;
+export type HookContractRow = FormRow<HookContractValues>;
+
 export interface ValidationCaseValues {
   id: string;
   need_ids: string[];
@@ -516,6 +571,11 @@ export interface SystemForm {
   // 2.0, fase 23
   modes: FormRow<ModeValues>[];
   mode_transitions: FormRow<TransitionValues>[];
+  // 2.0, fase 24
+  /** Relaciones tipadas explícitas (`relations`). */
+  relations: FormRow<RelationValues>[];
+  /** Contratos de los hooks (`hook_contracts`). */
+  hookContracts: FormRow<HookContractValues>[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -660,7 +720,12 @@ const EDITED_SPEC = [
   "integration_steps",
   "modes",
   "mode_transitions",
+  "relations",
+  "hook_contracts",
 ] as const;
+const EDITED_RELATION = ["id", "tipo", "source_id", "target_id", "source_section", "target_section", "rationale"] as const;
+const EDITED_HOOK_CONTRACT = ["hook", "inputs", "outputs", "descripcion"] as const;
+const EDITED_HOOK_SIGNAL = ["tipo", "ref", "node_id", "unidad", "descripcion"] as const;
 const EDITED_NEED = [
   "id",
   "texto",
@@ -853,6 +918,19 @@ export function blankTransitionValues(): TransitionValues {
   return { id: "", from_mode: "", to_mode: "", trigger: "", guard: "", descripcion: "" };
 }
 
+/** Relación nueva: `deriva`, el primero de los cinco tipos de D-483. */
+export function blankRelationValues(): RelationValues {
+  return { id: "", tipo: "deriva", source_id: "", source_section: "", target_id: "", target_section: "", rationale: "" };
+}
+
+export function blankHookSignalValues(): HookSignalValues {
+  return { tipo: "parametro", ref: "", node_id: "", unidad: "", descripcion: "" };
+}
+
+export function blankHookContractValues(): HookContractValues {
+  return { hook: "allocation_src", inputs: [], outputs: [], descripcion: "" };
+}
+
 export function blankLogicalElementValues(): LogicalElementValues {
   return { id: "", nombre: "", descripcion: "", parent_id: "", owner: "", estado: "propuesto" };
 }
@@ -958,6 +1036,11 @@ export function nextModeId(rows: readonly FormRow<{ id: string }>[]): string {
 /** Id libre para una transición nueva (`TRN-NNN`). */
 export function nextTransitionId(rows: readonly FormRow<{ id: string }>[]): string {
   return nextPrefixedId("TRN", rows.map((r) => r.values.id));
+}
+
+/** Id libre para una relación nueva (`REL-NNN`). */
+export function nextRelationId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("REL", rows.map((r) => r.values.id));
 }
 
 /**
@@ -1088,6 +1171,8 @@ export function emptyForm(): SystemForm {
     integration_steps: [],
     modes: [],
     mode_transitions: [],
+    relations: [],
+    hookContracts: [],
     specExtras: {},
     specKeys: [],
   };
@@ -1456,6 +1541,49 @@ function transitionRows(list: unknown): FormRow<TransitionValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `tr${i}`, original: o, values: transitionValues(o) }));
 }
 
+function relationValues(o: Obj): RelationValues {
+  return {
+    id: str(o.id),
+    tipo: str(o.tipo),
+    source_id: str(o.source_id),
+    source_section: str(o.source_section),
+    target_id: str(o.target_id),
+    target_section: str(o.target_section),
+    rationale: str(o.rationale),
+  };
+}
+
+function hookSignalValues(o: Obj): HookSignalValues {
+  return {
+    tipo: str(o.tipo),
+    ref: str(o.ref),
+    node_id: str(o.node_id),
+    unidad: str(o.unidad),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function hookSignalRows(list: unknown, prefix: string): FormRow<HookSignalValues>[] {
+  return rowsOf(list).map((o, j) => ({ key: `${prefix}${j}`, original: o, values: hookSignalValues(o) }));
+}
+
+function hookContractValues(o: Obj, prefix = "hc"): HookContractValues {
+  return {
+    hook: str(o.hook),
+    inputs: hookSignalRows(o.inputs, `${prefix}i`),
+    outputs: hookSignalRows(o.outputs, `${prefix}o`),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function relationRows(list: unknown): FormRow<RelationValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `rl${i}`, original: o, values: relationValues(o) }));
+}
+
+function hookContractRows(list: unknown): FormRow<HookContractValues>[] {
+  return rowsOf(list).map((o, i) => ({ key: `hc${i}`, original: o, values: hookContractValues(o, `hc${i}`) }));
+}
+
 function needRows(list: unknown): FormRow<NeedValues>[] {
   return rowsOf(list).map((o, i) => ({ key: `n${i}`, original: o, values: needValues(o) }));
 }
@@ -1560,6 +1688,8 @@ export function formFromSpec(
     integration_steps: integrationRows(s.integration_steps),
     modes: modeRows(s.modes),
     mode_transitions: transitionRows(s.mode_transitions),
+    relations: relationRows(s.relations),
+    hookContracts: hookContractRows(s.hook_contracts),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -1826,6 +1956,70 @@ function transitionOut(row: FormRow<TransitionValues>): Obj {
   return out;
 }
 
+/**
+ * Referencia opcional (fase 24: sección de un extremo, `node_id` o `unidad` de una señal). Con texto se
+ * escribe; vacía nunca sale como `""`: queda `null` si el original traía `null` (ida y vuelta) y si no, la
+ * clave no aparece (también en una fila nueva).
+ */
+function putOptionalRef(out: Obj, key: string, value: string, original: Obj | null): void {
+  if (value.trim() !== "") {
+    out[key] = value;
+    return;
+  }
+  if (original && key in original && original[key] === null) {
+    out[key] = null;
+    return;
+  }
+  delete out[key];
+}
+
+/** Texto con valor por defecto `""` (`rationale`, `descripcion`): vacío sólo aparece si el original traía la clave. */
+function putText(out: Obj, key: string, value: string, original: Obj | null): void {
+  if (value === "" && !(original && key in original)) {
+    delete out[key];
+    return;
+  }
+  out[key] = value;
+}
+
+function relationOut(row: FormRow<RelationValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  // Id, tipo y extremos salen tal cual, también vacíos: una fila a medias la juzga el servidor (D-488).
+  put(out, "id", v.id, o);
+  put(out, "tipo", v.tipo, o);
+  put(out, "source_id", v.source_id, o);
+  put(out, "target_id", v.target_id, o);
+  putOptionalRef(out, "source_section", v.source_section, o);
+  putOptionalRef(out, "target_section", v.target_section, o);
+  putText(out, "rationale", v.rationale, o);
+  return out;
+}
+
+function hookSignalOut(row: FormRow<HookSignalValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "tipo", v.tipo, o);
+  put(out, "ref", v.ref, o);
+  putOptionalRef(out, "node_id", v.node_id, o);
+  putOptionalRef(out, "unidad", v.unidad, o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
+function hookContractOut(row: FormRow<HookContractValues>): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "hook", v.hook, o);
+  put(out, "inputs", v.inputs.map(hookSignalOut), o);
+  put(out, "outputs", v.outputs.map(hookSignalOut), o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
 function logicalElementOut(row: FormRow<LogicalElementValues>): Obj {
   const o = row.original;
   const v = row.values;
@@ -2054,6 +2248,9 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
     put(out, "integration_steps", form.integration_steps.map(integrationOut), keys);
     put(out, "modes", form.modes.map(modeOut), keys);
     put(out, "mode_transitions", form.mode_transitions.map(transitionOut), keys);
+    // Fase 24: sólo las relaciones EXPLÍCITAS; las implícitas las deriva el servidor al leer (D-482).
+    put(out, "relations", form.relations.map(relationOut), keys);
+    put(out, "hook_contracts", form.hookContracts.map(hookContractOut), keys);
   }
   return out as SystemSpecJson;
 }
@@ -2086,6 +2283,9 @@ export interface PreservedFields {
   // 2.0, fase 23
   modes: Record<string, string[]>;
   mode_transitions: Record<string, string[]>;
+  // 2.0, fase 24
+  relations: Record<string, string[]>;
+  hook_contracts: Record<string, string[]>;
 }
 
 /** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
@@ -2122,6 +2322,8 @@ export function preservedFields(form: SystemForm): PreservedFields {
     integration_steps: {},
     modes: {},
     mode_transitions: {},
+    relations: {},
+    hook_contracts: {},
   };
   const setRow =(bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
@@ -2202,6 +2404,14 @@ export function preservedFields(form: SystemForm): PreservedFields {
     setRow(res.modes, row.key, list);
   }
   for (const row of form.mode_transitions) setRow(res.mode_transitions, row.key, extraKeys(row.original, EDITED_TRANSITION));
+  for (const row of form.relations) setRow(res.relations, row.key, extraKeys(row.original, EDITED_RELATION));
+  for (const row of form.hookContracts) {
+    const list = extraKeys(row.original, EDITED_HOOK_CONTRACT);
+    for (const [side, rows] of [["inputs", row.values.inputs], ["outputs", row.values.outputs]] as const) {
+      for (const sr of rows) list.push(...extraKeys(sr.original, EDITED_HOOK_SIGNAL).map((k) => `${side}[${sr.values.ref}].${k}`));
+    }
+    setRow(res.hook_contracts, row.key, list);
+  }
   return res;
 }
 
@@ -2462,6 +2672,8 @@ const SECTION_OF: Record<string, Exclude<FormSection, "general">> = {
   integration_steps: "integration_steps",
   modes: "modes",
   mode_transitions: "mode_transitions",
+  relations: "relations",
+  hook_contracts: "hook_contracts",
 };
 
 /** Campo de una hoja sin modelo o de una magnitud: `source.pagina` → `pagina`, `source` → `cita`. */
@@ -2560,6 +2772,45 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
   // es del paso 5 aunque no tenga fila.
   if (c === "modes" || c === "mode_transitions") {
     return { step: SECTION_STEP[c], section: c, rowKey: null, subRowKey: null, field: null, domId: null, label: "" };
+  }
+
+  // Fase 24: `relations[REL-1].target_id`, `relations.0` (forma), `hook_contracts[allocation_src]`, una señal
+  // (`hook_contracts[allocation_src].inputs.1.unidad`) y la sección entera. El servidor nombra la fila por su
+  // id o su hook entre corchetes; un id que el formulario ya no tiene sigue siendo del paso 13, sin fila.
+  const tm = /^(relations|hook_contracts)(.*)$/.exec(c);
+  if (tm) {
+    const section: "relations" | "hook_contracts" = tm[1] === "relations" ? "relations" : "hook_contracts";
+    const step = SECTION_STEP[section];
+    const bare = (label: string): FieldLocation => ({ step, section, rowKey: null, subRowKey: null, field: null, domId: null, label });
+    if (tm[2] === "") return bare("");
+    const sel = takeSelector(tm[2]);
+    if (!sel) return null;
+    const at = (rowKey: string, subRowKey: string | null, field: string | null, domField: string, parts: string[]): FieldLocation => ({
+      step,
+      section,
+      rowKey,
+      subRowKey,
+      field,
+      domId: fieldDomId(section, subRowKey ?? rowKey, field ?? domField),
+      label: [...parts, field].filter((p): p is string => !!p).join(" › "),
+    });
+    if (section === "relations") {
+      const row = pick(form.relations, sel, (r) => r.values.id);
+      if (!row) return bare(sel.id ?? "");
+      return at(row.key, null, mapRowField(sel.tail, EDITED_RELATION, false), "id", [row.values.id]);
+    }
+    const row = pick(form.hookContracts, sel, (r) => r.values.hook);
+    if (!row) return bare(sel.id ?? "");
+    const head = sel.tail.split(".")[0];
+    if (head === "inputs" || head === "outputs") {
+      const ss = takeSelector(sel.tail.slice(head.length));
+      const sr = ss ? pick(row.values[head], ss, (r) => r.values.ref) : null;
+      if (ss && sr) {
+        return at(row.key, sr.key, mapRowField(ss.tail, EDITED_HOOK_SIGNAL, false), "ref", [row.values.hook, sr.values.ref]);
+      }
+      return at(row.key, null, head, head, [row.values.hook]);
+    }
+    return at(row.key, null, mapRowField(sel.tail, EDITED_HOOK_CONTRACT, false), "hook", [row.values.hook]);
   }
 
   const m =
@@ -2755,8 +3006,8 @@ export function serverDraftTarget(mode: AuthoringMode): { name: string; baseVers
   return { name: mode.name, baseVersion: null };
 }
 
-/** Versión del sobre del borrador local (6 desde la fase 23: modos y transiciones). */
-export const DRAFT_SCHEMA = 6 as const;
+/** Versión del sobre del borrador local (7 desde la fase 24: relaciones y contratos de los hooks). */
+export const DRAFT_SCHEMA = 7 as const;
 
 export function serializeDraft(form: SystemForm): string {
   return JSON.stringify({ schema: DRAFT_SCHEMA, form });
@@ -2764,7 +3015,7 @@ export function serializeDraft(form: SystemForm): string {
 
 /**
  * Sobre del borrador local (`localStorage`) con la revisión del borrador del servidor de la que parte
- * el formulario (FE-CR-01, D-464): `{schema: 6, form, server_rev}`. `serverRev` es `null` en el modo
+ * el formulario (FE-CR-01, D-464): `{schema: 7, form, server_rev}`. `serverRev` es `null` en el modo
  * `new` (no hay borrador del servidor) y `0` cuando el formulario no parte de ningún borrador del
  * servidor. La comprobación de cambios sin guardar sigue comparando sólo `serializeDraft(form)`, así que
  * añadir `server_rev` no marca como sucio un formulario sin cambios.
@@ -2936,6 +3187,24 @@ export function draftV5toV6(f: Record<string, unknown>): Record<string, unknown>
   };
 }
 
+/**
+ * Formulario de un borrador `schema: 6` (anterior a la fase 24) con la forma del 7. Nada se pierde: las
+ * relaciones explícitas y los contratos de los hooks iban en `specExtras` tal cual y de ahí salen las filas
+ * (como en `formFromSpec`); sin ellos, las dos listas quedan vacías. Las secciones de las fases 25–26
+ * (`variants`, `lifecycle`…) siguen en `specExtras`. No es idempotente una vez editadas las filas: un
+ * borrador que ya es `schema: 7` no pasa por aquí.
+ */
+export function draftV6toV7(f: Record<string, unknown>): Record<string, unknown> {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const { relations, hook_contracts, ...specExtras } = extras;
+  return {
+    ...f,
+    specExtras: isObj(f.specExtras) ? specExtras : f.specExtras,
+    relations: relationRows(relations),
+    hookContracts: hookContractRows(hook_contracts),
+  };
+}
+
 /** Parámetros de una hoja del borrador: lista de `{clave: texto, valor: escalar}`, o `null`. */
 function draftParams(list: unknown): ExternalParamEntry[] | null {
   if (!Array.isArray(list)) return null;
@@ -3000,8 +3269,8 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16, T-20-20, T-21-18, T-23-18). Un `schema: 1` a `5` se migra en cadena al leerlo
- * (1 → 2 → 3 → 4 → 5 → 6); uno que ya es 6 se valida tal cual, sin volver a migrarlo. Un borrador es siempre
+ * (T-19-16, T-20-20, T-21-18, T-23-18, T-24-59). Un `schema: 1` a `6` se migra en cadena al leerlo
+ * (1 → 2 → 3 → 4 → 5 → 6 → 7); uno que ya es 7 se valida tal cual, sin volver a migrarlo. Un borrador es siempre
  * de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la conversión no
  * inventa contenido (D-394, D-411), tampoco un tipo de flujo (D-448).
  */
@@ -3014,13 +3283,14 @@ export function parseDraft(text: string): SystemForm | null {
   }
   if (!isObj(data) || !isObj(data.form)) return null;
   const schema = data.schema;
-  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5 && schema !== 6) return null;
+  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5 && schema !== 6 && schema !== 7) return null;
   let f: Obj = data.form;
   if (schema === 1) f = draftV1toV2(f);
   if (schema <= 2) f = draftV2toV3(f);
   if (schema <= 3) f = draftV3toV4(f);
   if (schema <= 4) f = draftV4toV5(f);
   if (schema <= 5) f = draftV5toV6(f);
+  if (schema <= 6) f = draftV6toV7(f);
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -3072,6 +3342,14 @@ export function parseDraft(text: string): SystemForm | null {
   });
   const mode_transitions = draftRows(f.mode_transitions, blankTransitionValues, transitionValues);
   if (!modes || !mode_transitions) return null;
+  // Fase 24: las señales de un contrato son subfilas con su original (objetos, no textos).
+  const relations = draftRows(f.relations, blankRelationValues, relationValues);
+  const signals = (l: unknown) => draftRows(l, blankHookSignalValues, hookSignalValues);
+  const hookContracts = draftRows(f.hookContracts, blankHookContractValues, (o) => hookContractValues(o), {
+    inputs: signals,
+    outputs: signals,
+  });
+  if (!relations || !hookContracts) return null;
   return {
     registryName,
     version,
@@ -3098,6 +3376,8 @@ export function parseDraft(text: string): SystemForm | null {
     integration_steps,
     modes,
     mode_transitions,
+    relations,
+    hookContracts,
     specExtras,
     specKeys,
   };
@@ -3151,6 +3431,8 @@ const SECTIONS_20: readonly string[] = [
   "integration_steps",
   "modes",
   "mode_transitions",
+  "relations",
+  "hook_contracts",
 ];
 
 /**
@@ -3178,6 +3460,8 @@ const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "verifications", key: "verifications" },
   { section: "validations", key: "validations" },
   { section: "decisions", key: "decisions" },
+  { section: "relations", key: "relations" },
+  { section: "hook_contracts", key: "hook_contracts" },
   { section: "risks", key: "risks" },
   { section: "qois_sistema", key: "qois_sistema" },
 ];
@@ -3189,8 +3473,15 @@ function isMissionChange(campo: string): boolean {
 
 function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   const rows = rowsOf(spec ? (spec as Obj)[key] : null);
+  // Un contrato de hook se empareja por `hook` (`qse_core.diff`) y se nombra por su descripción.
+  if (key === "hook_contracts") {
+    const contract = rows.find((r) => r.hook === id);
+    return contract ? str(contract.descripcion) : "";
+  }
   const row = rows.find((r) => r.id === id) ?? rows.find((r) => r.nombre === id);
   if (!row) return "";
+  // Una relación tampoco tiene nombre: se nombra por sus extremos y su tipo.
+  if (key === "relations") return `${str(row.source_id)} → ${str(row.target_id)} · ${str(row.tipo)}`;
   // Una asignación de arquitectura no tiene nombre: se nombra por sus extremos.
   if (key === "allocations_arch") return `${str(row.source_id)} → ${str(row.target_id)}`;
   // Una transición tampoco: se nombra por sus modos y su disparador.

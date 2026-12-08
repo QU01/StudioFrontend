@@ -98,6 +98,9 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   // 2.0, fase 23
   modes: "systems.sections.modes",
   mode_transitions: "systems.sections.mode_transitions",
+  // 2.0, fase 24
+  relations: "systems.sections.relations",
+  hook_contracts: "systems.sections.hook_contracts",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };

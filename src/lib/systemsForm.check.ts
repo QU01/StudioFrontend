@@ -1118,6 +1118,9 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
     integration_steps: [],
     modes: [],
     mode_transitions: [],
+    // Fase 24: como los modos, salen vacías en un sistema nuevo.
+    relations: [],
+    hook_contracts: [],
   });
 }
 

@@ -21,7 +21,10 @@ export interface AuthoringStep {
   warnings?: number;
 }
 
-/** Los 13 pasos de la autoría 2.0 (§S2′ de 20-UI-SPEC; la arquitectura en el 7 desde la fase 21). */
+/**
+ * Los 14 pasos de la autoría 2.0 (§S2′ de 20-UI-SPEC; la arquitectura en el 7 desde la fase 21 y la
+ * trazabilidad en el 13 desde la fase 24).
+ */
 const STEP_LABEL: Record<FormStep, string> = {
   1: "systems.form.steps.tree",
   2: "systems.form.steps.mission",
@@ -35,6 +38,7 @@ const STEP_LABEL: Record<FormStep, string> = {
   10: "systems.form.steps.verifications",
   11: "systems.form.steps.validations",
   12: "systems.form.steps.decisions",
+  13: "systems.form.steps.traceability",
   [REVIEW_STEP]: "systems.form.steps.review",
 };
 

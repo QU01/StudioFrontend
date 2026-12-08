@@ -26,6 +26,8 @@
 //   guarda su camino: el grafo pasa a enseñar los nodos del camino y sus vecinos de la vista ya cargada, con
 //   los pasos numerados (`path` de TraceGraphCanvas). Quitar la selección quita el camino. Debajo, el estado
 //   de los contratos de los hooks de la vista cargada.
+// - 24-17 (D-493): al final, `InterchangeCard` con las descargas SysML v2 (.sysml y .kpar) y el informe de
+//   cobertura de la exportación.
 // - Todo texto del servidor o de la spec se pinta como texto de React, nunca como HTML (T-24-53).
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -60,6 +62,7 @@ import type {
 import { Skeleton } from "@/components/ui/skeleton";
 import { HookContractsStatus } from "./HookContractsStatus";
 import { ImpactView } from "./ImpactView";
+import { InterchangeCard } from "./InterchangeCard";
 import { TRACE_GRAPH_MAX_NODES, TraceGraphCanvas, traceEndpointLabel, traceRelationSentence } from "./TraceGraphCanvas";
 import { TraceMatrix } from "./TraceMatrix";
 import { FOCUS_RING, SysButton, SysCard, TONES } from "./ui";
@@ -798,7 +801,8 @@ export function TraceabilityPanel({ name, version, spec }: TraceabilityPanelProp
         ── Vistas siguientes de la fase ──
         24-14: la vista de impacto (D-486, D-497) entrega con «Abrir en el grafo» el camino de
         `impactPathHighlights` que el panel pasa a TraceGraphCanvas (`path`), y el estado de los contratos de
-        los hooks (D-488). 24-16 monta aquí la tarjeta de intercambio ReqIF / SysML.
+        los hooks (D-488). 24-17 monta debajo la tarjeta de intercambio SysML v2 con su informe de cobertura
+        (D-493); la importación ReqIF vive en la autoría (paso 6).
       */}
       <ImpactView
         key={impactTarget ? traceKey(impactTarget.seccion, impactTarget.id) : "\u0000ninguno"}
@@ -814,6 +818,7 @@ export function TraceabilityPanel({ name, version, spec }: TraceabilityPanelProp
         onClose={closeImpact}
       />
       <HookContractsStatus hooks={overview.hooks} />
+      <InterchangeCard name={name} version={version} />
     </div>
   );
 }

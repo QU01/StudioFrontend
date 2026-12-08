@@ -466,6 +466,16 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
 
   const selectedNodeKey = selection?.kind === "elemento" ? traceKey(selection.seccion, selection.id) : null;
   const selectedRelationKey = selection?.kind === "relacion" ? selection.key : null;
+  // D-485: con el hilo dibujado y la raíz seleccionada se enseña el hilo entero, sin atenuar ninguno de sus
+  // nodos (el resaltado de la raíz sólo cubre sus aristas directas). Otra selección dentro del hilo sí atenúa
+  // el resto; la matriz conserva siempre el resaltado completo de la selección.
+  const rootSelected =
+    grouped !== null &&
+    threadRoot !== null &&
+    selection?.kind === "elemento" &&
+    selection.seccion === threadRoot.seccion &&
+    selection.id === threadRoot.id;
+  const canvasHighlights = rootSelected ? { nodes: new Set<string>(), relations: new Set<string>(), cells: highlights.cells } : highlights;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -616,7 +626,7 @@ export function TraceabilityPanel({ name, version }: TraceabilityPanelProps) {
                 nodes={drawn.nodes}
                 relations={drawn.relations}
                 groups={grouped?.groups ?? []}
-                highlights={highlights}
+                highlights={canvasHighlights}
                 selectedNodeKey={selectedNodeKey}
                 selectedRelationKey={selectedRelationKey}
                 onSelectNode={onSelectNode}

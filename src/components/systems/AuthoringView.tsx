@@ -55,6 +55,12 @@
 //     guardar, o sin borrador aún en `draft-new`, ofrece «Guardar borrador») y, tras aplicar, recarga el
 //     borrador del servidor con `reload()`. Si quedaban cambios sin guardar, el borrador local parte de la
 //     revisión anterior y sale el aviso de borrador desfasado de siempre.
+//   · Borrador de la orden (fase 25, 25-18, D-515): el modo `{ kind: "order", name, version, crId }` edita el
+//     carril propio de una orden aprobada (`/{name}/changes/{crId}/draft`) sobre su base efectiva `version`: se
+//     lee con `getEcoDraft` (sin borrador, el formulario parte de la base), se guarda con `saveEcoDraft` y se
+//     descarta con `deleteEcoDraft`, con el mismo `expected_rev` que el borrador de la base. Nunca se lee ni se
+//     escribe el borrador de la base: «Importar ReqIF» (que escribe en él) no se ofrece y, al publicar, sólo se
+//     descarta el carril de la orden. Un PUT con `contraste_obsoleto` avisa de que hay que volver a contrastar.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -66,11 +72,14 @@ import { compareSemver } from "@/lib/domainModels";
 import { useT } from "@/lib/i18n";
 import {
   SystemsApiError,
+  deleteEcoDraft,
   deleteSystemDraft,
+  getEcoDraft,
   getSystemDraft,
   getSystemVersion,
   getSystemsCatalog,
   migrateSpec,
+  saveEcoDraft,
   saveSystemDraft,
 } from "@/lib/systems";
 import {
@@ -98,7 +107,7 @@ import {
   type SystemForm,
 } from "@/lib/systemsForm";
 import { isSpec20 } from "@/lib/systemsModel";
-import type { PublishSuccess, SystemDraftRecord, SystemSpecJson } from "@/lib/systemsTypes";
+import type { EcoDraftRecord, PublishSuccess, SystemDraftRecord, SystemSpecJson } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FormArchitectureSection } from "./FormArchitectureSection";
 import { FormBudgetsSection } from "./FormBudgetsSection";
@@ -158,8 +167,15 @@ type Ready = {
   serverDraft: ServerDraftInfo | null;
   /** `draft-new` sin borrador en el servidor (404): el formulario empieza vacío con ese nombre. */
   draftNotFound: boolean;
+  /** Modo `order`: la orden, la base sobre la que se escribió su borrador y su base efectiva; `null` si no. */
+  order: OrderInfo | null;
 };
 type ServerDraftInfo = { rev: number; preparadoPor: string[] };
+/**
+ * Contexto del carril de la orden (D-515): `draftBase` es la `base_version` del borrador guardado (`null` sin
+ * borrador) y `effectiveBase` la base efectiva de la orden; si difieren, el borrador está por rebasar.
+ */
+type OrderInfo = { crId: string; draftBase: string | null; effectiveBase: string };
 type State =
   | { phase: "loading" }
   /**
@@ -179,8 +195,22 @@ function readServerDraft(name: string, baseVersion: string | null): Promise<Draf
   );
 }
 
-function draftInfo(draft: SystemDraftRecord): ServerDraftInfo {
-  return { rev: draft.rev, preparadoPor: Array.isArray(draft.preparado_por) ? draft.preparado_por : [] };
+type OrderDraftRead = { ok: true; draft: EcoDraftRecord | null } | { ok: false };
+
+/**
+ * Lectura del borrador de la orden: `null` sólo con 404 `borrador_inexistente` (`getEcoDraft`); cualquier otro
+ * fallo (también `solicitud_inexistente`) es `ok: false`, nunca un formulario abierto sobre una orden no leída.
+ */
+function readOrderDraft(name: string, crId: string): Promise<OrderDraftRead> {
+  return getEcoDraft(name, crId).then(
+    (draft) => ({ ok: true as const, draft }),
+    () => ({ ok: false as const }),
+  );
+}
+
+/** El borrador de la orden no lleva `preparado_por`: queda vacío. */
+function draftInfo(draft: { rev: number; preparado_por?: unknown }): ServerDraftInfo {
+  return { rev: draft.rev, preparadoPor: Array.isArray(draft.preparado_por) ? (draft.preparado_por as string[]) : [] };
 }
 
 function storageKey(mode: AuthoringMode): string {
@@ -240,6 +270,7 @@ function initialState(mode: AuthoringMode): State {
     baseRev: null,
     serverDraft: null,
     draftNotFound: false,
+    order: null,
   };
 }
 
@@ -316,6 +347,56 @@ async function loadCopy(name: string, version: string): Promise<State> {
     baseRev: draft ? draft.rev : 0,
     serverDraft: draft ? draftInfo(draft) : null,
     draftNotFound: false,
+    order: null,
+  };
+}
+
+/**
+ * Borrador propio de la orden `crId` sobre su base efectiva `version` (D-515). Como `loadCopy`, pero el
+ * borrador sale del carril de la orden (`getEcoDraft`) y nunca del de la base: sin borrador (404
+ * `borrador_inexistente`) el formulario parte de la versión publicada `version`; si no se pudo leer, error con
+ * `draftLoadFailed`. La referencia de origen es siempre la base efectiva, que es la `base_version` que
+ * publicar bajo la orden tiene que declarar.
+ */
+async function loadOrder(name: string, version: string, crId: string): Promise<State> {
+  const [doc, catalog, draftRead] = await Promise.all([
+    getSystemVersion(name, version),
+    getSystemsCatalog(true).catch(() => null),
+    readOrderDraft(name, crId),
+  ]);
+  if (!draftRead.ok) return { phase: "error", migrateError: null, draftLoadFailed: true };
+  if (!doc) return { phase: "error", migrateError: null, draftLoadFailed: false };
+  const draft = draftRead.draft;
+  const source = draft ? draft.spec : doc.spec;
+  const migrate = !isSpec20(source);
+  const fromVersion = source.sys_schema_version || "1.0";
+  // GFE-WR-02: el borrador de la orden tampoco recibe puertos implícitos por detrás.
+  const converted = await as20(source, !draft);
+  if ("error" in converted) return { phase: "error", migrateError: converted.error, draftLoadFailed: false };
+  const versions = catalog?.find((s) => s.name === name)?.versiones ?? [];
+  const publishedAt = versions.find((v) => v.version === version)?.published_at ?? null;
+  const initial = formFromSpec(
+    converted.spec,
+    { version, sha256: doc.sha256, publishedAt },
+    name,
+    nextVersion(version, versions.map((v) => v.version)),
+  );
+  return {
+    phase: "ready",
+    initial,
+    form: initial,
+    baseSpec: doc.spec,
+    migratedFrom: migrate && !draft ? { v: version, from: fromVersion } : null,
+    implicitPortsFrom: converted.implicitPorts ? version : null,
+    pendingDraft: readDraft(authoringStorageKey({ kind: "order", name, version, crId })),
+    baseRev: draft ? draft.rev : 0,
+    serverDraft: draft ? draftInfo(draft) : null,
+    draftNotFound: false,
+    order: {
+      crId,
+      draftBase: draft ? draft.base_version : null,
+      effectiveBase: draft?.base_efectiva ?? version,
+    },
   };
 }
 
@@ -341,6 +422,7 @@ async function loadDraftNew(name: string): Promise<State> {
       baseRev: 0,
       serverDraft: null,
       draftNotFound: true,
+      order: null,
     };
   }
   // GFE-WR-02: el borrador del servidor nunca recibe puertos implícitos por detrás.
@@ -358,6 +440,7 @@ async function loadDraftNew(name: string): Promise<State> {
     baseRev: draft.rev,
     serverDraft: draftInfo(draft),
     draftNotFound: false,
+    order: null,
   };
 }
 
@@ -385,17 +468,28 @@ export function AuthoringView({
   const [serverDiscardOpen, setServerDiscardOpen] = useState(false);
   // «Importar ReqIF» (24-17): el diálogo se monta sólo abierto, así cada apertura empieza de cero.
   const [reqifOpen, setReqifOpen] = useState(false);
+  // Modo `order`: el último guardado del carril avisó de que el contraste de la orden ya no vale.
+  const [contrastStale, setContrastStale] = useState(false);
 
   // Copia: versión de origen exacta + catálogo con retiradas (para la versión propuesta) + borrador
-  // del servidor. `draft-new`: sólo el borrador del servidor del sistema sin versión publicada.
+  // del servidor. `draft-new`: sólo el borrador del servidor del sistema sin versión publicada. `order`: la
+  // base efectiva publicada + el borrador de la orden (nunca el de la base).
   const modeKind = mode.kind;
   const modeName = mode.kind === "new" ? null : mode.name;
-  const copyVersion = mode.kind === "copy" ? mode.version : null;
+  // Versión publicada de partida: la copiada en `copy` y la base efectiva de la orden en `order`.
+  const copyVersion = mode.kind === "copy" || mode.kind === "order" ? mode.version : null;
+  const orderCrId = mode.kind === "order" ? mode.crId : null;
+  const isOrder = target !== null && target.crId !== undefined;
   useEffect(() => {
     if (modeName === null) return;
-    if (modeKind === "copy" && copyVersion === null) return;
+    if ((modeKind === "copy" || modeKind === "order") && copyVersion === null) return;
     let alive = true;
-    const load = modeKind === "copy" && copyVersion !== null ? loadCopy(modeName, copyVersion) : loadDraftNew(modeName);
+    const load =
+      modeKind === "order" && copyVersion !== null && orderCrId !== null
+        ? loadOrder(modeName, copyVersion, orderCrId)
+        : modeKind === "copy" && copyVersion !== null
+          ? loadCopy(modeName, copyVersion)
+          : loadDraftNew(modeName);
     void load
       .then((next) => {
         if (alive) setState(next);
@@ -406,11 +500,12 @@ export function AuthoringView({
     return () => {
       alive = false;
     };
-  }, [modeKind, modeName, copyVersion, reloadTick]);
+  }, [modeKind, modeName, copyVersion, orderCrId, reloadTick]);
 
   /** Vuelve a leer el modo (publicada / borrador del servidor) desde cero. */
   const reload = () => {
     setDraftConflict(false);
+    setContrastStale(false);
     setState({ phase: "loading" });
     setReloadTick((n) => n + 1);
   };
@@ -515,24 +610,47 @@ export function AuthoringView({
   const saveServerDraft = async () => {
     if (target === null || !form || draftSaving) return;
     const sent = form;
+    const spec = specFromForm(sent);
+    const expectedRev = ready?.baseRev ?? 0;
     setDraftSaving(true);
     try {
-      const saved = await saveSystemDraft(target.name, target.baseVersion, specFromForm(sent), ready?.baseRev ?? 0);
+      // Modo `order`: SÓLO el carril de la orden (D-515); el borrador de la base no se toca.
+      const saved: SystemDraftRecord | EcoDraftRecord =
+        target.crId !== undefined
+          ? await saveEcoDraft(target.name, target.crId, spec, expectedRev)
+          : await saveSystemDraft(target.name, target.baseVersion, spec, expectedRev);
+      const orderBase = "cr_id" in saved ? saved.base_version : null;
       // Lo enviado pasa a ser el punto de partida: el guardado local borra su clave solo si no queda
       // nada sin guardar (lo editado durante el guardado sigue contando como cambio) y, si queda, la
       // guarda con la nueva revisión de partida.
       setState((s) =>
         s.phase === "ready"
-          ? { ...s, initial: sent, baseRev: saved.rev, serverDraft: draftInfo(saved), draftNotFound: false }
+          ? {
+              ...s,
+              initial: sent,
+              baseRev: saved.rev,
+              serverDraft: draftInfo(saved),
+              draftNotFound: false,
+              order: s.order && orderBase !== null ? { ...s.order, draftBase: orderBase } : s.order,
+            }
           : s,
       );
       setDraftConflict(false);
       toast.success(t("systems.form.draftSync.saved", { rev: saved.rev }));
+      // PUT del carril sobre una orden contrastada: el contraste anterior ya no sirve para publicar.
+      if ("cr_id" in saved && saved.contraste_obsoleto === true) {
+        setContrastStale(true);
+        toast.warning(t("systems.changes.orderDraft.contrastStale"));
+      }
     } catch (err) {
       if (err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto") {
         // El formulario no se toca; el borrador local ya guarda las ediciones y, tras recargar, se
         // ofrecen con el aviso de borrador pendiente.
         setDraftConflict(true);
+      } else if (err instanceof SystemsApiError && err.status === 409 && err.code === "orden_no_editable") {
+        toast.error(t("systems.changes.orderDraft.notEditable"));
+      } else if (err instanceof SystemsApiError && err.status === 409 && err.code === "orden_de_otra_base") {
+        toast.error(t("systems.changes.orderDraft.otherBaseSave"));
       } else {
         toast.error(t("systems.form.draftSync.saveFailed"));
       }
@@ -550,7 +668,8 @@ export function AuthoringView({
     if (target === null) return;
     setServerDiscardOpen(false);
     try {
-      await deleteSystemDraft(target.name, target.baseVersion, ready?.baseRev ?? 0);
+      if (target.crId !== undefined) await deleteEcoDraft(target.name, target.crId, ready?.baseRev ?? 0);
+      else await deleteSystemDraft(target.name, target.baseVersion, ready?.baseRev ?? 0);
       toast.success(t("systems.form.draftSync.discarded"));
       // Recarga: la versión publicada en `copy`, el formulario vacío con su nombre en `draft-new`.
       reload();
@@ -566,9 +685,15 @@ export function AuthoringView({
   // Tras publicar, el borrador del servidor de la versión reemplazada sobra (sin esperarlo, como el
   // espejo de ReviewView), pero sólo si sigue en la revisión de la que parte lo publicado (`baseRev`,
   // FE-WR-01, D-464, T-22-46): si QUO u otra pestaña lo cambió después, 409 y se conserva con un aviso.
+  // Modo `order`: se descarta SÓLO el carril de la orden ya publicada, con la misma regla de `expected_rev`;
+  // nunca el borrador de la base, que puede ser de otra persona o de QUO.
   const handlePublished = (data: PublishSuccess) => {
     if (target !== null) {
-      void deleteSystemDraft(target.name, target.baseVersion, ready?.baseRev ?? 0).catch((err: unknown) => {
+      const discard =
+        target.crId !== undefined
+          ? deleteEcoDraft(target.name, target.crId, ready?.baseRev ?? 0)
+          : deleteSystemDraft(target.name, target.baseVersion, ready?.baseRev ?? 0);
+      void discard.catch((err: unknown) => {
         if (err instanceof SystemsApiError && err.status === 409 && err.code === "borrador_conflicto") {
           toast.warning(t("systems.form.draftSync.keptNewer"));
         } else {
@@ -719,6 +844,12 @@ export function AuthoringView({
           {t("systems.form.copiedFrom", { v: form.origin.version, sha: form.origin.sha256.slice(0, 12) })}
         </p>
       ) : null}
+      {ready?.order ? (
+        // Modo `order` (D-515): de qué orden es el borrador y sobre qué base efectiva.
+        <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--ink-primary)", margin: "8px 0 0", maxWidth: 820 }}>
+          {t("systems.changes.orderDraft.banner", { id: ready.order.crId, v: ready.order.effectiveBase })}
+        </p>
+      ) : null}
     </div>
   );
 
@@ -758,9 +889,9 @@ export function AuthoringView({
       break;
     case 6:
       // 24-17: «Importar ReqIF» encima de los requisitos, sólo con destino de borrador del servidor (la
-      // importación compara contra él y escribe en él).
+      // importación compara contra él y escribe en él). No en `order`: escribiría el borrador de la base.
       cards =
-        target !== null ? (
+        target !== null && !isOrder ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div className="flex flex-wrap items-center justify-between" style={{ gap: 12 }}>
               <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--ink-muted)", margin: 0, maxWidth: 720 }}>
@@ -901,6 +1032,27 @@ export function AuthoringView({
               <Notice tone="info">{t("systems.form.implicitPorts20", { v: ready.implicitPortsFrom })}</Notice>
             ) : null}
             {ready?.draftNotFound ? <Notice tone="info">{t("systems.form.draftSync.notFound")}</Notice> : null}
+            {ready?.order ? (
+              // Carril de la orden (D-515): avisos de borrador aún sin crear, de rebase pendiente y de contraste.
+              <>
+                {ready.serverDraft === null ? (
+                  <Notice tone="info">
+                    {t("systems.changes.orderDraft.notFound", { id: ready.order.crId, v: ready.order.effectiveBase })}
+                  </Notice>
+                ) : null}
+                {ready.order.draftBase !== null && ready.order.draftBase !== ready.order.effectiveBase ? (
+                  <div role="alert">
+                    <Notice tone="warn">
+                      {t("systems.changes.orderDraft.otherBase", {
+                        from: ready.order.draftBase,
+                        to: ready.order.effectiveBase,
+                      })}
+                    </Notice>
+                  </div>
+                ) : null}
+                {contrastStale ? <Notice tone="warn">{t("systems.changes.orderDraft.contrastStale")}</Notice> : null}
+              </>
+            ) : null}
             {ready?.serverDraft && ready.serverDraft.preparadoPor.length > 0 ? (
               <Notice tone="info">
                 {t("systems.form.draftSync.preparedBy", { autor: ready.serverDraft.preparadoPor.join(", ") })}
@@ -954,7 +1106,7 @@ export function AuthoringView({
       </AuthoringFrame>
       {discardDialog}
       {serverDiscardDialog}
-      {reqifOpen && target !== null ? (
+      {reqifOpen && target !== null && !isOrder ? (
         <ReqifImportDialog
           open
           name={target.name}

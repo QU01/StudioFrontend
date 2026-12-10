@@ -2665,6 +2665,25 @@ export const systemsEn = {
       note:
         "Accepting only files the request and records the server's evaluation. Approving the order, contrasting its diff and publishing are done by a person in the Changes panel of «Technical management».",
     },
+    // 25-18: borrador propio de la orden en la autoría y publicación bajo la orden (D-498, D-499, D-515, D-521).
+    orderDraft: {
+      edit: "Edit the order draft",
+      editHint:
+        "The order has its own draft on base {v}. Edit it in the authoring form and save it; then contrast it here before publishing. Without a saved draft there is nothing to contrast.",
+      banner: "Draft of change order {id} on base {v}. «Save draft» writes only this order's draft: the base draft and other orders are not touched.",
+      notFound: "Order {id} has no draft yet: the form starts from base {v}, and «Save draft» creates it.",
+      otherBase:
+        "This draft was written on base {from}, but the order is now on {to}: rebase it from the Changes panel before saving or contrasting it.",
+      contrastStale: "Draft saved. The order had been contrasted: contrast it again before publishing.",
+      notEditable: "The order can no longer be edited (orden_no_editable): only an approved or contrasted order changes its draft.",
+      otherBaseSave: "The order is on another base (orden_de_otra_base): rebase its draft from the Changes panel.",
+      reviewReminder:
+        "Publishing under change order {id} on base {v}. The spec you publish must be exactly the draft you contrasted: if you changed anything after the contrast, save the draft and contrast it again.",
+      gateDetail: "Server: {message}",
+      backToOrder: "Back to order {id}",
+      fileRequest: "Open Technical management to file a change request",
+      openManagement: "Open Technical management",
+    },
     errors: {
       title: "The server did not accept the action",
       unknown: "Unexpected answer from the server.",
@@ -5355,6 +5374,25 @@ export const systemsEs: Widen<typeof systemsEn> = {
       ambiguous: "Referencias ambiguas",
       note:
         "Aceptar sólo registra la solicitud y la evaluación del servidor. Aprobar la orden, contrastar su diff y publicar los hace una persona en el panel «Cambios» de «Gestión técnica».",
+    },
+    // 25-18: borrador propio de la orden en la autoría y publicación bajo la orden (D-498, D-499, D-515, D-521).
+    orderDraft: {
+      edit: "Editar el borrador de la orden",
+      editHint:
+        "La orden tiene su propio borrador sobre la base {v}. Edítalo en el formulario de autoría y guárdalo; después contrástalo aquí antes de publicar. Sin un borrador guardado no hay nada que contrastar.",
+      banner: "Borrador de la orden de cambio {id} sobre la base {v}. «Guardar borrador» escribe sólo el borrador de esta orden: no toca el borrador de la base ni el de otras órdenes.",
+      notFound: "La orden {id} aún no tiene borrador: el formulario parte de la base {v} y «Guardar borrador» lo crea.",
+      otherBase:
+        "Este borrador se escribió sobre la base {from}, pero la orden está ahora sobre {to}: rebásalo desde el panel «Cambios» antes de guardarlo o contrastarlo.",
+      contrastStale: "Borrador guardado. La orden estaba contrastada: vuelve a contrastarla antes de publicar.",
+      notEditable: "La orden ya no se puede editar (orden_no_editable): sólo una orden aprobada o contrastada cambia su borrador.",
+      otherBaseSave: "La orden está sobre otra base (orden_de_otra_base): rebasa su borrador desde el panel «Cambios».",
+      reviewReminder:
+        "Publicas bajo la orden de cambio {id} sobre la base {v}. La spec que publicas tiene que ser exactamente el borrador que contrastaste: si cambiaste algo después del contraste, guarda el borrador y vuelve a contrastarlo.",
+      gateDetail: "Servidor: {message}",
+      backToOrder: "Volver a la orden {id}",
+      fileRequest: "Abrir Gestión técnica para registrar una solicitud de cambio",
+      openManagement: "Abrir Gestión técnica",
     },
     errors: {
       title: "El servidor no aceptó la acción",

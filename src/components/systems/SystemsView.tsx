@@ -24,6 +24,10 @@
 // sin publicar, borrador `_new`) abre `draft-new` con el nombre, nunca el formulario vacío de `new`,
 // que no leería el borrador del servidor. `nonce` va en la clave de montaje: reabrir un borrador que
 // QUO acaba de actualizar remonta la autoría y vuelve a pedirlo al servidor.
+//
+// Fase 25 (25-18, D-515): la autoría admite el modo `order` (borrador propio de una orden aprobada sobre su
+// base efectiva), con su propia clave de montaje por nombre y `crId`: cambiar de orden remonta el
+// formulario y nunca reutiliza el estado de otra orden ni de la copia de la base.
 
 import { useCallback, useEffect, useState } from "react";
 import { useSystemsNavigation, type SystemsOpenTarget } from "@/stores/systemsNavigation";
@@ -114,7 +118,9 @@ export function SystemsView({ active }: { active: boolean }) {
               ? "authoring:new"
               : route.mode.kind === "copy"
                 ? `authoring:${route.mode.name}@${route.mode.version}`
-                : `authoring:${route.mode.name}@_new`
+                : route.mode.kind === "order"
+                  ? `authoring:order:${route.mode.name}:${route.mode.crId}`
+                  : `authoring:${route.mode.name}@_new`
           }#${route.nonce ?? 0}`}
           mode={route.mode}
           onExit={() => setRoute({ screen: "catalog" })}

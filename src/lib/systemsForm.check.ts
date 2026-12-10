@@ -2324,6 +2324,28 @@ function toySpec22(): SystemSpecJson {
   assert.notEqual(formDraftKey({ ...emptyForm(), registryName: "demo" }), authoringStorageKey(modeDraftNew));
 }
 
+// Modo `order` (25-18, D-515): el borrador propio de una orden aprobada, con su clave local y su carril.
+{
+  const order: AuthoringMode = { kind: "order", name: "s", version: "1.1.0", crId: "CR-001" };
+  const otherOrder: AuthoringMode = { kind: "order", name: "s", version: "1.1.0", crId: "CR-002" };
+  const copy: AuthoringMode = { kind: "copy", name: "s", version: "1.1.0" };
+  const draftNew: AuthoringMode = { kind: "draft-new", name: "s" };
+  const key = authoringStorageKey(order);
+  // No pisa la copia de la misma base, ni el borrador `_new`, ni el sistema nuevo, ni otra orden.
+  assert.notEqual(key, authoringStorageKey(copy));
+  assert.notEqual(key, authoringStorageKey(draftNew));
+  assert.notEqual(key, authoringStorageKey({ kind: "new" }));
+  assert.notEqual(key, authoringStorageKey(otherOrder));
+  // Una orden reevaluada sobre otra base tampoco reutiliza la clave de la base anterior.
+  assert.notEqual(key, authoringStorageKey({ ...order, version: "1.2.0" }));
+  assert.notEqual(key, formDraftKey({ ...emptyForm(), registryName: "s" }));
+  assert.deepEqual(serverDraftTarget(order), { name: "s", baseVersion: "1.1.0", crId: "CR-001" });
+  // Los demás modos no ganan `crId`: siguen yendo al borrador de la base.
+  assert.deepEqual(serverDraftTarget(copy), { name: "s", baseVersion: "1.1.0" });
+  assert.deepEqual(serverDraftTarget(draftNew), { name: "s", baseVersion: null });
+  assert.equal(serverDraftTarget({ kind: "new" }), null);
+}
+
 // Sobre del borrador local con la revisión del servidor (22-22, FE-CR-01, D-464).
 {
   const form = load(toySpec20());

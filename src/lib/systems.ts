@@ -23,6 +23,16 @@ import type {
   CampaignRequest,
   CampaignStatus,
   CatalogSystem,
+  ChangeApproveRequest,
+  ChangeDetail,
+  ChangeElementRef,
+  ChangeEvaluationEntry,
+  ChangeFileRequest,
+  ChangeLedgerEntry,
+  ChangesListResponse,
+  ContrastPreview,
+  EcoDraftRecord,
+  EcoRebaseProposal,
   EvidenceEntry,
   ExternalBlobInfo,
   ExternalSignatureConfirm,
@@ -34,6 +44,9 @@ import type {
   ImpactResponse,
   IterationSummary,
   LaunchRequest,
+  LineageView,
+  MeasuresView,
+  Merge3Resolution,
   MigrateSpecResponse,
   MirrorVersion,
   MultipointCampaignBundle,
@@ -43,23 +56,33 @@ import type {
   MultipointLaunchRequest,
   MultipointLaunchResponse,
   N2Response,
+  PublishGateCode,
   PublishSuccess,
   ReqifApplyRequest,
   ReqifApplyResult,
   ReqifProposal,
+  ReviewEventRequest,
+  ReviewEvidenceKind,
+  ReviewsView,
   RiskEventEntry,
   RiskEventRequest,
   SysmlCoverage,
   SystemDraftRecord,
+  SystemLedgerEntry,
   SystemSchemaResponse,
   SystemSpecJson,
   SystemValidationResponse,
   SystemVersionResponse,
   TraceViewResponse,
+  TrackingView,
   ValidateResponse,
   ValidationEntry,
+  VariantUpdateProposal,
+  VariantView,
   Verdict,
   WaiverEntry,
+  WorkPackagesView,
+  WorkPackageState,
 } from "./systemsTypes";
 import type { VerdictSummary } from "./systemsModel";
 
@@ -392,10 +415,26 @@ export function migrateSpec10To11(spec: SystemSpecJson): Promise<MigrateSpecResp
   return migrateSpec(spec, "1.1");
 }
 
+/** Reglas 409 de la puerta de orden de cambio que `publishSystem` devuelve con su propio `code`. */
+const PUBLISH_GATE_409: ReadonlySet<string> = new Set<PublishGateCode>([
+  "requiere_orden_de_cambio",
+  "base_anterior_a_aprobacion",
+  "contraste_obsoleto",
+  "reevaluacion_requerida",
+  "orden_de_otra_base",
+]);
+
 export type PublishSystemResult =
   | { ok: true; data: PublishSuccess }
   | { validationErrors: Finding[]; warnings: Finding[] }
-  | { conflict: { code: "version_existente" | "conflicto" | "firma_externa_obsoleta"; detail: string } };
+  | {
+      conflict: {
+        code: "version_existente" | "conflicto" | "firma_externa_obsoleta" | PublishGateCode;
+        detail: string;
+        /** Regla del servidor tal cual (`null` si el detalle era texto). */
+        regla: string | null;
+      };
+    };
 
 /**
  * Publica `name@version` inmutable. 409 por versión existente o por corrupción del registro.
@@ -405,6 +444,12 @@ export type PublishSystemResult =
  * pierden: 409 `firma_externa_obsoleta` (un grupo cambió tras confirmarlo) es
  * `conflict.code === "firma_externa_obsoleta"`, y 422 `firma_externa_incompleta` llega como `Finding`
  * dentro de `validationErrors`.
+ *
+ * `options.changeOrderId` publica bajo una orden de cambio contrastada (fase 25, D-498, D-499) y viaja como
+ * `change_order_id`. Las reglas 409 de la puerta (P4b: `requiere_orden_de_cambio`,
+ * `base_anterior_a_aprobacion`, `contraste_obsoleto`, `reevaluacion_requerida`, `orden_de_otra_base`) llegan
+ * como `conflict.code` con esa regla; las 422 (`revision_sin_base`, `variante_origen_inexistente`), dentro de
+ * `validationErrors`.
  */
 export async function publishSystem(
   input: {
@@ -412,7 +457,11 @@ export async function publishSystem(
     version: string;
     spec: SystemSpecJson;
   },
-  options: { externalSignatures?: ExternalSignatureConfirm[]; baseVersion?: string | null } = {},
+  options: {
+    externalSignatures?: ExternalSignatureConfirm[];
+    baseVersion?: string | null;
+    changeOrderId?: string | null;
+  } = {},
 ): Promise<PublishSystemResult> {
   const body: Record<string, unknown> = {
     name: input.name,
@@ -432,6 +481,9 @@ export async function publishSystem(
   if (options.baseVersion !== undefined && options.baseVersion !== null) {
     body.base_version = options.baseVersion;
   }
+  if (options.changeOrderId) {
+    body.change_order_id = options.changeOrderId;
+  }
   const res = await postJson(`${BASE}/publish`, body);
   if (res.status === 422) {
     const d = await readDetail(res);
@@ -439,12 +491,16 @@ export async function publishSystem(
   }
   if (res.status === 409) {
     const d = await readDetail(res);
-    if (d.errors[0]?.regla === "firma_externa_obsoleta") {
-      return { conflict: { code: "firma_externa_obsoleta", detail: d.errors[0].mensaje } };
+    const regla = d.errors[0]?.regla ?? null;
+    if (regla === "firma_externa_obsoleta") {
+      return { conflict: { code: "firma_externa_obsoleta", detail: d.errors[0].mensaje, regla } };
+    }
+    if (regla !== null && PUBLISH_GATE_409.has(regla)) {
+      return { conflict: { code: regla as PublishGateCode, detail: d.errors[0].mensaje, regla } };
     }
     const detail = d.text ?? d.errors[0]?.mensaje ?? "";
     const code = detail.includes("ya está publicado") ? "version_existente" : "conflicto";
-    return { conflict: { code, detail } };
+    return { conflict: { code, detail, regla } };
   }
   if (!res.ok) throw await apiError(res);
   return { ok: true, data: (await res.json()) as PublishSuccess };
@@ -1298,6 +1354,379 @@ export async function approveBaseline(
   };
   if (body.nota) payload.nota = body.nota;
   return humanWrite<ApprovalEntry>(await postJson(`${versionUrl(name, version)}/approval`, payload));
+}
+
+// ── Gestión técnica (fase 25, SYS-64..SYS-68): cambios, variantes, linaje, hallazgos, paquetes y medidas ──
+//
+// Las lecturas son tolerantes (`null` sin sesión o con un fallo). Los actos humanos devuelven la unión de
+// `humanWrite` (200 `{ok, entry}`, 422 `{validationErrors}`, 409/403 `{conflict}`; el resto lanza
+// `SystemsApiError`, también los 404 de una solicitud, un hallazgo o un paquete inexistentes). Los datos
+// extra de un error viajan dentro del propio `Finding`: `elementos` en `orden_excedida`,
+// `base_borrador`/`base_efectiva` en `orden_de_otra_base`, `claves` en los cinco códigos de `merge3` y
+// `estado` en `orden_no_editable`/`orden_no_contrastable`. Ningún cuerpo lleva autor (D-301, T-25-1601):
+// cada cuerpo se arma campo a campo con las claves del contrato.
+
+/** `${BASE}/{name}/changes/{cr_id}` con los dos segmentos escapados. */
+function changeUrl(name: string, crId: string): string {
+  return `${BASE}/${encodeURIComponent(name)}/changes/${encodeURIComponent(crId)}`;
+}
+
+function refsBody(refs: readonly ChangeElementRef[]): ChangeElementRef[] {
+  return refs.map((r) => ({ seccion: r.seccion, id: r.id }));
+}
+
+/**
+ * Resoluciones de `merge3` para el servidor: `valor` sólo viaja con la elección `valor` y si la clave está
+ * (el servidor usa `exclude_unset`: sin la clave la discrepancia sigue abierta; `valor: null` quita el
+ * elemento). Se comprueba la clave, nunca la veracidad del valor (`0` y `null` son valores).
+ */
+function resolutionsBody(resoluciones: readonly Merge3Resolution[]): Merge3Resolution[] {
+  return resoluciones.map((r) =>
+    r.eleccion === "valor" && "valor" in r
+      ? { clave: r.clave, eleccion: r.eleccion, valor: r.valor }
+      : { clave: r.clave, eleccion: r.eleccion },
+  );
+}
+
+/** `GET /{name}/changes`: solicitudes con su estado reproducido y los avisos `cambio_estado_sin_registro`. */
+export function listChanges(name: string): Promise<ChangesListResponse | null> {
+  return getJson<ChangesListResponse>(`${BASE}/${encodeURIComponent(name)}/changes`);
+}
+
+/** `GET /{name}/changes/{cr_id}`: la solicitud y sus entradas del registro. */
+export function getChange(name: string, crId: string): Promise<ChangeDetail | null> {
+  return getJson<ChangeDetail>(changeUrl(name, crId));
+}
+
+/**
+ * Registra una solicitud de cambio (ECR) sobre una baseline publicada (`POST /{name}/changes`, D-498). 404
+ * `base_inexistente` lanza; 409 `solicitud_duplicada`; 422 `entrada_invalida`, `path_component`.
+ */
+export async function fileChangeRequest(
+  name: string,
+  body: ChangeFileRequest,
+): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  const payload: Record<string, unknown> = {
+    cr_id: body.cr_id,
+    titulo: body.titulo,
+    baseline_version: body.baseline_version,
+    ref_ids: refsBody(body.ref_ids),
+  };
+  if (body.descripcion) payload.descripcion = body.descripcion;
+  if (body.informe) payload.informe = body.informe;
+  return humanWrite<ChangeLedgerEntry>(await postJson(`${BASE}/${encodeURIComponent(name)}/changes`, payload));
+}
+
+/**
+ * Evalúa el impacto sobre la base efectiva (`POST /changes/{cr_id}/evaluate`): lo calcula el servidor; sólo
+ * una orden devuelta puede traer otros `refIds` (A-25-07). 409 `solicitud_no_evaluable`.
+ */
+export async function evaluateChange(
+  name: string,
+  crId: string,
+  refIds?: readonly ChangeElementRef[],
+): Promise<HumanWriteResult<ChangeEvaluationEntry>> {
+  const payload = refIds === undefined ? {} : { ref_ids: refsBody(refIds) };
+  return humanWrite<ChangeEvaluationEntry>(await postJson(`${changeUrl(name, crId)}/evaluate`, payload));
+}
+
+/**
+ * Aprueba la orden de cambio (ECO) sobre el impacto que vio la persona (`POST /changes/{cr_id}/approve`,
+ * D-498, D-500, D-518): dos llaves con `impacto_sha256`. Acto humano: no hay ninguna tool de agente que llegue
+ * aquí. 409 `orden_no_aprobable`, `impacto_obsoleto`; 422 `sha256_invalido`, `alcance_vacio`,
+ * `alcance_invalido`, `alcance_demasiado_grande`, `riesgo_aceptado_incompleto`.
+ */
+export async function approveChangeOrder(
+  name: string,
+  crId: string,
+  body: ChangeApproveRequest,
+): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  const payload: Record<string, unknown> = {
+    impacto_sha256: body.impacto_sha256,
+    alcance: refsBody(body.alcance),
+    riesgos_aceptados: (body.riesgos_aceptados ?? []).map((r) => ({
+      descripcion: r.descripcion,
+      justificacion: r.justificacion,
+      ...(r.seguimiento ? { seguimiento: r.seguimiento } : {}),
+    })),
+  };
+  if (body.nota) payload.nota = body.nota;
+  return humanWrite<ChangeLedgerEntry>(await postJson(`${changeUrl(name, crId)}/approve`, payload));
+}
+
+/** Rechaza la solicitud (terminal), con motivo opcional. 409 `orden_no_rechazable`. */
+export async function rejectChange(
+  name: string,
+  crId: string,
+  motivo: string | null = null,
+): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  return humanWrite<ChangeLedgerEntry>(await postJson(`${changeUrl(name, crId)}/reject`, motivo ? { motivo } : {}));
+}
+
+/** Devuelve a revisión una orden aprobada o contrastada; el motivo es obligatorio. 409 `orden_no_devolvible`. */
+export async function returnChange(name: string, crId: string, motivo: string): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  return humanWrite<ChangeLedgerEntry>(await postJson(`${changeUrl(name, crId)}/return`, { motivo }));
+}
+
+/**
+ * Reevalúa la orden sobre la cabeza del linaje de su base efectiva (`POST /changes/{cr_id}/reevaluate`,
+ * D-501); la cabeza la busca el servidor. 409 `reevaluacion_innecesaria`, `orden_no_reevaluable`.
+ */
+export async function reevaluateChange(name: string, crId: string): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  return humanWrite<ChangeLedgerEntry>(await postJson(`${changeUrl(name, crId)}/reevaluate`, {}));
+}
+
+/**
+ * Cierra la prueba pendiente de un riesgo aceptado tras publicar, con evidencia (multipart, como
+ * `addEvidence`). 409 `orden_no_publicada`, `seguimiento_cerrado`; 422 `seguimiento_sin_evidencia`,
+ * `evidencia_demasiado_grande`; 404 `seguimiento_inexistente` lanza.
+ */
+export async function closeFollowUp(
+  name: string,
+  crId: string,
+  riesgoId: string,
+  fields: { fichero: File | null; nota?: string | null },
+): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  const form = new FormData();
+  if (fields.nota) form.append("nota", fields.nota);
+  if (fields.fichero) form.append("fichero", fields.fichero, fields.fichero.name);
+  const res = await fetchWithAuth(`${changeUrl(name, crId)}/follow-ups/${encodeURIComponent(riesgoId)}`, {
+    method: "POST",
+    body: form,
+  });
+  return humanWrite<ChangeLedgerEntry>(res);
+}
+
+/**
+ * Borrador propio de la orden (`GET /changes/{cr_id}/draft`, D-515), con `base_efectiva`. Como el borrador de
+ * la base: 404 `borrador_inexistente` da `null`, y SÓLO ése; cualquier otro estado (también 404
+ * `solicitud_inexistente`) lanza `SystemsApiError`.
+ */
+export async function getEcoDraft(name: string, crId: string): Promise<EcoDraftRecord | null> {
+  const res = await fetchWithAuth(`${changeUrl(name, crId)}/draft`);
+  if (res.status === 200) return (await res.json()) as EcoDraftRecord;
+  const d = await readDetail(res);
+  if (res.status === 404 && d.errors[0]?.regla === "borrador_inexistente") return null;
+  throw await apiError(res, d);
+}
+
+/**
+ * Guarda el borrador de la orden sobre su base efectiva (`PUT`), con `expectedRev` obligatorio (el `rev`
+ * leído, o `0`). Todo lo que no es 200 lanza `SystemsApiError` con la primera regla en `code`:
+ * `orden_no_editable`, `orden_de_otra_base` (rebasar), `borrador_conflicto`, `borrador_ilegible`, 422 de forma.
+ * `contraste_obsoleto: true` en la respuesta avisa de que hay que volver a contrastar.
+ */
+export async function saveEcoDraft(
+  name: string,
+  crId: string,
+  spec: SystemSpecJson,
+  expectedRev: number,
+): Promise<EcoDraftRecord> {
+  const res = await fetchWithAuth(`${changeUrl(name, crId)}/draft`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ spec, expected_rev: expectedRev }),
+  });
+  if (res.status !== 200) throw await apiError(res);
+  return (await res.json()) as EcoDraftRecord;
+}
+
+/** Descarta el borrador de la orden si sigue en `expectedRev`; 409 `borrador_conflicto` lanza y no borra. */
+export async function deleteEcoDraft(name: string, crId: string, expectedRev: number): Promise<void> {
+  const query = `?expected_rev=${encodeURIComponent(String(expectedRev))}`;
+  const res = await fetchWithAuth(`${changeUrl(name, crId)}/draft${query}`, { method: "DELETE" });
+  if (res.status === 200 || res.status === 204) return;
+  throw await apiError(res);
+}
+
+/**
+ * Vista previa del contraste hacia `version` (`POST /changes/{cr_id}/contrast-preview`, D-499, D-518): el
+ * candidato exacto de la publicación, su diff y lo que queda fuera del alcance; no escribe nada. 409
+ * `orden_no_contrastable`, `orden_de_otra_base`, `version_existente`; 422 de la publicación.
+ */
+export async function contrastPreview(
+  name: string,
+  crId: string,
+  version: string,
+): Promise<HumanWriteResult<ContrastPreview>> {
+  return humanWrite<ContrastPreview>(await postJson(`${changeUrl(name, crId)}/contrast-preview`, { version }));
+}
+
+/**
+ * Confirma el contraste con los dos hashes de la vista previa (`POST /changes/{cr_id}/contrast`). 409
+ * `contraste_obsoleto` (volver a previsualizar) u `orden_excedida` (con `elementos`; la orden ya quedó
+ * devuelta); 422 `sha256_invalido`.
+ */
+export async function confirmContrast(
+  name: string,
+  crId: string,
+  body: { version: string; candidato_sha256: string; diff_sha256: string },
+): Promise<HumanWriteResult<ChangeLedgerEntry>> {
+  const payload = { version: body.version, candidato_sha256: body.candidato_sha256, diff_sha256: body.diff_sha256 };
+  return humanWrite<ChangeLedgerEntry>(await postJson(`${changeUrl(name, crId)}/contrast`, payload));
+}
+
+/**
+ * Propuesta del rebase a tres vías del borrador de la orden sobre su base efectiva (`POST
+ * /changes/{cr_id}/draft/rebase`, D-501); no escribe nada. 409 `orden_no_editable`, `rebase_innecesario`;
+ * 422 `esquema_incompatible`.
+ */
+export async function rebaseProposal(name: string, crId: string): Promise<HumanWriteResult<EcoRebaseProposal>> {
+  return humanWrite<EcoRebaseProposal>(await postJson(`${changeUrl(name, crId)}/draft/rebase`, {}));
+}
+
+/**
+ * Aplica las elecciones al rebase y guarda el borrador sobre la base efectiva (`requiere_contraste: true`).
+ * 409 `propuesta_obsoleta`, `borrador_conflicto`, `rebase_innecesario`; 422 `discrepancias_sin_resolver`
+ * (con `claves`), `resolucion_invalida`, `propuesta_truncada`, `esquema_incompatible`, `sha256_invalido`.
+ */
+export async function applyRebase(
+  name: string,
+  crId: string,
+  body: { proposal_sha256: string; resoluciones: readonly Merge3Resolution[]; expected_rev: number },
+): Promise<HumanWriteResult<EcoDraftRecord>> {
+  const payload = {
+    proposal_sha256: body.proposal_sha256,
+    resoluciones: resolutionsBody(body.resoluciones),
+    expected_rev: body.expected_rev,
+  };
+  return humanWrite<EcoDraftRecord>(await postJson(`${changeUrl(name, crId)}/draft/rebase/apply`, payload));
+}
+
+/** La variante `name@version` contra su origen (`GET /{name}/{version}/variant`, D-502, D-504). */
+export function getVariant(name: string, version: string): Promise<VariantView | null> {
+  return getJson<VariantView>(`${versionUrl(name, version)}/variant`);
+}
+
+/**
+ * Propuesta a tres vías de actualizar la variante a `nuevaVersion` de su origen (D-503); no escribe nada.
+ * 409 `baseline_retirada`; 422 `baseline_no_posterior`, `esquema_incompatible`; 404 lanza.
+ */
+export async function variantUpdateProposal(
+  name: string,
+  version: string,
+  nuevaVersion: string,
+): Promise<HumanWriteResult<VariantUpdateProposal>> {
+  return humanWrite<VariantUpdateProposal>(
+    await postJson(`${versionUrl(name, version)}/variant/update-proposal`, { nueva_version: nuevaVersion }),
+  );
+}
+
+/**
+ * Aplica la actualización de la variante y la guarda como su borrador del servidor (D-503). Mismos códigos
+ * que `applyRebase`, más `baseline_retirada` y `baseline_no_posterior`.
+ */
+export async function applyVariantUpdate(
+  name: string,
+  version: string,
+  body: {
+    nueva_version: string;
+    proposal_sha256: string;
+    resoluciones: readonly Merge3Resolution[];
+    expected_rev: number;
+  },
+): Promise<HumanWriteResult<SystemDraftRecord>> {
+  const payload = {
+    nueva_version: body.nueva_version,
+    proposal_sha256: body.proposal_sha256,
+    resoluciones: resolutionsBody(body.resoluciones),
+    expected_rev: body.expected_rev,
+  };
+  return humanWrite<SystemDraftRecord>(await postJson(`${versionUrl(name, version)}/variant/update`, payload));
+}
+
+/** Linaje de `name@version` o por qué no lo tiene (`predecesora_no_registrada`, D-520). */
+export function getLineage(name: string, version: string): Promise<LineageView | null> {
+  return getJson<LineageView>(`${versionUrl(name, version)}/lineage`);
+}
+
+/** Hallazgos de revisión que valen para `name@version` (`GET /reviews`, D-510, D-516). */
+export function getReviews(name: string, version: string): Promise<ReviewsView | null> {
+  return getJson<ReviewsView>(`${versionUrl(name, version)}/reviews`);
+}
+
+/**
+ * Abre o reabre un hallazgo (`POST /reviews`, D-510); cerrar va por `closeReview`. 409 `baseline_retirada`,
+ * `hallazgo_duplicado`, `hallazgo_no_cerrado`; 422 `hallazgo_gate_invalido`, `hallazgo_sin_criterio`,
+ * `hallazgo_sin_accion`, `hallazgo_sin_motivo`, `hallazgo_invalido`.
+ */
+export async function addReviewEvent(
+  name: string,
+  version: string,
+  body: ReviewEventRequest,
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const payload: Record<string, unknown> = { accion: body.accion, rid_id: body.rid_id };
+  for (const campo of ["gate", "criterio", "titulo", "descripcion", "severidad", "accion_propuesta", "motivo"] as const) {
+    const valor = body[campo];
+    if (valor !== undefined && valor !== null) payload[campo] = valor;
+  }
+  if (body.ref_ids) payload.ref_ids = [...body.ref_ids];
+  return humanWrite<SystemLedgerEntry>(await postJson(`${versionUrl(name, version)}/reviews`, payload));
+}
+
+/**
+ * Cierra un hallazgo con un acto humano firmado (D-511): acción realizada, evidencia (un fichero o una
+ * referencia `evidencia`/`validacion` por SHA, `campana` por id) y confirmación explícita. Multipart como
+ * `addEvidence`; con fichero manda el fichero. 409 `hallazgo_no_abierto`, `baseline_retirada`; 422
+ * `cierre_sin_accion`, `cierre_sin_evidencia`, `cierre_sin_confirmacion`, `evidencia_inexistente`,
+ * `riesgo_aceptado_no_es_evidencia`, `evidencia_demasiado_grande`.
+ */
+export async function closeReview(
+  name: string,
+  version: string,
+  ridId: string,
+  fields: {
+    accion_realizada: string;
+    confirmo: boolean;
+    evidencia_tipo?: Exclude<ReviewEvidenceKind, "fichero"> | null;
+    evidencia_ref?: string | null;
+    fichero?: File | null;
+  },
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const form = new FormData();
+  form.append("accion_realizada", fields.accion_realizada);
+  form.append("confirmo", fields.confirmo ? "true" : "false");
+  if (fields.evidencia_tipo) form.append("evidencia_tipo", fields.evidencia_tipo);
+  if (fields.evidencia_ref) form.append("evidencia_ref", fields.evidencia_ref);
+  if (fields.fichero) form.append("fichero", fields.fichero, fields.fichero.name);
+  const res = await fetchWithAuth(`${versionUrl(name, version)}/reviews/${encodeURIComponent(ridId)}/close`, {
+    method: "POST",
+    body: form,
+  });
+  return humanWrite<SystemLedgerEntry>(res);
+}
+
+/** Paquetes de trabajo de `name@version` con su estado del registro (`GET /work-packages`, D-512). */
+export function getWorkPackages(name: string, version: string): Promise<WorkPackagesView | null> {
+  return getJson<WorkPackagesView>(`${versionUrl(name, version)}/work-packages`);
+}
+
+/**
+ * Un paquete pasa a otro estado (`POST /work-packages`, D-512); avanzar sobre una baseline aprobada no pide
+ * orden de cambio. 409 `paquete_transicion_invalida`, `baseline_retirada`; 422 `paquete_invalido`; 404
+ * `paquete_inexistente` lanza.
+ */
+export async function addWorkPackageEvent(
+  name: string,
+  version: string,
+  body: { wp_id: string; estado: WorkPackageState; motivo?: string | null },
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const payload: Record<string, unknown> = { wp_id: body.wp_id, estado: body.estado };
+  if (body.motivo) payload.motivo = body.motivo;
+  return humanWrite<SystemLedgerEntry>(await postJson(`${versionUrl(name, version)}/work-packages`, payload));
+}
+
+/**
+ * Tendencia de cada medida frente a la predecesora directa (`GET /measures`, D-513). Sin registro de linaje,
+ * `predecesora_no_registrada` salvo con `inferir` (marcada `inferida`, D-520).
+ */
+export function getMeasures(name: string, version: string, inferir = false): Promise<MeasuresView | null> {
+  return getJson<MeasuresView>(`${versionUrl(name, version)}/measures${inferir ? "?inferir=true" : ""}`);
+}
+
+/** Seguimiento de `name@version` (`GET /tracking`, D-510): RID, paquetes, tendencias y sus avisos. */
+export function getTracking(name: string, version: string, inferir = false): Promise<TrackingView | null> {
+  return getJson<TrackingView>(`${versionUrl(name, version)}/tracking${inferir ? "?inferir=true" : ""}`);
 }
 
 // ── Caché de resúmenes de veredicto para el catálogo ─────────────────────────

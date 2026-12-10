@@ -219,6 +219,50 @@ export interface DecisionJson {
   /** Sin él, `propuesta`. */
   estado?: EstadoDecision;
   ref_ids?: string[];
+  // 2.0 (fases 20 y 25, quasar.6): tabla de alternativas por criterios (D-506..D-509). El servidor no
+  // vuelca `sustituye`, `criterio_determinante` ni `dato_pendiente` mientras están vacíos.
+  criterios?: DecisionCriterionJson[];
+  alternativas?: DecisionAlternativeJson[];
+  elegida?: string | null;
+  sustituye?: string | null;
+  criterio_determinante?: string | null;
+  dato_pendiente?: string;
+  [key: string]: unknown;
+}
+
+/** Criterio de una decisión 2.0 (`DecisionCriterion`). */
+export interface DecisionCriterionJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  peso?: number | null;
+  unidad?: string | null;
+  [key: string]: unknown;
+}
+
+/** Cuánto se sabe de un dato de una alternativa (`DecisionDatum.tipo`, D-507). */
+export type DecisionDatumKind = "medido" | "estimado" | "desconocido";
+
+/** Dato de una alternativa para un criterio (`DecisionDatum`, quasar.6). */
+export interface DecisionDatumJson {
+  criterio_id: string;
+  valor?: number | null;
+  unidad?: string | null;
+  tipo: DecisionDatumKind;
+  source?: Record<string, unknown> | null;
+  nota?: string;
+  [key: string]: unknown;
+}
+
+/** Alternativa de una decisión 2.0; `valoraciones` es la forma heredada de quasar.5. */
+export interface DecisionAlternativeJson {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  valoraciones?: Record<string, number>;
+  source?: Record<string, unknown> | null;
+  datos?: DecisionDatumJson[];
+  ref_ids?: string[];
   [key: string]: unknown;
 }
 
@@ -1663,6 +1707,11 @@ export interface Verdict {
   validacion?: ValidationMatrix | null;
   /** Veredicto multipunto; sólo en una 2.0 con modos activos (23-04, D-475, D-476). */
   comportamiento?: MultipointVerdictSummary | null;
+  /**
+   * Hallazgos de revisión que valen para esta versión (25-09, D-510); sólo en una 2.0. `{error}` si el
+   * registro no se pudo leer (entonces cada gate lleva `hallazgos_ilegibles`).
+   */
+  hallazgos?: ReviewsView | { error: string } | null;
 }
 
 // ── Matriz de Validación (2.0; espejo de services/systems/validation_matrix.py) ──
@@ -2320,4 +2369,567 @@ export interface SysmlCoverage {
   totales: { elementos: number; exportados: number; con_perdida: number; fuera: number };
   no_representable: { registro: string; nota: string }[];
   notas: string[];
+}
+
+// ── Gestión técnica (fase 25, SYS-64..SYS-68): cambios, variantes, decisiones, hallazgos, paquetes y medidas ──
+// Espejo de las respuestas de `backend/app/routers/systems.py` (25-06..25-12) y de los servicios que las
+// calculan (`changes.replay`, `variants.variant_view`, `merge3.merge3`, `reviews.review_view`,
+// `work_packages.package_view`, `measures_trend.trend`, `decisions.decision_view`). Las claves en castellano
+// son las del servidor. Ningún cuerpo de petición lleva autor: sale del JWT (D-301).
+
+/** Estados que da `changes.replay` (A-25-06). */
+export type ChangeRequestState =
+  | "propuesta"
+  | "evaluada"
+  | "aprobada"
+  | "contrastada"
+  | "publicada"
+  | "rechazada"
+  | "devuelta";
+
+/**
+ * Reglas de la puerta de orden de cambio de `POST /publish` (P4b, `_change_order_gate`, D-498..D-501, D-517,
+ * D-521): 409 salvo `revision_sin_base` y `variante_origen_inexistente`, que son 422.
+ */
+export type PublishGateCode =
+  | "requiere_orden_de_cambio"
+  | "revision_sin_base"
+  | "base_anterior_a_aprobacion"
+  | "contraste_obsoleto"
+  | "reevaluacion_requerida"
+  | "orden_de_otra_base"
+  | "variante_origen_inexistente";
+
+/** Tipos de entrada del registro de cambios (`changes.TIPOS`). */
+export type ChangeLedgerType =
+  | "solicitud"
+  | "evaluacion"
+  | "aprobacion_eco"
+  | "rechazo"
+  | "contraste"
+  | "devolucion"
+  | "reevaluacion"
+  | "publicacion"
+  | "seguimiento";
+
+/** Un elemento `(seccion, id)` de una solicitud, de un alcance o de un diff; `id` es `""` en `general`. */
+export interface ChangeElementRef {
+  seccion: string;
+  id: string;
+}
+
+/** Baseline publicada que cita una orden (`{name, version, sha256}`). */
+export interface ChangeBaseRef {
+  name: string;
+  version: string;
+  sha256: string;
+}
+
+/** Entrada de un registro firmado por sistema (`ledger.append`: cambios, hallazgos, paquetes), con `seq` y `sha256`. */
+export interface SystemLedgerEntry {
+  autor?: string | null;
+  fecha?: string | null;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Entrada del registro de cambios. */
+export interface ChangeLedgerEntry extends SystemLedgerEntry {
+  tipo: ChangeLedgerType;
+  cr_id: string;
+}
+
+/** Riesgo aceptado al aprobar una orden (D-500); el servidor le da el id `RA-<n>`. */
+export interface AcceptedRisk {
+  id: string;
+  descripcion: string;
+  justificacion: string;
+  /** Prueba pendiente tras publicar; `null` si no la hay. */
+  seguimiento: string | null;
+}
+
+/** Riesgo aceptado en el cuerpo de `POST /changes/{cr_id}/approve` (sin id ni autor). */
+export interface AcceptedRiskInput {
+  descripcion: string;
+  justificacion: string;
+  seguimiento?: string | null;
+}
+
+/** Seguimiento de un riesgo aceptado con prueba pendiente (`seguimientos[RA-n]`). */
+export interface ChangeFollowUp {
+  prueba: string;
+  estado: "pendiente" | "cerrado";
+  cierre: {
+    evidencia: { nombre?: string | null; sha256: string; bytes: number } | null;
+    nota: string | null;
+    autor: string | null;
+    fecha: string | null;
+    seq: number;
+  } | null;
+}
+
+/** Estado reproducido de una solicitud (`changes.replay`), tal como lo dan `GET /changes` y `GET /changes/{cr_id}`. */
+export interface ChangeSummary {
+  cr_id: string;
+  titulo: string | null;
+  estado: ChangeRequestState;
+  base: ChangeBaseRef | null;
+  /** Base de la última reevaluación; la efectiva es ésta si existe, si no `base` (D-501). */
+  base_reevaluada: ChangeBaseRef | null;
+  ref_ids: ChangeElementRef[];
+  impacto_sha256: string | null;
+  /** Pares `[seccion, id]` impactados (la unión que calcula el servidor). */
+  impacto_ids: [string, string][];
+  elementos_nuevos: ChangeElementRef[];
+  impacto_incompleto: boolean;
+  impacto_aprobado: {
+    impacto_ids: [string, string][];
+    elementos_nuevos: ChangeElementRef[];
+    impacto_incompleto: boolean;
+  } | null;
+  alcance: ChangeElementRef[];
+  riesgos_aceptados: AcceptedRisk[];
+  seguimientos: Record<string, ChangeFollowUp>;
+  contraste: {
+    candidato_sha256: string;
+    diff_sha256: string;
+    base_version: string;
+    seq: number;
+    sha256: string;
+  } | null;
+  devolucion: { motivo: string | null; elementos: ChangeElementRef[]; seq: number } | null;
+  reevaluacion: {
+    veredicto: "dentro_de_alcance" | "impacto_nuevo";
+    base: ChangeBaseRef | null;
+    nuevos: ChangeElementRef[];
+    seq: number;
+  } | null;
+  version_publicada: { version: string; sha256: string } | null;
+  ultimo_evento: { tipo: ChangeLedgerType; autor: string | null; fecha: string | null; seq: number; sha256: string };
+}
+
+/** `GET /{name}/changes`: las solicitudes y los avisos `cambio_estado_sin_registro`. */
+export interface ChangesListResponse {
+  name: string;
+  solicitudes: ChangeSummary[];
+  avisos: Finding[];
+}
+
+/** `GET /{name}/changes/{cr_id}`: la solicitud y sus entradas del registro. */
+export interface ChangeDetail {
+  name: string;
+  solicitud: ChangeSummary;
+  entradas: ChangeLedgerEntry[];
+}
+
+/** Fila del impacto de una evaluación (`changes.impact_union`). */
+export interface ChangeImpactRow {
+  seccion: string;
+  id: string;
+  nombre: string;
+  etiqueta: ImpactLabel;
+  saltos: number;
+  desde: ChangeElementRef;
+}
+
+/** Entrada `evaluacion` que devuelve `POST /changes/{cr_id}/evaluate` (su `impacto_sha256` es el que se aprueba). */
+export interface ChangeEvaluationEntry extends ChangeLedgerEntry {
+  tipo: "evaluacion";
+  base: ChangeBaseRef;
+  ref_ids: ChangeElementRef[];
+  impacto: { resultados: ChangeImpactRow[]; ambiguos: ChangeElementRef[]; truncado: boolean; total: number };
+  impacto_ids: [string, string][];
+  elementos_nuevos: ChangeElementRef[];
+  impacto_incompleto: boolean;
+  impacto_sha256: string;
+}
+
+/** Cuerpo de `POST /{name}/changes` (registrar una ECR). */
+export interface ChangeFileRequest {
+  cr_id: string;
+  titulo: string;
+  descripcion?: string | null;
+  baseline_version: string;
+  ref_ids: ChangeElementRef[];
+  informe?: string | null;
+}
+
+/** Cuerpo de `POST /changes/{cr_id}/approve`: dos llaves con el `impacto_sha256` que vio la persona. */
+export interface ChangeApproveRequest {
+  impacto_sha256: string;
+  alcance: ChangeElementRef[];
+  riesgos_aceptados?: AcceptedRiskInput[];
+  nota?: string | null;
+}
+
+/** Registro del borrador propio de una orden (`GET|PUT /changes/{cr_id}/draft`, D-515). */
+export interface EcoDraftRecord {
+  name: string;
+  cr_id: string;
+  base_version: string;
+  rev: number;
+  draft_schema_version: number;
+  created_at: string;
+  updated_at: string;
+  spec: SystemSpecJson;
+  /** Sólo en GET: la base efectiva de la orden; si no es `base_version`, toca rebasar. */
+  base_efectiva?: string;
+  /** Sólo en PUT: la orden estaba contrastada y hay que volver a contrastar. */
+  contraste_obsoleto?: boolean;
+  /** Sólo en `rebase/apply`: siempre `true`, hay que volver a contrastar antes de publicar. */
+  requiere_contraste?: boolean;
+}
+
+/** `POST /changes/{cr_id}/contrast-preview`: candidato exacto de la publicación y su diff (D-499, D-518). */
+export interface ContrastPreview {
+  name: string;
+  cr_id: string;
+  version: string;
+  base_version: string;
+  rev: number;
+  candidato_sha256: string;
+  diff: SystemDiff;
+  diff_sha256: string;
+  alcance: ChangeElementRef[];
+  fuera_de_alcance: ChangeElementRef[];
+  warnings: Finding[];
+  estado: ChangeRequestState;
+}
+
+/** Clase de un ítem de la comparación a tres vías (`merge3.CLASES_MERGE3`). */
+export type Merge3Class = "compatible" | "propia" | "coincidente" | "discrepancia";
+
+/** Tipo de cambio de un ítem (`merge3.TIPOS`). */
+export type Merge3ItemType = "modificado" | "añadido" | "eliminado";
+
+/** Ítem de `merge3`: `clave` es `"<seccion>|<id>|<campo o *>"`; con `campo` `null` los valores son el elemento entero. */
+export interface Merge3Item {
+  clave: string;
+  seccion: string;
+  id: string;
+  campo: string | null;
+  tipo: Merge3ItemType;
+  origen: unknown;
+  variante: unknown;
+  nueva: unknown;
+  unidad: string | null;
+}
+
+/** Discrepancia: los dos lados cambiaron lo mismo de forma distinta; la resuelve una persona (D-503). */
+export type Merge3Discrepancy = Merge3Item;
+
+/** Propuesta de `merge3.merge3`, intacta (su `proposal_sha256` es el de sus bytes). */
+export interface Merge3Proposal {
+  compatibles: Merge3Item[];
+  propias: Merge3Item[];
+  coincidentes: Merge3Item[];
+  discrepancias: Merge3Discrepancy[];
+  resumen: {
+    compatibles: number;
+    propias: number;
+    coincidentes: number;
+    discrepancias: number;
+    excluidos: number;
+    total: number;
+  };
+  /** Con `true` no se aplica (`propuesta_truncada`). */
+  truncado: boolean;
+  version_esquema: string;
+  modo: string;
+  huellas: { variante: string; nueva: string };
+  proposal_sha256: string;
+}
+
+/** Elección de una persona para una discrepancia (`merge3.ELECCIONES`). */
+export type Merge3Choice = "variante" | "nueva" | "valor";
+
+/**
+ * Resolución de una discrepancia. `valor` sólo viaja con la elección `valor`: sin la clave la discrepancia
+ * sigue abierta (el servidor usa `exclude_unset`), y `valor: null` sí es un valor (quita el elemento).
+ */
+export interface Merge3Resolution {
+  clave: string;
+  eleccion: Merge3Choice;
+  valor?: unknown;
+}
+
+/** `POST /changes/{cr_id}/draft/rebase` (D-501): `base_version` es la base vieja del borrador. */
+export interface EcoRebaseProposal {
+  name: string;
+  cr_id: string;
+  base_version: string;
+  base_nueva: string;
+  rev: number;
+  propuesta: Merge3Proposal;
+}
+
+/** Cambio de un campo en la vista de variante. */
+export interface VariantFieldChange {
+  campo: string;
+  antes: unknown;
+  despues: unknown;
+  unidad: string | null;
+}
+
+/** Ítem de la vista de variante: modificados (con sus `cambios`), añadidos y quitados (sin cuerpo). */
+export interface VariantDiffItem {
+  seccion: string;
+  id: string;
+  tipo: Merge3ItemType;
+  cambios: VariantFieldChange[];
+}
+
+/** Baseline del sistema origen (`{name, version, sha256, retirada}`). */
+export interface VariantOriginRef {
+  name: string;
+  version: string;
+  sha256: string | null;
+  retirada: boolean;
+}
+
+/** `GET /{name}/{version}/variant` (D-502, D-504): diferencia calculada al leer desde las dos baselines. */
+export interface VariantView {
+  name: string;
+  version: string;
+  sha256: string;
+  retirada: boolean;
+  variante: { id: string | null; nombre: string | null; descripcion: string | null; baseline_ref: string | null };
+  origen: VariantOriginRef;
+  diff: {
+    items: VariantDiffItem[];
+    general: VariantFieldChange[];
+    hooks: { hook: string; diff: unknown }[];
+    resumen: Record<Merge3ItemType, number>;
+  };
+  /** Baselines del origen posteriores a la de origen, en orden de versión; las retiradas marcadas. */
+  posteriores: VariantOriginRef[];
+  /** `variante_origen_retirado`, `variante_cambios_ignorados`. */
+  avisos: Finding[];
+}
+
+/** `POST /{name}/{version}/variant/update-proposal` (D-503). */
+export interface VariantUpdateProposal {
+  name: string;
+  version: string;
+  origen: ChangeBaseRef;
+  nueva: ChangeBaseRef;
+  propuesta: Merge3Proposal;
+}
+
+/** Predecesora de una versión: la registrada (`inferida: false`) o la anterior por número (`inferida: true`). */
+export interface LineagePredecessor {
+  name: string;
+  version: string;
+  inferida: boolean;
+}
+
+/** Registro de linaje de una versión (`lineage.record`, D-520). */
+export interface LineageRecord {
+  version: string;
+  base_version: string | null;
+  base_sha256: string | null;
+  tipo: "revision" | "variante";
+  cr_id: string | null;
+  origen: ChangeBaseRef | null;
+  autor: string | null;
+  fecha: string | null;
+  seq?: number;
+  sha256?: string;
+  [key: string]: unknown;
+}
+
+/** `GET /{name}/{version}/lineage`: el registro o por qué no lo hay (D-520). */
+export type LineageView =
+  | { ref: string; registrado: true; linaje: LineageRecord; predecesora: LineagePredecessor | null }
+  | {
+      ref: string;
+      registrado: false;
+      causa: "predecesora_no_registrada";
+      mensaje: string;
+      inferida: LineagePredecessor | null;
+    };
+
+/** Severidades de un hallazgo de revisión (`reviews.SEVERIDADES`). */
+export type ReviewSeverity = "bloqueante" | "mayor" | "menor" | "observacion";
+
+/** Tipos de evidencia de un cierre (`reviews.TIPOS_EVIDENCIA`). */
+export type ReviewEvidenceKind = "fichero" | "evidencia" | "validacion" | "campana";
+
+/** Fila de la vista de hallazgos (`reviews._vista`): registrada o semilla de la spec sin registrar. */
+export interface ReviewItemView {
+  id: string;
+  gate: string | null;
+  criterio: string | null;
+  titulo: string | null;
+  descripcion: string | null;
+  severidad: ReviewSeverity | null;
+  accion_propuesta: string | null;
+  ref_ids: string[];
+  estado: "abierto" | "cerrado";
+  registrado: boolean;
+  origen: "registro" | "spec";
+  /** Versión en la que se abrió (registrado) o `null` (semilla). */
+  version: string | null;
+  /** Abierto en una versión antecesora por linaje (D-516). */
+  heredado: boolean;
+  cierre: {
+    accion_realizada: string;
+    evidencia: Record<string, unknown>;
+    autor: string | null;
+    fecha: string | null;
+  } | null;
+  ultimo_evento: Record<string, unknown> | null;
+  /** Sólo en una semilla: el estado que dice la spec (no cuenta). */
+  estado_spec?: string | null;
+}
+
+/** `GET /{name}/{version}/reviews` (D-510, D-516). */
+export interface ReviewsView {
+  version: string;
+  versiones: string[];
+  hallazgos: ReviewItemView[];
+  /** `hallazgo_sin_registro`, `hallazgo_cierre_sin_registro`. */
+  avisos: Finding[];
+}
+
+/** Cuerpo de `POST /{name}/{version}/reviews` (abrir o reabrir; cerrar va por `/close`). */
+export interface ReviewEventRequest {
+  accion: "abrir" | "reabrir";
+  rid_id: string;
+  gate?: string | null;
+  criterio?: string | null;
+  titulo?: string | null;
+  descripcion?: string | null;
+  severidad?: ReviewSeverity | null;
+  accion_propuesta?: string | null;
+  ref_ids?: string[] | null;
+  motivo?: string | null;
+}
+
+/** Estados de un paquete de trabajo (`work_packages.ESTADOS_PAQUETE`). */
+export type WorkPackageState = "pendiente" | "en_curso" | "hecho" | "bloqueado" | "retirado";
+
+/** Paquete de la vista (`work_packages.package_view`): definición de la spec y estado del registro. */
+export interface WorkPackageView {
+  id: string;
+  nombre: string;
+  parent_id: string | null;
+  node_ids: string[];
+  owner: string | null;
+  descripcion: string;
+  entrega: string;
+  estado: WorkPackageState;
+  registrado: boolean;
+  estado_spec: string | null;
+  ultimo_evento: {
+    estado: WorkPackageState;
+    desde: WorkPackageState | null;
+    autor: string | null;
+    fecha: string | null;
+    motivo: string | null;
+    version: string | null;
+    seq: number;
+    sha256: string;
+  } | null;
+}
+
+/** `GET /{name}/{version}/work-packages` (D-512). */
+export interface WorkPackagesView {
+  paquetes: WorkPackageView[];
+  /** `paquete_pendiente`, `paquete_estado_sin_registro` (con `id`). */
+  avisos: Finding[];
+}
+
+/** Causas de un hueco de tendencia (`measures_trend.CAUSAS_TENDENCIA`), por precedencia. */
+export type MeasureTrendCause =
+  | "predecesora_no_registrada"
+  | "medida_sin_dato"
+  | "medida_unidad_incompatible"
+  | "medida_sin_campana";
+
+/** Sentido frente al objetivo (`measures_trend.SENTIDOS`). */
+export type MeasureTrendDirection = "acerca" | "aleja" | "igual";
+
+/** Tendencia de una medida frente a la predecesora directa (`measures_trend.trend`, D-513). */
+export interface MeasureTrend {
+  id: string;
+  nombre: string | null;
+  clase: "moe" | "kpp" | "tpm" | string;
+  ref_id: string | null;
+  qoi: string | null;
+  unidad: string | null;
+  op: string | null;
+  umbral: number | null;
+  objetivo: number | null;
+  /** Los dos valores en la unidad de la medida. */
+  valor_actual: number | null;
+  valor_previo: number | null;
+  fuente: string | null;
+  predecesora: LineagePredecessor | null;
+  inferida: boolean;
+  sentido: MeasureTrendDirection | null;
+  cumple_actual: boolean | null;
+  cumple_previa: boolean | null;
+  /** Sólo visible: nunca llega a un gate ni a un hash (D-510). */
+  desfavorable: boolean;
+  causa: MeasureTrendCause | null;
+  lado: "actual" | "previa" | null;
+  mensaje: string | null;
+  causas: { causa: MeasureTrendCause; lado: "actual" | "previa"; mensaje: string }[];
+}
+
+/** `GET /{name}/{version}/measures?inferir=` (D-513, D-520). */
+export interface MeasuresView {
+  ref: string;
+  registrado: boolean;
+  predecesora: LineagePredecessor | null;
+  medidas: MeasureTrend[];
+}
+
+/** `GET /{name}/{version}/tracking` (D-510): RID, paquetes y tendencias, con sus avisos. */
+export interface TrackingView {
+  ref: string;
+  predecesora: LineagePredecessor | null;
+  hallazgos: ReviewItemView[];
+  paquetes: WorkPackageView[];
+  medidas: MeasureTrend[];
+  /** Los de RID y paquetes más `tendencia_desfavorable` por medida, cada uno con `id`. */
+  avisos: Finding[];
+}
+
+/** Dato de una celda de la tabla de decisión (espejo de `decisions._vista_dato` / `_vista_legado`). */
+export interface DecisionTableCell {
+  valor: number | null;
+  unidad: string | null;
+  /** `null` en una valoración heredada de quasar.5 (`legado: true`). */
+  tipo: DecisionDatumKind | null;
+  source: Record<string, unknown> | null;
+  nota: string;
+  legado: boolean;
+}
+
+/** Tabla de alternativas por criterios de una decisión (espejo de `decisions.decision_view`, D-506..D-509). */
+export interface DecisionTable {
+  id: string;
+  titulo: string;
+  estado: string;
+  rationale: string;
+  elegida: string | null;
+  vigente: boolean;
+  sustituye: string | null;
+  sustituidaPor: string[];
+  criterioDeterminante: string | null;
+  datoPendiente: string;
+  criterios: { id: string; nombre: string; descripcion: string; peso: number | null; unidad: string | null }[];
+  alternativas: {
+    id: string;
+    nombre: string;
+    descripcion: string;
+    elegida: boolean;
+    datosPorCriterio: Record<string, DecisionTableCell | null>;
+    refIds: string[];
+  }[];
+  efectosElegida: string[];
+  efectosContemplados: string[];
 }

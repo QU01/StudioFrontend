@@ -28,6 +28,8 @@
 // - Fase 22 (SYS-54): en una 2.0, Interfaces apila el diagrama de bloques interno, el catálogo de
 //   interfaces (residuales completos de la última iteración cerrada vía `readCampaignIteration`) y la N2.
 //   1.0 y 1.1 siguen con sólo la N2.
+// - Fase 25 (SYS-64): una 2.0 suma la pestaña «Gestión técnica» tras «Trazabilidad» (`ManagementView`: solicitudes
+//   y órdenes de cambio con su tramitación humana). 1.0 y 1.1 no cambian.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -66,6 +68,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ArchitecturePanel, type ArchitectureFocus } from "./ArchitecturePanel";
 import { BehaviorPanel } from "./BehaviorPanel";
 import { TraceabilityPanel } from "./TraceabilityPanel";
+import { ManagementView } from "./ManagementView";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
@@ -100,6 +103,7 @@ export type WorkspaceTab =
   | "vcrm"
   | "validation"
   | "traceability"
+  | "management"
   | "decisions";
 
 /** Pestañas del espacio de trabajo; Necesidades y Decisiones, sólo en una baseline 1.1. */
@@ -121,7 +125,8 @@ const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
  * «Arquitectura» (fase 21) va justo detrás de «Requisitos» y también oculta el árbol. «Comportamiento»
  * (fase 23, Pantalla 5: máquina de estados e inspector del modo) va detrás de «Arquitectura» y oculta
  * el árbol. «Trazabilidad» (fase 24, Pantalla 6: grafo tipado, matriz y hilo de un requisito) va justo
- * detrás de «Validación» y oculta el árbol: 12 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
+ * detrás de «Validación» y oculta el árbol. «Gestión técnica» (fase 25: solicitudes y órdenes de cambio) va justo
+ * detrás de «Trazabilidad» y oculta el árbol: 13 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
  */
 const TABS_2_0: typeof TABS = [
   { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
@@ -136,6 +141,7 @@ const TABS_2_0: typeof TABS = [
   ),
   { id: "validation", labelKey: "systems.ws.tabs.validation", tree: false },
   { id: "traceability", labelKey: "systems.ws.tabs.traceability", tree: false },
+  { id: "management", labelKey: "systems.ws.tabs.management", tree: false },
   ...TABS.filter((x) => x.id === "decisions"),
 ];
 
@@ -1042,6 +1048,8 @@ export function WorkspaceView({
             <BehaviorPanel name={name} version={version} spec={spec} />
           ) : currentTab === "traceability" && is20 ? (
             <TraceabilityPanel name={name} version={version} spec={spec} />
+          ) : currentTab === "management" && is20 ? (
+            <ManagementView name={name} version={version} spec={spec} />
           ) : currentTab === "interfaces" && is20 ? (
             // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo
             // estén a la vista a la vez y compartan la interfaz seleccionada; la N2 sigue debajo.

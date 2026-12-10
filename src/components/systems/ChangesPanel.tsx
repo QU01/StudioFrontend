@@ -26,7 +26,7 @@
 
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Circle, CircleAlert, CircleCheck, CircleDot, CircleX, Plus, RefreshCw, X, type LucideIcon } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, CircleDot, CircleX, PenLine, Plus, RefreshCw, X, type LucideIcon } from "lucide-react";
 import { useT, type Translate } from "@/lib/i18n";
 import {
   SystemsApiError,
@@ -1587,6 +1587,7 @@ function ChangeDetail({
   options,
   onChanged,
   onClose,
+  onEditOrderDraft,
 }: {
   name: string;
   crId: string;
@@ -1594,6 +1595,8 @@ function ChangeDetail({
   /** Tras un acto que mueve el registro: el panel recarga la lista. */
   onChanged: () => void;
   onClose: () => void;
+  /** Abre la autoría sobre el borrador propio de la orden y su base efectiva (25-18, D-515). */
+  onEditOrderDraft?: (crId: string, baseVersion: string) => void;
 }) {
   const t = useT();
   const [load, setLoad] = useState<DetailLoad>({ status: "loading" });
@@ -1762,6 +1765,23 @@ function ChangeDetail({
 
         {s.estado === "aprobada" || s.estado === "contrastada" ? (
           <>
+            {onEditOrderDraft && effective ? (
+              // 25-18 (D-515): el borrador de la orden se edita en la autoría, sobre la base efectiva; sin él
+              // guardado, la vista previa del contraste no tiene nada que contrastar.
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <p style={HINT}>{t("systems.changes.orderDraft.editHint", { v: effective.version })}</p>
+                <span>
+                  <SysButton
+                    variant="secondary"
+                    size="compact"
+                    icon={PenLine}
+                    onClick={() => onEditOrderDraft(s.cr_id, effective.version)}
+                  >
+                    {t("systems.changes.orderDraft.edit")}
+                  </SysButton>
+                </span>
+              </div>
+            ) : null}
             <ContrastStep key={formKey} name={name} summary={s} onDone={done} onDoneWith={doneWith} />
             <ReevaluateAction key={`re\u0000${formKey}`} name={name} crId={s.cr_id} onOutcome={setOutcome} onDoneWith={doneWith} />
             <MotiveAction key={`ret\u0000${formKey}`} kind="return" name={name} crId={s.cr_id} onDone={done} />
@@ -1806,15 +1826,21 @@ export interface ChangesPanelProps {
   version: string;
   /** Spec de la versión en pantalla: de ella salen los elementos que se pueden elegir. */
   spec: SystemSpecJson;
+  /** «Editar el borrador de la orden» (25-18): abre la autoría en modo `order` sobre la base efectiva. */
+  onEditOrderDraft?: (crId: string, baseVersion: string) => void;
+  /** Solicitud abierta al montar (vuelta desde la revisión, 25-18); sólo cuenta en el montaje. */
+  initialSelected?: string | null;
+  /** Formulario de registro abierto al montar (D-521: publicar sin orden sobre una base aprobada). */
+  initialFiling?: boolean;
 }
 
 /** Solicitudes y órdenes de cambio del sistema: lista, registro, evaluación y tramitación humana. */
-export function ChangesPanel({ name, version, spec }: ChangesPanelProps) {
+export function ChangesPanel({ name, version, spec, onEditOrderDraft, initialSelected = null, initialFiling = false }: ChangesPanelProps) {
   const t = useT();
   const [load, setLoad] = useState<ListLoad>({ status: "loading" });
   const [tick, setTick] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [filing, setFiling] = useState(false);
+  const [selected, setSelected] = useState<string | null>(initialSelected);
+  const [filing, setFiling] = useState(initialFiling);
   const options = useMemo(() => specElements(spec), [spec]);
 
   useEffect(() => {
@@ -1986,7 +2012,15 @@ export function ChangesPanel({ name, version, spec }: ChangesPanelProps) {
         />
       ) : null}
       {selected !== null ? (
-        <ChangeDetail key={selected} name={name} crId={selected} options={options} onChanged={refresh} onClose={() => setSelected(null)} />
+        <ChangeDetail
+          key={selected}
+          name={name}
+          crId={selected}
+          options={options}
+          onChanged={refresh}
+          onClose={() => setSelected(null)}
+          onEditOrderDraft={onEditOrderDraft}
+        />
       ) : null}
     </div>
   );

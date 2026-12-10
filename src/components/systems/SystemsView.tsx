@@ -27,19 +27,34 @@
 //
 // Fase 25 (25-18, D-515): la autoría admite el modo `order` (borrador propio de una orden aprobada sobre su
 // base efectiva), con su propia clave de montaje por nombre y `crId`: cambiar de orden remonta el
-// formulario y nunca reutiliza el estado de otra orden ni de la copia de la base.
+// formulario y nunca reutiliza el estado de otra orden ni de la copia de la base. «Editar el borrador de la
+// orden» del panel «Cambios» llega por `onEditOrderDraft` (WorkspaceView → ManagementView → ChangesPanel). Salir
+// de esa autoría vuelve a «Gestión técnica» de la base con la orden abierta, y las negativas de la puerta en la
+// revisión abren lo mismo o, sin orden, el registro de una solicitud (D-521), con `focus` en la ruta.
 
 import { useCallback, useEffect, useState } from "react";
 import { useSystemsNavigation, type SystemsOpenTarget } from "@/stores/systemsNavigation";
 import { AuthoringView, type AuthoringMode } from "./AuthoringView";
 import { CatalogView } from "./CatalogView";
+import type { ManagementFocus } from "./ManagementView";
 import { SYS_VARS } from "./ui";
 import { WorkspaceView, type WorkspaceTab } from "./WorkspaceView";
 
 export type SystemsRoute =
   | { screen: "catalog" }
-  | { screen: "workspace"; name: string; version: string; tab: WorkspaceTab }
+  | { screen: "workspace"; name: string; version: string; tab: WorkspaceTab; focus?: ManagementFocus | null }
   | { screen: "authoring"; mode: AuthoringMode; nonce?: number };
+
+/** «Gestión técnica» de `name@version`, con una orden abierta (`crId`) o el registro de una solicitud. */
+function managementRoute(name: string, version: string, crId: string | null): SystemsRoute {
+  return {
+    screen: "workspace",
+    name,
+    version,
+    tab: "management",
+    focus: crId !== null ? { kind: "order", crId } : { kind: "file" },
+  };
+}
 
 /** Modo de autoría de un destino `draft`: `copy` con versión base, `draft-new` sin ella. */
 function draftTargetMode(target: { name: string; baseVersion: string | null }): AuthoringMode {
@@ -103,12 +118,17 @@ export function SystemsView({ active }: { active: boolean }) {
           version={route.version}
           tab={route.tab}
           active={active}
-          onTabChange={(tab) => setRoute({ ...route, tab })}
+          // El foco de «Gestión técnica» sólo vale para la llegada: al cambiar de pestaña o de versión se olvida.
+          onTabChange={(tab) => setRoute({ ...route, tab, focus: null })}
           onBack={() => setRoute({ screen: "catalog" })}
-          onSwitchVersion={(v) => setRoute({ ...route, version: v })}
+          onSwitchVersion={(v) => setRoute({ ...route, version: v, focus: null })}
           onPrepareVersion={() =>
             setRoute({ screen: "authoring", mode: { kind: "copy", name: route.name, version: route.version } })
           }
+          onEditOrderDraft={(crId, baseVersion) =>
+            setRoute({ screen: "authoring", mode: { kind: "order", name: route.name, version: baseVersion, crId } })
+          }
+          managementFocus={route.focus ?? null}
         />
       ) : null}
       {route.screen === "authoring" ? (
@@ -123,10 +143,21 @@ export function SystemsView({ active }: { active: boolean }) {
                   : `authoring:${route.mode.name}@_new`
           }#${route.nonce ?? 0}`}
           mode={route.mode}
-          onExit={() => setRoute({ screen: "catalog" })}
+          onExit={() =>
+            // Del borrador de una orden se vuelve a esa orden en «Gestión técnica» de su base.
+            setRoute(
+              route.mode.kind === "order"
+                ? managementRoute(route.mode.name, route.mode.version, route.mode.crId)
+                : { screen: "catalog" },
+            )
+          }
           onPublished={(data) =>
             setRoute({ screen: "workspace", name: data.name, version: data.version, tab: "requirements" })
           }
+          onOpenManagement={(version, crId) => {
+            if (route.mode.kind === "new") return;
+            setRoute(managementRoute(route.mode.name, version, crId));
+          }}
         />
       ) : null}
     </div>

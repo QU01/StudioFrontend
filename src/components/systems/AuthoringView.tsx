@@ -448,10 +448,16 @@ export function AuthoringView({
   mode,
   onExit,
   onPublished,
+  onOpenManagement,
 }: {
   mode: AuthoringMode;
   onExit: () => void;
   onPublished: (data: PublishSuccess) => void;
+  /**
+   * Abre «Gestión técnica» de la versión `version` (la base del formulario): con `crId`, en esa orden; con
+   * `null`, para registrar una solicitud (D-521). Lo usan las negativas de la puerta en la revisión.
+   */
+  onOpenManagement?: (version: string, crId: string | null) => void;
 }) {
   const t = useT();
   const key = storageKey(mode);
@@ -804,6 +810,7 @@ export function AuthoringView({
   }
 
   if (step === REVIEW_STEP) {
+    const originVersion = form.origin?.version ?? null;
     return (
         <ReviewView
           form={form}
@@ -813,6 +820,13 @@ export function AuthoringView({
           onGoToField={goToField}
           onPublished={handlePublished}
           draftStorageKey={key}
+          // Modo `order`: se publica bajo la orden y sobre su base efectiva (la de `form.origin`).
+          changeOrderId={ready?.order?.crId ?? null}
+          onOpenManagement={
+            onOpenManagement && originVersion !== null
+              ? (crId) => onOpenManagement(originVersion, crId)
+              : undefined
+          }
         />
     );
   }

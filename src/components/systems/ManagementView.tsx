@@ -9,6 +9,8 @@
 //   `i18n/systems.ts` (D-162).
 // - Amenazas T-25-1701..T-25-1704: este contenedor no pinta datos del servidor; el panel los pinta como texto de
 //   React, envía los hashes que vio la persona y nunca un autor (sale del JWT).
+// - 25-18 (D-515, D-521): pasa al panel «Editar el borrador de la orden» (`onEditOrderDraft`) y lo que hay que
+//   abrir al montar (`focus`: una orden o el registro de una solicitud).
 
 import { useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -21,15 +23,25 @@ const SEGMENTS = [{ id: "changes", labelKey: "systems.management.segments.change
 
 type SegmentId = (typeof SEGMENTS)[number]["id"];
 
+/**
+ * Qué abrir al montar el panel «Cambios» (25-18): una orden concreta (vuelta desde la revisión o desde su
+ * borrador) o el formulario de registro (D-521: publicar sin orden sobre una base aprobada).
+ */
+export type ManagementFocus = { kind: "order"; crId: string } | { kind: "file" };
+
 export interface ManagementViewProps {
   name: string;
   /** Versión en pantalla: base por defecto de una solicitud nueva. */
   version: string;
   /** Spec de la versión en pantalla: de ella salen los elementos que se pueden elegir. */
   spec: SystemSpecJson;
+  /** «Editar el borrador de la orden»: abre la autoría en modo `order` (25-18, D-515). */
+  onEditOrderDraft?: (crId: string, baseVersion: string) => void;
+  /** Orden o registro que se abre al montar; sólo cuenta en el montaje. */
+  focus?: ManagementFocus | null;
 }
 
-export function ManagementView({ name, version, spec }: ManagementViewProps) {
+export function ManagementView({ name, version, spec, onEditOrderDraft, focus = null }: ManagementViewProps) {
   const t = useT();
   const [segment, setSegment] = useState<SegmentId>("changes");
 
@@ -87,7 +99,14 @@ export function ManagementView({ name, version, spec }: ManagementViewProps) {
       </div>
       {segment === "changes" ? (
         <div role="tabpanel" aria-label={t("systems.management.segments.changes")}>
-          <ChangesPanel name={name} version={version} spec={spec} />
+          <ChangesPanel
+            name={name}
+            version={version}
+            spec={spec}
+            onEditOrderDraft={onEditOrderDraft}
+            initialSelected={focus?.kind === "order" ? focus.crId : null}
+            initialFiling={focus?.kind === "file"}
+          />
         </div>
       ) : null}
     </div>

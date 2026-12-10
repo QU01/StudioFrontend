@@ -29,7 +29,9 @@
 //   interfaces (residuales completos de la última iteración cerrada vía `readCampaignIteration`) y la N2.
 //   1.0 y 1.1 siguen con sólo la N2.
 // - Fase 25 (SYS-64): una 2.0 suma la pestaña «Gestión técnica» tras «Trazabilidad» (`ManagementView`: solicitudes
-//   y órdenes de cambio con su tramitación humana). 1.0 y 1.1 no cambian.
+//   y órdenes de cambio con su tramitación humana). 1.0 y 1.1 no cambian. Desde 25-18 la pestaña recibe
+//   `onEditOrderDraft` (abre la autoría sobre el borrador de una orden) y `managementFocus` (orden o registro
+//   que se abre al llegar desde la autoría).
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -68,7 +70,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ArchitecturePanel, type ArchitectureFocus } from "./ArchitecturePanel";
 import { BehaviorPanel } from "./BehaviorPanel";
 import { TraceabilityPanel } from "./TraceabilityPanel";
-import { ManagementView } from "./ManagementView";
+import { ManagementView, type ManagementFocus } from "./ManagementView";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
@@ -182,6 +184,8 @@ export function WorkspaceView({
   onBack,
   onSwitchVersion,
   onPrepareVersion,
+  onEditOrderDraft,
+  managementFocus = null,
 }: {
   name: string;
   version: string;
@@ -192,6 +196,10 @@ export function WorkspaceView({
   onSwitchVersion: (version: string) => void;
   /** Abre el formulario de autoría precargado con esta versión exacta (D-334, 17-12). */
   onPrepareVersion: () => void;
+  /** «Editar el borrador de la orden» de «Gestión técnica»: autoría en modo `order` (25-18, D-515). */
+  onEditOrderDraft?: (crId: string, baseVersion: string) => void;
+  /** Orden o registro que «Gestión técnica» abre al montar (vuelta desde la autoría, 25-18). */
+  managementFocus?: ManagementFocus | null;
 }) {
   const t = useT();
   const uid = useId();
@@ -1049,7 +1057,13 @@ export function WorkspaceView({
           ) : currentTab === "traceability" && is20 ? (
             <TraceabilityPanel name={name} version={version} spec={spec} />
           ) : currentTab === "management" && is20 ? (
-            <ManagementView name={name} version={version} spec={spec} />
+            <ManagementView
+              name={name}
+              version={version}
+              spec={spec}
+              onEditOrderDraft={onEditOrderDraft}
+              focus={managementFocus}
+            />
           ) : currentTab === "interfaces" && is20 ? (
             // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo
             // estén a la vista a la vez y compartan la interfaz seleccionada; la N2 sigue debajo.

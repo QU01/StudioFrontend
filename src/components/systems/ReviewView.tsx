@@ -21,6 +21,12 @@
 //     confirmación con las mismas `grupo_sha256` y `evidencia_sha256`. Se envían exactamente esas.
 //   · BE-CR-02 (D-464, Plan 22-23): la vista previa manda la versión que se publica (sólo si es semver)
 //     y así usa las antecesoras de esa versión, las mismas de las que hereda `POST /publish`.
+//   · Fase 25 (25-18; D-498, D-499, D-521): desde el borrador de una orden (`changeOrderId`) se publica con
+//     `change_order_id` y la base efectiva de la orden (`form.origin.version`), con un recordatorio de que lo
+//     publicado tiene que ser exactamente lo contrastado. Las negativas de la puerta (las 409 en `conflict`, y
+//     `revision_sin_base`/`variante_origen_inexistente` en `validationErrors`) se explican con
+//     `publishGateMessageKey` y el texto del servidor como nodo de texto (T-25-1803), con un enlace de vuelta a
+//     la orden o, sin orden, a «Gestión técnica» para registrar una solicitud. Quien decide es el servidor.
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleX, Minus, PenLine, Plus, Upload } from "lucide-react";
@@ -48,7 +54,7 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
-import { inheritanceValueText, isSpec20 } from "@/lib/systemsModel";
+import { inheritanceValueText, isSpec20, publishGateMessageKey } from "@/lib/systemsModel";
 import type {
   CampaignInheritanceComponentDiff,
   CampaignInheritanceComponentRow,
@@ -106,6 +112,8 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };
 type KeyedFindings = { key: string; errors: Finding[]; warnings: Finding[] };
 type KeyedMessage = { key: string; text: string };
+/** Negativa de la puerta de orden de cambio: la regla (con clave `systems.publishGate.*`) y el texto del servidor. */
+type KeyedGate = { key: string; regla: string; messageKey: string; detail: string };
 
 export interface ReviewViewProps {
   form: SystemForm;
@@ -121,6 +129,16 @@ export interface ReviewViewProps {
    * origen (siempre la de un sistema nuevo sin nombre).
    */
   draftStorageKey?: string;
+  /**
+   * Orden de cambio bajo la que se publica (modo `order` de `AuthoringView`, D-498, D-499): viaja como
+   * `change_order_id` junto a `base_version = form.origin.version` (la base efectiva de la orden).
+   */
+  changeOrderId?: string | null;
+  /**
+   * Abre «Gestión técnica» de la base: con `crId`, de vuelta en esa orden; con `null`, para registrar una
+   * solicitud (D-521). Sin él, las negativas de la puerta se explican sin enlace.
+   */
+  onOpenManagement?: (crId: string | null) => void;
 }
 
 function formatValue(v: unknown): string {
@@ -144,6 +162,8 @@ export function ReviewView({
   onGoToField,
   onPublished,
   draftStorageKey,
+  changeOrderId = null,
+  onOpenManagement,
 }: ReviewViewProps) {
   const t = useT();
   const { locale } = useLocale();
@@ -165,6 +185,7 @@ export function ReviewView({
   const [validation, setValidation] = useState<Validation | null>(null);
   const [override, setOverride] = useState<KeyedFindings | null>(null);
   const [publishError, setPublishError] = useState<KeyedMessage | null>(null);
+  const [gateError, setGateError] = useState<KeyedGate | null>(null);
   const [publishing, setPublishing] = useState(false);
 
   // Firma por grupo de las hojas sin modelo (D-451..D-454): informe con clave, reintentos,
@@ -270,6 +291,7 @@ export function ReviewView({
     const key = reqKey;
     setPublishing(true);
     setPublishError(null);
+    setGateError(null);
     setSignatureNotice(null);
     // Exactamente las confirmaciones de los grupos frescos no heredados (nunca `Object.values`, que
     // arrastraría grupos que ya no existen o cuyas huellas cambiaron).
@@ -278,7 +300,8 @@ export function ReviewView({
       return g.estado !== "heredada" && confirmationMatches(g, c) && c ? [c] : [];
     });
     try {
-      const res = await publishSystem(request, { externalSignatures, baseVersion });
+      // Bajo una orden: `change_order_id` y la base efectiva de la orden (D-498, D-499); sin orden, como siempre.
+      const res = await publishSystem(request, { externalSignatures, baseVersion, changeOrderId });
       if ("ok" in res) {
         const diff = result?.diff ?? null;
         // El espejo Django es best-effort (D-235): el registro en disco ya tiene la versión, así que
@@ -308,6 +331,15 @@ export function ReviewView({
           setSignatureNotice("incomplete");
           setSignatureRetry((n) => n + 1);
         }
+        // `revision_sin_base` y `variante_origen_inexistente` (422) también se explican como negativa de la
+        // puerta, además de quedar entre los hallazgos.
+        const gate = res.validationErrors.find((f) => publishGateMessageKey(f.regla) !== null);
+        const gateKey = gate ? publishGateMessageKey(gate.regla) : null;
+        if (gate && gateKey) setGateError({ key, regla: gate.regla, messageKey: gateKey, detail: gate.mensaje });
+      } else if (publishGateMessageKey(res.conflict.regla ?? res.conflict.code) !== null) {
+        // Las cinco 409 de la puerta (P4b): mensaje traducido + texto del servidor + enlace a la orden.
+        const regla = res.conflict.regla ?? res.conflict.code;
+        setGateError({ key, regla, messageKey: publishGateMessageKey(regla) ?? "", detail: res.conflict.detail });
       } else if (res.conflict.code === "firma_externa_obsoleta") {
         // Un grupo cambió tras confirmarlo: fuera las confirmaciones y vista previa de nuevo. No es el
         // fallo genérico de publicación.
@@ -442,10 +474,50 @@ export function ReviewView({
     </>
   ) : null;
 
+  // Bajo una orden (D-499): lo que se publica tiene que ser exactamente el candidato contrastado.
+  const orderReminder =
+    changeOrderId && form.origin ? (
+      <Notice tone="info">
+        {t("systems.changes.orderDraft.reviewReminder", { id: changeOrderId, v: form.origin.version })}
+      </Notice>
+    ) : null;
+
+  // Negativa de la puerta (D-498, D-499, D-521): mensaje traducido, texto del servidor como nodo de texto y
+  // enlace de vuelta a la orden o, sin orden, a «Gestión técnica» para registrar una solicitud.
+  const gateNotice =
+    gateError && gateError.key === reqKey ? (
+      <div role="alert">
+        <Notice tone="err">
+          <span className="flex flex-col" style={{ gap: 8 }}>
+            <span>{t(gateError.messageKey)}</span>
+            {gateError.detail ? (
+              <span style={{ fontSize: 12 }}>{t("systems.changes.orderDraft.gateDetail", { message: gateError.detail })}</span>
+            ) : null}
+            {onOpenManagement ? (
+              <span>
+                <SysButton
+                  variant="secondary"
+                  size="compact"
+                  onClick={() => onOpenManagement(changeOrderId)}
+                >
+                  {changeOrderId
+                    ? t("systems.changes.orderDraft.backToOrder", { id: changeOrderId })
+                    : gateError.regla === "requiere_orden_de_cambio"
+                      ? t("systems.changes.orderDraft.fileRequest")
+                      : t("systems.changes.orderDraft.openManagement")}
+                </SysButton>
+              </span>
+            ) : null}
+          </span>
+        </Notice>
+      </div>
+    ) : null;
+
   let body: ReactNode;
   if (!validation) {
     body = (
       <>
+        {orderReminder}
         <Skeleton className="w-full" style={{ height: 160, borderRadius: 16 }} />
         {signatureSection}
         <Skeleton className="w-full" style={{ height: 220, borderRadius: 16 }} />
@@ -454,6 +526,8 @@ export function ReviewView({
   } else {
     body = (
       <>
+        {orderReminder}
+        {gateNotice}
         {publishError && publishError.key === reqKey ? <Notice tone="err">{publishError.text}</Notice> : null}
         {validation.error && !validating ? (
           <Notice tone="err">

@@ -21,6 +21,10 @@
 //     servidor y los bloques calculados en servidor: conexiones con puertos nuevos (D-459), parámetros
 //     de hojas sin modelo por documento con dónde verificarlos y el aviso de firma (D-460), y etapas de
 //     integración con el diff frente a la propuesta anterior sin aceptar (D-461, D-462).
+//   · `system_change_propose` (25-17; SYS-68, D-497, D-498, D-519): la solicitud de cambio que prepara el tipo 21
+//     (id, título, descripción, base y elementos) y el impacto que calculó el servidor (cuenta por etiqueta,
+//     total, recorte, `impacto_incompleto`, elementos nuevos y ambiguos). Aceptar sólo registra la solicitud y su
+//     evaluación; aprobar la orden, contrastar y publicar son de una persona en el panel «Cambios».
 //
 // `systemHitlBlockedReason` es la fuente pura del bloqueo de la aprobación: la tarjeta nace ya
 // deshabilitada con material ilegible (D-115). El rastro es SÓLO presentación: la autoridad está en
@@ -43,10 +47,19 @@ import { readEditSections } from "./EditHitlContent";
  * (22-16, SYS-55) propone cambios al BORRADOR de autoría del servidor: aceptar los incorpora al
  * borrador, nunca publica ni firma.
  */
-export const SYSTEM_HITL_TOOLS = new Set(["system_propose_edit", "system_risk_propose", "system_propose_draft"]);
+export const SYSTEM_HITL_TOOLS = new Set([
+  "system_propose_edit",
+  "system_risk_propose",
+  "system_propose_draft",
+  // 25-17 (SYS-68): solicitud de cambio del tipo 21; aceptar sólo la registra (D-497, D-498).
+  "system_change_propose",
+]);
 
 /** Tool de propuesta al borrador del servidor (22-09 / 22-16). */
 const DRAFT_TOOL = "system_propose_draft";
+
+/** Tool que prepara una solicitud de cambio con el impacto del servidor (25-14). */
+const CHANGE_TOOL = "system_change_propose";
 
 const RISK_ACTIONS = new Set(["crear", "puntuar"]);
 
@@ -144,6 +157,7 @@ function riskIdOf(p: Record<string, unknown>): string {
 export function systemHitlApproveLabel(tool: string, payload: unknown, t: Translate): string {
   const p = asRecord(payload);
   if (tool === DRAFT_TOOL) return t("systems.hitl.draft.approve");
+  if (tool === CHANGE_TOOL) return t("systems.changes.hitl.approve", { id: p ? asString(p.cr_id, "—") || "—" : "—" });
   if (tool === "system_risk_propose") return t("agent.riskEdit.approve", { id: p ? riskIdOf(p) : "—" });
   return t("agent.systemEdit.approve", { ref: p ? asString(p.next_ref, "—") || "—" : "—" });
 }
@@ -182,6 +196,13 @@ export function systemHitlBlockedReason(payload: unknown, t: Translate, tool: st
     // mismo predicado que usa `DraftBody`, así la puerta y el cuerpo no pueden divergir.
     if (unreadableDraftBlocks(p).length > 0) return unreadable;
     // Defensa en profundidad: hoy el backend no abre tarjeta con bloqueo, pero si llega, bloquea.
+    if (p.blocking === true) return t("agent.systemEdit.blocked");
+    return null;
+  }
+  if (tool === CHANGE_TOOL) {
+    // Claves del payload de 25-14: sin solicitud ni impacto del servidor no hay nada que decidir.
+    if (!asString(p.cr_id).trim() || !asString(p.ref).trim() || !asString(p.titulo).trim()) return unreadable;
+    if (!readChangeImpact(p.impacto)) return unreadable;
     if (p.blocking === true) return t("agent.systemEdit.blocked");
     return null;
   }
@@ -717,6 +738,142 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
       <Field label={t("agent.riskEdit.reason")}>{asString(p.motivo, "—") || "—"}</Field>
       <PreparedBy payload={payload} t={t} />
       <Notice tone="warn">{t("agent.riskEdit.ownerOnly")}</Notice>
+    </div>
+  );
+}
+
+// ── Rama `system_change_propose` (25-17; SYS-68, D-497, D-498, D-519) ──────────────────
+
+interface ChangeRef {
+  seccion: string;
+  id: string;
+}
+
+interface ChangeImpactRead {
+  resultados: { seccion: string; id: string; etiqueta: string }[];
+  impacto_ids: unknown[];
+  elementos_nuevos: ChangeRef[];
+  ambiguos: ChangeRef[];
+  impacto_incompleto: boolean;
+  truncado: boolean;
+  total: number;
+}
+
+function readChangeRefs(v: unknown): ChangeRef[] {
+  if (!Array.isArray(v)) return [];
+  const out: ChangeRef[] = [];
+  for (const item of v) {
+    const r = asRecord(item);
+    if (r && typeof r.seccion === "string" && typeof r.id === "string") out.push({ seccion: r.seccion, id: r.id });
+  }
+  return out;
+}
+
+/**
+ * Impacto de la tarjeta (`changes.impact_union` de 25-14) leído a la defensiva, o `null` si no tiene la forma
+ * mínima (`total` numérico, `impacto_ids` y `resultados` como listas): la puerta y el cuerpo usan el mismo
+ * predicado, así no pueden divergir.
+ */
+function readChangeImpact(v: unknown): ChangeImpactRead | null {
+  const r = asRecord(v);
+  if (!r) return null;
+  const total = asNumber(r.total);
+  if (total === null || !Array.isArray(r.impacto_ids) || !Array.isArray(r.resultados)) return null;
+  const resultados: ChangeImpactRead["resultados"] = [];
+  for (const item of r.resultados) {
+    const row = asRecord(item);
+    if (row && typeof row.seccion === "string" && typeof row.id === "string") {
+      resultados.push({ seccion: row.seccion, id: row.id, etiqueta: asString(row.etiqueta) });
+    }
+  }
+  return {
+    resultados,
+    impacto_ids: r.impacto_ids,
+    elementos_nuevos: readChangeRefs(r.elementos_nuevos),
+    ambiguos: readChangeRefs(r.ambiguos),
+    impacto_incompleto: r.impacto_incompleto === true,
+    truncado: r.truncado === true,
+    total,
+  };
+}
+
+function changeRefText(r: ChangeRef, t: Translate): string {
+  return r.seccion === "general" ? t("systems.changes.picker.general") : `${sectionName(r.seccion, t)} · ${r.id}`;
+}
+
+function ChangeRefList({ refs, t }: { refs: ChangeRef[]; t: Translate }) {
+  return (
+    <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 2 }}>
+      {refs.map((r, i) => (
+        <li key={`${r.seccion}\u0000${r.id}\u0000${i}`} style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+          {changeRefText(r, t)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ChangeProposeBody({ p, payload, t }: { p: Record<string, unknown>; payload: unknown; t: Translate }) {
+  const crId = asString(p.cr_id, "—") || "—";
+  const ref = asString(p.ref, "—") || "—";
+  const descripcion = asString(p.descripcion).trim();
+  const informe = asString(p.informe).trim();
+  const refs = readChangeRefs(p.ref_ids);
+  const impacto = readChangeImpact(p.impacto);
+  const counts = { directo: 0, indirecto: 0, potencial: 0 };
+  for (const r of impacto?.resultados ?? []) {
+    if (r.etiqueta === "directo" || r.etiqueta === "indirecto" || r.etiqueta === "potencial") counts[r.etiqueta] += 1;
+  }
+  return (
+    <div data-edit-kind="system_change_propose" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Body>{t("systems.changes.hitl.intro", { id: crId, ref })}</Body>
+      <Field label={t("systems.changes.hitl.titleField")}>{asString(p.titulo, "—") || "—"}</Field>
+      {descripcion ? <Field label={t("systems.changes.hitl.description")}>{descripcion}</Field> : null}
+      <Field label={t("systems.changes.hitl.base")}>
+        <span style={monoStyle}>{ref}</span>
+      </Field>
+      <Block label={t("systems.changes.hitl.elements")}>
+        {refs.length > 0 ? <ChangeRefList refs={refs} t={t} /> : <span style={{ ...monoStyle, color: "var(--warning)" }}>—</span>}
+      </Block>
+      {informe ? (
+        <Block label={t("systems.changes.hitl.report")}>
+          <div style={textStyle}>{informe}</div>
+        </Block>
+      ) : null}
+      {impacto ? (
+        <Block label={t("systems.changes.hitl.impactTitle")}>
+          <span data-change-impact-total="" style={textStyle}>
+            {t("systems.changes.hitl.counts", { ...counts, total: impacto.total })}
+          </span>
+          {impacto.truncado ? (
+            <Notice tone="warn">{t("systems.changes.hitl.truncated", { shown: impacto.resultados.length, total: impacto.total })}</Notice>
+          ) : null}
+          {impacto.impacto_incompleto ? <Notice tone="warn">{t("systems.changes.hitl.incomplete")}</Notice> : null}
+          {impacto.resultados.length > 0 ? (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {impacto.resultados.slice(0, 50).map((r, i) => (
+                <Badge key={`${r.seccion}\u0000${r.id}\u0000${i}`} tone={r.etiqueta === "potencial" ? "warn" : "dim"}>
+                  {`${changeRefText(r, t)} · ${r.etiqueta in counts ? t(`systems.impact.label.${r.etiqueta}`) : r.etiqueta || "—"}`}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+          {impacto.elementos_nuevos.length > 0 ? (
+            <Block label={t("systems.changes.hitl.newElements")}>
+              <ChangeRefList refs={impacto.elementos_nuevos} t={t} />
+            </Block>
+          ) : null}
+          {impacto.ambiguos.length > 0 ? (
+            <Block label={t("systems.changes.hitl.ambiguous")}>
+              <ChangeRefList refs={impacto.ambiguos} t={t} />
+            </Block>
+          ) : null}
+        </Block>
+      ) : (
+        <Notice tone="err">{t("agent.diff.unreadable")}</Notice>
+      )}
+      <PreparedBy payload={payload} t={t} />
+      <Notice tone="warn">{t("systems.changes.hitl.note")}</Notice>
     </div>
   );
 }
@@ -1323,7 +1480,10 @@ export interface SystemHitlContentProps {
   onUnreadable?: () => void;
 }
 
-/** Cuerpo de la tarjeta HITL de `system_propose_edit` / `system_risk_propose` / `system_propose_draft`, por nombre de tool. */
+/**
+ * Cuerpo de la tarjeta HITL de `system_propose_edit` / `system_risk_propose` / `system_propose_draft` /
+ * `system_change_propose`, por nombre de tool.
+ */
 export function SystemHitlContent({ tool, payload, onUnreadable }: SystemHitlContentProps): ReactNode {
   const t = useT();
   const p = asRecord(payload);
@@ -1331,6 +1491,7 @@ export function SystemHitlContent({ tool, payload, onUnreadable }: SystemHitlCon
   if (tool === "system_propose_edit") return <SystemEditBody p={p} payload={payload} t={t} onUnreadable={onUnreadable} />;
   if (tool === "system_risk_propose") return <RiskBody p={p} payload={payload} t={t} />;
   if (tool === DRAFT_TOOL) return <DraftBody p={p} payload={payload} t={t} onUnreadable={onUnreadable} />;
+  if (tool === CHANGE_TOOL) return <ChangeProposeBody p={p} payload={payload} t={t} />;
   return <Notice tone="err">{t("agent.diff.unreadable")}</Notice>;
 }
 

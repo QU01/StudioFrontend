@@ -54,6 +54,18 @@ import type {
   ValidationNeedRow,
   VcrmRow,
   Verdict,
+  ChangeRequestState,
+  DecisionJson,
+  DecisionTable,
+  DecisionTableCell,
+  MeasureTrend,
+  Merge3Choice,
+  Merge3ItemType,
+  Merge3Proposal,
+  Merge3Resolution,
+  PublishGateCode,
+  ReviewItemView,
+  VariantDiffItem,
 } from "./systemsTypes";
 
 // ── Formato ──────────────────────────────────────────────────────────────────
@@ -345,6 +357,120 @@ export const SYSTEM_RULES = [
   // Exportación SysML v2 (24-08).
   "sysml_requiere_2_0",
   "baseline_sin_fecha",
+  // Fase 25 (2.0): gestión técnica — cambios, variantes, decisiones, hallazgos, paquetes y medidas (SYS-64..SYS-68).
+  // Reglas P2 de la gestión (25-03, `management.REGLAS_25`).
+  "cambio_baseline_ref_invalida",
+  "cambio_estado_sin_registro",
+  "etiqueta_variante_desconocida",
+  "variante_origen_invalido",
+  "variante_origen_mismo_sistema",
+  "variante_origen_multiple",
+  "variante_cambios_ignorados",
+  "hallazgo_cierre_en_spec",
+  "hallazgo_gate_invalido",
+  "hallazgo_sin_accion",
+  "hallazgo_sin_criterio",
+  "medida_clase_ref_incoherente",
+  "medida_ref_inexistente",
+  "medida_sin_umbral",
+  "medida_unidad_invalida",
+  "paquete_ciclo",
+  "paquete_nodo_inexistente",
+  "paquete_sin_responsable",
+  "paquete_sin_entrega",
+  // Registro de cambios ECR/ECO y sus rutas (25-04, 25-06, 25-07).
+  "entrada_invalida",
+  "solicitud_inexistente",
+  "solicitud_duplicada",
+  "solicitud_no_evaluable",
+  "base_inexistente",
+  "orden_no_aprobable",
+  "impacto_obsoleto",
+  "sha256_invalido",
+  "alcance_vacio",
+  "alcance_invalido",
+  "alcance_demasiado_grande",
+  "riesgo_aceptado_incompleto",
+  "orden_no_rechazable",
+  "orden_no_devolvible",
+  "orden_no_reevaluable",
+  "reevaluacion_innecesaria",
+  "orden_no_contrastable",
+  "orden_no_editable",
+  "orden_excedida",
+  "orden_no_publicable",
+  "orden_no_publicada",
+  "seguimiento_inexistente",
+  "seguimiento_cerrado",
+  "seguimiento_sin_evidencia",
+  "rebase_innecesario",
+  "version_existente",
+  // Puerta de orden de cambio de la publicación y linaje (25-05, D-498..D-501, D-517, D-520, D-521).
+  "requiere_orden_de_cambio",
+  "revision_sin_base",
+  "base_anterior_a_aprobacion",
+  "contraste_obsoleto",
+  "reevaluacion_requerida",
+  "orden_de_otra_base",
+  "variante_origen_inexistente",
+  "linaje_invalido",
+  "linaje_duplicado",
+  "predecesora_no_registrada",
+  // Comparación a tres vías (25-02, los cinco códigos de `Merge3Error`).
+  "discrepancias_sin_resolver",
+  "propuesta_obsoleta",
+  "resolucion_invalida",
+  "propuesta_truncada",
+  "esquema_incompatible",
+  // Variantes (25-08).
+  "variante_sin_origen",
+  "variante_origen_retirado",
+  "version_inexistente",
+  "baseline_no_posterior",
+  "baseline_retirada",
+  // Hallazgos de revisión (25-09) y su causa en los gates.
+  "rid_bloqueante_abierto",
+  "hallazgos_ilegibles",
+  "hallazgo_sin_registro",
+  "hallazgo_cierre_sin_registro",
+  "hallazgo_inexistente",
+  "hallazgo_duplicado",
+  "hallazgo_invalido",
+  "hallazgo_no_abierto",
+  "hallazgo_no_cerrado",
+  "hallazgo_sin_motivo",
+  "cierre_sin_accion",
+  "cierre_sin_evidencia",
+  "cierre_sin_confirmacion",
+  "evidencia_inexistente",
+  "riesgo_aceptado_no_es_evidencia",
+  // Tendencia de medidas (25-10).
+  "medida_sin_dato",
+  "medida_unidad_incompatible",
+  "medida_sin_campana",
+  // Decisiones con alternativas (25-11).
+  "decision_criterio_duplicado",
+  "decision_alternativa_duplicada",
+  "decision_criterio_inexistente",
+  "decision_dato_duplicado",
+  "decision_dato_tipo_incoherente",
+  "decision_unidad_incompatible",
+  "decision_elegida_inexistente",
+  "decision_sin_criterio_determinante",
+  "decision_dato_pendiente_sin_justificar",
+  "decision_alternativa_ref_inexistente",
+  "decision_sustituye_inexistente",
+  "decision_sustitucion_ciclo",
+  "decision_sustitucion_ambigua",
+  "decision_sustitucion_sin_motivo",
+  "decision_valoraciones_obsoletas",
+  // Paquetes de trabajo y seguimiento (25-12).
+  "paquete_invalido",
+  "paquete_inexistente",
+  "paquete_transicion_invalida",
+  "paquete_estado_sin_registro",
+  "paquete_pendiente",
+  "tendencia_desfavorable",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -3228,4 +3354,399 @@ export function sysmlCoverageTotals(coverage: SysmlCoverage): SysmlCoverageTotal
     if (coverage.totales[k] !== totals[k]) mismatches.push(`totales.${k}`);
   }
   return { totals, consistent: mismatches.length === 0, mismatches };
+}
+
+// ── Fase 25: gestión técnica (SYS-64..SYS-68) ────────────────────────────────
+//
+// Ayudantes puros sobre lo que da el servidor (órdenes de cambio, comparación a tres vías, variantes,
+// tendencias, tablas de decisión, RID y la puerta de orden de cambio). Devuelven cadenas planas y claves de
+// i18n: los componentes las pintan como nodos de texto de React (T-25-1602).
+
+/** Tono visual de un estado o de una tendencia. */
+export type ManagementTone = "success" | "warning" | "error" | "info" | "neutral";
+
+/** Estados de una orden de cambio en el orden del ciclo (`changes.ESTADOS`); `systems.changes.states.*`. */
+export const CHANGE_STATES = [
+  "propuesta",
+  "evaluada",
+  "aprobada",
+  "contrastada",
+  "publicada",
+  "rechazada",
+  "devuelta",
+] as const satisfies readonly ChangeRequestState[];
+
+const CHANGE_STATE_TONE: Record<ChangeRequestState, ManagementTone> = {
+  propuesta: "neutral",
+  evaluada: "info",
+  aprobada: "info",
+  contrastada: "success",
+  publicada: "success",
+  rechazada: "error",
+  devuelta: "warning",
+};
+
+/** Tono de un estado de orden; un estado desconocido es neutro. */
+export function changeStateTone(estado: string | null | undefined): ManagementTone {
+  return estado && Object.hasOwn(CHANGE_STATE_TONE, estado)
+    ? CHANGE_STATE_TONE[estado as ChangeRequestState]
+    : "neutral";
+}
+
+// D-503: resolución de las discrepancias de una comparación a tres vías.
+
+/** Elecciones de una persona por `clave` de discrepancia. */
+export type Merge3ResolutionState = Readonly<Record<string, Merge3Resolution>>;
+
+export type Merge3Action =
+  /** Elige un lado, o `valor` aún sin introducir (la clave sigue abierta hasta `value`). */
+  | { type: "choose"; clave: string; eleccion: Merge3Choice }
+  /** Elección `valor` con el valor introducido (`null` también es un valor: quita el elemento). */
+  | { type: "value"; clave: string; valor: unknown }
+  | { type: "clear"; clave: string }
+  | { type: "reset" };
+
+/** Reductor puro de las elecciones: nunca muta el estado anterior. */
+export function merge3Reducer(state: Merge3ResolutionState, action: Merge3Action): Merge3ResolutionState {
+  switch (action.type) {
+    case "choose":
+      return { ...state, [action.clave]: { clave: action.clave, eleccion: action.eleccion } };
+    case "value":
+      // `undefined` no viaja en JSON: sería una elección `valor` sin valor, así que se guarda sin la clave.
+      return {
+        ...state,
+        [action.clave]:
+          action.valor === undefined
+            ? { clave: action.clave, eleccion: "valor" }
+            : { clave: action.clave, eleccion: "valor", valor: action.valor },
+      };
+    case "clear": {
+      if (!Object.hasOwn(state, action.clave)) return state;
+      const next: Record<string, Merge3Resolution> = { ...state };
+      delete next[action.clave];
+      return next;
+    }
+    case "reset":
+      return {};
+  }
+}
+
+/** `true` si la elección resuelve la discrepancia: un lado, o `valor` con la clave `valor` presente. */
+function isResolved(r: Merge3Resolution | undefined): boolean {
+  if (!r) return false;
+  if (r.eleccion === "variante" || r.eleccion === "nueva") return true;
+  return r.eleccion === "valor" && Object.hasOwn(r, "valor");
+}
+
+/**
+ * Claves de las discrepancias de la propuesta sin una elección válida, en su orden. La UI sólo deja aplicar
+ * con la lista vacía (T-25-1603); el servidor rechaza igual con `discrepancias_sin_resolver`.
+ */
+export function unresolvedKeys(
+  proposal: Pick<Merge3Proposal, "discrepancias"> | null | undefined,
+  resolutions: Merge3ResolutionState,
+): string[] {
+  return (proposal?.discrepancias ?? [])
+    .map((d) => d.clave)
+    .filter((clave) => !isResolved(Object.hasOwn(resolutions, clave) ? resolutions[clave] : undefined));
+}
+
+/** Resoluciones que viajan al servidor: sólo las de discrepancias de la propuesta, en su orden. */
+export function merge3ResolutionList(
+  proposal: Pick<Merge3Proposal, "discrepancias"> | null | undefined,
+  resolutions: Merge3ResolutionState,
+): Merge3Resolution[] {
+  const out: Merge3Resolution[] = [];
+  for (const d of proposal?.discrepancias ?? []) {
+    if (Object.hasOwn(resolutions, d.clave)) out.push(resolutions[d.clave]);
+  }
+  return out;
+}
+
+// D-504: filas de la diferencia de una variante.
+
+/** Fila de la variante: una por campo modificado, o una por elemento añadido o quitado (`campo` `null`). */
+export interface VariantItemRow {
+  key: string;
+  seccion: string;
+  id: string;
+  tipo: Merge3ItemType;
+  campo: string | null;
+  antes: unknown;
+  despues: unknown;
+  unidad: string | null;
+}
+
+const VARIANT_TYPE_RANK: Record<Merge3ItemType, number> = { modificado: 0, "añadido": 1, eliminado: 2 };
+
+/**
+ * Filas de `diff.items`: modificados primero (con el valor original, el actual y la unidad), después añadidos
+ * y al final quitados. Dentro de cada tipo se conserva el orden del servidor (el de las secciones del spec,
+ * 25-08): la ordenación es estable y sólo por tipo.
+ */
+export function variantItemRows(diff: { items: readonly VariantDiffItem[] } | null | undefined): VariantItemRow[] {
+  const items = [...(diff?.items ?? [])].sort(
+    (a, b) => (VARIANT_TYPE_RANK[a.tipo] ?? 3) - (VARIANT_TYPE_RANK[b.tipo] ?? 3),
+  );
+  const rows: VariantItemRow[] = [];
+  for (const it of items) {
+    if (it.tipo === "modificado" && it.cambios.length > 0) {
+      it.cambios.forEach((c, i) =>
+        rows.push({
+          key: `${it.seccion}|${it.id}|${c.campo}|${i}`,
+          seccion: it.seccion,
+          id: it.id,
+          tipo: it.tipo,
+          campo: c.campo,
+          antes: c.antes,
+          despues: c.despues,
+          unidad: c.unidad ?? null,
+        }),
+      );
+    } else {
+      rows.push({
+        key: `${it.seccion}|${it.id}|*`,
+        seccion: it.seccion,
+        id: it.id,
+        tipo: it.tipo,
+        campo: null,
+        antes: null,
+        despues: null,
+        unidad: null,
+      });
+    }
+  }
+  return rows;
+}
+
+// D-513: resumen de la tendencia de una medida.
+
+/** Lo que pinta una fila de tendencia: tono, sentido, los dos valores con su unidad y las causas. */
+export interface TrendSummary {
+  tone: ManagementTone;
+  /** `systems.trend.<sentido>`, o `null` sin sentido (falta un valor). */
+  directionKey: string | null;
+  actual: { valor: number | null; unidad: string | null };
+  previo: { valor: number | null; unidad: string | null };
+  /** Texto de la causa principal (`systems.rules.<causa>`), o `null`. */
+  causeKey: string | null;
+  /** Texto de cada hueco, sin repetir, en el orden del servidor. */
+  causeKeys: string[];
+  /** `systems.trend.inferred` si la predecesora es inferida (sin registro de linaje, D-520). */
+  inferredKey: string | null;
+  /** Sólo se muestra: nunca bloquea (D-510). */
+  desfavorable: boolean;
+}
+
+/**
+ * Tono y textos de una tendencia: `acerca` es favorable, `aleja` (o dejar de cumplir el umbral) desfavorable,
+ * `igual` neutro; las causas de un hueco (`predecesora_no_registrada`, `medida_sin_dato`,
+ * `medida_unidad_incompatible`, `medida_sin_campana`) tienen su texto de regla.
+ */
+export function trendSummary(m: MeasureTrend): TrendSummary {
+  const desfavorable = m.desfavorable === true;
+  let tone: ManagementTone = "neutral";
+  if (desfavorable || m.sentido === "aleja") tone = "warning";
+  else if (m.sentido === "acerca") tone = "success";
+  const causeKeys = [...new Set((m.causas ?? []).map((c) => c.causa))]
+    .map((c) => ruleCopyKey(c))
+    .filter((k): k is string => k !== null);
+  return {
+    tone,
+    directionKey: m.sentido ? `systems.trend.${m.sentido}` : null,
+    actual: { valor: m.valor_actual ?? null, unidad: m.unidad ?? null },
+    previo: { valor: m.valor_previo ?? null, unidad: m.unidad ?? null },
+    causeKey: ruleCopyKey(m.causa),
+    causeKeys,
+    inferredKey: m.inferida || m.predecesora?.inferida ? "systems.trend.inferred" : null,
+    desfavorable,
+  };
+}
+
+// D-506..D-509: tabla de alternativas por criterios (espejo de `backend/app/systems/decisions.py::decision_view`).
+
+const RETIRED_DECISION_STATES: ReadonlySet<string> = new Set(["retirado", "retirada"]);
+
+function uniqueById<T extends { id: string }>(items: readonly T[] | undefined): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const it of items ?? []) {
+    if (!seen.has(it.id)) {
+      seen.add(it.id);
+      out.push(it);
+    }
+  }
+  return out;
+}
+
+function decisionState(d: DecisionJson): string {
+  return d.estado ?? "propuesta";
+}
+
+/**
+ * Tabla de la decisión `decisionId` de una spec 2.0: criterios por alternativas con valor, unidad y tipo de
+ * dato (`medido`, `estimado`, `desconocido`; una valoración heredada de quasar.5 sale con `tipo` `null` y
+ * `legado`), los efectos de la elegida frente a los contemplados y la sustitución en los dos sentidos.
+ * Reglas de `decision_view`: con ids repetidos manda la primera aparición; `sustituidaPor` son las decisiones
+ * no retiradas que la declaran en `sustituye`; `vigente` sólo para una acordada que ninguna acordada sustituye;
+ * sin elegida todo es contemplado. `null` en una 1.0/1.1 o si la decisión no está.
+ */
+export function decisionTable(spec: SystemSpecJson | null | undefined, decisionId: string): DecisionTable | null {
+  if (!spec || !isSpec20(spec)) return null;
+  const decisiones = spec.decisions ?? [];
+  const dec = decisiones.find((d) => d.id === decisionId);
+  if (!dec) return null;
+
+  const estados = new Map<string, string>();
+  const sucesoras = new Map<string, string[]>();
+  const vistas = new Set<string>();
+  for (const d of decisiones) {
+    if (!estados.has(d.id)) estados.set(d.id, decisionState(d));
+    if (vistas.has(d.id)) continue;
+    vistas.add(d.id);
+    if (RETIRED_DECISION_STATES.has(decisionState(d)) || !d.sustituye) continue;
+    const lista = sucesoras.get(d.sustituye) ?? [];
+    if (!lista.includes(d.id)) lista.push(d.id);
+    sucesoras.set(d.sustituye, lista);
+  }
+
+  const criterios = uniqueById(dec.criterios);
+  const alternativas = uniqueById(dec.alternativas).map((alt) => {
+    const datos = new Map<string, NonNullable<typeof alt.datos>[number]>();
+    for (const dato of alt.datos ?? []) {
+      if (!datos.has(dato.criterio_id)) datos.set(dato.criterio_id, dato);
+    }
+    const datosPorCriterio: Record<string, DecisionTableCell | null> = {};
+    for (const crit of criterios) {
+      const dato = datos.get(crit.id);
+      const legado = alt.valoraciones && Object.hasOwn(alt.valoraciones, crit.id) ? alt.valoraciones[crit.id] : undefined;
+      if (dato) {
+        datosPorCriterio[crit.id] = {
+          valor: dato.valor ?? null,
+          unidad: dato.unidad ?? null,
+          tipo: dato.tipo,
+          source: dato.source ?? null,
+          nota: dato.nota ?? "",
+          legado: false,
+        };
+      } else if (legado !== undefined) {
+        datosPorCriterio[crit.id] = {
+          valor: legado,
+          unidad: null,
+          tipo: null,
+          source: alt.source ?? null,
+          nota: "",
+          legado: true,
+        };
+      } else {
+        datosPorCriterio[crit.id] = null;
+      }
+    }
+    return {
+      id: alt.id,
+      nombre: alt.nombre,
+      descripcion: alt.descripcion ?? "",
+      elegida: alt.id === dec.elegida,
+      datosPorCriterio,
+      refIds: [...new Set(alt.ref_ids ?? [])],
+    };
+  });
+
+  const elegida = alternativas.find((a) => a.elegida) ?? null;
+  const efectosElegida = elegida ? [...elegida.refIds] : [];
+  const contemplados = new Set<string>();
+  for (const a of alternativas) {
+    if (a === elegida) continue;
+    for (const r of a.refIds) if (!efectosElegida.includes(r)) contemplados.add(r);
+  }
+  const sustituidaPor = (sucesoras.get(dec.id) ?? []).filter((s) => s !== dec.id);
+  const vigente = decisionState(dec) === "acordada" && !sustituidaPor.some((s) => estados.get(s) === "acordada");
+
+  return {
+    id: dec.id,
+    titulo: dec.titulo,
+    estado: decisionState(dec),
+    rationale: dec.rationale ?? "",
+    elegida: dec.elegida ?? null,
+    vigente,
+    sustituye: dec.sustituye ?? null,
+    sustituidaPor,
+    criterioDeterminante: dec.criterio_determinante ?? null,
+    datoPendiente: dec.dato_pendiente ?? "",
+    criterios: criterios.map((c) => ({
+      id: c.id,
+      nombre: c.nombre,
+      descripcion: c.descripcion ?? "",
+      peso: c.peso ?? null,
+      unidad: c.unidad ?? null,
+    })),
+    alternativas,
+    efectosElegida,
+    efectosContemplados: [...contemplados],
+  };
+}
+
+// D-510: RID bloqueantes abiertos de un gate.
+
+/** Un RID que bloquea un gate, con el criterio que afecta y la acción que lo cierra. */
+export interface RidCause {
+  id: string;
+  criterio: string | null;
+  accion: string | null;
+  /** El texto del servidor, tal cual. */
+  mensaje: string;
+}
+
+const RID_CAMPO = /^review_items\[(.+)\]$/;
+const RID_MENSAJE = /afecta al criterio (.*?): para cerrarlo, (.*?); lo cierra/;
+
+function presentText(v: string | null | undefined): string | null {
+  return v && v !== "None" ? v : null;
+}
+
+/**
+ * Causas `rid_bloqueante_abierto` del gate `gateId`, en el orden del servidor. El id sale del `campo`
+ * (`review_items[<id>]`); el criterio y la acción, de la vista de hallazgos del veredicto (`hallazgos`) y,
+ * si la fila no está, del texto de la causa.
+ */
+export function ridCausesForGate(verdict: Pick<Verdict, "gates" | "hallazgos"> | null | undefined, gateId: string): RidCause[] {
+  const gate = (verdict?.gates ?? []).find((g) => g.gate === gateId);
+  if (!gate) return [];
+  const vista = verdict?.hallazgos;
+  const filas: readonly ReviewItemView[] = vista && "hallazgos" in vista ? vista.hallazgos : [];
+  const out: RidCause[] = [];
+  for (const causa of gate.causas ?? []) {
+    if (causa.regla !== "rid_bloqueante_abierto") continue;
+    const id = RID_CAMPO.exec(causa.campo ?? "")?.[1];
+    if (!id) continue;
+    const fila = filas.find((f) => f.id === id);
+    const texto = RID_MENSAJE.exec(causa.mensaje ?? "");
+    out.push({
+      id,
+      criterio: presentText(fila ? fila.criterio : texto?.[1]),
+      accion: presentText(fila ? fila.accion_propuesta : texto?.[2]),
+      mensaje: causa.mensaje,
+    });
+  }
+  return out;
+}
+
+// D-498..D-501: mensajes de la puerta de orden de cambio de la publicación.
+
+const PUBLISH_GATE_KEYS: Record<PublishGateCode, string> = {
+  requiere_orden_de_cambio: "systems.publishGate.requiere_orden_de_cambio",
+  revision_sin_base: "systems.publishGate.revision_sin_base",
+  base_anterior_a_aprobacion: "systems.publishGate.base_anterior_a_aprobacion",
+  contraste_obsoleto: "systems.publishGate.contraste_obsoleto",
+  reevaluacion_requerida: "systems.publishGate.reevaluacion_requerida",
+  orden_de_otra_base: "systems.publishGate.orden_de_otra_base",
+  variante_origen_inexistente: "systems.publishGate.variante_origen_inexistente",
+};
+
+/** Reglas de la puerta de orden de cambio de `POST /publish` (P4b). */
+export const PUBLISH_GATE_CODES = Object.keys(PUBLISH_GATE_KEYS) as PublishGateCode[];
+
+/** Clave `systems.publishGate.*` de una regla de la puerta; `null` para cualquier otra. */
+export function publishGateMessageKey(code: string | null | undefined): string | null {
+  return code && Object.hasOwn(PUBLISH_GATE_KEYS, code) ? PUBLISH_GATE_KEYS[code as PublishGateCode] : null;
 }

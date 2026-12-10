@@ -110,7 +110,26 @@ import {
   unreadableReqifProposal,
   unreadableSysmlCoverage,
   unreadableTraceView,
+  CHANGE_STATES,
+  PUBLISH_GATE_CODES,
+  changeStateTone,
+  decisionTable,
+  merge3ResolutionList,
+  merge3Reducer,
+  publishGateMessageKey,
+  ridCausesForGate,
+  trendSummary,
+  unresolvedKeys,
+  variantItemRows,
 } from "./systemsModel";
+import type { Merge3ResolutionState } from "./systemsModel";
+import type {
+  DecisionJson,
+  MeasureTrend,
+  Merge3Proposal,
+  ReviewItemView,
+  VariantView,
+} from "./systemsTypes";
 import type {
   ImpactResult,
   ReqifItem,
@@ -2716,6 +2735,392 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
     N2: { decision: "omitir" },
   });
   assert.deepEqual(s3.invalid, ["G"]);
+}
+
+// ── Fase 25 (25-16): gestión técnica — órdenes, tres vías, variantes, tendencias, decisiones, RID y puerta ──
+{
+  // Estados de una orden y su tono; cada estado del servidor tiene uno.
+  assert.deepEqual([...CHANGE_STATES], ["propuesta", "evaluada", "aprobada", "contrastada", "publicada", "rechazada", "devuelta"]);
+  assert.equal(changeStateTone("publicada"), "success");
+  assert.equal(changeStateTone("contrastada"), "success");
+  assert.equal(changeStateTone("devuelta"), "warning");
+  assert.equal(changeStateTone("rechazada"), "error");
+  assert.equal(changeStateTone("propuesta"), "neutral");
+  assert.equal(changeStateTone("otro"), "neutral");
+
+  // Las reglas nuevas de la fase tienen texto (y por tanto entrada en SYSTEM_RULES).
+  for (const regla of [
+    "rid_bloqueante_abierto",
+    "requiere_orden_de_cambio",
+    "discrepancias_sin_resolver",
+    "propuesta_truncada",
+    "orden_no_editable",
+    "baseline_retirada",
+    "variante_cambios_ignorados",
+    "predecesora_no_registrada",
+    "medida_sin_campana",
+    "decision_dato_pendiente_sin_justificar",
+    "paquete_sin_entrega",
+    "tendencia_desfavorable",
+  ]) {
+    assert.equal(ruleCopyKey(regla), `systems.rules.${regla}`, regla);
+  }
+}
+
+// D-503: reductor de resoluciones a tres vías y claves sin resolver.
+{
+  const disc = (clave: string) => ({
+    clave,
+    seccion: "requirements",
+    id: clave,
+    campo: "/threshold",
+    tipo: "modificado" as const,
+    origen: 4.5,
+    variante: 8.0,
+    nueva: 6.0,
+    unidad: "kN",
+  });
+  const proposal: Merge3Proposal = {
+    compatibles: [],
+    propias: [],
+    coincidentes: [],
+    discrepancias: [disc("a"), disc("b"), disc("c")],
+    resumen: { compatibles: 0, propias: 0, coincidentes: 0, discrepancias: 3, excluidos: 0, total: 3 },
+    truncado: false,
+    version_esquema: "2.0",
+    modo: "canonico",
+    huellas: { variante: "v", nueva: "n" },
+    proposal_sha256: "f".repeat(64),
+  };
+  let st: Merge3ResolutionState = {};
+  assert.deepEqual(unresolvedKeys(proposal, st), ["a", "b", "c"]);
+  st = merge3Reducer(st, { type: "choose", clave: "a", eleccion: "variante" });
+  st = merge3Reducer(st, { type: "choose", clave: "b", eleccion: "nueva" });
+  assert.deepEqual(unresolvedKeys(proposal, st), ["c"]);
+  // Elegir `valor` sin introducirlo deja la clave abierta (como el servidor con `exclude_unset`).
+  st = merge3Reducer(st, { type: "choose", clave: "c", eleccion: "valor" });
+  assert.deepEqual(unresolvedKeys(proposal, st), ["c"]);
+  assert.ok(!("valor" in st.c));
+  // Un valor `0` o `null` sí es un valor.
+  st = merge3Reducer(st, { type: "value", clave: "c", valor: 0 });
+  assert.deepEqual(unresolvedKeys(proposal, st), []);
+  assert.deepEqual(st.c, { clave: "c", eleccion: "valor", valor: 0 });
+  st = merge3Reducer(st, { type: "value", clave: "c", valor: null });
+  assert.deepEqual(unresolvedKeys(proposal, st), []);
+  // Reemplazar una elección quita el valor anterior; limpiar la vuelve a abrir.
+  st = merge3Reducer(st, { type: "choose", clave: "c", eleccion: "nueva" });
+  assert.deepEqual(st.c, { clave: "c", eleccion: "nueva" });
+  const antes = st;
+  st = merge3Reducer(st, { type: "clear", clave: "a" });
+  assert.deepEqual(unresolvedKeys(proposal, st), ["a"]);
+  assert.ok("a" in antes, "el reductor no muta el estado anterior");
+  // Una clave que no es discrepancia de la propuesta no viaja.
+  st = merge3Reducer(st, { type: "choose", clave: "zz", eleccion: "variante" });
+  assert.deepEqual(
+    merge3ResolutionList(proposal, st).map((r) => r.clave),
+    ["b", "c"],
+  );
+  assert.deepEqual(merge3Reducer(st, { type: "reset" }), {});
+  assert.deepEqual(unresolvedKeys(null, {}), []);
+}
+
+// D-504: filas de la variante, modificados primero, con valores y unidades; orden de secciones del servidor.
+{
+  const diff: VariantView["diff"] = {
+    items: [
+      { seccion: "interfaces", id: "IF-9", tipo: "añadido", cambios: [] },
+      {
+        seccion: "requirements",
+        id: "REQ-SYS-001",
+        tipo: "modificado",
+        cambios: [{ campo: "/threshold", antes: 4.5, despues: 8.0, unidad: "kN" }],
+      },
+      { seccion: "ports", id: "P-1", tipo: "eliminado", cambios: [] },
+      {
+        seccion: "interfaces",
+        id: "IF-AC-AT",
+        tipo: "modificado",
+        cambios: [
+          { campo: "/flujo", antes: null, despues: "mecanico", unidad: null },
+          { campo: "/variables/0/tol", antes: 0.1, despues: 0.2, unidad: "K" },
+        ],
+      },
+    ],
+    general: [],
+    hooks: [],
+    resumen: { modificado: 2, añadido: 1, eliminado: 1 },
+  };
+  const rows = variantItemRows(diff);
+  assert.deepEqual(
+    rows.map((r) => [r.tipo, r.seccion, r.id, r.campo]),
+    [
+      ["modificado", "requirements", "REQ-SYS-001", "/threshold"],
+      ["modificado", "interfaces", "IF-AC-AT", "/flujo"],
+      ["modificado", "interfaces", "IF-AC-AT", "/variables/0/tol"],
+      ["añadido", "interfaces", "IF-9", null],
+      ["eliminado", "ports", "P-1", null],
+    ],
+  );
+  assert.deepEqual(
+    { antes: rows[0].antes, despues: rows[0].despues, unidad: rows[0].unidad },
+    { antes: 4.5, despues: 8.0, unidad: "kN" },
+  );
+  assert.equal(rows[3].antes, null);
+  assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, "claves de fila únicas");
+}
+
+// D-513: resumen de una tendencia con los dos valores y su unidad, sentido y causas.
+{
+  const base: MeasureTrend = {
+    id: "MED-001",
+    nombre: "Empuje",
+    clase: "kpp",
+    ref_id: "REQ-SYS-001",
+    qoi: null,
+    unidad: "kN",
+    op: ">=",
+    umbral: 5,
+    objetivo: 8,
+    valor_actual: 7.2,
+    valor_previo: 6.0,
+    fuente: "campana",
+    predecesora: { name: "turbojet", version: "1.1.0", inferida: false },
+    inferida: false,
+    sentido: "acerca",
+    cumple_actual: true,
+    cumple_previa: true,
+    desfavorable: false,
+    causa: null,
+    lado: null,
+    mensaje: null,
+    causas: [],
+  };
+  const fav = trendSummary(base);
+  assert.equal(fav.tone, "success");
+  assert.equal(fav.directionKey, "systems.trend.acerca");
+  assert.deepEqual([fav.actual, fav.previo], [{ valor: 7.2, unidad: "kN" }, { valor: 6.0, unidad: "kN" }]);
+  assert.equal(fav.causeKey, null);
+  assert.equal(fav.inferredKey, null);
+  const mal = trendSummary({ ...base, sentido: "aleja", desfavorable: true });
+  assert.equal(mal.tone, "warning");
+  assert.equal(mal.directionKey, "systems.trend.aleja");
+  assert.equal(trendSummary({ ...base, sentido: "igual" }).tone, "neutral");
+  // Dejar de cumplir el umbral también es desfavorable aunque el sentido sea igual.
+  assert.equal(trendSummary({ ...base, sentido: "igual", desfavorable: true }).tone, "warning");
+  for (const causa of ["predecesora_no_registrada", "medida_sin_dato", "medida_unidad_incompatible", "medida_sin_campana"] as const) {
+    const s = trendSummary({
+      ...base,
+      sentido: null,
+      valor_previo: null,
+      causa,
+      lado: "previa",
+      mensaje: "…",
+      causas: [{ causa, lado: "previa", mensaje: "…" }],
+    });
+    assert.equal(s.causeKey, `systems.rules.${causa}`);
+    assert.deepEqual(s.causeKeys, [`systems.rules.${causa}`]);
+    assert.equal(s.tone, "neutral");
+    assert.equal(s.directionKey, null);
+  }
+  const inferida = trendSummary({ ...base, inferida: true, predecesora: { name: "turbojet", version: "1.0.0", inferida: true } });
+  assert.equal(inferida.inferredKey, "systems.trend.inferred");
+}
+
+// D-506..D-509: tabla de decisión, espejo de `decisions.decision_view` sobre el ejemplo de las especificaciones
+// (`decision_especifica()` de backend/tests/test_systems_decisions_2_5.py).
+{
+  const especifica = (cambios: Partial<DecisionJson> = {}): DecisionJson => ({
+    id: "DEC-010",
+    titulo: "Tipo de compresor",
+    texto: "Se elige el compresor axial.",
+    rationale: "El empuje estimado del axial es mayor con una masa medida aceptable.",
+    estado: "acordada",
+    criterios: [
+      { id: "C1", nombre: "Masa", peso: 0.4, unidad: "kg" },
+      { id: "C2", nombre: "Empuje", peso: 0.6, unidad: "N" },
+    ],
+    alternativas: [
+      {
+        id: "A1",
+        nombre: "Axial",
+        datos: [
+          { criterio_id: "C1", valor: 12.0, unidad: "kg", tipo: "medido" },
+          { criterio_id: "C2", valor: 900.0, unidad: "N", tipo: "estimado" },
+        ],
+        ref_ids: ["comp_phy"],
+      },
+      {
+        id: "A2",
+        nombre: "Centrífugo",
+        datos: [
+          { criterio_id: "C1", tipo: "desconocido" },
+          { criterio_id: "C2", valor: 0.85, unidad: "kN", tipo: "estimado" },
+        ],
+        ref_ids: ["comp_phy", "REQ-SYS-001"],
+      },
+    ],
+    elegida: "A1",
+    criterio_determinante: "C2",
+    dato_pendiente: "La masa del centrífugo no se ha medido; el empuje decide y la masa no invierte el orden.",
+    ...cambios,
+  });
+  const spec = (...decisions: DecisionJson[]): SystemSpecJson => ({
+    sys_schema_version: "2.0",
+    product_tree: [],
+    requirements: [],
+    interfaces: [],
+    decisions,
+  });
+  const dec = decisionTable(spec(especifica()), "DEC-010");
+  assert.ok(dec);
+  assert.deepEqual(dec.criterios[0], { id: "C1", nombre: "Masa", descripcion: "", peso: 0.4, unidad: "kg" });
+  const [a1, a2] = dec.alternativas;
+  assert.equal(a1.elegida, true);
+  assert.equal(a2.elegida, false);
+  assert.deepEqual(a1.datosPorCriterio.C1, { valor: 12.0, unidad: "kg", tipo: "medido", source: null, nota: "", legado: false });
+  assert.equal(a1.datosPorCriterio.C2?.tipo, "estimado");
+  assert.equal(a2.datosPorCriterio.C1?.tipo, "desconocido");
+  assert.equal(a2.datosPorCriterio.C1?.valor, null);
+  assert.equal(a2.datosPorCriterio.C2?.unidad, "kN");
+  assert.equal(a2.datosPorCriterio.C2?.legado, false);
+  assert.equal(dec.criterioDeterminante, "C2");
+  assert.deepEqual(dec.efectosElegida, ["comp_phy"]);
+  assert.deepEqual(dec.efectosContemplados, ["REQ-SYS-001"]);
+  assert.equal(dec.vigente, true);
+  assert.deepEqual(dec.sustituidaPor, []);
+  // Sin elegida, todo es contemplado (sin repetir); una valoración heredada es `legado` sin tipo.
+  const sinElegir = decisionTable(
+    spec(
+      especifica({
+        elegida: null,
+        estado: "propuesta",
+        alternativas: [
+          { id: "A1", nombre: "Axial", valoraciones: { C1: 3 }, ref_ids: ["comp_phy"] },
+          { id: "A2", nombre: "Centrífugo", ref_ids: ["comp_phy", "REQ-SYS-001"] },
+          { id: "A1", nombre: "Repetida", ref_ids: ["otra"] },
+        ],
+      }),
+    ),
+    "DEC-010",
+  );
+  assert.ok(sinElegir);
+  assert.deepEqual(sinElegir.efectosElegida, []);
+  assert.deepEqual(sinElegir.efectosContemplados, ["comp_phy", "REQ-SYS-001"]);
+  assert.equal(sinElegir.alternativas.length, 2, "manda la primera aparición de un id");
+  assert.deepEqual(sinElegir.alternativas[0].datosPorCriterio.C1, {
+    valor: 3,
+    unidad: null,
+    tipo: null,
+    source: null,
+    nota: "",
+    legado: true,
+  });
+  assert.equal(sinElegir.alternativas[0].datosPorCriterio.C2, null);
+  assert.equal(sinElegir.vigente, false, "una propuesta nunca es vigente");
+  // Sustitución en los dos sentidos (test_sustitucion_enlaza_en_los_dos_sentidos_y_marca_la_vigente).
+  const anterior = especifica({ id: "DEC-020" });
+  const nueva = especifica({ id: "DEC-021", sustituye: "DEC-020", rationale: "La campaña 2 midió 15 kg en el axial." });
+  const s1 = spec(anterior, nueva);
+  assert.deepEqual(decisionTable(s1, "DEC-020")?.sustituidaPor, ["DEC-021"]);
+  assert.equal(decisionTable(s1, "DEC-020")?.vigente, false);
+  assert.equal(decisionTable(s1, "DEC-021")?.sustituye, "DEC-020");
+  assert.deepEqual(decisionTable(s1, "DEC-021")?.sustituidaPor, []);
+  assert.equal(decisionTable(s1, "DEC-021")?.vigente, true);
+  // Una propuesta que sustituye no quita la vigencia; una retirada no cuenta como sucesora.
+  const s2 = spec(anterior, { ...nueva, estado: "propuesta" });
+  assert.equal(decisionTable(s2, "DEC-020")?.vigente, true);
+  assert.deepEqual(decisionTable(s2, "DEC-020")?.sustituidaPor, ["DEC-021"]);
+  assert.equal(decisionTable(s2, "DEC-021")?.vigente, false);
+  const s3 = spec(anterior, { ...nueva, estado: "retirada" });
+  assert.deepEqual(decisionTable(s3, "DEC-020")?.sustituidaPor, []);
+  assert.equal(decisionTable(s3, "DEC-020")?.vigente, true);
+  // Una 1.1, o un id que no está, no da tabla.
+  assert.equal(decisionTable({ ...spec(especifica()), sys_schema_version: "1.1" }, "DEC-010"), null);
+  assert.equal(decisionTable(spec(especifica()), "DEC-999"), null);
+}
+
+// D-510: causas `rid_bloqueante_abierto` de un gate con id, criterio y acción.
+{
+  const rid = (id: string, extra: Partial<ReviewItemView> = {}): ReviewItemView => ({
+    id,
+    gate: "G3",
+    criterio: "CR-G3-01",
+    titulo: "Margen térmico",
+    descripcion: null,
+    severidad: "bloqueante",
+    accion_propuesta: "repetir la campaña con la malla fina",
+    ref_ids: [],
+    estado: "abierto",
+    registrado: true,
+    origen: "registro",
+    version: "1.0.0",
+    heredado: false,
+    cierre: null,
+    ultimo_evento: null,
+    ...extra,
+  });
+  const verdict = {
+    gates: [
+      {
+        gate: "G3",
+        nombre: "Verificación",
+        estado: "blocked",
+        causas: [
+          { campo: "requirements[REQ-1]", regla: "requisito_incumplido", mensaje: "…" },
+          {
+            campo: "review_items[RID-002]",
+            regla: "rid_bloqueante_abierto",
+            mensaje:
+              "el hallazgo bloqueante RID-002 sigue abierto y afecta al criterio CR-G3-09: para cerrarlo, medir la holgura; lo cierra una persona con la acción realizada y evidencia (D-511)",
+          },
+          {
+            campo: "review_items[RID-001]",
+            regla: "rid_bloqueante_abierto",
+            mensaje: "el hallazgo bloqueante RID-001 sigue abierto y afecta al criterio X: para cerrarlo, Y; lo cierra…",
+          },
+        ],
+        avisos: [],
+        dispensas: [],
+      },
+      {
+        gate: "G1",
+        nombre: "Requisitos",
+        estado: "blocked",
+        causas: [{ campo: "review_items[RID-009]", regla: "rid_bloqueante_abierto", mensaje: "…" }],
+        avisos: [],
+        dispensas: [],
+      },
+    ],
+    hallazgos: { version: "1.0.0", versiones: ["1.0.0"], hallazgos: [rid("RID-001")], avisos: [] },
+  } as unknown as Verdict;
+  const causas = ridCausesForGate(verdict, "G3");
+  // La vista de hallazgos del veredicto manda; sin fila, el texto de la causa.
+  assert.deepEqual(causas, [
+    { id: "RID-002", criterio: "CR-G3-09", accion: "medir la holgura", mensaje: verdict.gates[0].causas[1].mensaje },
+    { id: "RID-001", criterio: "CR-G3-01", accion: "repetir la campaña con la malla fina", mensaje: verdict.gates[0].causas[2].mensaje },
+  ]);
+  assert.deepEqual(ridCausesForGate(verdict, "G1").map((c) => c.id), ["RID-009"]);
+  assert.deepEqual(ridCausesForGate(verdict, "G6"), []);
+  assert.deepEqual(ridCausesForGate(null, "G3"), []);
+}
+
+// D-498..D-501: cada regla de la puerta de orden de cambio tiene su mensaje traducido.
+{
+  assert.deepEqual([...PUBLISH_GATE_CODES].sort(), [
+    "base_anterior_a_aprobacion",
+    "contraste_obsoleto",
+    "orden_de_otra_base",
+    "reevaluacion_requerida",
+    "requiere_orden_de_cambio",
+    "revision_sin_base",
+    "variante_origen_inexistente",
+  ]);
+  for (const code of PUBLISH_GATE_CODES) {
+    assert.equal(publishGateMessageKey(code), `systems.publishGate.${code}`);
+    assert.equal(ruleCopyKey(code), `systems.rules.${code}`);
+  }
+  assert.equal(publishGateMessageKey("version_existente"), null);
+  assert.equal(publishGateMessageKey(null), null);
 }
 
 console.log("systems-model: OK");

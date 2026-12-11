@@ -1647,6 +1647,9 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
     "decisions",
     "relations",
     "hook_contracts",
+    "work_packages",
+    "measures",
+    "variants",
   ]);
   const of = (s: string) => rows.find((r) => r.section === s)!;
   assert.deepEqual(of("general").modified.map((r) => r.id), ["/sys_schema_version"]);
@@ -3511,6 +3514,9 @@ function toySpec25(): SystemSpecJson {
   assert.equal(locateField("work_packagesx", form), null);
   assert.deepEqual(at("decisions[DEC-1].alternativas[A2].datos[C1].tipo"), [12, "decisions", "d0", "d0a1x0", "tipo", fieldDomId("decisions", "d0a1x0", "tipo")]);
   assert.equal(locateField("decisions[DEC-1].alternativas[A2].datos[C1].tipo", form)?.label, "DEC-1 › A2 › C1 › tipo");
+  // 25-21: un dato no tiene `id`; sin campo, o con uno que no se edita (`source`), cae en su criterio.
+  assert.deepEqual(at("decisions[DEC-1].alternativas[A2].datos[C1]"), [12, "decisions", "d0", "d0a1x0", "criterio_id", fieldDomId("decisions", "d0a1x0", "criterio_id")]);
+  assert.deepEqual(at("decisions[DEC-1].alternativas[A2].datos[C1].source")?.slice(0, 5), [12, "decisions", "d0", "d0a1x0", "criterio_id"]);
   assert.deepEqual(at("decisions[DEC-1].criterios[C2].peso")?.slice(0, 5), [12, "decisions", "d0", "d0c1", "peso"]);
   assert.deepEqual(at("decisions[DEC-1].alternativas[A1].ref_ids")?.slice(0, 5), [12, "decisions", "d0", "d0a0", "refIds"]);
   assert.deepEqual(at("decisions[DEC-1].alternativas.0.datos[C9]")?.slice(0, 5), [12, "decisions", "d0", "d0a0", "datos"]);
@@ -3527,6 +3533,40 @@ function toySpec25(): SystemSpecJson {
   );
   assert.deepEqual(by[MANAGEMENT_STEP], { errors: 1, warnings: 1 });
   assert.deepEqual(by[REVIEW_STEP], { errors: 0, warnings: 0 });
+}
+
+// 25-21: el diff de la revisión enseña paquetes, medidas y variantes (paso 14) en 2.0, y una 1.1 no.
+{
+  const base = toySpec25();
+  const draft = toySpec25();
+  const cambio = { campo: "/umbral", antes: null, despues: 1, unidad: null };
+  const diff: SystemDiff = {
+    secciones: {
+      work_packages: { added: ["WP-001"], removed: [], modified: [] },
+      measures: { added: [], removed: [], modified: [{ id: "MED-002", cambios: [cambio] }] },
+      variants: { added: [], removed: ["VAR-001"], modified: [] },
+      risks: { added: ["RSK-2"], removed: [], modified: [] },
+    },
+    resumen: { added: 2, removed: 1, modified: 1 },
+    sin_cambios: false,
+  };
+  const rows = diffRowsBySection(diff, base, draft);
+  const secs = rows.map((r) => r.section);
+  assert.ok(secs.indexOf("hook_contracts") < secs.indexOf("work_packages"));
+  assert.deepEqual(secs.slice(secs.indexOf("work_packages")), ["work_packages", "measures", "variants", "risks"]);
+  const of = (s: string) => rows.find((r) => r.section === s)!;
+  assert.deepEqual(of("work_packages").added, [{ id: "WP-001", text: "Motor" }]);
+  assert.deepEqual(of("measures").modified, [{ id: "MED-002", text: "Empuje", changes: [cambio] }]);
+  assert.deepEqual(of("variants").removed, [{ id: "VAR-001", text: "Ligera" }]);
+  assert.equal(changesByStep(rows)[MANAGEMENT_STEP], 3);
+  assert.equal(changesByStep(rows)[REVIEW_STEP], 1, "los riesgos siguen contando en la revisión");
+  // Sin cambios, una 2.0 enseña las tres secciones vacías; una 1.1 no las enseña.
+  const vacio: SystemDiff = { secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true };
+  const secs20 = diffRowsBySection(vacio, base, draft).map((r) => r.section);
+  const gestion = ["work_packages", "measures", "variants"] as const;
+  assert.ok(gestion.every((s) => secs20.includes(s)));
+  const secs11 = diffRowsBySection(vacio, toySpec11(), toySpec11()).map((r) => r.section);
+  assert.ok(gestion.every((s) => !secs11.includes(s)));
 }
 
 // shapeErrors del paso 14 y de la tabla: entrega obligatoria salvo en un paquete retirado (25-12), clase de

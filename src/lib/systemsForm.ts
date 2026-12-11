@@ -3489,7 +3489,8 @@ function locateDecisionField(row: FormRow<DecisionValues>, tail: string, step: F
       const xs = takeSelector(as.tail.slice(sub.length));
       const xr = xs ? pick(ar.values.datos, xs, (r) => r.values.criterio_id) : null;
       if (!xs || !xr) return at(ar.key, "datos", [ar.values.id]);
-      return at(xr.key, mapRowField(xs.tail, EDITED_DATUM, false), [ar.values.id, xr.values.criterio_id]);
+      // Un dato no tiene `id`: sin campo (o con uno que no se edita) cae en su criterio, que sí es un control.
+      return at(xr.key, mapRowField(xs.tail, EDITED_DATUM, false) ?? "criterio_id", [ar.values.id, xr.values.criterio_id]);
     }
     if (sub === "ref_ids") return at(ar.key, "refIds", [ar.values.id]);
     return at(ar.key, ["id", "nombre", "descripcion"].includes(sub) ? sub : null, [ar.values.id]);
@@ -4322,6 +4323,9 @@ const SECTIONS_20: readonly string[] = [
   "mode_transitions",
   "relations",
   "hook_contracts",
+  "work_packages",
+  "measures",
+  "variants",
 ];
 
 /**
@@ -4351,6 +4355,10 @@ const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "decisions", key: "decisions" },
   { section: "relations", key: "relations" },
   { section: "hook_contracts", key: "hook_contracts" },
+  // Paso 14 (fase 25): gestión.
+  { section: "work_packages", key: "work_packages" },
+  { section: "measures", key: "measures" },
+  { section: "variants", key: "variants" },
   { section: "risks", key: "risks" },
   { section: "qois_sistema", key: "qois_sistema" },
 ];

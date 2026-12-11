@@ -121,6 +121,7 @@ import {
   trendSummary,
   unresolvedKeys,
   variantItemRows,
+  authoringOrderPublishBlock,
   orderPublishBlock,
   orderPublishBlockKey,
   readHitlChangeImpact,
@@ -3157,6 +3158,47 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
   assert.equal(orderPublishBlock({ ...clear, draftBase: null, effectiveBase: "1.2.0" }), null);
   const reasons: OrderPublishBlock[] = ["noDraft", "otherBase", "unsaved", "contrastStale"];
   for (const r of reasons) assert.equal(orderPublishBlockKey(r), `systems.changes.orderDraft.publishBlocked.${r}`);
+}
+
+// 25-26 (D-531): del estado de la autoría al motivo de bloqueo de la revisión.
+{
+  // Fuera del modo `order` nunca bloquea: las 16 combinaciones, con `order` null y undefined.
+  for (const order of [null, undefined]) {
+    for (const dirty of [false, true]) {
+      for (const contrastStale of [false, true]) {
+        for (const serverDraft of [{ rev: 1 }, null]) {
+          for (const sameBase of [true, false]) {
+            void sameBase; // sin orden no hay bases; la combinación se cuenta igual
+            assert.equal(authoringOrderPublishBlock({ order, dirty, contrastStale, serverDraft }), null);
+          }
+        }
+      }
+    }
+  }
+  // Cada causa bloquea sola, partiendo de un estado de orden al día.
+  const order = { draftBase: "1.1.0", effectiveBase: "1.1.0" };
+  const clear = { order, dirty: false, contrastStale: false, serverDraft: { rev: 1 } as unknown };
+  assert.equal(authoringOrderPublishBlock(clear), null);
+  assert.equal(authoringOrderPublishBlock({ ...clear, serverDraft: null }), "noDraft");
+  assert.equal(authoringOrderPublishBlock({ ...clear, order: { ...order, effectiveBase: "1.2.0" } }), "otherBase");
+  assert.equal(authoringOrderPublishBlock({ ...clear, dirty: true }), "unsaved");
+  assert.equal(authoringOrderPublishBlock({ ...clear, contrastStale: true }), "contrastStale");
+  assert.equal(authoringOrderPublishBlock({ ...clear, order: { ...order, draftBase: null } }), null);
+  // La causa que se enseña es la esperada (prioridad noDraft, otherBase, unsaved, contrastStale).
+  const cases: [Parameters<typeof authoringOrderPublishBlock>[0], OrderPublishBlock][] = [
+    [{ ...clear, serverDraft: null }, "noDraft"],
+    [{ ...clear, order: { ...order, effectiveBase: "1.2.0" } }, "otherBase"],
+    [{ ...clear, dirty: true }, "unsaved"],
+    [{ ...clear, contrastStale: true }, "contrastStale"],
+    [{ order: { ...order, effectiveBase: "1.2.0" }, dirty: true, contrastStale: true, serverDraft: null }, "noDraft"],
+    [{ ...clear, dirty: true, contrastStale: true }, "unsaved"],
+    [{ ...clear, order: { ...order, effectiveBase: "1.2.0" }, dirty: true }, "otherBase"],
+  ];
+  for (const [state, expected] of cases) {
+    const got = authoringOrderPublishBlock(state);
+    assert.ok(got !== null, `bloquea con ${expected}`);
+    assert.equal(orderPublishBlockKey(got), `systems.changes.orderDraft.publishBlocked.${expected}`);
+  }
 }
 
 // 25-26 (D-532, FE-WR-04, D-115): la tarjeta `system_change_propose` sólo se acepta si se lee entera.

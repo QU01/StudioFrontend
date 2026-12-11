@@ -54,7 +54,13 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
-import { inheritanceValueText, isSpec20, publishGateMessageKey } from "@/lib/systemsModel";
+import {
+  inheritanceValueText,
+  isSpec20,
+  orderPublishBlockKey,
+  publishGateMessageKey,
+  type OrderPublishBlock,
+} from "@/lib/systemsModel";
 import type {
   CampaignInheritanceComponentDiff,
   CampaignInheritanceComponentRow,
@@ -143,6 +149,13 @@ export interface ReviewViewProps {
    * solicitud (D-521). Sin él, las negativas de la puerta se explican sin enlace.
    */
   onOpenManagement?: (crId: string | null) => void;
+  /**
+   * D-531 (FE-WR-01): motivo por el que la publicación bajo la orden acabaría en un 409 de P4b (sin borrador
+   * guardado, borrador sobre otra base, cambios sin guardar o contraste obsoleto), calculado por
+   * `authoringOrderPublishBlock` en `AuthoringView`. Con motivo y `changeOrderId`, «Publicar» queda
+   * deshabilitado y la revisión dice por qué y enlaza a la orden. Sin `changeOrderId` no tiene efecto.
+   */
+  orderPublishBlock?: OrderPublishBlock | null;
 }
 
 function formatValue(v: unknown): string {
@@ -168,6 +181,7 @@ export function ReviewView({
   draftStorageKey,
   changeOrderId = null,
   onOpenManagement,
+  orderPublishBlock = null,
 }: ReviewViewProps) {
   const t = useT();
   const { locale } = useLocale();
@@ -266,7 +280,9 @@ export function ReviewView({
     : null;
   const signaturesReady = !needsSignatures || (unsigned !== null && unsigned.length === 0);
 
-  const blocked = publishing || validating || !findings || errorCount > 0 || !signaturesReady;
+  // D-531: bajo una orden, el motivo de `orderPublishBlock` deshabilita «Publicar» (fuera de una orden, nada).
+  const orderBlocked = changeOrderId !== null && orderPublishBlock !== null;
+  const blocked = publishing || validating || !findings || errorCount > 0 || !signaturesReady || orderBlocked;
   const blockedHint =
     errorCount > 0
       ? t("systems.review.blockedHint", { n: errorCount })
@@ -291,7 +307,8 @@ export function ReviewView({
       : t(SECTION_LABEL[loc.section]);
 
   async function publish() {
-    if (blocked) return;
+    // Defensa en profundidad (D-531): bajo una orden con motivo de bloqueo no se envía nada.
+    if (blocked || orderBlocked) return;
     const key = reqKey;
     setPublishing(true);
     setPublishError(null);
@@ -479,8 +496,23 @@ export function ReviewView({
   ) : null;
 
   // Bajo una orden (D-499): lo que se publica tiene que ser exactamente el candidato contrastado.
+  // D-531 (FE-WR-01): si la publicación no puede salir todavía, en lugar del recordatorio se dice por qué
+  // y se enlaza de vuelta a la orden en «Gestión técnica».
   const orderReminder =
-    changeOrderId && form.origin ? (
+    changeOrderId !== null && orderPublishBlock !== null ? (
+      <Notice tone="warn">
+        <span className="flex flex-col" style={{ gap: 8 }}>
+          <span>{t(orderPublishBlockKey(orderPublishBlock), { id: changeOrderId })}</span>
+          {onOpenManagement ? (
+            <span>
+              <SysButton variant="secondary" size="compact" onClick={() => onOpenManagement(changeOrderId)}>
+                {t("systems.changes.orderDraft.backToOrder", { id: changeOrderId })}
+              </SysButton>
+            </span>
+          ) : null}
+        </span>
+      </Notice>
+    ) : changeOrderId && form.origin ? (
       <Notice tone="info">
         {t("systems.changes.orderDraft.reviewReminder", { id: changeOrderId, v: form.origin.version })}
       </Notice>

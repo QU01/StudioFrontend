@@ -108,7 +108,7 @@ import {
   type FormStep,
   type SystemForm,
 } from "@/lib/systemsForm";
-import { isSpec20 } from "@/lib/systemsModel";
+import { authoringOrderPublishBlock, isSpec20 } from "@/lib/systemsModel";
 import type { EcoDraftRecord, PublishSuccess, SystemDraftRecord, SystemSpecJson } from "@/lib/systemsTypes";
 import { AuthoringFrame, type AuthoringStep } from "./AuthoringFrame";
 import { FormArchitectureSection } from "./FormArchitectureSection";
@@ -814,6 +814,14 @@ export function AuthoringView({
 
   if (step === REVIEW_STEP) {
     const originVersion = form.origin?.version ?? null;
+    // D-531 (FE-WR-01): bajo una orden, «Publicar» sólo con el borrador de la orden guardado, en su base
+    // y contrastado; fuera del modo `order` nunca bloquea.
+    const publishBlock = authoringOrderPublishBlock({
+      order: ready?.order ?? null,
+      dirty,
+      contrastStale,
+      serverDraft: ready?.serverDraft ?? null,
+    });
     return (
         <ReviewView
           form={form}
@@ -825,6 +833,7 @@ export function AuthoringView({
           draftStorageKey={key}
           // Modo `order`: se publica bajo la orden y sobre su base efectiva (la de `form.origin`).
           changeOrderId={ready?.order?.crId ?? null}
+          orderPublishBlock={publishBlock}
           onOpenManagement={
             onOpenManagement && originVersion !== null
               ? (crId) => onOpenManagement(originVersion, crId)

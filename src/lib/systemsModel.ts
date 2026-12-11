@@ -3865,6 +3865,28 @@ export function orderPublishBlock(s: {
   return null;
 }
 
+/**
+ * Motivo de bloqueo de la revisión a partir del estado de `AuthoringView` (D-531): `null` fuera del modo `order`
+ * (`order` null o undefined) y, bajo una orden, `orderPublishBlock` con el borrador guardado (`serverDraft`
+ * presente), las bases del borrador y efectiva de la orden, `dirty` y `contrastStale`. Sólo traduce el estado
+ * a la entrada de `orderPublishBlock`; no añade ninguna regla.
+ */
+export function authoringOrderPublishBlock(s: {
+  order: { draftBase: string | null; effectiveBase: string } | null | undefined;
+  dirty: boolean;
+  contrastStale: boolean;
+  serverDraft: unknown;
+}): OrderPublishBlock | null {
+  if (s.order === null || s.order === undefined) return null;
+  return orderPublishBlock({
+    dirty: s.dirty,
+    contrastStale: s.contrastStale,
+    hasSavedDraft: s.serverDraft != null,
+    draftBase: s.order.draftBase,
+    effectiveBase: s.order.effectiveBase,
+  });
+}
+
 /** Clave `systems.changes.orderDraft.publishBlocked.<motivo>` del aviso de la revisión (D-531). */
 export function orderPublishBlockKey(reason: OrderPublishBlock): string {
   return `systems.changes.orderDraft.publishBlocked.${reason}`;

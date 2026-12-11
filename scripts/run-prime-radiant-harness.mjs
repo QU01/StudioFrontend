@@ -36,10 +36,14 @@ await esbuild.build({
       setup(build) {
         // Node cannot import stylesheets (e.g. @xyflow/react/dist/style.css); the harness has its own CSS.
         build.onResolve({ filter: /\.css$/ }, (args) => ({ path: args.path, namespace: "stub-css" }));
+        // Node cannot import JSON or the UMD build of topojson-client by name: bundle the map data.
+        build.onResolve({ filter: /^(world-atlas|topojson-client)(\/|$)/ }, (args) => ({
+          path: createRequire(path.join(args.resolveDir, "index.js")).resolve(args.path),
+        }));
         build.onLoad({ filter: /.*/, namespace: "stub-css" }, () => ({ contents: "", loader: "js" }));
         build.onLoad({ filter: /[/\\]lib[/\\]auth\.ts$/ }, () => ({
           contents:
-            "export const fetchWithAuth=(...args)=>fetch(...args); export const getAccessToken=()=>null; export const getCurrentUser=()=>null;",
+            "export const fetchWithAuth=(...args)=>fetch(...args); export const getAccessToken=()=>null; export const getCurrentUser=()=>null; export const renewAccessToken=async()=>false; export const getAuthGeneration=()=>\"0\"; export const subscribeAuthGeneration=()=>()=>{};",
           loader: "ts",
         }));
         build.onLoad(

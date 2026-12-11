@@ -7,6 +7,7 @@ import {
 import { GroupedModelPicker } from "@/components/agent/GroupedModelPicker";
 import { SimulationPanel, SimulationSettings } from "./SimulationPanel";
 import { SituationsView } from "./SituationsView";
+import { WarRoomView } from "./wargames/WarRoomView";
 import { isDistributional, simulationCalls } from "@/lib/primeRadiant";
 import { useLocale, useT, type Translate } from "@/lib/i18n";
 import {
@@ -25,7 +26,7 @@ import {
   type SwarmConfig,
 } from "@/lib/primeRadiant";
 
-type Tab = "forecasts" | "situations" | "swarm" | "calibration";
+type Tab = "forecasts" | "situations" | "wargames" | "swarm" | "calibration";
 
 const ACTIVE = ["queued", "running", "started"];
 const CLAUDE_ALIASES = ["opus", "sonnet", "haiku", "default"];
@@ -1057,7 +1058,7 @@ export function PrimeRadiantView({ active = true }: { active?: boolean }) {
           </div>
         </div>
         <div role="tablist" aria-label={tr("tabs.label")} className="flex flex-wrap gap-1">
-          {(["forecasts", "situations", "swarm", "calibration"] as Tab[]).map((key) => (
+          {(["forecasts", "situations", "wargames", "swarm", "calibration"] as Tab[]).map((key) => (
             <button
               key={key}
               type="button"
@@ -1607,7 +1608,7 @@ export function PrimeRadiantView({ active = true }: { active?: boolean }) {
                               <dd className={"font-mono " + (cost === null ? "text-[var(--ink-dim)]" : "")}>
                                 {cost !== null
                                   ? usd(cost)
-                                  : ["claude_code", "codex"].includes(provider)
+                                  : ["claude_code", "codex", "devin", "agy"].includes(provider)
                                     ? tr("run.subscription")
                                     : tr("run.notReported")}
                               </dd>
@@ -1829,6 +1830,10 @@ export function PrimeRadiantView({ active = true }: { active?: boolean }) {
               pickQuestion(id);
             }}
           />
+        )}
+
+        {activeTab === "wargames" && (
+          <WarRoomView config={config} groups={swarmGroups} maxBudget={module?.max_budget_usd ?? 5} enabled={enabled} />
         )}
 
         {activeTab === "swarm" && config && (
@@ -2268,7 +2273,7 @@ export function PrimeRadiantView({ active = true }: { active?: boolean }) {
                 ))}
               </div>
             </div>
-            {[...config.analysts, ...(simulate && config.simulation ? [config.simulation.game_master, ...config.simulation.actor_pool] : [])].some((a) => ["codex", "claude_code"].includes(a.provider)) && (
+            {[...config.analysts, ...(simulate && config.simulation ? [config.simulation.game_master, ...config.simulation.actor_pool] : [])].some((a) => ["codex", "claude_code", "devin", "agy"].includes(a.provider)) && (
               <div className={"mx-6 mt-3 flex gap-2.5 rounded-[10px] border px-3.5 py-3 text-[12.5px] " + warnChip}>
                 <Check ok={false} />
                 <div className="min-w-0"><p>{tr("review.subscription")}</p>

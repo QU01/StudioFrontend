@@ -5,9 +5,11 @@
 
 import type { Widen } from "./en";
 import { situationsEn, situationsEs } from "./primeRadiantSituations";
+import { wargamesEn, wargamesEs } from "./primeRadiantWargames";
 
 export const primeRadiantEn = {
   situations: situationsEn,
+  wargames: wargamesEn,
   simulation: {
     changeGameMaster: "Change game master", addActor: "Add actor model", closePicker: "Close model selector", recognizedExcluded: "{n} completed runs recognized the case and are excluded from these frequencies.",
     title: "Actor simulation", exploratory: "Exploratory frequencies, not calibrated probabilities.",
@@ -47,6 +49,7 @@ export const primeRadiantEn = {
     swarm: "Swarm",
     calibration: "Calibration",
     situations: "Situations",
+    wargames: "Simulator",
   },
   header: {
     moduleOn: "Module active",
@@ -468,6 +471,7 @@ export const primeRadiantEn = {
 
 export const primeRadiantEs: Widen<typeof primeRadiantEn> = {
   situations: situationsEs,
+  wargames: wargamesEs,
   simulation: {
     changeGameMaster: "Cambiar game master", addActor: "Añadir modelo actor", closePicker: "Cerrar selector de modelos", recognizedExcluded: "{n} corridas completas reconocieron el caso y están excluidas de estas frecuencias.",
     title: "Simulación de actores", exploratory: "Frecuencias exploratorias; no son probabilidades calibradas.",
@@ -507,6 +511,7 @@ export const primeRadiantEs: Widen<typeof primeRadiantEn> = {
     swarm: "Enjambre",
     calibration: "Calibración",
     situations: "Situaciones",
+    wargames: "Simulador",
   },
   header: {
     moduleOn: "Módulo activo",

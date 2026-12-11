@@ -269,6 +269,7 @@ export function SimulationGraph({
   onSelect,
   onPickRun,
   outcomeLabel,
+  trackShort,
 }: {
   transcript: Transcript;
   run: Run;
@@ -276,6 +277,8 @@ export function SimulationGraph({
   onSelect: (s: Selection) => void;
   onPickRun: (runId: string, turnIndex: number) => void;
   outcomeLabel: (id: string | null) => string;
+  /** Short label of a scenario track (protocol 3 defines tracks per scenario). */
+  trackShort?: (id: string) => string;
 }) {
   const t = useT();
   const tr = (k: string, v?: Record<string, string | number>) => t("primeRadiant.simulation." + k, v);
@@ -336,7 +339,7 @@ export function SimulationGraph({
             probability: ruling?.success_probability,
             escalation: ruling?.escalation,
             delta,
-            deltaLabel: delta ? tr(delta.key + "Short") : undefined,
+            deltaLabel: delta ? (trackShort ? trackShort(delta.key) : tr(delta.key + "Short")) : undefined,
             messages: turn.messages.filter((m) => m.from === a || m.to === a).length,
             selected: focus?.turn === ti && focus.actor === a,
             dimmed: !related,
@@ -397,7 +400,7 @@ export function SimulationGraph({
           });
     return { nodes, edges, height: Math.max(340, actors.length * ROW_H + 150) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transcript, run, selection, realName, outcomeLabel, t]);
+  }, [transcript, run, selection, realName, outcomeLabel, trackShort, t]);
 
   const branchGraph = useMemo(() => {
     interface Trie {

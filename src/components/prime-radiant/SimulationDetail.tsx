@@ -50,11 +50,16 @@ export function SimulationDetail({
   run,
   selection,
   outcomeLabel,
+  trackLabel,
+  tensionLabel,
 }: {
   transcript: SimulationTranscript;
   run: Run;
   selection: Selection;
   outcomeLabel: (id: string | null) => string;
+  /** Scenario-specific labels (protocol 3); default to the four fixed tracks and the Rivera scale. */
+  trackLabel?: (id: string) => string;
+  tensionLabel?: (level: number) => string;
 }) {
   const t = useT();
   const tr = (k: string, v?: Record<string, string | number>) => t("primeRadiant.simulation." + k, v);
@@ -88,7 +93,7 @@ export function SimulationDetail({
             className="rounded px-2 py-0.5 font-mono text-[11px] text-black"
             style={{ background: ESCALATION_COLOR[turn.adjudication.escalation] }}
           >
-            {tr("escalationLevel." + turn.adjudication.escalation)}
+            {tensionLabel ? tensionLabel(turn.adjudication.escalation) : tr("escalationLevel." + turn.adjudication.escalation)}
           </span>
         </div>
         <div>
@@ -193,7 +198,7 @@ export function SimulationDetail({
             const d = Math.round((value - prev) * 10) / 10;
             return (
               <div key={key} className="grid grid-cols-[minmax(0,130px)_1fr_auto] items-center gap-2 text-xs">
-                <span className="truncate text-[var(--ink-muted)]">{tr(key)}</span>
+                <span className="truncate text-[var(--ink-muted)]">{trackLabel ? trackLabel(key) : tr(key)}</span>
                 <div className="relative h-2 rounded bg-[var(--surface-3)]">
                   <div className="absolute inset-y-0 left-0 rounded bg-[var(--ink-dim)]" style={{ width: prev * 10 + "%" }} />
                   <div

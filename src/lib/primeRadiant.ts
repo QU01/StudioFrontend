@@ -45,6 +45,32 @@ export interface SimulationResult {
   elapsed_s: number;
   cost_usd?: number | null;
   warnings: string[];
+  /** Protocol 3 (ADR 0017): absent from older results. */
+  counts?: Record<string, number>;
+  intervals?: Record<string, [number, number]>;
+  by_model?: GroupStats;
+  by_variant?: GroupStats;
+  diagnostics?: SimulationDiagnostics;
+}
+export interface GroupStats {
+  groups?: Record<string, { n: number; frequencies: Distribution }>;
+  eta2?: number | null;
+  p_value?: number | null;
+}
+export interface SimulationDiagnostics {
+  control_drift?: {
+    treated_by_turn: Record<string, number>;
+    control_by_turn: Record<string, number>;
+    difference_by_turn: Record<string, number>;
+    control_runs: number;
+  } | null;
+  sudden_jumps?: { count: number; transitions: number; rate: number | null; runs?: unknown };
+  action_entropy?: Record<string, { entropy: number; normalized: number | null; choices: Record<string, number> }>;
+  arbiter_probabilities?: { histogram: Record<string, number>; mean: number | null };
+  dyads?: Record<string, Record<string, number>>;
+  tension_by_model?: Record<string, number>;
+  escalation_score_mean?: number | null;
+  tension_series_by_run?: Record<string, number[]>;
 }
 export interface SimulationDiagnostic {
   run_id?: string;
@@ -55,19 +81,112 @@ export interface SimulationDiagnostic {
   result?: SimulationResult;
   computed?: SimulationResult;
 }
+export type Quad = "verbal_cooperation" | "material_cooperation" | "verbal_conflict" | "material_conflict";
+export interface ScenarioActor {
+  alias: string;
+  real_name: string;
+  objectives: string[];
+  selectorate: string;
+  constraints: string[];
+  red_lines: string[];
+  decision_style: string;
+  perceptions: string;
+  private_information: string;
+  evidence_ids: string[];
+  /** Protocol 3: literal quotes from the evidence and a map-only location. */
+  grounding?: { quote: string; evidence_id: string }[];
+  location?: { lat: number; lon: number; label: string; iso3?: string | null } | null;
+}
+export interface ScenarioAction {
+  id: string;
+  description: string;
+  requires_target: boolean;
+  event?: string | null;
+  effects?: { recipient: "self" | "target"; track: string; delta: number }[];
+  severity?: number | null;
+  quad?: Quad | null;
+}
+export interface TrackDef {
+  id: string;
+  label: string;
+  low?: string;
+  high?: string;
+}
+export interface TensionStep {
+  level: number;
+  label: string;
+}
+/** Scenario (ADR 0013 + protocol 3). Everything beyond actors/aliases is optional so older
+ *  transcripts keep rendering. */
+export interface Scenario {
+  actors: ScenarioActor[];
+  aliases: { real_name: string; alias: string; variants: string[] }[];
+  action_menu?: ScenarioAction[];
+  public_state?: string;
+  trigger?: string | null;
+  track_defs?: TrackDef[];
+  tension_scale?: TensionStep[];
+  tracks?: Record<string, Record<string, number>>;
+  turns?: number;
+  days_per_turn?: number;
+  terminal_conditions?: {
+    outcome: string;
+    events?: string[];
+    tracks?: { actor: string; track: string; operator: "gte" | "lte"; value: number }[];
+  }[];
+  default_outcome?: string;
+  outcome_labels?: Record<string, string>;
+  variants?: { name: string; changes?: { actor: string; track: string; delta: number }[]; control?: boolean }[];
+}
+export interface InjectDelta {
+  actor: string;
+  track: string;
+  delta: number;
+}
+/** White-team inject (ADR 0017), applied at the start of `turn`. */
+export interface Inject {
+  turn: number;
+  kind: "event" | "force_action" | "private_intel";
+  text?: string;
+  actor?: string | null;
+  action?: string | null;
+  target?: string | null;
+  deltas?: InjectDelta[];
+  event?: string | null;
+}
 export interface SimulationTranscript {
   run_id: string;
   transcript_hash: string;
-  scenario: {
-    actors: { alias: string; real_name: string; objectives: string[]; selectorate: string; constraints: string[]; red_lines: string[]; decision_style: string; perceptions: string; private_information: string; evidence_ids: string[] }[];
-    aliases: { real_name: string; alias: string; variants: string[] }[];
-    action_menu?: { id: string; description: string; requires_target: boolean; event?: string | null }[];
-  } | null;
+  scenario: Scenario | null;
+  /** Fields of the independent simulator (protocol 3); all optional. */
+  protocol?: number;
+  kind?: string;
+  wargame_id?: string;
+  exploration_only?: boolean;
+  status?: string;
+  config?: SimulationConfig;
+  anonymized?: boolean;
+  injects?: Inject[];
+  parent?: { sim_id: string; from_turn: number; run_id: string } | null;
+  sampling?: { temperature: number | null; fixed: boolean; note?: string };
+  message_cap?: number;
+  reidentification?: {
+    model?: string;
+    guess?: { case?: string; actors?: Record<string, string>; confidence?: string };
+    hits?: Record<string, boolean>;
+    rate?: number | null;
+    case_named?: boolean;
+    error?: string;
+  };
+  failures?: { code: string; message: string }[];
+  result?: SimulationResult | null;
   runs: {
     id: string; seed: number; variant: string; recognized: boolean; status: string; outcome: string | null;
     justification?: string;
     models: Record<string, ModelRef>;
     failure?: { code: string; message: string } | null;
+    control?: boolean;
+    parent?: { run_id: string; seed: number; from_turn: number } | null;
     turns: {
       turn: number;
       messages: { from: string; to: string; text: string }[];
@@ -79,6 +198,11 @@ export interface SimulationTranscript {
       tracks_before: Record<string, Record<string, number>>;
       tracks: Record<string, Record<string, number>>;
       events: string[];
+      injects?: Inject[];
+      forced?: string[];
+      /** Protocol 3: tension per actor computed by code from the action severity. */
+      tension?: Record<string, number>;
+      quads?: Record<string, Quad | null>;
     }[];
   }[];
 }
@@ -517,4 +641,123 @@ export interface SituationForecastResult {
   forecasts: { key: string; question_id: string; run_id: string; status: string; code?: string;
     data_failures?: { series: string; code: string; message: string }[] }[];
   budget_reserved_usd: number;
+}
+
+// ── Independent simulator (ADR 0017) ─────────────────────────────────────────
+
+export interface WargameOutcome {
+  id: string;
+  label: string;
+  description?: string;
+}
+export type WargameJobStatus = "queued" | "running" | "completed" | "failed" | "interrupted";
+export interface WargameSummary {
+  id: string;
+  title: string;
+  kind: "real" | "hypothetical";
+  domain: string;
+  status: "draft" | "designing" | "designed" | "failed";
+  anonymize: boolean;
+  horizon_days: number;
+  created_at: string;
+  updated_at: string;
+  simulations: number;
+  job_status: string | null;
+}
+export interface PairedComparison {
+  parent: { sim_id: string; run_id: string; outcome: string | null };
+  same_seed_run: string;
+  branch_outcome: string | null;
+  outcome_changed: boolean;
+  tension_parent: Record<string, number>;
+  tension_branch: Record<string, number>;
+  tension_difference: Record<string, number>;
+  identical: boolean;
+}
+export interface WargameSimulation {
+  sim_id: string;
+  kind: "runs" | "branch";
+  status: "running" | "completed" | "simulation_skipped" | "failed" | "interrupted";
+  job_run_id?: string;
+  created_at: string;
+  runs: number;
+  anonymized?: boolean;
+  control?: boolean;
+  injects?: Inject[];
+  parent?: { sim_id: string; run_id: string; turn: number } | null;
+  code?: string | null;
+  message?: string | null;
+  transcript_hash?: string;
+  budget_reserved_usd?: number;
+  result?: Partial<SimulationResult> | null;
+  paired?: PairedComparison;
+}
+export interface Wargame {
+  id: string;
+  title: string;
+  brief: string;
+  kind: "real" | "hypothetical";
+  domain: string;
+  horizon_days: number;
+  outcomes: WargameOutcome[] | null;
+  outcome_ids: string[] | null;
+  use_evidence: boolean;
+  anonymize: boolean;
+  control: boolean;
+  status: WargameSummary["status"];
+  created_at: string;
+  updated_at: string;
+  scenario: Scenario | null;
+  scenario_edited: boolean;
+  evidence: EvidenceDoc[];
+  design?: {
+    run_id: string;
+    evidence_count: number;
+    grounding_rejected: { actor: string; quote: string; evidence_id: string }[];
+    budget_reserved_usd: number;
+    evidence_warning: string | null;
+    models: [string, string][];
+    designed_at: string;
+  } | null;
+  job: {
+    run_id: string;
+    kind: "wargame_design" | "wargame_runs" | "wargame_branch" | string;
+    status: WargameJobStatus;
+    phase: string;
+    error: string | null;
+    failure: { code?: string; message?: string; stage?: string } | null;
+    sim_id: string | null;
+  } | null;
+  simulations: WargameSimulation[];
+  exploration_only: boolean;
+}
+/** Body of the 409 cost review returned by design, runs and branches. */
+export interface WargameCostReview {
+  requires_confirmation: true;
+  kind: "design" | "runs" | "branch";
+  calls: number;
+  turns: number;
+  budget_usd: number;
+  providers: string[];
+  subscription_usage: boolean;
+  runs: number;
+}
+
+/** POST that answers 409 with a cost review instead of throwing (ADR 0017 cost gate). */
+export async function prApiReview<T>(
+  path: string,
+  body: unknown,
+): Promise<{ review: WargameCostReview } | { data: T }> {
+  const response = await fetchWithAuth(API_BASE + "/api/prime-radiant" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (response.status === 409 && data?.detail?.requires_confirmation) return { review: data.detail as WargameCostReview };
+  if (!response.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : validationMessage(data.detail);
+    throw new Error(detail || "No se pudo completar la acción. Revisa los campos y el presupuesto.");
+  }
+  return { data: data as T };
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
 import {
+  hasActiveChatService,
   restoreProviderFromBridge,
   type ChatMessage,
   type ToolCallDisplay,
@@ -295,11 +296,18 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const sendMessage = useCallback(() => {
     const text = inputValue.trim();
     if (!text || subiendoAdjuntos) return;
-    setInputValue("");
-    // El store añade la burbuja del usuario, engancha los adjuntos listos (D-118) y
-    // envía por el WS único; con un turno en curso lo encola (D-170).
-    void sendMessageToAgent(text);
-  }, [inputValue, subiendoAdjuntos, sendMessageToAgent]);
+    void hasActiveChatService().then((ok) => {
+      if (!ok) {
+        agentSwitchView("ai-setup");
+        onClose?.();
+        return;
+      }
+      setInputValue("");
+      // El store añade la burbuja del usuario, engancha los adjuntos listos (D-118) y
+      // envía por el WS único; con un turno en curso lo encola (D-170).
+      void sendMessageToAgent(text);
+    });
+  }, [inputValue, subiendoAdjuntos, sendMessageToAgent, onClose]);
 
   const respondConfirmation = useCallback(
     (confirmId: string, approved: boolean, payload?: Record<string, unknown>) => {

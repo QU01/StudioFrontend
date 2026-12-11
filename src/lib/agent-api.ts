@@ -31,6 +31,7 @@ export type ProviderId =
   | "codex"
   | "claude_code" // ADR 0007: suscripción Claude del usuario, vía el binario oficial de Claude Code
   | "devin" // Devin CLI local vía ACP sobre stdio
+  | "agy" // Antigravity CLI (Google) local vía ACP sobre stdio
   | "anthropic"; // ADR 0007 (F5): API de Anthropic con API key propia
 
 /**
@@ -38,7 +39,7 @@ export type ProviderId =
  * usuario a través del CLI de Codex (`~/.codex/auth.json`, creado por `codex login`):
  * pedirle una clave sería pedirle algo que en ese proveedor no existe.
  */
-export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex", "claude_code", "devin"];
+export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex", "claude_code", "devin", "agy"];
 
 export interface ProviderConfig {
   provider: ProviderId;
@@ -216,6 +217,50 @@ export interface DevinStatus {
   error?: string | null;
 }
 
+export interface AgyStatus {
+  available: boolean;
+  installed?: boolean;
+  version?: string | null;
+  account?: string | null;
+  /** `account` = sesión iniciada en agy; `api_key` = clave de Gemini. */
+  auth_mode?: AgyAuthMode;
+  /** `true` si `QUASAR_AGY_AUTH` fija el modo y Ajustes no puede cambiarlo. */
+  auth_mode_locked?: boolean;
+  /** Hay una clave de Gemini disponible (nunca viaja la clave). */
+  has_api_key?: boolean;
+  error?: string | null;
+}
+
+export type AgyAuthMode = "account" | "api_key";
+
+/** Cambia el modo de autenticación de Antigravity CLI; devuelve el estado nuevo. */
+export async function setAgyAuthMode(mode: AgyAuthMode): Promise<AgyStatus> {
+  const res = await fetchWithAuth(`${API_BASE}/api/system/provider/agy-auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as AgyStatus;
+}
+
+export async function fetchAgyStatus(): Promise<AgyStatus> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider/agy-status`);
+    if (!res.ok) return { available: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as AgyStatus;
+    if (!data || typeof data.available !== "boolean") {
+      return { available: false, error: "Respuesta inesperada del backend" };
+    }
+    return data;
+  } catch {
+    return { available: false, error: "Sin conexión con el backend" };
+  }
+}
+
 export async function fetchDevinStatus(): Promise<DevinStatus> {
   try {
     const res = await fetchWithAuth(`${API_BASE}/api/system/provider/devin-status`);
@@ -277,6 +322,10 @@ export async function hasActiveChatService(): Promise<boolean> {
   if (provider === "devin") {
     const devin = await fetchDevinStatus();
     return devin.available === true;
+  }
+  if (provider === "agy") {
+    const agy = await fetchAgyStatus();
+    return agy.available === true;
   }
   if (provider === "ollama") {
     return Boolean(status.model_id);

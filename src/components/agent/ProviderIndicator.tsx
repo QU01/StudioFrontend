@@ -75,6 +75,10 @@ export function ProviderIndicator({ variant = "header" }: ProviderIndicatorProps
   // llena el selector es EL MISMO que publica la capacidad de visión en el store — no
   // hay una segunda fuente que pueda contradecir a la primera (D-119).
   useEffect(() => {
+    return onAgentEvent("provider:changed", () => setRefresco((n) => n + 1));
+  }, []);
+
+  useEffect(() => {
     let cancelado = false;
     void Promise.all([fetchProviderStatus(), fetchProvidersCatalog()]).then(([st, cat]) => {
       if (cancelado) return;

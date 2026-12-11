@@ -7,11 +7,18 @@ import {
   getQuasarBridge,
   fetchCodexStatus,
   fetchClaudeCodeStatus,
+  fetchDevinStatus,
+  fetchAgyStatus,
+  setAgyAuthMode,
   PROVIDERS_SIN_CLAVE,
+  type AgyAuthMode,
+  type AgyStatus,
   type ClaudeCodeStatus,
   type CodexStatus,
+  type DevinStatus,
   type ProviderId,
 } from "@/lib/agent-api";
+import { dispatchAgentEvent } from "@/lib/agent-events";
 import { useLocale, useT, type Locale } from "@/lib/i18n";
 import { McpServersPanel } from "./McpServersPanel";
 import { PythonPackagesPanel } from "./PythonPackagesPanel";
@@ -30,6 +37,30 @@ const CLAUDE_CODE_MODELS = [
   { id: "sonnet", label: "Sonnet (equilibrado)" },
   { id: "opus", label: "Opus (máxima capacidad)" },
   { id: "haiku", label: "Haiku (rápido)" },
+];
+
+const DEVIN_MODELS = [
+  { id: "default", label: "Por defecto de tu cuenta" },
+  { id: "adaptive", label: "Adaptive (enrutador inteligente)" },
+  { id: "swe", label: "SWE (rápido y eficiente)" },
+  { id: "sonnet", label: "Claude Sonnet" },
+  { id: "opus", label: "Claude Opus" },
+  { id: "gpt", label: "GPT (OpenAI)" },
+  { id: "codex", label: "Codex" },
+  { id: "gemini", label: "Gemini" },
+];
+
+// Antigravity CLI: IDs de `agy models` (el sufijo es el nivel de pensamiento). El selector del
+// cockpit lista el catálogo completo de tu cuenta vía /provider/models.
+const AGY_MODELS = [
+  { id: "default", label: "Por defecto de agy" },
+  { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+  { id: "gemini-4-argon-high", label: "Gemini 4 Argon (High)" },
+  { id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)" },
+  { id: "gemini-3.8-flash-medium", label: "Gemini 3.8 Flash (Medium)" },
+  { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+  { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
+  { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)" },
 ];
 
 const OLLAMA_DEFAULT_BASE = "http://localhost:11434/v1";
@@ -92,6 +123,202 @@ function ClaudeCodeStatusBlock({ status }: { status: ClaudeCodeStatus | undefine
   );
 }
 
+function DevinStatusBlock({ status }: { status: DevinStatus | undefined }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-[11px] uppercase tracking-widest text-white/40">Suscripción</label>
+      {status === undefined ? (
+        <div className="flex items-center gap-2 text-[11px] text-white/40">
+          <Loader2 size={12} className="animate-spin" /> Comprobando Devin CLI…
+        </div>
+      ) : status.available ? (
+        <div
+          className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: "color-mix(in oklch, var(--success) 10%, transparent)",
+            color: "var(--success)",
+          }}
+        >
+          <ShieldCheck size={13} className="mt-0.5 flex-shrink-0" />
+          <span>
+            Devin CLI {status.version ?? ""} autenticado
+            {status.account ? ` (${status.account})` : ""}. Los turnos usan tu cuenta de Devin.
+          </span>
+        </div>
+      ) : (
+        <div
+          className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: "color-mix(in oklch, var(--warning) 12%, transparent)",
+            color: "var(--warning)",
+          }}
+        >
+          <ShieldAlert size={13} className="mt-0.5 flex-shrink-0" />
+          <span>
+            {status.error || "Devin CLI no está listo"}
+            {status.installed === false ? (
+              <>
+                {" "}Instálalo con <code>irm https://static.devin.ai/cli/setup.ps1 | iex</code> (PowerShell) y ejecuta{" "}
+                <code>devin auth login</code>.
+              </>
+            ) : null}
+          </span>
+        </div>
+      )}
+      <p className="text-[10px] text-white/30 leading-relaxed">
+        Sin API key: QUO lanza tu <code>devin acp</code> aislado (sólo con las herramientas MCP de
+        Quasar Studio) y la sesión la inicias tú en tu terminal con <code>devin auth login</code>.
+      </p>
+    </div>
+  );
+}
+
+interface AgyStatusBlockProps {
+  status: AgyStatus | undefined;
+  /** Cambio de modo en curso (deshabilita el selector). */
+  switching: boolean;
+  switchError: string;
+  onModeChange: (mode: AgyAuthMode) => void;
+  apiKey: string;
+  onApiKeyChange: (value: string) => void;
+}
+
+const AGY_AUTH_OPTIONS: { id: AgyAuthMode; label: string; hint: string }[] = [
+  { id: "account", label: "Cuenta de Google", hint: "La sesión que iniciaste en agy" },
+  { id: "api_key", label: "Clave de Gemini", hint: "Clave de Google AI Studio" },
+];
+
+function AgyStatusBlock({
+  status,
+  switching,
+  switchError,
+  onModeChange,
+  apiKey,
+  onApiKeyChange,
+}: AgyStatusBlockProps) {
+  const modo: AgyAuthMode = status?.auth_mode ?? "account";
+  const conClave = modo === "api_key";
+  const bloqueado = status?.auth_mode_locked === true;
+  return (
+    <div className="space-y-1.5">
+      <label className="text-[11px] uppercase tracking-widest text-white/40">Autenticación</label>
+      <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Autenticación de Antigravity CLI">
+        {AGY_AUTH_OPTIONS.map((o) => {
+          const activo = modo === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={activo}
+              disabled={status === undefined || switching || bloqueado || activo}
+              onClick={() => onModeChange(o.id)}
+              className="rounded-lg px-2 py-2 text-left transition-all disabled:cursor-default"
+              style={{
+                backgroundColor: activo
+                  ? "color-mix(in oklch, var(--electric) 18%, var(--surface-3))"
+                  : "var(--surface-3)",
+                border: activo
+                  ? "1px solid color-mix(in oklch, var(--electric) 50%, transparent)"
+                  : "1px solid rgba(255,255,255,0.06)",
+                color: activo ? "var(--electric)" : "rgba(255,255,255,0.7)",
+                opacity: !activo && (bloqueado || switching) ? 0.5 : 1,
+              }}
+            >
+              <div className="text-[11px] font-medium">{o.label}</div>
+              <div className="text-[10px] opacity-70">{o.hint}</div>
+            </button>
+          );
+        })}
+      </div>
+      {bloqueado && (
+        <p className="text-[10px] text-white/40">
+          Fijado por la variable de entorno <code>QUASAR_AGY_AUTH</code>.
+        </p>
+      )}
+      {switchError && (
+        <p className="text-[11px]" style={{ color: "var(--quasar-error, #EF4444)" }}>
+          {switchError}
+        </p>
+      )}
+
+      {conClave && (
+        <div className="space-y-1 pt-1">
+          <input
+            type="password"
+            value={apiKey}
+            onChange={(e) => onApiKeyChange(e.target.value)}
+            placeholder={
+              status?.has_api_key
+                ? "Ya hay una clave; pega otra para reemplazarla"
+                : "Pega tu clave de Gemini (no se muestra tras guardar)"
+            }
+            autoComplete="off"
+            aria-label="Clave de Gemini para Antigravity CLI"
+            className="w-full rounded-lg px-3 py-2 text-sm font-mono focus:outline-none"
+            style={{
+              backgroundColor: "var(--surface-3)",
+              border: "1px solid rgba(255,255,255,0.08)",
+              color: "#fff",
+            }}
+          />
+          <p className="text-[10px] text-white/30 leading-relaxed">
+            Se guarda cifrada como las demás claves y se usa al pulsar «Guardar». Si no pegas
+            ninguna, se usa <code>GEMINI_API_KEY</code> o la del proveedor Gemini.
+          </p>
+        </div>
+      )}
+
+      {status === undefined || switching ? (
+        <div className="flex items-center gap-2 text-[11px] text-white/40">
+          <Loader2 size={12} className="animate-spin" /> Comprobando Antigravity CLI…
+        </div>
+      ) : status.available ? (
+        <div
+          className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: "color-mix(in oklch, var(--success) 10%, transparent)",
+            color: "var(--success)",
+          }}
+        >
+          <ShieldCheck size={13} className="mt-0.5 flex-shrink-0" />
+          <span>
+            Antigravity CLI {status.version ?? ""} listo
+            {conClave
+              ? " con tu clave de Gemini."
+              : ". Los turnos usan la sesión de tu cuenta de Google en agy."}
+          </span>
+        </div>
+      ) : (
+        <div
+          className="flex items-start gap-2 rounded-lg px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: "color-mix(in oklch, var(--warning) 12%, transparent)",
+            color: "var(--warning)",
+          }}
+        >
+          <ShieldAlert size={13} className="mt-0.5 flex-shrink-0" />
+          <span>
+            {status.error || "Antigravity CLI no está listo"}
+            {status.installed === false ? (
+              <>
+                {" "}Instálalo con <code>winget install Google.AntigravityCLI</code> y ejecuta{" "}
+                <code>agy</code> una vez para iniciar sesión.
+              </>
+            ) : null}
+          </span>
+        </div>
+      )}
+      <p className="text-[10px] text-white/30 leading-relaxed">
+        QUO lanza tu <code>agy acp</code> aislado: sólo con las herramientas MCP de Quasar Studio
+        (las nativas quedan bloqueadas). La FAQ de Antigravity no da soporte a envolver{" "}
+        <code>agy</code> en otra aplicación con un plan de consumo; la clave de Gemini es la vía
+        que documenta para terceros.
+      </p>
+    </div>
+  );
+}
+
 interface SettingsPanelProps {
   onClose?: () => void;
 }
@@ -113,8 +340,26 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [codex, setCodex] = useState<CodexStatus | undefined>(undefined);
   /** Igual para Claude Code (ADR 0007): sólo al elegir ese proveedor. */
   const [claudeCode, setClaudeCode] = useState<ClaudeCodeStatus | undefined>(undefined);
+  const [devin, setDevin] = useState<DevinStatus | undefined>(undefined);
+  const [agy, setAgy] = useState<AgyStatus | undefined>(undefined);
+  const [agySwitching, setAgySwitching] = useState(false);
+  const [agySwitchError, setAgySwitchError] = useState("");
 
-  const sinClave = PROVIDERS_SIN_CLAVE.includes(provider);
+  // Antigravity en modo clave API sí lleva clave: entra por el mismo flujo cifrado que el resto.
+  const sinClave =
+    PROVIDERS_SIN_CLAVE.includes(provider) && !(provider === "agy" && agy?.auth_mode === "api_key");
+
+  async function handleAgyMode(mode: AgyAuthMode) {
+    setAgySwitching(true);
+    setAgySwitchError("");
+    try {
+      setAgy(await setAgyAuthMode(mode));
+    } catch (err) {
+      setAgySwitchError(err instanceof Error ? err.message : "No se pudo cambiar el modo.");
+    } finally {
+      setAgySwitching(false);
+    }
+  }
 
   // Estado de la suscripción, sólo cuando el proveedor elegido es Codex: levantar el
   // app-server cuesta ~1 s y no tiene sentido pagarlo si el usuario no va a usarlo.
@@ -137,6 +382,30 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     setClaudeCode(undefined);
     void fetchClaudeCodeStatus().then((st) => {
       if (!cancelled) setClaudeCode(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider]);
+
+  useEffect(() => {
+    if (provider !== "devin") return;
+    let cancelled = false;
+    setDevin(undefined);
+    void fetchDevinStatus().then((st) => {
+      if (!cancelled) setDevin(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider]);
+
+  useEffect(() => {
+    if (provider !== "agy") return;
+    let cancelled = false;
+    setAgy(undefined);
+    void fetchAgyStatus().then((st) => {
+      if (!cancelled) setAgy(st);
     });
     return () => {
       cancelled = true;
@@ -184,6 +453,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     // Claude Code sólo acepta alias (default/sonnet/opus/haiku): cualquier otro id se
     // normaliza al de tu plan.
     if (provider === "claude_code" && !CLAUDE_CODE_MODELS.some((m) => m.id === modelId)) {
+      setModelId("default");
+    }
+    if (provider === "devin" && !DEVIN_MODELS.some((m) => m.id === modelId)) {
+      setModelId("default");
+    }
+    if (provider === "agy" && !AGY_MODELS.some((m) => m.id === modelId)) {
       setModelId("default");
     }
   }, [provider, modelId]);
@@ -240,6 +515,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           api_key: cleanKey,
         });
       }
+      dispatchAgentEvent("provider:changed", { provider, model_id: modelId });
+      if (provider === "agy") void fetchAgyStatus().then(setAgy);
       setApiKey("");
       setSaveState("saved");
       setTimeout(() => setSaveState("idle"), 2500);
@@ -384,6 +661,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 { id: "opencode_go", label: "OpenCode Go" },
                 { id: "codex", label: "Codex (ChatGPT)" },
                 { id: "claude_code", label: "Claude (tu suscripción)" },
+                { id: "devin", label: "Devin CLI" },
+                { id: "agy", label: "Antigravity CLI" },
                 { id: "anthropic", label: "Anthropic (API)" },
               ] as { id: ProviderId; label: string }[]
             ).map((p) => {
@@ -434,6 +713,40 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
               }}
             >
               {CLAUDE_CODE_MODELS.map((m) => (
+                <option key={m.id} value={m.id} style={{ backgroundColor: "#1A2332" }}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : provider === "devin" ? (
+            <select
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+              className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
+              style={{
+                backgroundColor: "var(--surface-3)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                color: "#fff",
+              }}
+            >
+              {DEVIN_MODELS.map((m) => (
+                <option key={m.id} value={m.id} style={{ backgroundColor: "#1A2332" }}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          ) : provider === "agy" ? (
+            <select
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+              className="w-full rounded-lg px-3 py-2 text-sm focus:outline-none"
+              style={{
+                backgroundColor: "var(--surface-3)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                color: "#fff",
+              }}
+            >
+              {AGY_MODELS.map((m) => (
                 <option key={m.id} value={m.id} style={{ backgroundColor: "#1A2332" }}>
                   {m.label}
                 </option>
@@ -521,6 +834,17 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             proveedor no existe: la credencial es la del CLI de Codex. */}
         {provider === "claude_code" ? (
           <ClaudeCodeStatusBlock status={claudeCode} />
+        ) : provider === "devin" ? (
+          <DevinStatusBlock status={devin} />
+        ) : provider === "agy" ? (
+          <AgyStatusBlock
+            status={agy}
+            switching={agySwitching}
+            switchError={agySwitchError}
+            onModeChange={(m) => void handleAgyMode(m)}
+            apiKey={apiKey}
+            onApiKeyChange={setApiKey}
+          />
         ) : sinClave ? (
           <div className="space-y-1.5">
             <label className="text-[11px] uppercase tracking-widest text-white/40">

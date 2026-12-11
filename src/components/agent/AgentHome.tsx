@@ -9,6 +9,7 @@ import {
   type SystemInfo,
 } from "@/lib/api";
 import { fetchProviderStatus, type ProviderStatus } from "@/lib/agent-api";
+import { onAgentEvent } from "@/lib/agent-events";
 import { QuoMascot } from "./QuoMascot";
 import { useT, useLocale, type Translate } from "@/lib/i18n";
 
@@ -167,9 +168,13 @@ export function AgentHome({ onNavigate, busy = false }: AgentHomeProps) {
     };
     cargar();
     void fetchProviderStatus().then((p) => vivo && setProveedor(p ?? null));
+    const unsubProvider = onAgentEvent("provider:changed", () => {
+      void fetchProviderStatus().then((p) => vivo && setProveedor(p ?? null));
+    });
     const id = setInterval(cargar, 5000);
     return () => {
       vivo = false;
+      unsubProvider();
       clearInterval(id);
     };
   }, []);
@@ -299,7 +304,7 @@ export function AgentHome({ onNavigate, busy = false }: AgentHomeProps) {
             ))}
           </Satellite>
 
-          <Satellite side="right" x={765} y={301}>
+          <Satellite side="right" x={765} y={301} onClick={ir("ai-setup")} title={t("shell.home.pickModel")}>
             <Label>{t("shell.home.provider")}</Label>
             <span className="quo-sat-value" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, color: C.ink }}>
               <span

@@ -18,6 +18,7 @@ import {
   createAgentSession,
   deleteAgentProject,
   deleteAgentSession,
+  hasActiveChatService,
   renameAgentProject,
   renameAgentSession,
   type AgentProject,
@@ -200,6 +201,10 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
   }, [isStreaming, refresh]);
 
   const nuevoChat = useCallback(async (projectId?: string) => {
+    if (!(await hasActiveChatService())) {
+      onViewChange("ai-setup");
+      return;
+    }
     onViewChange("agente");
     const creada = await createAgentSession(projectId);
     if (!creada) return; // el backend no respondió: no se finge un chat que no existe
@@ -239,6 +244,10 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
   const abrirChat = useCallback(
     async (id: string) => {
       setMenuDe(null);
+      if (!(await hasActiveChatService())) {
+        onViewChange("ai-setup");
+        return;
+      }
       onViewChange("agente");
       if (id !== sessionId) await switchSession(id);
     },

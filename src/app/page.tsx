@@ -18,6 +18,7 @@ import {
 } from "@/components/design-workflows/DesignWorkflowsView";
 import { AgentChatDrawer } from "@/components/agent/AgentView";
 import { AgentPage } from "@/components/agent/AgentPage";
+import { AiSetupGuideView } from "@/components/agent/AiSetupGuideView";
 import { ExternalApprovalHost } from "@/components/agent/external/ExternalApprovalHost";
 import { PhyModelsView } from "@/components/phy/PhyModelsView";
 import { PrimeRadiantView } from "@/components/prime-radiant/PrimeRadiantView";
@@ -35,6 +36,7 @@ const NeuralNetView = dynamic(
   { ssr: false }
 );
 import { onAgentEvent } from "@/lib/agent-events";
+import { hasActiveChatService, restoreProviderFromBridge } from "@/lib/agent-api";
 import { DemoAutoplay } from "@/components/demo/DemoAutoplay";
 import { useDemoStore } from "@/store/demoStore";
 
@@ -100,8 +102,28 @@ export default function Home() {
     });
   }, [navigateTo]);
 
+  // Re-apply saved provider on desktop startup before user activates chat.
+  useEffect(() => {
+    void restoreProviderFromBridge();
+  }, []);
+
+  const handleOpenChat = useCallback(() => {
+    void hasActiveChatService().then((ok) => {
+      if (ok) setChatOpen(true);
+      else setActiveViewRaw("ai-setup");
+    });
+  }, []);
+
+  const handleToggleChat = useCallback(() => {
+    if (chatOpen) {
+      setChatOpen(false);
+      return;
+    }
+    handleOpenChat();
+  }, [chatOpen, handleOpenChat]);
+
   // Un módulo pide ver el chat lateral (p. ej. QUO espera una aprobación) sin salir de su vista.
-  useEffect(() => onAgentEvent("openChat", () => setChatOpen(true)), []);
+  useEffect(() => onAgentEvent("openChat", handleOpenChat), [handleOpenChat]);
 
   // "Abrir en Phy Models" desde un Modelo de Dominio derivado de Phy (08-28,
   // S4.2): `openPhyModel(id)` deja el id pendiente en el store; aquí sólo se
@@ -194,7 +216,7 @@ export default function Home() {
         <Navbar
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
           chatOpen={chatOpen}
-          onToggleChat={() => setChatOpen((v) => !v)}
+          onToggleChat={handleToggleChat}
           // ── Pill de continuidad cross-vista (D-128) ───────────────────────────
           // La pill vive en el navbar pero su visibilidad depende de la vista activa,
           // que sólo conoce este componente. Sin este prop la pill se pintaría también
@@ -204,7 +226,7 @@ export default function Home() {
           // pill con el chat ya abierto — lo contrario de lo que el usuario pide. Y no
           // se toca `activeView`: si el usuario salió a Pipeline, fue por algo (D-128:
           // visibilidad sí, interrupción no).
-          onOpenChat={() => setChatOpen(true)}
+          onOpenChat={handleOpenChat}
           // Menú de usuario (10-06): "Ajustes de perfil" cambia a la vista profile.
           onOpenProfile={() => navigateTo("profile")}
         />
@@ -235,6 +257,16 @@ export default function Home() {
         </div>
         <div style={{ display: activeView === "agente" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
           <AgentPage active={activeView === "agente"} onNavigate={navigateTo} />
+        </div>
+        <div style={{ display: activeView === "ai-setup" ? "block" : "none", height: "100%", overflowY: "auto" }}>
+          <AiSetupGuideView
+            active={activeView === "ai-setup"}
+            onActivated={() => {
+              setActiveViewRaw("agente");
+              setChatOpen(false);
+            }}
+            onBack={() => setActiveViewRaw("agente")}
+          />
         </div>
         <div style={{ display: activeView === "phy-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <PhyModelsView active={activeView === "phy-models"} />

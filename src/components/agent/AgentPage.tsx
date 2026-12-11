@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState, KeyboardEvent, type ReactNode
 import { ArrowUp, Square, ShieldCheck, Folder, X, ChevronDown } from "lucide-react";
 import {
   fetchAgentTopology,
+  hasActiveChatService,
   type AgentTopology,
   type AgentVerdict,
   type AttachmentRef,
 } from "@/lib/agent-api";
+import { agentSwitchView } from "@/lib/agent-events";
 import type { TaskNoticeEntry, TaskStreamEntry } from "@/lib/agentTasks";
 import type { HitlStreamEntry, PlanConfirmStreamEntry } from "@/lib/pendingConfirmations";
 import type { DocumentRequest } from "@/lib/documentRequests";
@@ -236,11 +238,18 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
   const sendIntent = useCallback(() => {
     const text = inputValue.trim();
     if (!text || subiendoAdjuntos) return;
-    setInputValue("");
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
-    // Con un turno en curso el store lo ENCOLA (D-170) y saldrá solo al terminar.
-    void sendMessage(text);
-  }, [inputValue, subiendoAdjuntos, sendMessage]);
+    void hasActiveChatService().then((ok) => {
+      if (!ok) {
+        if (onNavigate) onNavigate("ai-setup");
+        else agentSwitchView("ai-setup");
+        return;
+      }
+      setInputValue("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      // Con un turno en curso el store lo ENCOLA (D-170) y saldrá solo al terminar.
+      void sendMessage(text);
+    });
+  }, [inputValue, subiendoAdjuntos, sendMessage, onNavigate]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {

@@ -828,7 +828,7 @@ export function SituationsView({
             {review === "tracking" && (
               <>
                 <p className={"mt-3 rounded-lg border px-3 py-2 text-[12.5px] " + warnChip}>{tr("cost.recurring")}</p>
-                {config.analysts.some((a) => a.provider === "claude_code" || a.provider === "codex") && (
+                {config.analysts.some((a) => ["claude_code", "codex", "devin", "agy"].includes(a.provider)) && (
                   <p className="mt-2 text-[12px] text-[var(--ink-muted)]">{tr("tracking.cliNote")}</p>
                 )}
               </>

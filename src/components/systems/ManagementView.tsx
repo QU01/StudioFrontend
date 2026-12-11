@@ -11,15 +11,21 @@
 //   React, envía los hashes que vio la persona y nunca un autor (sale del JWT).
 // - 25-18 (D-515, D-521): pasa al panel «Editar el borrador de la orden» (`onEditOrderDraft`) y lo que hay que
 //   abrir al montar (`focus`: una orden o el registro de una solicitud).
+// - 25-19 (D-502..D-504): el segmento «Variante» sólo aparece si la spec en pantalla declara un origen propio
+//   (`selfDeclaredOrigin`, espejo de `management.origin_ref`) y pinta `VariantComparison`.
 
 import { useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
 import type { SystemSpecJson } from "@/lib/systemsTypes";
 import { ChangesPanel } from "./ChangesPanel";
+import { VariantComparison, selfDeclaredOrigin } from "./VariantComparison";
 import { FOCUS_RING } from "./ui";
 
-/** Segmentos de la pestaña; 25-19 y 25-22 añaden los suyos aquí. */
-const SEGMENTS = [{ id: "changes", labelKey: "systems.management.segments.changes" }] as const;
+/** Segmentos de la pestaña; «Variante» sólo con un origen autodeclarado. 25-22 añade el suyo aquí. */
+const SEGMENTS = [
+  { id: "changes", labelKey: "systems.management.segments.changes" },
+  { id: "variant", labelKey: "systems.management.segments.variant" },
+] as const;
 
 type SegmentId = (typeof SEGMENTS)[number]["id"];
 
@@ -43,13 +49,17 @@ export interface ManagementViewProps {
 
 export function ManagementView({ name, version, spec, onEditOrderDraft, focus = null }: ManagementViewProps) {
   const t = useT();
-  const [segment, setSegment] = useState<SegmentId>("changes");
+  const [chosen, setSegment] = useState<SegmentId>("changes");
+  const hasOrigin = selfDeclaredOrigin(spec, name) !== null;
+  const visible = SEGMENTS.filter((s) => s.id !== "variant" || hasOrigin);
+  // Un segmento que deja de verse (otra versión sin origen) vuelve a «Cambios».
+  const segment: SegmentId = visible.some((s) => s.id === chosen) ? chosen : "changes";
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
     const step = e.key === "ArrowRight" ? 1 : -1;
-    const next = SEGMENTS[(index + step + SEGMENTS.length) % SEGMENTS.length];
+    const next = visible[(index + step + visible.length) % visible.length];
     setSegment(next.id);
   };
 
@@ -68,7 +78,7 @@ export function ManagementView({ name, version, spec, onEditOrderDraft, focus = 
           border: "1px solid var(--surface-3)",
         }}
       >
-        {SEGMENTS.map((s, i) => {
+        {visible.map((s, i) => {
           const active = s.id === segment;
           return (
             <button
@@ -107,6 +117,11 @@ export function ManagementView({ name, version, spec, onEditOrderDraft, focus = 
             initialSelected={focus?.kind === "order" ? focus.crId : null}
             initialFiling={focus?.kind === "file"}
           />
+        </div>
+      ) : null}
+      {segment === "variant" ? (
+        <div role="tabpanel" aria-label={t("systems.management.segments.variant")}>
+          <VariantComparison key={`${name}@${version}`} name={name} version={version} spec={spec} />
         </div>
       ) : null}
     </div>

@@ -261,7 +261,7 @@ export function useCadShell(o: UseCadShellOptions) {
       if (!at) return null;
       let newId: string | null = null;
       const ok = edit(null, (d) => {
-        const step = { ...defaultStepFor(schema, cmd.op as string, d.tree, at.body), ...(cmd.preset ?? {}) };
+        const step = { ...defaultStepFor(schema, cmd.op as string, d.tree, at.body, at.afterStepId), ...(cmd.preset ?? {}) };
         const next = addStep(d, at.body, step, at.afterStepId);
         newId = next.selectedStepId;
         return next;

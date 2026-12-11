@@ -29,7 +29,7 @@ export function CadIcon({ name, size = 14, className, style }: { name: string; s
     >
       {shapes.map((s, i) =>
         s.tag === "path" ? (
-          <path key={i} d={s.d} />
+          <path key={i} d={s.d} style={s.dashed ? { strokeDasharray: "2 2.5" } : undefined} />
         ) : s.tag === "circle" ? (
           <circle key={i} cx={s.cx} cy={s.cy} r={s.r} style={s.dashed ? { strokeDasharray: "2 2.5" } : undefined} />
         ) : (

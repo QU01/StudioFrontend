@@ -12,7 +12,8 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import type { PlaneFrame } from "@/lib/cadSketch";
-import { addArc3, addCircle, addPolygon, addRect, addSlot, addSpline, offset as offsetEntities } from "@/lib/cadSketchEdit";
+import { addArc3, addCircle, addRect, addSlot, addSpline, offset as offsetEntities } from "@/lib/cadSketchEdit";
+import { addArcCenter, addEllipse, addPolygonN, addRect3, addRectCenter, addTangentArc, ellipseMinorFrom, patternCircular, patternLinear } from "@/lib/cadSketchTools";
 import {
   arcMid,
   circleOf,
@@ -34,7 +35,7 @@ import { CadIcon } from "../shell/CadIcon";
 import { floatBox, focusRing, primaryButton, secondaryButton } from "../shell/shellUi";
 import { makeProjection } from "./sketchProjection";
 import { SketchCurvesPanel } from "./SketchCurvesPanel";
-import { fmt, niceStep, type useSketchEditor } from "./useSketchEditor";
+import { fmt, lockedRectCorner, niceStep, type useSketchEditor } from "./useSketchEditor";
 
 type Editor = ReturnType<typeof useSketchEditor>;
 
@@ -110,7 +111,7 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
       const q = p.fromCanvas(sx, sy);
       const q2 = p.fromCanvas(sx + PICK_PX, sy);
       const tol = q && q2 ? Math.hypot(q2[0] - q[0], q2[1] - q[1]) : 1;
-      return { q, tol };
+      return { q, tol, screen: [sx, sy] as [number, number] };
     };
     let gesture = false;
     const onDown = (e: PointerEvent) => {
@@ -118,21 +119,30 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
       gesture = true;
       e.stopImmediatePropagation();
       e.preventDefault(); // la caja de valor conserva el foco al pulsar en el visor
-      const { q, tol } = local(e);
+      const { q, tol, screen } = local(e);
       // Añadir a la selección: Mayús, o Ctrl/Cmd como en SolidWorks y Fusion.
-      if (q) edRef.current.onDown(q, tol, e.shiftKey || e.ctrlKey || e.metaKey);
+      if (q) edRef.current.onDown(q, tol, e.shiftKey || e.ctrlKey || e.metaKey, screen);
     };
     const onMove = (e: PointerEvent) => {
       // Arrastrando con central/derecho navega el visor: no se toca.
       if (e.buttons & 6) return;
       e.stopImmediatePropagation();
-      const { q, tol } = local(e);
-      if (q) edRef.current.onMove(q, tol);
+      const { q, tol, screen } = local(e);
+      if (q) edRef.current.onMove(q, tol, screen);
     };
     const onUp = (e: PointerEvent) => {
       if (e.button !== 0 || !gesture) return;
       gesture = false;
       e.stopImmediatePropagation();
+      const b = edRef.current.box;
+      if (b) {
+        // Recuadro: sus cuatro esquinas de pantalla, llevadas al plano (tras orbitar no es un
+        // rectángulo alineado con u, v).
+        const p = projRef.current;
+        const corners = [p.fromCanvas(b.s0[0], b.s0[1]), p.fromCanvas(b.s1[0], b.s0[1]), p.fromCanvas(b.s1[0], b.s1[1]), p.fromCanvas(b.s0[0], b.s1[1])];
+        edRef.current.finishBox(corners.every((c): c is P2 => !!c) ? (corners as P2[]) : null);
+        return;
+      }
       edRef.current.onUp();
     };
     const swallow = (e: MouseEvent) => {
@@ -196,7 +206,28 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
         preview = { ...EMPTY_SKETCH, entities: [{ id: "pv", kind: "line", a: tp[0], b: cur }] };
         break;
       case "rect":
-        preview = addRect(EMPTY_SKETCH, tp[0], cur).model;
+        preview = addRect(EMPTY_SKETCH, tp[0], lockedRectCorner("rect", tp[0], cur, ed.tool.typed)).model;
+        break;
+      case "rect_center":
+        preview = addRectCenter(EMPTY_SKETCH, tp[0], lockedRectCorner("rect_center", tp[0], cur, ed.tool.typed)).model;
+        break;
+      case "rect_3pt":
+        preview = tp.length === 1 ? { ...EMPTY_SKETCH, entities: [{ id: "pv", kind: "line", a: tp[0], b: cur }] } : addRect3(EMPTY_SKETCH, tp[0], tp[1], cur).model;
+        break;
+      case "arc_center":
+        preview =
+          tp.length === 1 || Math.abs(ed.arcSweep) < 1e-6
+            ? { ...EMPTY_SKETCH, entities: [{ id: "pv", kind: "line", a: tp[0], b: tp.length === 1 ? cur : tp[1] }] }
+            : addArcCenter(EMPTY_SKETCH, tp[0], tp[1], ed.arcSweep).model;
+        break;
+      case "arc_tangent":
+        if (ed.tool.chainFrom) {
+          const made = addTangentArc(model, ed.tool.chainFrom, cur);
+          preview = { ...EMPTY_SKETCH, entities: made.model.entities.filter((e) => made.ids.includes(e.id)) };
+        }
+        break;
+      case "ellipse":
+        preview = tp.length === 1 ? { ...EMPTY_SKETCH, entities: [{ id: "pv", kind: "line", a: tp[0], b: cur }] } : addEllipse(EMPTY_SKETCH, tp[0], tp[1], Math.max(1e-6, ellipseMinorFrom(tp[0], tp[1], cur))).model;
         break;
       case "circle":
         preview = addCircle(EMPTY_SKETCH, tp[0], Math.hypot(cur[0] - tp[0][0], cur[1] - tp[0][1])).model;
@@ -208,12 +239,25 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
         preview = tp.length === 1 ? { ...EMPTY_SKETCH, entities: [{ id: "pv", kind: "line", a: tp[0], b: cur }] } : addSlot(EMPTY_SKETCH, tp[0], tp[1], Math.max(0.01, distSeg(cur, tp[0], tp[1]))).model;
         break;
       case "polygon":
-        preview = addPolygon(EMPTY_SKETCH, tp[0], cur, 6).model;
+        preview = addPolygonN(EMPTY_SKETCH, tp[0], cur, ed.poly.sides, { inscribed: ed.poly.inscribed }).model;
         break;
       case "spline":
         preview = addSpline(EMPTY_SKETCH, [...tp, cur]).model;
         break;
     }
+  }
+  // Patrones: las copias con la cantidad tecleada (o la de partida) y el paso del cursor o de los clics.
+  if ((ed.tool.name === "pattern_linear" || ed.tool.name === "pattern_circular") && ed.selection.length && tp.length) {
+    const typedN = Number(/\d+/.exec(ed.offsetAim.text ?? "")?.[0] ?? (ed.valueBox?.kind === "pattern" ? ed.valueBox.initial : NaN));
+    const n = Number.isInteger(typedN) && typedN >= 2 && typedN <= 100 ? typedN : ed.tool.name === "pattern_circular" ? 6 : 3;
+    const ids = [...new Set(ed.selection.map((r) => splitRef(r).id))];
+    const made =
+      ed.tool.name === "pattern_circular"
+        ? patternCircular(model, ids, tp[0], n, { link: "none" })
+        : tp.length === 2 || cur
+          ? patternLinear(model, ids, tp[0], tp.length === 2 ? tp[1] : cur!, n, { link: "none" })
+          : null;
+    if (made) preview = { ...EMPTY_SKETCH, entities: made.model.entities.filter((e) => made.ids.includes(e.id)) };
   }
   // Equidistancia: lo que se va a crear, con la distancia tecleada y hacia el lado del cursor.
   if (ed.tool.name === "offset" && ed.valueBox?.kind === "offset" && ed.session) {
@@ -236,7 +280,15 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
     let b: P2 | null = null;
     let at: P2 | null = null;
     const [r0, r1] = d.refs;
-    if (d.kind === "radius" || d.kind === "diameter") {
+    const ell = r0 ? model.entities.find((x) => x.id === r0 && x.kind === "ellipse") : undefined;
+    if (ell && d.kind === "radius") {
+      // Semieje menor: del centro al vértice del semieje menor.
+      const u: P2 = [ell.a![0] - ell.c![0], ell.a![1] - ell.c![1]];
+      const l = Math.hypot(u[0], u[1]) || 1;
+      a = ell.c!;
+      b = [ell.c![0] - (u[1] / l) * ell.r!, ell.c![1] + (u[0] / l) * ell.r!];
+      at = b;
+    } else if (d.kind === "radius" || d.kind === "diameter") {
       const c = r0 ? circleOf(model, r0) : null;
       if (c) {
         const e = r0 ? model.entities.find((x) => x.id === r0) : undefined;
@@ -277,7 +329,7 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
       label = [(la[0] + lb[0]) / 2 + nx * 10, (la[1] + lb[1]) / 2 + ny * 10];
     }
     const unit = d.kind === "angle" || d.kind === "angle_to_axis" ? t("cad.skEditor.unit.deg") : "";
-    const prefix = d.kind === "diameter" ? t("cad.skEditor.unit.dia") : d.kind === "radius" ? t("cad.skEditor.unit.rad") : "";
+    const prefix = d.kind === "diameter" ? t("cad.skEditor.unit.dia") : d.kind === "radius" ? (ell ? t("cad.skEditor.unit.minor") : t("cad.skEditor.unit.rad")) : "";
     const text = `${d.param ? `${d.param} = ` : d.link ? `${d.link}: ` : ""}${prefix}${fmt(d.value)}${unit}`;
     return { i, sa, sb, la, lb, label, text, conflict, anchor: at };
   });
@@ -285,7 +337,7 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
   // ── Glifos de restricción (las coincidencias se ven en los extremos unidos) ─────
   const glyphs = model.constraints
     .map((c, i) => ({ c, i }))
-    .filter(({ c }) => c.kind !== "coincident")
+    .filter(({ c }) => c.kind !== "coincident" && c.kind !== "pattern_linear" && c.kind !== "pattern_circular")
     .slice(0, 120)
     .map(({ c, i }, k) => {
       const ref = c.refs.find((r) => !["origin", "axis_x", "axis_y"].includes(r));
@@ -422,6 +474,27 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
             </g>
           );
         })() : null}
+        {/* Recuadro de selección: continuo = ventana (de izquierda a derecha, lo contenido);
+            discontinuo = cruce (de derecha a izquierda, lo que toca). */}
+        {ed.box ? (() => {
+          const x0 = Math.min(ed.box.s0[0], ed.box.s1[0]) + view.ox;
+          const y0 = Math.min(ed.box.s0[1], ed.box.s1[1]) + view.oy;
+          const crossing = ed.box.s1[0] < ed.box.s0[0];
+          return (
+            <rect
+              aria-hidden="true"
+              x={x0}
+              y={y0}
+              width={Math.abs(ed.box.s1[0] - ed.box.s0[0])}
+              height={Math.abs(ed.box.s1[1] - ed.box.s0[1])}
+              fill="var(--electric)"
+              fillOpacity={crossing ? 0.06 : 0.1}
+              stroke="var(--electric-bright)"
+              strokeWidth={1}
+              strokeDasharray={crossing ? "5 3" : undefined}
+            />
+          );
+        })() : null}
         {/* Dónde está un problema del perfil (extremo suelto, cruce…). */}
         {problems.map((p, k) => {
           const sp = proj.toScreen(p.at!);
@@ -531,7 +604,7 @@ export function SketchOverlay({ ed, frame, viewerApi }: { ed: Editor; frame: Pla
             return ed.submitValue(text.trim() ? text : (box?.initial ?? ""), box ?? { kind: "draw" });
           }}
           onCancel={() => (box ? ed.closeValueBox() : ed.endTool())}
-          onChange={box?.kind === "offset" ? ed.setOffsetText : undefined}
+          onChange={box?.kind === "offset" || box?.kind === "pattern" ? ed.setOffsetText : undefined}
         />
       ) : null}
     </div>
@@ -606,6 +679,7 @@ function midOf(e: SkEntity): P2 | null {
   if (e.kind === "arc") return arcMid(e);
   if (e.kind === "circle") return [e.c![0] + e.r!, e.c![1]];
   if (e.kind === "point") return e.p!;
+  if (e.kind === "ellipse") return e.a!;
   const p = e.pts ?? [];
   return p[Math.floor(p.length / 2)] ?? null;
 }
@@ -620,6 +694,7 @@ function distSeg(p: P2, a: P2, b: P2): number {
 /** Texto de la indicación de la herramienta en curso. */
 function promptText(t: Translate, ed: Editor): string {
   if (ed.picking) return t("cad.skCurves.prompt");
+  if (ed.box) return t(ed.box.s1[0] < ed.box.s0[0] ? "cad.skEditor.prompt.boxCrossing" : "cad.skEditor.prompt.boxWindow");
   const n = ed.tool.name;
   const k = ed.tool.pts.length;
   if (n.startsWith("c:")) {
@@ -631,7 +706,24 @@ function promptText(t: Translate, ed: Editor): string {
     case "line":
       return t(k ? "cad.skEditor.prompt.line1" : "cad.skEditor.prompt.line0");
     case "rect":
-      return t(k ? "cad.skEditor.prompt.rect1" : "cad.skEditor.prompt.rect0");
+    case "rect_center":
+      return t(k ? (ed.tool.typed?.w ? "cad.skEditor.prompt.rectHeight" : "cad.skEditor.prompt.rect1") : n === "rect" ? "cad.skEditor.prompt.rect0" : "cad.skEditor.prompt.rectCenter0");
+    case "rect_3pt":
+      return t(`cad.skEditor.prompt.rect3_${Math.min(k, 2)}`);
+    case "arc_center":
+      return t(`cad.skEditor.prompt.arcCenter${Math.min(k, 2)}`);
+    case "arc_tangent":
+      return t(ed.tool.chainFrom ? "cad.skEditor.prompt.arcTangent1" : "cad.skEditor.prompt.arcTangent0");
+    case "ellipse":
+      return t(`cad.skEditor.prompt.ellipse${Math.min(k, 2)}`);
+    case "pattern_linear":
+      return t(ed.valueBox?.kind === "pattern" ? "cad.skEditor.prompt.patternCount" : `cad.skEditor.prompt.patternLinear${Math.min(k, 1)}`);
+    case "pattern_circular":
+      return t(ed.valueBox?.kind === "pattern" ? "cad.skEditor.prompt.patternCount" : "cad.skEditor.prompt.patternCircular0");
+    case "extend":
+    case "split":
+    case "chamfer":
+      return t(`cad.skEditor.prompt.${n}`);
     case "circle":
       return t(k ? "cad.skEditor.prompt.circle1" : "cad.skEditor.prompt.circle0");
     case "arc":
@@ -639,7 +731,10 @@ function promptText(t: Translate, ed: Editor): string {
     case "slot":
       return t(`cad.skEditor.prompt.slot${Math.min(k, 2)}`);
     case "polygon":
-      return t(k ? "cad.skEditor.prompt.polygon1" : "cad.skEditor.prompt.polygon0");
+      return t(k ? "cad.skEditor.prompt.polygon1" : "cad.skEditor.prompt.polygon0", {
+        n: ed.poly.sides,
+        mode: t(ed.poly.inscribed ? "cad.skEditor.polygon.inscribed" : "cad.skEditor.polygon.circumscribed"),
+      });
     case "spline":
     case "dimension":
     case "trim":

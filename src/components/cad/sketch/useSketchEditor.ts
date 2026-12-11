@@ -24,7 +24,6 @@ import {
   addCircle,
   addLine,
   addPoint,
-  addPolygon,
   addRect,
   addSlot,
   addSpline,
@@ -45,6 +44,7 @@ import {
   type Snap,
 } from "@/lib/cadSketchEdit";
 import {
+  angleOf,
   dist,
   EMPTY_SKETCH,
   entityById,
@@ -66,6 +66,23 @@ import {
 import { applyLinks, isLinkTarget, sketchLinkValues } from "@/lib/cadSketchLinks";
 import { dragPoint, isRedundant, sketchStatus, solveSketch, type SketchStatus } from "@/lib/cadSketchSolver";
 import { needsRebuild, sketchFromContours } from "@/lib/cadSketchRebuild";
+import {
+  addArcCenter,
+  addEllipse,
+  addPolygonN,
+  addRect3,
+  addRectCenter,
+  addTangentArc,
+  boxSelect,
+  chamferCorner,
+  ellipseMinorFrom,
+  extendEntity,
+  patternCircular,
+  patternLinear,
+  POLYGON_MAX_SIDES,
+  splitEntity,
+  tangentOut,
+} from "@/lib/cadSketchTools";
 import { contourPointTotal, curveAt, insertCurve, MAX_CONTOUR_POINTS, replaceCurve, type CurveShape, type Placement } from "@/lib/cadCurves";
 import type { CurveMeta } from "@/lib/cadSketchModel";
 import type { Translate } from "@/lib/i18n";
@@ -74,8 +91,13 @@ import type { CadRefsBridge } from "../shell/useCadRefs";
 import type { SelectedFace, ShellSketchBridge } from "../shell/useCadShell";
 import type { MeshEdgesData } from "../viewer/useEntityPicking";
 
-export type DrawTool = "line" | "arc" | "rect" | "circle" | "slot" | "spline" | "polygon" | "point";
-export type SketchToolName = "select" | DrawTool | "dimension" | "trim" | "offset" | "mirror" | "fillet" | "project" | `c:${ConstraintKind}`;
+export type DrawTool = "line" | "arc" | "arc_center" | "arc_tangent" | "rect" | "rect_center" | "rect_3pt" | "circle" | "ellipse" | "slot" | "spline" | "polygon" | "point";
+export type SketchToolName =
+  | "select" | DrawTool | "dimension" | "trim" | "extend" | "split" | "offset" | "mirror" | "fillet" | "chamfer" | "project"
+  | "pattern_linear" | "pattern_circular" | `c:${ConstraintKind}`;
+
+/** Herramientas que eligen geometría existente (sin enganche de dibujo ni vista previa de cursor). */
+const PICK_TOOLS = ["dimension", "trim", "extend", "mirror", "fillet", "chamfer", "project", "offset"];
 
 const TOOL_OF_ACTION: Record<string, SketchToolName> = {
   "sk.line": "line", "sk.arc": "arc", "sk.rect": "rect", "sk.circle": "circle", "sk.slot": "slot", "sk.spline": "spline",
@@ -84,7 +106,48 @@ const TOOL_OF_ACTION: Record<string, SketchToolName> = {
   "sk.coincident": "c:coincident", "sk.tangent": "c:tangent", "sk.parallel": "c:parallel", "sk.equal": "c:equal",
   "sk.horizontal": "c:horizontal", "sk.vertical": "c:vertical", "sk.perpendicular": "c:perpendicular",
   "sk.concentric": "c:concentric", "sk.symmetric": "c:symmetric", "sk.fix": "c:fix",
+  // BOCETO-EXTRA: variantes de dibujo, edición, patrones y restricciones nuevas.
+  "sk.arc_center": "arc_center", "sk.arc_tangent": "arc_tangent", "sk.rect_center": "rect_center", "sk.rect_3pt": "rect_3pt",
+  "sk.ellipse": "ellipse", "sk.extend": "extend", "sk.split": "split", "sk.chamfer": "chamfer",
+  "sk.pattern_linear": "pattern_linear", "sk.pattern_circular": "pattern_circular",
+  "sk.midpoint": "c:midpoint", "sk.collinear": "c:collinear",
 };
+
+/** Valor tecleado en un paso intermedio (ancho de un rectángulo, radio de un arco…) y su nombre o enlace. */
+export interface Typed {
+  value: number;
+  param?: string;
+  link?: string;
+}
+
+/** Opciones del polígono: lados (3 a 64) e inscrito (vértices en la circunferencia) o circunscrito. */
+export interface PolygonOptions {
+  sides: number;
+  inscribed: boolean;
+}
+
+/** Recuadro de selección en curso, en píxeles del lienzo (inicio y punto actual). */
+export interface SelectBox {
+  s0: [number, number];
+  s1: [number, number];
+  add: boolean;
+}
+
+/** Restricciones de patrón a partir de las cuales se avisa de que arrastrar irá lento (banco de BOCETO-EXTRA). */
+const PATTERN_SLOW = 120;
+
+const tagOf = (t: Typed | undefined): { param?: string; link?: string } => (t?.param ? { param: t.param } : t?.link ? { link: t.link } : {});
+
+/**
+ * Esquina opuesta del rectángulo (por esquina o por centro) con el ancho ya tecleado: el ancho queda
+ * fijo y el alto sigue al cursor. Sin ancho tecleado, el cursor.
+ */
+export function lockedRectCorner(name: string, p0: P2, cur: P2, typed: ToolState["typed"]): P2 {
+  const w = typed?.w?.value;
+  if (w === undefined) return cur;
+  const sx = cur[0] >= p0[0] ? 1 : -1;
+  return name === "rect_center" ? [p0[0] + (sx * w) / 2, cur[1]] : [p0[0] + sx * w, cur[1]];
+}
 
 export interface ShellForSketch {
   tool: { stepId: string; kind: string } | null;
@@ -118,11 +181,13 @@ export interface ToolState {
   chainFrom: string | null;
   /** Elecciones de una restricción o cota en curso. */
   picks: string[];
+  /** Valores tecleados en pasos anteriores de la misma herramienta (`w` ancho, `len`, `r`, `major`, `step`). */
+  typed?: Partial<Record<"w" | "len" | "r" | "major" | "step", Typed>>;
 }
 
 export interface ValueBox {
   /** Qué aplica: un valor de dibujo o editar la cota `index`. */
-  kind: "draw" | "dimension" | "offset" | "fillet";
+  kind: "draw" | "dimension" | "offset" | "fillet" | "chamfer" | "sides" | "pattern";
   label: string;
   /** Texto inicial (el valor actual). */
   initial: string;
@@ -164,7 +229,7 @@ export interface CurvesOpen {
   edit: ReturnType<typeof curveAt>;
 }
 
-const BLOCKING = new Set(["abierto", "ramificado", "cruce", "isla", "vacio", "demasiados"]);
+const BLOCKING = new Set(["abierto", "ramificado", "cruce", "isla", "vacio", "demasiados", "elipse"]);
 const HISTORY_MAX = 100;
 
 function sameModel(a: SketchModel, b: SketchModel): boolean {
@@ -229,6 +294,20 @@ export function useSketchEditor(o: SketchEditorOptions) {
   const [curves, setCurves] = useState<CurvesOpen | null>(null);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<{ p: P2; n: number } | null>(null);
+  // Polígono: lados e inscrito/circunscrito (se recuerdan entre usos). Arco por centro: barrido
+  // acumulado por el cursor (con signo: antihorario > 0). Recuadro de selección en curso.
+  const [poly, setPoly] = useState<PolygonOptions>({ sides: 6, inscribed: true });
+  const [arcSweep, setArcSweep] = useState(0);
+  const sweepLast = useRef<number | null>(null);
+  const [box, setBoxState] = useState<SelectBox | null>(null);
+  // El cursor y el recuadro también en refs: los leen `setTool` y `run`, que van en el puente de la
+  // carcasa y no deben cambiar con cada movimiento del ratón.
+  const boxRef = useRef<SelectBox | null>(null);
+  const cursorRef = useRef<SketchCursor | null>(null);
+  const setBox = useCallback((b: SelectBox | null) => {
+    boxRef.current = b;
+    setBoxState(b);
+  }, []);
   const sessionRef = useRef(session);
   useEffect(() => {
     sessionRef.current = session;
@@ -439,8 +518,12 @@ export function useSketchEditor(o: SketchEditorOptions) {
         }
       }
       setToolState({ name, pts: [], snaps: [], chainFrom: null, picks: [] });
+      if (name === "polygon") {
+        // Los lados se eligen en la caja (Intro); un clic en el plano empieza con los que haya.
+        setValueBox({ kind: "sides", label: t("cad.skEditor.value.sides"), initial: `${poly.sides}${poly.inscribed ? "" : " c"}`, anchor: cursorRef.current?.snap.p ?? [0, 0], error: null });
+      }
     },
-    [selection, tryConstraint, resetTool, t, constraintName],
+    [selection, tryConstraint, resetTool, t, constraintName, poly],
   );
 
   // ── Puntero (coordenadas del plano, `tol` = radio de captura en mm) ─────────────
@@ -454,9 +537,13 @@ export function useSketchEditor(o: SketchEditorOptions) {
   );
 
   const onMove = useCallback(
-    (q: P2, tol: number) => {
+    (q: P2, tol: number, screen?: [number, number]) => {
       const s = sessionRef.current;
       if (!s) return;
+      if (box && screen) {
+        setBox({ ...box, s1: screen });
+        return;
+      }
       if (drag) {
         const res = dragPoint(drag.base, drag.ref, q);
         put({ ...s, model: res.model, status: res.status });
@@ -464,12 +551,24 @@ export function useSketchEditor(o: SketchEditorOptions) {
       }
       // Equidistancia: la copia sale hacia el lado del cursor hasta que un clic lo fija.
       if (tool.name === "offset") setOffsetAim((a) => (a.locked ? a : { ...a, toward: q }));
-      const drawing = picking || tool.name !== "select" && !tool.name.startsWith("c:") && !["dimension", "trim", "mirror", "fillet", "project", "offset"].includes(tool.name);
+      // Arco por centro: el barrido sigue al cursor (con signo), así se elige el sentido y pasa de 180°.
+      if (tool.name === "arc_center" && tool.pts.length === 2) {
+        const c = tool.pts[0];
+        const ang = angleOf(c, q);
+        const last = sweepLast.current ?? angleOf(c, tool.pts[1]);
+        let d = ang - last;
+        while (d > Math.PI) d -= 2 * Math.PI;
+        while (d <= -Math.PI) d += 2 * Math.PI;
+        sweepLast.current = ang;
+        setArcSweep((sw) => Math.max(-2 * Math.PI + 1e-3, Math.min(2 * Math.PI - 1e-3, sw + d)));
+      }
+      const drawing = picking || tool.name !== "select" && !tool.name.startsWith("c:") && !PICK_TOOLS.includes(tool.name);
       const sn = drawing ? snapAt(q, tol) : { snap: { p: q, kind: "free" as const }, guides: [] };
-      setCursor({ q, snap: sn.snap, guides: sn.guides });
+      cursorRef.current = { q, snap: sn.snap, guides: sn.guides };
+      setCursor(cursorRef.current);
       setHover(hitTest(s.model, q, tol));
     },
-    [drag, tool.name, snapAt, put, picking],
+    [drag, tool, snapAt, put, picking, box, setBox],
   );
 
   const addDrawn = useCallback(
@@ -536,7 +635,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
   );
 
   const onDown = useCallback(
-    (q: P2, tol: number, shift: boolean) => {
+    (q: P2, tol: number, shift: boolean, screen?: [number, number]) => {
       const s = sessionRef.current;
       if (!s || readOnly) return;
       // Panel «Curvas» eligiendo el punto de inserción: el clic (con enganche) sólo da ese punto.
@@ -554,7 +653,9 @@ export function useSketchEditor(o: SketchEditorOptions) {
           setDrag({ ref: hit.point, base: s.model });
         }
         if (!pick) {
-          if (!shift) setSelection([]);
+          // En vacío empieza un recuadro (al soltar: ventana o cruce); un clic sin arrastre vacía la selección.
+          if (screen) setBox({ s0: screen, s1: screen, add: shift });
+          else if (!shift) setSelection([]);
           return;
         }
         setSelection((sel) => (shift ? (sel.includes(pick) ? sel.filter((x) => x !== pick) : [...sel, pick]) : [pick]));
@@ -633,6 +734,44 @@ export function useSketchEditor(o: SketchEditorOptions) {
         projectAt(q, tol);
         return;
       }
+      if (name === "extend") {
+        if (!hit.entity || hit.entity.startsWith("axis_")) return;
+        const out = extendEntity(s.model, hit.entity, q);
+        if (!out) setNotice(t("cad.skEditor.notice.extendNone"));
+        else commit(out.model);
+        return;
+      }
+      if (name === "split") {
+        if (!hit.entity || hit.entity.startsWith("axis_")) return;
+        // Con enganche (punto medio, intersección con otra curva…); sin él, donde está el cursor.
+        const at = snapAt(q, tol).snap;
+        const out = splitEntity(s.model, hit.entity, at.kind === "free" || at.kind === "grid" ? q : at.p);
+        if (!out) setNotice(t("cad.skEditor.notice.splitUnsupported"));
+        else if (commit(out.model)) setSelection(out.ids);
+        return;
+      }
+      if (name === "chamfer") {
+        if (!hit.point || hit.point === "origin") return;
+        setToolState({ ...tool, picks: [hit.point] });
+        setValueBox({ kind: "chamfer", label: t("cad.skEditor.value.distance"), initial: fmt(Math.max(1, sketchScale(s.model) / 20)), anchor: q, error: null });
+        return;
+      }
+      if (name === "pattern_linear" || name === "pattern_circular") {
+        if (!selection.length) {
+          setNotice(t("cad.skEditor.notice.nothingSelected"));
+          return;
+        }
+        if (valueBox?.kind === "pattern") return; // ya se está tecleando la cantidad
+        const sn = snapAt(q, tol).snap;
+        const pts = [...tool.pts, sn.p];
+        const snaps = [...tool.snaps, sn];
+        setToolState({ ...tool, pts, snaps });
+        if (name === "pattern_circular" || pts.length === 2) {
+          setOffsetAim((a) => ({ ...a, text: null }));
+          setValueBox({ kind: "pattern", label: t("cad.skEditor.value.count"), initial: name === "pattern_circular" ? "6" : "3", anchor: sn.p, error: null });
+        }
+        return;
+      }
       if (name === "offset") {
         // Un clic fija el lado (otro clic lo cambia); el valor se teclea y se acepta con Intro.
         setOffsetAim((a) => ({ ...a, toward: q, locked: true }));
@@ -640,9 +779,12 @@ export function useSketchEditor(o: SketchEditorOptions) {
       }
       // Herramientas de dibujo.
       const sn = snapAt(q, tol).snap;
-      const p = sn.p;
+      // Con el ancho ya tecleado, el clic sólo decide el alto (y el lado).
+      const p = (name === "rect" || name === "rect_center") && tool.pts.length === 1 ? lockedRectCorner(name, tool.pts[0], sn.p, tool.typed) : sn.p;
       const pts = [...tool.pts, p];
       const snaps = [...tool.snaps, sn];
+      const withTypedDims = (created: { model: SketchModel; ids: string[] }, dims: Array<SkDimension | null>) =>
+        created.ids.length ? { ...created, model: { ...created.model, dimensions: [...created.model.dimensions, ...dims.filter((d): d is SkDimension => d !== null)] } } : created;
       const done = (created: { model: SketchModel; ids: string[] } & { endRef?: string }, keepChain = false) => {
         addDrawn(created);
         if (keepChain && created.ids.length) setToolState({ name, pts: [p], snaps: [null], chainFrom: created.endRef ?? `${created.ids[0]}.end`, picks: [] });
@@ -662,9 +804,71 @@ export function useSketchEditor(o: SketchEditorOptions) {
           return;
         }
         case "rect":
-          if (pts.length < 2) setToolState({ ...tool, pts, snaps });
-          else done(addRect(s.model, pts[0], p, { snapA: snaps[0] }));
+        case "rect_center": {
+          if (pts.length < 2) {
+            setToolState({ ...tool, pts, snaps });
+            return;
+          }
+          const created = name === "rect" ? addRect(s.model, pts[0], p, { snapA: snaps[0] }) : addRectCenter(s.model, pts[0], p, { snapC: snaps[0] });
+          const w = tool.typed?.w;
+          done(withTypedDims(created, [w && created.ids.length ? { kind: "distance", refs: [`${created.ids[0]}.start`, `${created.ids[0]}.end`], value: w.value, ...tagOf(w) } : null]));
           return;
+        }
+        case "rect_3pt": {
+          if (pts.length < 3) {
+            setToolState({ ...tool, pts, snaps });
+            return;
+          }
+          const created = addRect3(s.model, pts[0], pts[1], p, { snapA: snaps[0], snapB: snaps[1] });
+          const l = tool.typed?.len;
+          done(withTypedDims(created, [l && created.ids.length ? { kind: "distance", refs: [`${created.ids[0]}.start`, `${created.ids[0]}.end`], value: l.value, ...tagOf(l) } : null]));
+          return;
+        }
+        case "arc_center": {
+          if (pts.length < 3) {
+            if (pts.length === 2) {
+              sweepLast.current = null;
+              setArcSweep(0);
+            }
+            setToolState({ ...tool, pts, snaps });
+            return;
+          }
+          let sweep = arcSweep;
+          if (Math.abs(sweep) < 1e-6) {
+            // Sin recorrido registrado: antihorario hasta el punto pulsado.
+            sweep = angleOf(pts[0], p) - angleOf(pts[0], pts[1]);
+            if (sweep <= 0) sweep += 2 * Math.PI;
+          }
+          const created = addArcCenter(s.model, pts[0], pts[1], sweep, { snapC: snaps[0], snapA: snaps[1] });
+          const r = tool.typed?.r;
+          done(withTypedDims(created, [r && created.ids.length ? { kind: "radius", refs: [created.ids[0]], value: r.value, ...tagOf(r) } : null]));
+          return;
+        }
+        case "arc_tangent": {
+          if (!tool.chainFrom) {
+            // Primer clic: el extremo de una recta, un arco o una spline del que sale tangente.
+            if (sn.kind === "endpoint" && sn.ref && tangentOut(s.model, sn.ref)) setToolState({ ...tool, pts: [sn.p], snaps: [sn], chainFrom: sn.ref });
+            else setNotice(t("cad.skEditor.notice.tangentNeedsEnd"));
+            return;
+          }
+          const created = addTangentArc(s.model, tool.chainFrom, p, { snapB: sn });
+          if (!created.ids.length) {
+            setNotice(t("cad.skEditor.notice.tangentFailed"));
+            return;
+          }
+          done(created, !(sn.kind === "endpoint" || sn.kind === "origin"));
+          return;
+        }
+        case "ellipse": {
+          if (pts.length < 3) {
+            setToolState({ ...tool, pts, snaps });
+            return;
+          }
+          const created = addEllipse(s.model, pts[0], pts[1], ellipseMinorFrom(pts[0], pts[1], p), { snapC: snaps[0] });
+          const mj = tool.typed?.major;
+          done(withTypedDims(created, [mj && created.ids.length ? { kind: "distance", refs: [`${created.ids[0]}.center`, `${created.ids[0]}.start`], value: mj.value, ...tagOf(mj) } : null]));
+          return;
+        }
         case "circle":
           if (pts.length < 2) setToolState({ ...tool, pts, snaps });
           else done(addCircle(s.model, pts[0], dist(pts[0], p), { snapC: snaps[0] }));
@@ -678,8 +882,10 @@ export function useSketchEditor(o: SketchEditorOptions) {
           else done(addSlot(s.model, pts[0], pts[1], distToSegment(p, pts[0], pts[1])));
           return;
         case "polygon":
-          if (pts.length < 2) setToolState({ ...tool, pts, snaps });
-          else done(addPolygon(s.model, pts[0], p, 6));
+          if (pts.length < 2) {
+            if (valueBox?.kind === "sides") setValueBox(null); // empieza con los lados que haya
+            setToolState({ ...tool, pts, snaps });
+          } else done(addPolygonN(s.model, pts[0], p, poly.sides, { inscribed: poly.inscribed, snapC: snaps[0] }));
           return;
         case "spline":
           setToolState({ ...tool, pts, snaps });
@@ -689,7 +895,29 @@ export function useSketchEditor(o: SketchEditorOptions) {
           return;
       }
     },
-    [readOnly, tool, selection, tryConstraint, commit, addDrawn, snapAt, projectAt, t, constraintName, picking],
+    [readOnly, tool, selection, tryConstraint, commit, addDrawn, snapAt, projectAt, t, constraintName, picking, valueBox, arcSweep, poly, setBox],
+  );
+
+  /**
+   * Suelta el recuadro de selección: `poly` son sus cuatro esquinas llevadas al plano (o null si no
+   * se pudieron proyectar). De izquierda a derecha en pantalla: lo contenido; al revés: lo que cruza.
+   * Un clic sin arrastre (menos de 4 px) vacía la selección, como antes.
+   */
+  const finishBox = useCallback(
+    (poly: P2[] | null) => {
+      const s = sessionRef.current;
+      const b = box;
+      setBox(null);
+      if (!s || !b) return;
+      const tiny = Math.hypot(b.s1[0] - b.s0[0], b.s1[1] - b.s0[1]) < 4;
+      if (tiny || !poly) {
+        if (!b.add) setSelection([]);
+        return;
+      }
+      const found = boxSelect(s.model, poly, b.s1[0] < b.s0[0]);
+      setSelection((sel) => (b.add ? [...sel, ...found.filter((id) => !sel.includes(id))] : found));
+    },
+    [box, setBox],
   );
 
   const onUp = useCallback(() => {
@@ -711,7 +939,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       resetTool();
       return true;
     }
-    if (tool.pts.length || tool.picks.length || valueBox) {
+    if (tool.pts.length || tool.picks.length || tool.chainFrom || valueBox) {
       resetTool();
       return true;
     }
@@ -728,12 +956,33 @@ export function useSketchEditor(o: SketchEditorOptions) {
     if (!cursor || !tool.pts.length) return null;
     const p0 = tool.pts[0];
     const q = cursor.snap.p;
-    if (tool.name === "line") return { label: t("cad.skEditor.value.length"), initial: dist(p0, q) };
-    if (tool.name === "circle") return { label: t("cad.skEditor.value.diameter"), initial: 2 * dist(p0, q) };
-    if (tool.name === "rect") return { label: t("cad.skEditor.value.width"), initial: Math.abs(q[0] - p0[0]) };
-    if (tool.name === "slot" && tool.pts.length === 2) return { label: t("cad.skEditor.value.width"), initial: 2 * distToSegment(q, tool.pts[0], tool.pts[1]) };
-    return null;
-  }, [cursor, tool, t]);
+    const k = tool.pts.length;
+    const V = (key: string, initial: number) => ({ label: t(`cad.skEditor.value.${key}`), initial });
+    switch (tool.name) {
+      case "line":
+        return V("length", dist(p0, q));
+      case "circle":
+        return V("diameter", 2 * dist(p0, q));
+      case "rect":
+        return tool.typed?.w ? V("height", Math.abs(q[1] - p0[1])) : V("width", Math.abs(q[0] - p0[0]));
+      case "rect_center":
+        return tool.typed?.w ? V("height", 2 * Math.abs(q[1] - p0[1])) : V("width", 2 * Math.abs(q[0] - p0[0]));
+      case "rect_3pt":
+        return k === 1 ? V("length", dist(p0, q)) : V("width", distToLine(q, tool.pts[0], tool.pts[1]));
+      case "slot":
+        return k === 2 ? V("width", 2 * distToSegment(q, tool.pts[0], tool.pts[1])) : null;
+      case "arc_center":
+        return k === 1 ? V("radius", dist(p0, q)) : V("angle", (Math.abs(arcSweep) * 180) / Math.PI);
+      case "ellipse":
+        return k === 1 ? V("major", dist(p0, q)) : V("minor", Math.min(ellipseMinorFrom(tool.pts[0], tool.pts[1], q), dist(tool.pts[0], tool.pts[1])));
+      case "polygon":
+        return V("radius", dist(p0, q));
+      case "pattern_linear":
+        return k === 1 && valueBox?.kind !== "pattern" ? V("step", dist(p0, q)) : null;
+      default:
+        return null;
+    }
+  }, [cursor, tool, t, arcSweep, valueBox]);
 
   const submitValue = useCallback(
     (text: string, box: ValueBox | { kind: "draw" }): string | null => {
@@ -744,6 +993,40 @@ export function useSketchEditor(o: SketchEditorOptions) {
       let param: string | null = null;
       let link: string | null = null;
       // Sólo un nombre (`ancho`) ⇒ la cota SIGUE a un parámetro que ya existe (`lib/cadSketchLinks`).
+      // Lados del polígono (`6`, `8 c` circunscrito, `5 i` inscrito) y cantidad de un patrón: enteros.
+      if (box.kind === "sides") {
+        const mt = /^\s*(\d+)\s*([icIC])?\s*$/.exec(text);
+        const n = mt ? Number(mt[1]) : NaN;
+        if (!(n >= 3 && n <= POLYGON_MAX_SIDES)) return t("cad.skEditor.value.error.sides", { max: POLYGON_MAX_SIDES });
+        setPoly((pv) => ({ sides: n, inscribed: mt![2] ? mt![2].toLowerCase() === "i" : pv.inscribed }));
+        setValueBox(null);
+        return null;
+      }
+      if (box.kind === "pattern") {
+        // `6` = copias ligadas al original (por defecto); `6 r` = copias sueltas que sólo repiten
+        // sus restricciones internas: mucho más baratas de arrastrar en un patrón grande (banco de BOCETO-EXTRA).
+        const mt = /^\s*(\d+)\s*([rR])?\s*$/.exec(text);
+        const n = mt ? Number(mt[1]) : NaN;
+        if (!(n >= 2 && n <= 100)) return t("cad.skEditor.value.error.count");
+        const link = mt![2] ? "internal" : "pattern";
+        const ids = [...new Set(selection.map((r) => splitRef(r).id))].filter((id) => entityById(s.model, id));
+        if (!ids.length) return t("cad.skEditor.notice.nothingSelected");
+        const out = tool.name === "pattern_circular"
+          ? patternCircular(s.model, ids, tool.pts[0], n, { snapC: tool.snaps[0], link })
+          : patternLinear(s.model, ids, tool.pts[0], tool.pts[1], n, { snapA: tool.snaps[0], snapB: tool.snaps[1], link });
+        if (out.error === "limit") return t("cad.skEditor.notice.patternLimit");
+        if (!out.ids.length) return t("cad.skEditor.notice.patternFailed");
+        const st = tool.typed?.step;
+        if (st && out.stepDim !== null) out.model.dimensions[out.stepDim] = { ...out.model.dimensions[out.stepDim], value: st.value, ...tagOf(st) };
+        if (!commit(out.model, { strict: true, what: t(`cad.sk.${tool.name}`) })) return t("cad.skEditor.value.error.conflict");
+        // Medido: con unas 140 restricciones de patrón, arrastrar ya cuesta unos 50 ms por movimiento.
+        const linked = out.model.constraints.filter((c) => c.kind === "pattern_linear" || c.kind === "pattern_circular").length;
+        if (link === "pattern" && linked > PATTERN_SLOW) setNotice(t("cad.skEditor.notice.patternSlow", { n: linked }));
+        setValueBox(null);
+        setSelection([]);
+        resetTool("select");
+        return null;
+      }
       const linkName = parseLinkInput(text);
       if (linkName) {
         if (box.kind === "offset" || box.kind === "fillet") return t("cad.skEditor.value.error.linkNotHere");
@@ -762,7 +1045,8 @@ export function useSketchEditor(o: SketchEditorOptions) {
       if (param) {
         const taken = docParamNames(docRef.current.tree, s.editStepId);
         const own = s.model.dimensions.filter((d, i) => i !== dimIndex).map((d) => d.param);
-        if (taken.has(param) || own.includes(param)) return t("cad.skEditor.value.error.repeated");
+        const typedNames = Object.values(tool.typed ?? {}).map((x) => x?.param);
+        if (taken.has(param) || own.includes(param) || typedNames.includes(param)) return t("cad.skEditor.value.error.repeated");
       }
       if (dimIndex !== null) {
         const self = s.model.dimensions[dimIndex];
@@ -794,6 +1078,24 @@ export function useSketchEditor(o: SketchEditorOptions) {
         resetTool("select");
         return null;
       }
+      if (box.kind === "chamfer") {
+        const corner = tool.picks[0];
+        const out = corner ? chamferCorner(s.model, corner, value) : null;
+        if (!out) return t("cad.skEditor.notice.chamferFailed");
+        // Las dos cotas de retroceso: la primera lleva el nombre (o el enlace) y la segunda la sigue.
+        const n = out.model.dimensions.length;
+        if (param) {
+          out.model.dimensions[n - 2] = { ...out.model.dimensions[n - 2], param };
+          out.model.dimensions[n - 1] = { ...out.model.dimensions[n - 1], link: param };
+        } else if (link) {
+          out.model.dimensions[n - 2] = { ...out.model.dimensions[n - 2], link };
+          out.model.dimensions[n - 1] = { ...out.model.dimensions[n - 1], link };
+        }
+        addDrawn(out);
+        setValueBox(null);
+        resetTool();
+        return null;
+      }
       if (box.kind === "fillet") {
         const corner = tool.picks[0];
         const out = corner ? filletCorner(s.model, corner, value) : null;
@@ -822,12 +1124,71 @@ export function useSketchEditor(o: SketchEditorOptions) {
         setToolState({ name: "line", pts: [end], snaps: [null], chainFrom: created.ids.length ? `${created.ids[0]}.end` : null, picks: [] });
         return null;
       }
+      const here: Typed = { value, ...(param ? { param } : link ? { link } : {}) };
+      const dir: P2 = dist(p0, cur) > 1e-9 ? [(cur[0] - p0[0]) / dist(p0, cur), (cur[1] - p0[1]) / dist(p0, cur)] : [1, 0];
+      const along = (d: number): P2 => [p0[0] + dir[0] * d, p0[1] + dir[1] * d];
+      const extraDim = (d: SkDimension | null) => (c: { model: SketchModel; ids: string[] }) =>
+        d && c.ids.length ? { ...c, model: { ...c.model, dimensions: [...c.model.dimensions, d] } } : c;
       if (tool.name === "circle") created = withDim(addCircle(s.model, p0, value / 2, { snapC: tool.snaps[0] }), (ids) => ({ kind: "diameter", refs: [ids[0]], value }));
-      else if (tool.name === "rect") {
+      else if (tool.name === "rect" || tool.name === "rect_center") {
+        // Dos cajas seguidas: la primera fija el ancho (el alto sigue al cursor) y la segunda pide el alto.
+        const w = tool.typed?.w;
+        if (!w) {
+          setToolState({ ...tool, typed: { ...tool.typed, w: here } });
+          return null;
+        }
         const sx = cur[0] >= p0[0] ? 1 : -1;
         const sy = cur[1] >= p0[1] ? 1 : -1;
-        const h = Math.abs(cur[1] - p0[1]) > 1e-9 ? Math.abs(cur[1] - p0[1]) : value;
-        created = withDim(addRect(s.model, p0, [p0[0] + sx * value, p0[1] + sy * h], { snapA: tool.snaps[0] }), (ids) => ({ kind: "distance", refs: [`${ids[0]}.start`, `${ids[0]}.end`], value }));
+        const half = tool.name === "rect_center" ? 0.5 : 1;
+        const corner: P2 = [p0[0] + sx * w.value * half, p0[1] + sy * value * half];
+        const base = tool.name === "rect" ? addRect(s.model, p0, corner, { snapA: tool.snaps[0] }) : addRectCenter(s.model, p0, corner, { snapC: tool.snaps[0] });
+        const wDim = (ids: string[]): SkDimension => ({ kind: "distance", refs: [`${ids[0]}.start`, `${ids[0]}.end`], value: w.value, ...tagOf(w) });
+        created = withDim(extraDim(base.ids.length ? wDim(base.ids) : null)(base), (ids) => ({ kind: "distance", refs: [`${ids[1]}.start`, `${ids[1]}.end`], value }));
+      } else if (tool.name === "rect_3pt") {
+        if (tool.pts.length === 1) {
+          setToolState({ ...tool, pts: [p0, along(value)], snaps: [tool.snaps[0], null], typed: { ...tool.typed, len: here } });
+          return null;
+        }
+        const [a, b] = tool.pts;
+        const u = dist(a, b) > 0 ? [(b[0] - a[0]) / dist(a, b), (b[1] - a[1]) / dist(a, b)] : [1, 0];
+        const n: P2 = [-u[1], u[0]];
+        const side = (cur[0] - a[0]) * n[0] + (cur[1] - a[1]) * n[1] >= 0 ? 1 : -1;
+        const base = addRect3(s.model, a, b, [b[0] + n[0] * side * value, b[1] + n[1] * side * value], { snapA: tool.snaps[0], snapB: tool.snaps[1] });
+        const l = tool.typed?.len;
+        created = withDim(extraDim(l && base.ids.length ? { kind: "distance", refs: [`${base.ids[0]}.start`, `${base.ids[0]}.end`], value: l.value, ...tagOf(l) } : null)(base), (ids) => ({ kind: "distance", refs: [`${ids[1]}.start`, `${ids[1]}.end`], value }));
+      } else if (tool.name === "arc_center") {
+        if (tool.pts.length === 1) {
+          sweepLast.current = null;
+          setArcSweep(0);
+          setToolState({ ...tool, pts: [p0, along(value)], snaps: [tool.snaps[0], null], typed: { ...tool.typed, r: here } });
+          return null;
+        }
+        // Ángulo del arco en grados, en el sentido que lleva el cursor (antihorario si no se movió).
+        if (!(value > 0 && value < 360)) return t("cad.skEditor.value.error.angle");
+        const sweep = (arcSweep < 0 ? -1 : 1) * (value * Math.PI) / 180;
+        const base = addArcCenter(s.model, tool.pts[0], tool.pts[1], sweep, { snapC: tool.snaps[0] });
+        const r = tool.typed?.r;
+        created = extraDim(r && base.ids.length ? { kind: "radius", refs: [base.ids[0]], value: r.value, ...tagOf(r) } : null)(base);
+      } else if (tool.name === "ellipse") {
+        if (tool.pts.length === 1) {
+          setToolState({ ...tool, pts: [p0, along(value)], snaps: [tool.snaps[0], null], typed: { ...tool.typed, major: here } });
+          return null;
+        }
+        const major = dist(tool.pts[0], tool.pts[1]);
+        if (value > major * (1 + 1e-9)) return t("cad.skEditor.value.error.minor");
+        const base = addEllipse(s.model, tool.pts[0], tool.pts[1], value, { snapC: tool.snaps[0] });
+        const mj = tool.typed?.major;
+        created = withDim(extraDim(mj && base.ids.length ? { kind: "distance", refs: [`${base.ids[0]}.center`, `${base.ids[0]}.start`], value: mj.value, ...tagOf(mj) } : null)(base), (ids) => ({ kind: "radius", refs: [ids[0]], value }));
+      } else if (tool.name === "polygon") {
+        const base = addPolygonN(s.model, p0, along(value), poly.sides, { inscribed: poly.inscribed, snapC: tool.snaps[0] });
+        created = withDim(base, (ids) => ({ kind: "radius", refs: [ids[ids.length - 1]], value }));
+      } else if (tool.name === "pattern_linear" && tool.pts.length === 1) {
+        // El paso tecleado fija el segundo punto; luego se pide la cantidad.
+        const p1 = along(value);
+        setToolState({ ...tool, pts: [p0, p1], snaps: [tool.snaps[0], null], typed: { ...tool.typed, step: here } });
+        setOffsetAim((a) => ({ ...a, text: null }));
+        setValueBox({ kind: "pattern", label: t("cad.skEditor.value.count"), initial: "3", anchor: p1, error: null });
+        return null;
       } else if (tool.name === "slot" && tool.pts.length === 2) {
         created = withDim(addSlot(s.model, tool.pts[0], tool.pts[1], value / 2), (ids) => ({ kind: "radius", refs: [ids.find((id) => id.startsWith("a"))!], value: value / 2 }));
       }
@@ -836,7 +1197,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
       resetTool();
       return null;
     },
-    [t, docRef, commit, selection, addDrawn, resetTool, tool, cursor, offsetAim.toward, paramValuesOf],
+    [t, docRef, commit, selection, addDrawn, resetTool, tool, cursor, offsetAim.toward, paramValuesOf, arcSweep, poly],
   );
 
   const editDimension = useCallback(
@@ -1050,7 +1411,12 @@ export function useSketchEditor(o: SketchEditorOptions) {
           return;
         case "cancel":
         case "sk.cancel":
-          // Esc: termina la herramienta; si no hay, vacía la selección; sólo entonces cancela el boceto.
+          // Esc: suelta un recuadro en curso; termina la herramienta; si no hay, vacía la selección;
+          // sólo entonces cancela el boceto.
+          if (boxRef.current) {
+            setBox(null);
+            return;
+          }
           if (endTool()) return;
           if (selection.length) {
             setSelection([]);
@@ -1064,7 +1430,7 @@ export function useSketchEditor(o: SketchEditorOptions) {
         }
       }
     },
-    [undo, redo, selection, commit, endTool, finish, requestCancel, setTool, confirmExit, curves, picking, closeCurves, openCurves],
+    [undo, redo, selection, commit, endTool, finish, requestCancel, setTool, confirmExit, curves, picking, closeCurves, openCurves, setBox],
   );
 
   const bridge = useMemo<ShellSketchBridge>(
@@ -1102,6 +1468,10 @@ export function useSketchEditor(o: SketchEditorOptions) {
     closeValueBox: () => setValueBox(null),
     offsetAim,
     setOffsetText: (text: string) => setOffsetAim((a) => (a.text === text ? a : { ...a, text })),
+    poly,
+    arcSweep,
+    box,
+    finishBox,
     editDimension,
     removeConstraint,
     removeDimension,
@@ -1135,6 +1505,11 @@ export function niceStep(mm: number): number {
   const p = 10 ** Math.floor(Math.log10(mm));
   const m = mm / p;
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
+}
+
+function distToLine(p: P2, a: P2, b: P2): number {
+  const l = dist(a, b);
+  return l > 0 ? Math.abs(((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / l) : dist(p, a);
 }
 
 function distToSegment(p: P2, a: P2, b: P2): number {

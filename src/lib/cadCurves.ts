@@ -385,7 +385,7 @@ export function curveAt(m: SketchModel, id: string): { group: string; meta: Curv
 
 /** Puntos de los contornos tal como los cuenta el backend (`SketchContour.n_points`). */
 export function contourPointTotal(contours: readonly SketchContourOut[]): number {
-  return contours.reduce((n, c) => n + (c.kind === "circle" ? 1 : 1 + c.segments.reduce((k, s) => k + 1 + (s.via?.length ?? 0) + (s.through ? 1 : 0), 0)), 0);
+  return contours.reduce((n, c) => n + (c.kind !== "path" ? 1 : 1 + c.segments.reduce((k, s) => k + 1 + (s.via?.length ?? 0) + (s.through ? 1 : 0), 0)), 0);
 }
 
 /** Puntos que añadiría la forma (las splines cuentan sus puntos interiores como `via`). */

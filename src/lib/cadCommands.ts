@@ -283,7 +283,10 @@ export function parseCommandCatalog(response: unknown): CadCommandCatalog {
     }
     const enabled = parseEnabled(raw.enabled_when, problems, where);
     const common = parseCommon(raw, "ui", str(raw.label_key), enabled, problems, where);
-    if (common) commands.push({ ...common, kind: "ui", action, slots: [], handle: null });
+    // Variante de otro comando de interfaz (`variant_of`): va en el desplegable de su botón, como las
+    // variantes de una operación, y no lleva atajo propio.
+    const variantOf = str(raw.variant_of);
+    if (common) commands.push({ ...common, kind: "ui", action, slots: [], handle: null, ...(variantOf ? { variantOf, shortcut: null, shortcutsAlt: [] } : {}) });
   }
 
   const seen = new Set<string>();
@@ -310,7 +313,7 @@ export function parseCommandCatalog(response: unknown): CadCommandCatalog {
  */
 export const TAB_ORDER: readonly string[] = ["solid", "sketch", "construct", "inspect", "view", "script"];
 export const GROUP_ORDER: Readonly<Record<string, readonly string[]>> = {
-  solid: ["sketch", "create", "modify", "pattern", "combine", "script"],
+  solid: ["sketch", "create", "modify", "pattern", "move", "combine", "script"],
   sketch: ["draw", "points", "modify", "constrain", "reference", "exit"],
   construct: ["plane", "axis", "insert"],
   inspect: ["measure", "analyze", "references"],

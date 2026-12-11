@@ -50,6 +50,8 @@ function varCount(e: SkEntity): number {
       return 6;
     case "spline":
       return 2 * (e.pts?.length ?? 0);
+    case "ellipse":
+      return 5; // centro, vértice del semieje mayor y semieje menor
   }
 }
 
@@ -65,7 +67,7 @@ export function buildLayout(m: SketchModel): Layout {
   for (const e of m.entities) {
     const o = offset.get(e.id)!;
     const vals: number[] =
-      e.kind === "point" ? [...e.p!] : e.kind === "line" ? [...e.a!, ...e.b!] : e.kind === "circle" ? [...e.c!, e.r!] : e.kind === "arc" ? [...e.c!, ...e.a!, ...e.b!] : (e.pts ?? []).flatMap((p) => [p[0], p[1]]);
+      e.kind === "point" ? [...e.p!] : e.kind === "line" ? [...e.a!, ...e.b!] : e.kind === "circle" ? [...e.c!, e.r!] : e.kind === "arc" ? [...e.c!, ...e.a!, ...e.b!] : e.kind === "ellipse" ? [...e.c!, ...e.a!, e.r!] : (e.pts ?? []).flatMap((p) => [p[0], p[1]]);
     vals.forEach((v, i) => {
       x[o + i] = v;
       free[o + i] = e.fixed ? 0 : 1;
@@ -104,6 +106,8 @@ export function writeBack(m: SketchModel, layout: Layout, x: Float64Array): Sket
         return { ...e, c: p(0), a: p(2), b: p(4) };
       case "spline":
         return { ...e, pts: (e.pts ?? []).map((_, k) => p(2 * k)) };
+      case "ellipse":
+        return { ...e, c: p(0), a: p(2), r: x[o + 4] };
     }
   });
   return { ...m, entities };
@@ -119,8 +123,9 @@ export function pointVars(m: SketchModel, layout: Pick<Layout, "offset">, ref: s
   const o = layout.offset.get(id);
   if (!e || o === undefined) return null;
   if (e.kind === "point" && !s) return { k: "var", i: o };
-  if (s === "center" && (e.kind === "circle" || e.kind === "arc")) return { k: "var", i: o };
+  if (s === "center" && (e.kind === "circle" || e.kind === "arc" || e.kind === "ellipse")) return { k: "var", i: o };
   if (s === "start") {
+    if (e.kind === "ellipse") return { k: "var", i: o + 2 };
     if (e.kind === "line") return { k: "var", i: o };
     if (e.kind === "arc") return { k: "var", i: o + 2 };
     if (e.kind === "spline") return { k: "var", i: o };
@@ -151,6 +156,15 @@ interface CircleVars {
   r: (x: Float64Array) => number;
   vars: number[];
 }
+
+/** Variables de una elipse: [cx, cy, ax, ay, r] (centro, vértice del semieje mayor, semieje menor). */
+function ellipseVars(m: SketchModel, layout: Layout, ref: string): number[] | null {
+  const e = entityById(m, ref);
+  const o = layout.offset.get(ref);
+  return e?.kind === "ellipse" && o !== undefined ? [o, o + 1, o + 2, o + 3, o + 4] : null;
+}
+
+const major = (x: Float64Array, v: number[]) => Math.hypot(x[v[2]] - x[v[0]], x[v[3]] - x[v[1]]);
 
 function circleVars(m: SketchModel, layout: Layout, ref: string): CircleVars | null {
   const e = entityById(m, ref);
@@ -248,7 +262,47 @@ function constraintResiduals(m: SketchModel, L: Layout, c: SkConstraint, owner: 
       const c1 = C(r0);
       const c2 = C(r1);
       if (c1 && c2) return [R([...c1.vars, ...c2.vars], (x) => c1.r(x) - c2.r(x))];
+      // Dos elipses: mismos semiejes (mayor |a − c| y menor r).
+      const e1 = r0 ? ellipseVars(m, L, r0) : null;
+      const e2 = r1 ? ellipseVars(m, L, r1) : null;
+      if (e1 && e2) return [R([...e1, ...e2], (x) => major(x, e1) - major(x, e2)), R([e1[4], e2[4]], (x) => x[e1[4]] - x[e2[4]])];
       return null;
+    }
+    case "collinear": {
+      // Los dos extremos de la segunda recta, sobre la portadora de la primera.
+      const l1 = Ln(r0);
+      const l2 = Ln(r1);
+      if (!l1 || !l2 || c.refs.length !== 2) return null;
+      return [0, 1].map((k) => R(varsOf(...l1, l2[k]), (x) => {
+        const p0 = getP(x, l1[0]);
+        return cross(unit(sub(getP(x, l1[1]), p0)), sub(getP(x, l2[k]), p0));
+      }));
+    }
+    case "pattern_linear": {
+      // copia = original + value·(dir.end − dir.start)
+      const a = P(r0);
+      const b = P(r1);
+      const d0 = P(r2);
+      const d1 = P(c.refs[3]);
+      const k = c.value;
+      if (!a || !b || !d0 || !d1 || k === undefined || !Number.isFinite(k)) return null;
+      return [0, 1].map((j) => R(varsOf(a, b, d0, d1), (x) => getP(x, b)[j] - getP(x, a)[j] - k * (getP(x, d1)[j] - getP(x, d0)[j])));
+    }
+    case "pattern_circular": {
+      // copia = centro + Rot(value°)·(original − centro)
+      const a = P(r0);
+      const b = P(r1);
+      const cc = P(r2);
+      const deg = c.value;
+      if (!a || !b || !cc || deg === undefined || !Number.isFinite(deg)) return null;
+      const co = Math.cos((deg * Math.PI) / 180);
+      const si = Math.sin((deg * Math.PI) / 180);
+      return [0, 1].map((j) => R(varsOf(a, b, cc), (x) => {
+        const pc = getP(x, cc);
+        const v = sub(getP(x, a), pc);
+        const rot: P2 = [pc[0] + co * v[0] - si * v[1], pc[1] + si * v[0] + co * v[1]];
+        return getP(x, b)[j] - rot[j];
+      }));
     }
     case "concentric": {
       const c1 = C(r0);
@@ -322,6 +376,9 @@ function dimensionResiduals(m: SketchModel, L: Layout, d: SkDimension, owner: Ow
     }
     case "radius":
     case "diameter": {
+      // Elipse: `radius` = semieje menor (variable propia).
+      const ev = r0 ? ellipseVars(m, L, r0) : null;
+      if (ev) return d.kind === "radius" ? [R([ev[4]], (x) => x[ev[4]] - v)] : null;
       const ci = r0 ? circleVars(m, L, r0) : null;
       if (!ci) return null;
       return [R(ci.vars, (x) => (d.kind === "radius" ? ci.r(x) : 2 * ci.r(x)) - v)];
@@ -340,11 +397,12 @@ function dimensionResiduals(m: SketchModel, L: Layout, d: SkDimension, owner: Ow
       const l = Ln(r0);
       if (!l) return null;
       return [R(varsOf(...l), (x) => {
+        // Diferencia de ángulo envuelta a [−90°, 90°) (una recta no tiene sentido): antes el ángulo se
+        // llevaba a [0, 180) y el residuo saltaba de 0 a π cuando una recta horizontal (0°) bajaba un
+        // poco del eje; la búsqueda lineal rechazaba todos los pasos y el boceto daba conflicto.
         const dd = sub(getP(x, l[1]), getP(x, l[0]));
-        let a = Math.atan2(dd[1], dd[0]);
-        if (a < 0) a += Math.PI;
-        if (a >= Math.PI) a -= Math.PI;
-        return (a - (v * Math.PI) / 180) * S;
+        const diff = Math.atan2(dd[1], dd[0]) - (v * Math.PI) / 180;
+        return ((((diff % Math.PI) + 1.5 * Math.PI) % Math.PI) - Math.PI / 2) * S;
       })];
     }
   }
@@ -735,6 +793,11 @@ export function setPoint(m: SketchModel, ref: string, to: P2): SketchModel {
     entities: m.entities.map((e) => {
       if (e.id !== id) return e;
       if (e.kind === "point") return { ...e, p: to };
+      if (e.kind === "ellipse" && (s === "center" || s === "start")) {
+        if (s === "start") return { ...e, a: to };
+        const d = sub(to, e.c!);
+        return { ...e, c: to, a: [e.a![0] + d[0], e.a![1] + d[1]] };
+      }
       if (s === "center") {
         if (e.kind === "circle") return { ...e, c: to };
         if (e.kind === "arc") {

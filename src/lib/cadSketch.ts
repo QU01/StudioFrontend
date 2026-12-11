@@ -241,10 +241,12 @@ export function sketchWires({ tree, rows, workplanes, stepStatus, selectedStepId
         const f = frame ?? nominalFrame({ step_id: "", op: "workplane" });
         const closedOnes = contours.filter((c) => c.closed !== false);
         const loops = closedOnes.map((c) => { try { return contourPolygon(c); } catch { return []; } }).filter((l) => l.length >= 3);
-        // CV-5: contornos abiertos (nervio): polilínea sin cerrar y sin relleno.
+        // CV-5: contornos abiertos (nervio, trayectoria de un barrido): polilínea sin cerrar y sin
+        // relleno, con los arcos y las splines muestreados como en los cerrados.
         for (const c of contours) {
           if (c.closed !== false || c.kind !== "path") continue;
-          const chain: Array<[number, number]> = [c.start, ...c.segments.map((sg) => sg.to)];
+          let chain: Array<[number, number]>;
+          try { chain = contourPolygon(c) as Array<[number, number]>; } catch { chain = [c.start, ...c.segments.map((sg) => sg.to)]; }
           out.push({ stepId: step.step_id, body: body.name, points: chain.map(([u, v]) => toWorld(f, u, v)), closed: false,
             emphasis: selected ? "selected" : "sketch" });
         }

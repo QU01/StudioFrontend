@@ -48,6 +48,14 @@ export function sketchFromContours(step: Raw): SketchModel | null {
       out.entities.push({ id: `k${k}_c1`, kind: "circle", c: [raw.center[0], raw.center[1]], r: raw.radius });
       continue;
     }
+    if (raw.kind === "ellipse") {
+      // Elipse: centro, vértice del semieje mayor (girado `angle` grados) y semieje menor.
+      if (!isP2(raw.center) || !isNum(raw.radius) || !isNum(raw.minor_radius) || !isNum(raw.angle) || raw.radius <= 0 || raw.minor_radius <= 0) return null;
+      const t = (raw.angle * Math.PI) / 180;
+      const [cx, cy] = raw.center;
+      out.entities.push({ id: `k${k}_e1`, kind: "ellipse", c: [cx, cy], a: [cx + raw.radius * Math.cos(t), cy + raw.radius * Math.sin(t)], r: Math.min(raw.minor_radius, raw.radius) });
+      continue;
+    }
     if (raw.kind !== "path") return null;
     const c = contourFromStep({ op: "profile", start: raw.start, segments: raw.segments, close: raw.closed !== false });
     if (!c) return null;

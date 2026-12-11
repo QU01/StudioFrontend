@@ -23,8 +23,14 @@ npx tsc \
   --strict \
   --types node \
   src/lib/cadDraw.ts src/lib/cadDimensions.ts src/lib/cadSketchModel.ts src/lib/cadSketchSolver.ts \
-  src/lib/cadSketchEdit.ts src/lib/cadSketchSolver.check.ts src/lib/cadCurves.ts src/lib/cadCurves.check.ts
+  src/lib/cadSketchEdit.ts src/lib/cadSketchSolver.check.ts src/lib/cadCurves.ts src/lib/cadCurves.check.ts \
+  src/lib/cadSweep.ts src/lib/cadSweep.check.ts \
+  src/lib/cadSketchTools.ts src/lib/cadSketchRebuild.ts src/lib/cadSketchTools.check.ts
 
 node "$out/cadSketchSolver.check.js"
 # Curvas del boceto (perfiles NACA, ficheros importados): lib/cadCurves.ts y su banco de coste.
 node "$out/cadCurves.check.js"
+# Trayectoria de un barrido (boceto abierto con rectas, arcos y splines; hélice; puntos): lib/cadSweep.ts.
+node "$out/cadSweep.check.js"
+# Herramientas de BOCETO-EXTRA (variantes, elipse, extender, partir, chaflán, patrones, recuadro) y su banco.
+node "$out/cadSketchTools.check.js"

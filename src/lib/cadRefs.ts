@@ -9,6 +9,8 @@
 //   · huella de sólido (`solid_ref`) a partir del inventario del preview (contrato CV-2 §6.6);
 //   · árbol truncado antes de un paso (el estado sobre el que se elige, `of_step: previous`).
 
+import { transformSlotVisible } from "./cadTransform";
+
 // Tipos estructurales mínimos (sin importar `cadGenerators`, que arrastra alias de módulo que la
 // comprobación pura no resuelve): `CadStep` y `OpTree` encajan en ellos.
 export interface StepLike {
@@ -75,6 +77,7 @@ export const REF_FIELDS: Readonly<Record<string, "list" | "one">> = {
   points_refs: "list",
   face_ref: "one",
   axis_ref: "one",
+  point_ref: "one",
 };
 
 export function isRefField(field: string): boolean {
@@ -278,7 +281,8 @@ export function slotKinds(slot: SlotLike): Array<RefKind | "body"> {
 
 /** Slots que se muestran para el paso (los de `workplane` dependen de la forma del plano). */
 export function visibleSlots<T extends SlotLike>(step: CadStep, slots: readonly T[]): T[] {
-  if (step.op !== "workplane") return slots.slice();
+  // Transformaciones y ejes/puntos de referencia: el slot depende de la fuente elegida (`cadTransform`).
+  if (step.op !== "workplane") return slots.filter((s) => transformSlotVisible(step, s.field));
   const pts = Array.isArray(step.points_refs);
   const angled = "axis_ref" in step || typeof step.angle === "number";
   const face = "face_ref" in step || step.plane === null || step.plane === undefined;

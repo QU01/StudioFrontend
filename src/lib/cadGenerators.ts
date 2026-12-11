@@ -269,6 +269,8 @@ export interface CadPreviewResult {
   mesh_index_name: string | null;
   steps: CadPreviewStep[];
   workplanes?: CadWorkplane[];
+  /** Ejes y puntos de referencia evaluados (`cad.datums`; se leen con `cadTransform.parseDatums`). */
+  datums?: unknown;
   failed_step?: string | null;
   deviations: CadDeviation[];
   error?: CadRunError | null;

@@ -27,6 +27,8 @@ export const CAD_ICONS: Readonly<Record<string, readonly IconShape[]>> = {
   "extrude-cut": [p("M5 14l7 3 7-3M5 14v4l7 3 7-3v-4M12 3v8M9 8l3 3 3-3")],
   revolve: [p("M8 4v16M8 6c6 0 9 2 9 6s-3 6-9 6M14 2l3 3-3 3")],
   sweep: [p("M4 19c5 0 4-13 11-13h5M17 3l3 3-3 3")],
+  // Barrido por hélice: espiras de un muelle y los extremos de su eje.
+  "sweep-helix": [p("M6 20c4 0 12-2 12-4s-12-1-12-4 12-1 12-4-12-2-12-4M12 1v2M12 21v2")],
   loft: [p("M5 19h14M9 5h6M5 19L9 5M19 19L15 5")],
   fillet: [p("M5 4v9a6 6 0 0 0 6 6h9")],
   chamfer: [p("M5 4v9l6 6h9")],
@@ -86,6 +88,16 @@ export const CAD_ICONS: Readonly<Record<string, readonly IconShape[]>> = {
   "plane-side": [p("M9 4l8 3v13l-8-3z")],
   axis: [p("M5 12h14")],
   point: [c(12, 12, 2.5)],
+  // Ejes y puntos de referencia: por dos vértices, desde una arista o cara; punto sobre una entidad.
+  "axis-two-points": [p("M3 18L21 6"), c(7.5, 15, 1.6), c(16.5, 9, 1.6)],
+  "axis-entity": [p("M12 2v20"), { tag: "ellipse", cx: 12, cy: 7, rx: 6, ry: 2 }, p("M6 7v10c0 1.1 2.7 2 6 2s6-.9 6-2V7")],
+  "point-entity": [p("M4 17l8-4 8 4-8 4z"), c(12, 9, 2.2), p("M12 11.2V17")],
+  // Transformar el cuerpo: mover, mover entre dos puntos, copiar, girar y escalar.
+  "move-body": [p("M5 8l5-2.5 5 2.5v6l-5 2.5L5 14zM15 11h6M18 8l3 3-3 3")],
+  "move-points": [c(5, 17, 1.8), c(19, 7, 1.8), p("M6.6 15.8L17.4 8.2M13 7.5l4.4.7-.7 4.4")],
+  "copy-body": [p("M4 10l5-2.5 5 2.5v6l-5 2.5L4 16z"), p("M10 6l5-2.5 5 2.5v6l-2 1")],
+  "rotate-body": [p("M8 9l4-2 4 2v5l-4 2-4-2z"), p("M20 12a8 8 0 1 1-3-6.2M17 2v4h-4")],
+  "scale-body": [p("M4 20V10h10v10z"), p("M10 4h10v10M14 10l6-6M16 4h4v4")],
   origin: [p("M12 20V7M12 20l-7-4M12 20l7-4")],
   bodies: [p("M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5")],
   eye: [p("M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"), c(12, 12, 2.5)],
@@ -161,6 +173,29 @@ export const CAD_ICONS: Readonly<Record<string, readonly IconShape[]>> = {
   fix: [p("M12 3v10M8 13h8l-1 4H9zM12 17v4")],
   // CV-4: restricción de punto medio (punto sobre el centro de un segmento).
   midpoint: [p("M3 16h18M12 6v6"), c(12, 16, 2.5)],
+  // ── Boceto, herramientas de BOCETO-EXTRA (trazo sencillo del mismo estilo) ──
+  // Arco por centro: el centro y el radio hasta el inicio del arco.
+  "arc-center": [p("M5 19L19 9M19 9A12 12 0 0 1 9 21"), c(5, 19, 1.6)],
+  // Arco tangente: una recta que sigue en un arco sin esquina.
+  "arc-tangent": [p("M3 18h8a7 7 0 0 0 7-7V4"), c(11, 18, 1.4)],
+  // Rectángulo por centro: el rectángulo con su centro marcado.
+  "rect-center": [p("M4 7h16v10H4z"), c(12, 12, 1.4), p("M12 9.5v-1M12 15.5v-1")],
+  // Rectángulo por tres puntos: girado, con sus tres puntos.
+  "rect-3pt": [p("M4 14l9-9 7 7-9 9z"), c(4, 14, 1.4), c(13, 5, 1.4), c(20, 12, 1.4)],
+  ellipse: [{ tag: "ellipse", cx: 12, cy: 12, rx: 9, ry: 5 }, c(12, 12, 0.8)],
+  // Extender: una recta que llega hasta una frontera (flecha).
+  extend: [p("M20 4v16M3 12h11M11 9l3 3-3 3")],
+  // Partir: una recta con un corte en medio.
+  "sketch-split": [p("M3 12h7M14 12h7M10 8l4 8"), c(12, 12, 1.2)],
+  // Chaflán de boceto: la esquina recortada en recta y el vértice de construcción.
+  "sketch-chamfer": [p("M5 4v9l6 6h9"), { tag: "path", d: "M5 13v6h6", dashed: true }],
+  // Patrones dentro del boceto: copias de un perfil (lineal) o alrededor de un centro (circular).
+  "sketch-pattern-linear": [p("M3 15l3-6 3 6zM10.5 15l3-6 3 6zM18 15l3-6 3 6"), { tag: "path", d: "M3 19h18", dashed: true }],
+  "sketch-pattern-circular": [p("M12 3l2 3h-4zM20 11l-1 3.5-2.5-2.5zM16 20h-3.5l1.5-3zM6 19.5l-1-3.5 3 .5zM4 10.5l3-1.5v3.5z"), c(12, 12, 1.2)],
+  // Restricciones nuevas: colineal (dos tramos sobre una misma recta) y los enlaces de patrón.
+  collinear: [p("M2 15L9 11M15 7.6L22 3.6"), { tag: "path", d: "M9 11l6-3.4", dashed: true }],
+  pattern_linear: [p("M4 8h5v8H4zM15 8h5v8h-5z"), { tag: "path", d: "M9 12h6", dashed: true }],
+  pattern_circular: [c(12, 12, 1.2), p("M6 6h4v4H6zM14 14h4v4h-4z"), { tag: "path", d: "M18 9a7 7 0 0 1-3 5", dashed: true }],
 };
 
 /** Formas del icono, o null si el juego no lo tiene (el componente pinta `generic` y avisa). */

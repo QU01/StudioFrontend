@@ -16,6 +16,8 @@
                   "chamfer": "#/$defs/chamfer",
                   "circle": "#/$defs/circle",
                   "cut": "#/$defs/cut",
+                  "datum_axis": "#/$defs/datum_axis",
+                  "datum_point": "#/$defs/datum_point",
                   "extrude": "#/$defs/extrude",
                   "fillet": "#/$defs/fillet",
                   "hole": "#/$defs/hole",
@@ -23,6 +25,7 @@
                   "loft": "#/$defs/loft",
                   "mirror": "#/$defs/mirror",
                   "mirror_features": "#/$defs/mirror_features",
+                  "move_body": "#/$defs/move_body",
                   "move_face": "#/$defs/move_face",
                   "pattern_circular": "#/$defs/pattern_circular",
                   "pattern_linear": "#/$defs/pattern_linear",
@@ -34,6 +37,8 @@
                   "rect": "#/$defs/rect",
                   "revolve": "#/$defs/revolve",
                   "rib": "#/$defs/rib",
+                  "rotate_body": "#/$defs/rotate_body",
+                  "scale_body": "#/$defs/scale_body",
                   "script": "#/$defs/script",
                   "shell": "#/$defs/shell",
                   "sketch": "#/$defs/sketch",
@@ -140,6 +145,21 @@
                 },
                 {
                   "$ref": "#/$defs/rib"
+                },
+                {
+                  "$ref": "#/$defs/move_body"
+                },
+                {
+                  "$ref": "#/$defs/rotate_body"
+                },
+                {
+                  "$ref": "#/$defs/scale_body"
+                },
+                {
+                  "$ref": "#/$defs/datum_axis"
+                },
+                {
+                  "$ref": "#/$defs/datum_point"
                 }
               ]
             },
@@ -572,6 +592,490 @@
               "label_key": "cad.slots.body",
               "max": 1,
               "min": 1,
+              "of_step": "previous"
+            }
+          ]
+        }
+      },
+      "datum_axis": {
+        "description": "``datum_axis``: eje de referencia (geometría de construcción; no cambia el cuerpo).\n\nFuente, exactamente una: ``points_refs`` (dos vértices), ``axis_ref`` (arista recta: su recta;\narista circular: su eje; cara cilíndrica o cónica: su eje) o ``axis_origin`` + ``axis_dir``\n(coordenadas globales). Las referencias se resuelven en el worker como las de un plano de\nconstrucción. Lo usan ``rotate_body``, ``pattern_circular`` y ``revolve`` por ``axis_step``.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "solid_ref": {
+            "anyOf": [
+              {
+                "const": "new",
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SolidRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sólido objetivo tras un paso script: huella {\"fp\": …} o \"new\" (optree/1.1)",
+            "title": "Solid Ref"
+          },
+          "op": {
+            "const": "datum_axis",
+            "default": "datum_axis",
+            "title": "Op",
+            "type": "string"
+          },
+          "axis_origin": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "description": "Punto del eje (coordenadas)",
+            "title": "Axis Origin"
+          },
+          "axis_dir": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "description": "Dirección del eje (coordenadas)",
+            "title": "Axis Dir"
+          },
+          "points_refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/SelectorRef"
+                    },
+                    {
+                      "$ref": "#/$defs/GeoRef"
+                    }
+                  ]
+                },
+                "maxItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Eje por dos vértices",
+            "title": "Points Refs"
+          },
+          "axis_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SelectorRef"
+              },
+              {
+                "$ref": "#/$defs/GeoRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Arista recta/circular o cara cilíndrica/cónica",
+            "title": "Axis Ref"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Nombre visible del eje",
+            "title": "Label"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "DatumAxisStep",
+        "type": "object",
+        "x-cad": {
+          "category": "workplane",
+          "category_key": "cad.categories.workplane",
+          "command": {
+            "contexts": [
+              "edge",
+              "face",
+              "vertex"
+            ],
+            "group": "axis",
+            "help_key": "cad.help.datum_axis",
+            "icon": "axis",
+            "id": "op.datum_axis",
+            "in_ribbon": true,
+            "keywords_key": "cad.kw.datum_axis",
+            "order": 10,
+            "overflow": false,
+            "phase": "CV-5",
+            "shortcut": null,
+            "shortcut_scope": null,
+            "shortcuts_alt": [],
+            "tab": "construct",
+            "variants": [
+              {
+                "icon": "axis-two-points",
+                "id": "op.axis.two_points",
+                "label_key": "cad.ops.axis_two_points",
+                "preset": {
+                  "axis_dir": null,
+                  "axis_origin": null,
+                  "points_refs": []
+                }
+              },
+              {
+                "icon": "axis-entity",
+                "id": "op.axis.entity",
+                "label_key": "cad.ops.axis_entity",
+                "preset": {
+                  "axis_dir": null,
+                  "axis_origin": null,
+                  "axis_ref": null
+                }
+              }
+            ]
+          },
+          "enabled_when": [
+            {
+              "reason_key": "cad.disabled.readOnly",
+              "when": "editable"
+            }
+          ],
+          "fields": [
+            {
+              "default": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "name": "axis_origin",
+              "type": "vector"
+            },
+            {
+              "default": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "name": "axis_dir",
+              "type": "vector"
+            },
+            {
+              "default": null,
+              "name": "points_refs",
+              "type": "refs"
+            },
+            {
+              "default": null,
+              "name": "axis_ref",
+              "type": "ref"
+            },
+            {
+              "default": null,
+              "name": "label",
+              "type": "string"
+            }
+          ],
+          "handle": null,
+          "label_key": "cad.ops.datum_axis",
+          "slots": [
+            {
+              "accepts": [
+                "vertex"
+              ],
+              "field": "points_refs",
+              "label_key": "cad.slots.twoVertices",
+              "max": 2,
+              "min": 0,
+              "of_step": "previous"
+            },
+            {
+              "accepts": [
+                "edge",
+                "face"
+              ],
+              "field": "axis_ref",
+              "geom": [
+                "LINE",
+                "CIRCLE",
+                "CYLINDER",
+                "CONE"
+              ],
+              "label_key": "cad.slots.axisEntity",
+              "max": 1,
+              "min": 0,
+              "of_step": "previous"
+            }
+          ]
+        }
+      },
+      "datum_point": {
+        "description": "``datum_point``: punto de referencia (geometría de construcción; no cambia el cuerpo).\n\nFuente: ``point_ref`` (un vértice; una arista: el centro de la circunferencia o el punto medio;\nuna cara: su centro de masas) o ``position`` (coordenadas globales).",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "solid_ref": {
+            "anyOf": [
+              {
+                "const": "new",
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SolidRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sólido objetivo tras un paso script: huella {\"fp\": …} o \"new\" (optree/1.1)",
+            "title": "Solid Ref"
+          },
+          "op": {
+            "const": "datum_point",
+            "default": "datum_point",
+            "title": "Op",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "description": "Posición (coordenadas)",
+            "title": "Position"
+          },
+          "point_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SelectorRef"
+              },
+              {
+                "$ref": "#/$defs/GeoRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Vértice, arista (su centro) o cara (su centro)",
+            "title": "Point Ref"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Nombre visible del punto",
+            "title": "Label"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "DatumPointStep",
+        "type": "object",
+        "x-cad": {
+          "category": "workplane",
+          "category_key": "cad.categories.workplane",
+          "command": {
+            "contexts": [
+              "edge",
+              "face",
+              "vertex"
+            ],
+            "group": "axis",
+            "help_key": "cad.help.datum_point",
+            "icon": "point",
+            "id": "op.datum_point",
+            "in_ribbon": true,
+            "keywords_key": "cad.kw.datum_point",
+            "order": 20,
+            "overflow": false,
+            "phase": "CV-5",
+            "shortcut": null,
+            "shortcut_scope": null,
+            "shortcuts_alt": [],
+            "tab": "construct",
+            "variants": [
+              {
+                "icon": "point-entity",
+                "id": "op.point.entity",
+                "label_key": "cad.ops.point_entity",
+                "preset": {
+                  "point_ref": null,
+                  "position": null
+                }
+              }
+            ]
+          },
+          "enabled_when": [
+            {
+              "reason_key": "cad.disabled.readOnly",
+              "when": "editable"
+            }
+          ],
+          "fields": [
+            {
+              "default": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "name": "position",
+              "type": "vector"
+            },
+            {
+              "default": null,
+              "name": "point_ref",
+              "type": "ref"
+            },
+            {
+              "default": null,
+              "name": "label",
+              "type": "string"
+            }
+          ],
+          "handle": null,
+          "label_key": "cad.ops.datum_point",
+          "slots": [
+            {
+              "accepts": [
+                "vertex",
+                "edge",
+                "face"
+              ],
+              "field": "point_ref",
+              "label_key": "cad.slots.pointEntity",
+              "max": 1,
+              "min": 0,
               "of_step": "previous"
             }
           ]
@@ -2147,7 +2651,7 @@
         }
       },
       "mirror": {
-        "description": "``mirror``: ``union=True`` (defecto) produce la pieza simétrica; ``False`` la sustituye.",
+        "description": "``mirror``: simetría del CUERPO entero. ``union=True`` (defecto) produce la pieza simétrica\n(original + reflejo); ``False`` la sustituye por el reflejo.\n\nEl plano es un plano estándar por el origen (``plane``, 1.0) o, en optree/1.1, una cara plana\ndel cuerpo (``face_ref``: normal y centro de la cara, como ``Workplane.mirror`` con una cara).",
         "properties": {
           "step_id": {
             "description": "Identificador único del paso en el documento",
@@ -2197,20 +2701,43 @@
             "type": "string"
           },
           "plane": {
-            "default": "XY",
-            "description": "Plano de simetría",
-            "enum": [
-              "XY",
-              "XZ",
-              "YZ"
+            "anyOf": [
+              {
+                "enum": [
+                  "XY",
+                  "XZ",
+                  "YZ"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Plane",
-            "type": "string"
+            "default": "XY",
+            "description": "Plano de simetría estándar (exactamente uno de plane/face_ref)",
+            "title": "Plane"
           },
           "union": {
             "default": true,
             "title": "Union",
             "type": "boolean"
+          },
+          "face_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SelectorRef"
+              },
+              {
+                "$ref": "#/$defs/GeoRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Cara plana que hace de plano de simetría (optree/1.1)",
+            "title": "Face Ref"
           }
         },
         "required": [
@@ -2223,7 +2750,8 @@
           "category_key": "cad.categories.modify",
           "command": {
             "contexts": [
-              "body"
+              "body",
+              "face"
             ],
             "group": "pattern",
             "help_key": "cad.help.mirror",
@@ -2264,6 +2792,11 @@
               "default": true,
               "name": "union",
               "type": "bool"
+            },
+            {
+              "default": null,
+              "name": "face_ref",
+              "type": "ref"
             }
           ],
           "handle": null,
@@ -2271,12 +2804,219 @@
           "slots": [
             {
               "accepts": [
-                "plane"
+                "plane",
+                "face"
               ],
-              "field": "plane",
-              "label_key": "cad.slots.plane",
+              "field": "face_ref",
+              "geom": [
+                "PLANE"
+              ],
+              "label_key": "cad.slots.mirrorPlane",
               "max": 1,
-              "min": 1,
+              "min": 0,
+              "of_step": "previous"
+            }
+          ]
+        }
+      },
+      "move_body": {
+        "description": "``move_body``: traslada el cuerpo (o, tras un script de varios sólidos, el sólido objetivo).\n\nEl vector es ``(dx, dy, dz)`` o, con ``points_refs`` (dos vértices elegidos en el visor: origen\ny destino), el que va del primero al segundo; las referencias mandan sobre ``dx/dy/dz``.\n``keep_original`` (copiar) deja el original y une la copia trasladada al cuerpo (si no se tocan quedan dos sólidos).",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "solid_ref": {
+            "anyOf": [
+              {
+                "const": "new",
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SolidRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sólido objetivo tras un paso script: huella {\"fp\": …} o \"new\" (optree/1.1)",
+            "title": "Solid Ref"
+          },
+          "op": {
+            "const": "move_body",
+            "default": "move_body",
+            "title": "Op",
+            "type": "string"
+          },
+          "dx": {
+            "default": 10.0,
+            "description": "Traslación en X (sin points_refs)",
+            "title": "Dx",
+            "type": "number",
+            "unit": "mm"
+          },
+          "dy": {
+            "default": 0.0,
+            "description": "Traslación en Y (sin points_refs)",
+            "title": "Dy",
+            "type": "number",
+            "unit": "mm"
+          },
+          "dz": {
+            "default": 0.0,
+            "description": "Traslación en Z (sin points_refs)",
+            "title": "Dz",
+            "type": "number",
+            "unit": "mm"
+          },
+          "points_refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/SelectorRef"
+                    },
+                    {
+                      "$ref": "#/$defs/GeoRef"
+                    }
+                  ]
+                },
+                "maxItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dos vértices: de dónde a dónde (mandan sobre dx/dy/dz)",
+            "title": "Points Refs"
+          },
+          "keep_original": {
+            "default": false,
+            "description": "Copia: deja el original y une la copia trasladada",
+            "title": "Keep Original",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "MoveBodyStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "command": {
+            "contexts": [
+              "body"
+            ],
+            "group": "move",
+            "help_key": "cad.help.move_body",
+            "icon": "move-body",
+            "id": "op.move_body",
+            "in_ribbon": true,
+            "keywords_key": "cad.kw.move_body",
+            "order": 10,
+            "overflow": false,
+            "phase": "CV-5",
+            "shortcut": null,
+            "shortcut_scope": null,
+            "shortcuts_alt": [],
+            "tab": "solid",
+            "variants": [
+              {
+                "icon": "move-points",
+                "id": "op.move_body.two_points",
+                "label_key": "cad.ops.move_body_two_points",
+                "preset": {
+                  "points_refs": []
+                }
+              },
+              {
+                "icon": "copy-body",
+                "id": "op.move_body.copy",
+                "label_key": "cad.ops.move_body_copy",
+                "preset": {
+                  "keep_original": true
+                }
+              }
+            ]
+          },
+          "enabled_when": [
+            {
+              "reason_key": "cad.disabled.readOnly",
+              "when": "editable"
+            },
+            {
+              "reason_key": "cad.disabled.needSolid",
+              "when": "has_solid_before"
+            }
+          ],
+          "fields": [
+            {
+              "default": 10.0,
+              "name": "dx",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 0.0,
+              "name": "dy",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": 0.0,
+              "name": "dz",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "name": "points_refs",
+              "type": "refs"
+            },
+            {
+              "default": false,
+              "name": "keep_original",
+              "type": "bool"
+            }
+          ],
+          "handle": null,
+          "label_key": "cad.ops.move_body",
+          "slots": [
+            {
+              "accepts": [
+                "vertex",
+                "point"
+              ],
+              "field": "points_refs",
+              "label_key": "cad.slots.fromToVertices",
+              "max": 2,
+              "min": 0,
               "of_step": "previous"
             }
           ]
@@ -2677,6 +3417,19 @@
             "title": "Angle",
             "type": "number",
             "unit": "deg"
+          },
+          "axis_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "step_id de un datum_axis anterior (manda sobre axis_origin/axis_dir)",
+            "title": "Axis Step"
           }
         },
         "required": [
@@ -2755,6 +3508,11 @@
               "name": "angle",
               "type": "number",
               "unit": "deg"
+            },
+            {
+              "default": null,
+              "name": "axis_step",
+              "type": "step_ref"
             }
           ],
           "handle": null,
@@ -4035,6 +4793,19 @@
             "default": null,
             "description": "Fin del eje (local)",
             "title": "Axis End"
+          },
+          "axis_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "step_id de un datum_axis anterior (sustituye a axis_start/axis_end)",
+            "title": "Axis Step"
           }
         },
         "required": [
@@ -4089,6 +4860,11 @@
               "default": null,
               "name": "axis_end",
               "type": "vector"
+            },
+            {
+              "default": null,
+              "name": "axis_step",
+              "type": "step_ref"
             }
           ],
           "handle": {
@@ -4249,6 +5025,465 @@
           },
           "label_key": "cad.ops.rib",
           "slots": []
+        }
+      },
+      "rotate_body": {
+        "description": "``rotate_body``: gira el cuerpo (o el sólido objetivo) ``angle`` grados alrededor de un eje.\n\nEje, por orden de prioridad: ``axis_step`` (un ``datum_axis`` anterior del mismo cuerpo),\n``axis_ref`` (arista recta o circular, o cara cilíndrica o cónica, elegida en el visor) o\n``axis_origin`` + ``axis_dir``. Regla de la mano derecha alrededor de la dirección del eje.\n``keep_original`` (copiar) deja el original y une la copia girada al cuerpo.",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "solid_ref": {
+            "anyOf": [
+              {
+                "const": "new",
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SolidRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sólido objetivo tras un paso script: huella {\"fp\": …} o \"new\" (optree/1.1)",
+            "title": "Solid Ref"
+          },
+          "op": {
+            "const": "rotate_body",
+            "default": "rotate_body",
+            "title": "Op",
+            "type": "string"
+          },
+          "angle": {
+            "default": 90.0,
+            "description": "Ángulo de giro (regla de la mano derecha)",
+            "maximum": 360,
+            "minimum": -360,
+            "title": "Angle",
+            "type": "number",
+            "unit": "deg"
+          },
+          "axis_origin": {
+            "default": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "description": "Punto del eje (sin axis_ref ni axis_step)",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Axis Origin",
+            "type": "array"
+          },
+          "axis_dir": {
+            "default": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "description": "Dirección del eje (sin axis_ref ni axis_step)",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Axis Dir",
+            "type": "array"
+          },
+          "axis_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SelectorRef"
+              },
+              {
+                "$ref": "#/$defs/GeoRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Arista recta/circular o cara cilíndrica/cónica que da el eje",
+            "title": "Axis Ref"
+          },
+          "axis_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "step_id de un datum_axis anterior del cuerpo",
+            "title": "Axis Step"
+          },
+          "keep_original": {
+            "default": false,
+            "description": "Copia: deja el original y une la copia girada",
+            "title": "Keep Original",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "RotateBodyStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "command": {
+            "contexts": [
+              "body",
+              "edge"
+            ],
+            "group": "move",
+            "help_key": "cad.help.rotate_body",
+            "icon": "rotate-body",
+            "id": "op.rotate_body",
+            "in_ribbon": true,
+            "keywords_key": "cad.kw.rotate_body",
+            "order": 20,
+            "overflow": false,
+            "phase": "CV-5",
+            "shortcut": null,
+            "shortcut_scope": null,
+            "shortcuts_alt": [],
+            "tab": "solid",
+            "variants": [
+              {
+                "icon": "copy-body",
+                "id": "op.rotate_body.copy",
+                "label_key": "cad.ops.rotate_body_copy",
+                "preset": {
+                  "keep_original": true
+                }
+              }
+            ]
+          },
+          "enabled_when": [
+            {
+              "reason_key": "cad.disabled.readOnly",
+              "when": "editable"
+            },
+            {
+              "reason_key": "cad.disabled.needSolid",
+              "when": "has_solid_before"
+            }
+          ],
+          "fields": [
+            {
+              "default": 90.0,
+              "max": 360,
+              "min": -360,
+              "name": "angle",
+              "type": "number",
+              "unit": "deg"
+            },
+            {
+              "default": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "name": "axis_origin",
+              "type": "vector"
+            },
+            {
+              "default": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "name": "axis_dir",
+              "type": "vector"
+            },
+            {
+              "default": null,
+              "name": "axis_ref",
+              "type": "ref"
+            },
+            {
+              "default": null,
+              "name": "axis_step",
+              "type": "step_ref"
+            },
+            {
+              "default": false,
+              "name": "keep_original",
+              "type": "bool"
+            }
+          ],
+          "handle": {
+            "anchor": "axis",
+            "field": "angle",
+            "kind": "angular",
+            "unit": "deg"
+          },
+          "label_key": "cad.ops.rotate_body",
+          "slots": [
+            {
+              "accepts": [
+                "edge",
+                "face",
+                "axis"
+              ],
+              "field": "axis_ref",
+              "geom": [
+                "LINE",
+                "CIRCLE",
+                "CYLINDER",
+                "CONE"
+              ],
+              "label_key": "cad.slots.rotationAxis",
+              "max": 1,
+              "min": 0,
+              "of_step": "previous"
+            }
+          ]
+        }
+      },
+      "scale_body": {
+        "description": "``scale_body``: escala uniforme del cuerpo (o del sólido objetivo) por ``factor``.\n\nCentro: ``centroid`` (centro de masas del sólido), ``origin`` (origen global) o ``point``\n(``point_ref``: un vértice, el centro de una arista o el de una cara; o ``center``). Las\nreferencias posteriores a caras o aristas cuyo tamaño cambie más de un 50 % se pierden y piden\n«Volver a elegir» (la huella compara áreas y longitudes).",
+        "properties": {
+          "step_id": {
+            "description": "Identificador único del paso en el documento",
+            "title": "Step Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "promotions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "campo → nombre del parámetro promovido (D-148)",
+            "title": "Promotions",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "solid_ref": {
+            "anyOf": [
+              {
+                "const": "new",
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SolidRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Sólido objetivo tras un paso script: huella {\"fp\": …} o \"new\" (optree/1.1)",
+            "title": "Solid Ref"
+          },
+          "op": {
+            "const": "scale_body",
+            "default": "scale_body",
+            "title": "Op",
+            "type": "string"
+          },
+          "factor": {
+            "default": 2.0,
+            "description": "Factor de escala (1 = sin cambio)",
+            "exclusiveMinimum": 0,
+            "maximum": 1000,
+            "title": "Factor",
+            "type": "number",
+            "unit": "-"
+          },
+          "about": {
+            "default": "centroid",
+            "description": "Centro de la escala",
+            "enum": [
+              "centroid",
+              "origin",
+              "point"
+            ],
+            "title": "About",
+            "type": "string"
+          },
+          "center": {
+            "default": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "description": "Centro con about=point (sin point_ref)",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Center",
+            "type": "array"
+          },
+          "point_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SelectorRef"
+              },
+              {
+                "$ref": "#/$defs/GeoRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Vértice, arista (su centro) o cara (su centro) con about=point",
+            "title": "Point Ref"
+          }
+        },
+        "required": [
+          "step_id"
+        ],
+        "title": "ScaleBodyStep",
+        "type": "object",
+        "x-cad": {
+          "category": "modify",
+          "category_key": "cad.categories.modify",
+          "command": {
+            "contexts": [
+              "body"
+            ],
+            "group": "move",
+            "help_key": "cad.help.scale_body",
+            "icon": "scale-body",
+            "id": "op.scale_body",
+            "in_ribbon": true,
+            "keywords_key": "cad.kw.scale_body",
+            "order": 30,
+            "overflow": false,
+            "phase": "CV-5",
+            "shortcut": null,
+            "shortcut_scope": null,
+            "shortcuts_alt": [],
+            "tab": "solid"
+          },
+          "enabled_when": [
+            {
+              "reason_key": "cad.disabled.readOnly",
+              "when": "editable"
+            },
+            {
+              "reason_key": "cad.disabled.needSolid",
+              "when": "has_solid_before"
+            }
+          ],
+          "fields": [
+            {
+              "default": 2.0,
+              "max": 1000,
+              "min": 0,
+              "name": "factor",
+              "type": "number",
+              "unit": "-"
+            },
+            {
+              "choices": [
+                "centroid",
+                "origin",
+                "point"
+              ],
+              "default": "centroid",
+              "name": "about",
+              "type": "choice"
+            },
+            {
+              "default": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "name": "center",
+              "type": "vector"
+            },
+            {
+              "default": null,
+              "name": "point_ref",
+              "type": "ref"
+            }
+          ],
+          "handle": null,
+          "label_key": "cad.ops.scale_body",
+          "slots": [
+            {
+              "accepts": [
+                "vertex",
+                "edge",
+                "face",
+                "point"
+              ],
+              "field": "point_ref",
+              "label_key": "cad.slots.scaleCenter",
+              "max": 1,
+              "min": 0,
+              "of_step": "previous"
+            }
+          ]
         }
       },
       "ScriptMark": {
@@ -4661,7 +5896,10 @@
               "concentric",
               "symmetric",
               "fix",
-              "midpoint"
+              "midpoint",
+              "collinear",
+              "pattern_linear",
+              "pattern_circular"
             ],
             "title": "Kind",
             "type": "string"
@@ -4697,12 +5935,13 @@
       },
       "SketchContour": {
         "additionalProperties": false,
-        "description": "Contorno ya resuelto que se compila (``path`` como los tramos de ``profile``, o ``circle``).",
+        "description": "Contorno ya resuelto que se compila (``path`` como los tramos de ``profile``, ``circle`` o\n``ellipse``: ``center``, semieje mayor ``radius``, semieje menor ``minor_radius`` y giro ``angle``\nen grados, antihorario; se emite ``.moveTo(c).ellipse(radius, minor_radius, angle)``).",
         "properties": {
           "kind": {
             "enum": [
               "path",
-              "circle"
+              "circle",
+              "ellipse"
             ],
             "title": "Kind",
             "type": "string"
@@ -4770,6 +6009,30 @@
             ],
             "default": null,
             "title": "Radius"
+          },
+          "minor_radius": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minor Radius"
+          },
+          "angle": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Angle"
           },
           "closed": {
             "default": true,
@@ -4990,7 +6253,7 @@
       },
       "SketchEntity": {
         "additionalProperties": false,
-        "description": "Entidad del boceto (dato del EDITOR: no se compila). Coordenadas ya resueltas por el cliente.\n\n- ``point``: ``p``.\n- ``line``: ``a`` → ``b``.\n- ``circle``: centro ``c`` y radio ``r``.\n- ``arc``: centro ``c``, de ``a`` a ``b`` en sentido antihorario (|a−c| = |b−c|, lo impone el cliente).\n- ``spline``: interpolante por ``pts`` (≥ 2).\n\n``construction`` = geometría de construcción (no forma contornos). ``fixed`` = no la mueve el\nsolver (las aristas proyectadas). ``ref`` = arista del modelo de la que sale una proyección\n(selector o huella, nunca un índice: T-09-15).",
+        "description": "Entidad del boceto (dato del EDITOR: no se compila). Coordenadas ya resueltas por el cliente.\n\n- ``point``: ``p``.\n- ``line``: ``a`` → ``b``.\n- ``circle``: centro ``c`` y radio ``r``.\n- ``arc``: centro ``c``, de ``a`` a ``b`` en sentido antihorario (|a−c| = |b−c|, lo impone el cliente).\n- ``spline``: interpolante por ``pts`` (≥ 2).\n- ``ellipse``: centro ``c``, vértice del semieje mayor ``a`` (da el semieje mayor |a−c| y el giro)\n  y semieje menor ``r`` (0 < r ≤ |a−c|). Elipse completa: no se recorta ni se parte.\n\n``construction`` = geometría de construcción (no forma contornos). ``fixed`` = no la mueve el\nsolver (las aristas proyectadas). ``ref`` = arista del modelo de la que sale una proyección\n(selector o huella, nunca un índice: T-09-15).",
         "properties": {
           "id": {
             "title": "Id",
@@ -5002,7 +6265,8 @@
               "line",
               "circle",
               "arc",
-              "spline"
+              "spline",
+              "ellipse"
             ],
             "title": "Kind",
             "type": "string"
@@ -5928,7 +7192,7 @@
         }
       },
       "sweep": {
-        "description": "``sweep``: barre el boceto actual a lo largo de una spline trazada en ``path_plane``.\n\nReceta verificada (RESEARCH): ``circle(3).sweep(cq.Workplane(\"XZ\").spline([...]))``.\n``is_frenet`` fija el triedro de Frenet (perfiles que giran con el camino);\n``transition`` sólo se emite si no es el default ``right``.",
+        "description": "``sweep``: barre el perfil pendiente (bocetos cerrados) a lo largo de una trayectoria.\n\nLa trayectoria es UNA de tres, según el campo presente (exactamente uno):\n\n- ``path_points`` (1.0): spline por puntos (u, v) en ``path_plane``. Receta verificada\n  (RESEARCH): ``circle(3).sweep(cq.Workplane(\"XZ\").spline([...]))``.\n- ``path_sketch`` (optree/1.1): ``step_id`` de un boceto ANTERIOR del cuerpo con UN contorno\n  abierto (rectas, arcos y splines), dibujado en su propio plano. El compilador guarda su\n  alambre al dibujarlo (``qs_path_<id>``), así que puede ir antes o después del perfil.\n- ``helix_pitch`` + ``helix_height`` + ``helix_radius`` (optree/1.1): hélice cuyo eje es la\n  normal de ``path_plane`` por su origen y que empieza a ``helix_radius`` sobre su eje X local\n  (``Wire.makeHelix`` llevado al plano con ``Location``). El perfil se dibuja en ese punto de\n  inicio, en un plano que contenga el eje (muelle con eje Z: plano XY y un círculo en XZ\n  centrado en (R, 0)).\n\n``is_frenet`` fija el triedro de Frenet (perfiles que giran con el camino; recomendado con la\nhélice); ``transition`` (esquinas del camino) sólo se emite si no es el default ``right``.\nLos campos nuevos valen ``None`` cuando no se usan y no se serializan: un ``sweep`` por puntos\nconserva su forma y compila byte a byte igual.",
         "properties": {
           "step_id": {
             "description": "Identificador único del paso en el documento",
@@ -5977,9 +7241,22 @@
             "title": "Op",
             "type": "string"
           },
+          "path_sketch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "step_id del boceto anterior con UN contorno abierto que hace de trayectoria",
+            "title": "Path Sketch"
+          },
           "path_plane": {
             "default": "XZ",
-            "description": "Plano en el que se traza el camino",
+            "description": "Plano del camino por puntos, o base de la hélice (eje = su normal)",
             "enum": [
               "XY",
               "XZ",
@@ -5989,24 +7266,93 @@
             "type": "string"
           },
           "path_points": {
-            "description": "Puntos (u, v) del camino spline en mm",
-            "items": {
-              "maxItems": 2,
-              "minItems": 2,
-              "prefixItems": [
-                {
-                  "type": "number"
+            "anyOf": [
+              {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
                 },
-                {
-                  "type": "number"
-                }
-              ],
-              "type": "array"
-            },
-            "maxItems": 500,
-            "minItems": 2,
-            "title": "Path Points",
-            "type": "array"
+                "maxItems": 500,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Puntos (u, v) del camino spline en mm",
+            "title": "Path Points"
+          },
+          "helix_pitch": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Paso de la hélice",
+            "title": "Helix Pitch",
+            "unit": "mm"
+          },
+          "helix_height": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Altura de la hélice a lo largo de su eje",
+            "title": "Helix Height",
+            "unit": "mm"
+          },
+          "helix_radius": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Radio de la hélice",
+            "title": "Helix Radius",
+            "unit": "mm"
+          },
+          "helix_lefthand": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hélice a izquierdas (vacío = a derechas)",
+            "title": "Helix Lefthand"
           },
           "is_frenet": {
             "default": false,
@@ -6025,8 +7371,7 @@
           }
         },
         "required": [
-          "step_id",
-          "path_points"
+          "step_id"
         ],
         "title": "SweepStep",
         "type": "object",
@@ -6047,7 +7392,46 @@
             "shortcut": null,
             "shortcut_scope": null,
             "shortcuts_alt": [],
-            "tab": "solid"
+            "tab": "solid",
+            "variants": [
+              {
+                "icon": "sweep-helix",
+                "id": "op.sweep.helix",
+                "label_key": "cad.ops.sweep_helix",
+                "preset": {
+                  "helix_height": 30.0,
+                  "helix_pitch": 5.0,
+                  "helix_radius": 10.0,
+                  "is_frenet": true,
+                  "path_plane": "XY",
+                  "path_points": null,
+                  "path_sketch": null
+                }
+              },
+              {
+                "icon": "sweep",
+                "id": "op.sweep.points",
+                "label_key": "cad.ops.sweep_points",
+                "preset": {
+                  "path_plane": "XZ",
+                  "path_points": [
+                    [
+                      0.0,
+                      0.0
+                    ],
+                    [
+                      10.0,
+                      0.0
+                    ],
+                    [
+                      10.0,
+                      10.0
+                    ]
+                  ],
+                  "path_sketch": null
+                }
+              }
+            ]
           },
           "enabled_when": [
             {
@@ -6061,6 +7445,11 @@
           ],
           "fields": [
             {
+              "default": null,
+              "name": "path_sketch",
+              "type": "step_ref"
+            },
+            {
               "choices": [
                 "XY",
                 "XZ",
@@ -6071,9 +7460,38 @@
               "type": "choice"
             },
             {
+              "default": null,
               "name": "path_points",
-              "required": true,
               "type": "points"
+            },
+            {
+              "default": null,
+              "max": 10000.0,
+              "min": 0,
+              "name": "helix_pitch",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "max": 10000.0,
+              "min": 0,
+              "name": "helix_height",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "max": 10000.0,
+              "min": 0,
+              "name": "helix_radius",
+              "type": "number",
+              "unit": "mm"
+            },
+            {
+              "default": null,
+              "name": "helix_lefthand",
+              "type": "bool"
             },
             {
               "default": false,
@@ -6096,10 +7514,9 @@
           "slots": [
             {
               "accepts": [
-                "sketch",
-                "edge"
+                "sketch"
               ],
-              "field": "path_points",
+              "field": "path_sketch",
               "label_key": "cad.slots.path",
               "max": 1,
               "min": 1,
@@ -7238,6 +8655,71 @@
         "order": 60,
         "shortcut": null,
         "icon": "rib",
+        "phase": "CV-5"
+      },
+      {
+        "op": "move_body",
+        "category": "modify",
+        "label_key": "cad.ops.move_body",
+        "category_key": "cad.categories.modify",
+        "command_id": "op.move_body",
+        "tab": "solid",
+        "group": "move",
+        "order": 10,
+        "shortcut": null,
+        "icon": "move-body",
+        "phase": "CV-5"
+      },
+      {
+        "op": "rotate_body",
+        "category": "modify",
+        "label_key": "cad.ops.rotate_body",
+        "category_key": "cad.categories.modify",
+        "command_id": "op.rotate_body",
+        "tab": "solid",
+        "group": "move",
+        "order": 20,
+        "shortcut": null,
+        "icon": "rotate-body",
+        "phase": "CV-5"
+      },
+      {
+        "op": "scale_body",
+        "category": "modify",
+        "label_key": "cad.ops.scale_body",
+        "category_key": "cad.categories.modify",
+        "command_id": "op.scale_body",
+        "tab": "solid",
+        "group": "move",
+        "order": 30,
+        "shortcut": null,
+        "icon": "scale-body",
+        "phase": "CV-5"
+      },
+      {
+        "op": "datum_axis",
+        "category": "workplane",
+        "label_key": "cad.ops.datum_axis",
+        "category_key": "cad.categories.workplane",
+        "command_id": "op.datum_axis",
+        "tab": "construct",
+        "group": "axis",
+        "order": 10,
+        "shortcut": null,
+        "icon": "axis",
+        "phase": "CV-5"
+      },
+      {
+        "op": "datum_point",
+        "category": "workplane",
+        "label_key": "cad.ops.datum_point",
+        "category_key": "cad.categories.workplane",
+        "command_id": "op.datum_point",
+        "tab": "construct",
+        "group": "axis",
+        "order": 20,
+        "shortcut": null,
+        "icon": "point",
         "phase": "CV-5"
       }
     ],
@@ -8914,6 +10396,141 @@
       },
       {
         "kind": "ui",
+        "id": "sk.arc_center",
+        "action": "sk.arc_center",
+        "icon": "arc-center",
+        "tab": "sketch",
+        "group": "draw",
+        "order": 21,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.arc_center",
+        "help_key": "cad.help.sk.arc_center",
+        "keywords_key": "cad.kw.sk.arc_center",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.arc"
+      },
+      {
+        "kind": "ui",
+        "id": "sk.arc_tangent",
+        "action": "sk.arc_tangent",
+        "icon": "arc-tangent",
+        "tab": "sketch",
+        "group": "draw",
+        "order": 22,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.arc_tangent",
+        "help_key": "cad.help.sk.arc_tangent",
+        "keywords_key": "cad.kw.sk.arc_tangent",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.arc"
+      },
+      {
+        "kind": "ui",
+        "id": "sk.rect_center",
+        "action": "sk.rect_center",
+        "icon": "rect-center",
+        "tab": "sketch",
+        "group": "draw",
+        "order": 31,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.rect_center",
+        "help_key": "cad.help.sk.rect_center",
+        "keywords_key": "cad.kw.sk.rect_center",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.rect"
+      },
+      {
+        "kind": "ui",
+        "id": "sk.rect_3pt",
+        "action": "sk.rect_3pt",
+        "icon": "rect-3pt",
+        "tab": "sketch",
+        "group": "draw",
+        "order": 32,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.rect_3pt",
+        "help_key": "cad.help.sk.rect_3pt",
+        "keywords_key": "cad.kw.sk.rect_3pt",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.rect"
+      },
+      {
+        "kind": "ui",
+        "id": "sk.ellipse",
+        "action": "sk.ellipse",
+        "icon": "ellipse",
+        "tab": "sketch",
+        "group": "draw",
+        "order": 41,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.ellipse",
+        "help_key": "cad.help.sk.ellipse",
+        "keywords_key": "cad.kw.sk.ellipse",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.circle"
+      },
+      {
+        "kind": "ui",
         "id": "sk.slot",
         "action": "sk.slot",
         "icon": "slot",
@@ -9122,6 +10739,60 @@
       },
       {
         "kind": "ui",
+        "id": "sk.extend",
+        "action": "sk.extend",
+        "icon": "extend",
+        "tab": "sketch",
+        "group": "modify",
+        "order": 11,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.extend",
+        "help_key": "cad.help.sk.extend",
+        "keywords_key": "cad.kw.sk.extend",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.trim"
+      },
+      {
+        "kind": "ui",
+        "id": "sk.split",
+        "action": "sk.split",
+        "icon": "sketch-split",
+        "tab": "sketch",
+        "group": "modify",
+        "order": 12,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.split",
+        "help_key": "cad.help.sk.split",
+        "keywords_key": "cad.kw.sk.split",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.trim"
+      },
+      {
+        "kind": "ui",
         "id": "sk.fillet",
         "action": "sk.fillet",
         "icon": "sketch-fillet",
@@ -9145,6 +10816,86 @@
         ],
         "phase": "CV-4",
         "places": []
+      },
+      {
+        "kind": "ui",
+        "id": "sk.chamfer",
+        "action": "sk.chamfer",
+        "icon": "sketch-chamfer",
+        "tab": "sketch",
+        "group": "modify",
+        "order": 41,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.chamfer",
+        "help_key": "cad.help.sk.chamfer",
+        "keywords_key": "cad.kw.sk.chamfer",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.fillet"
+      },
+      {
+        "kind": "ui",
+        "id": "sk.pattern_linear",
+        "action": "sk.pattern_linear",
+        "icon": "sketch-pattern-linear",
+        "tab": "sketch",
+        "group": "modify",
+        "order": 50,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.pattern_linear",
+        "help_key": "cad.help.sk.pattern_linear",
+        "keywords_key": "cad.kw.sk.pattern_linear",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": []
+      },
+      {
+        "kind": "ui",
+        "id": "sk.pattern_circular",
+        "action": "sk.pattern_circular",
+        "icon": "sketch-pattern-circular",
+        "tab": "sketch",
+        "group": "modify",
+        "order": 51,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.pattern_circular",
+        "help_key": "cad.help.sk.pattern_circular",
+        "keywords_key": "cad.kw.sk.pattern_circular",
+        "in_ribbon": true,
+        "overflow": false,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": [],
+        "variant_of": "sk.pattern_linear"
       },
       {
         "kind": "ui",
@@ -9420,6 +11171,58 @@
         "label_key": "cad.sk.fix",
         "help_key": "cad.help.sk.fix",
         "keywords_key": "cad.kw.sk.fix",
+        "in_ribbon": true,
+        "overflow": true,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": []
+      },
+      {
+        "kind": "ui",
+        "id": "sk.midpoint",
+        "action": "sk.midpoint",
+        "icon": "midpoint",
+        "tab": "sketch",
+        "group": "constrain",
+        "order": 120,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.midpoint",
+        "help_key": "cad.help.sk.midpoint",
+        "keywords_key": "cad.kw.sk.midpoint",
+        "in_ribbon": true,
+        "overflow": true,
+        "contexts": [],
+        "enabled_when": [
+          {
+            "when": "in_context:sketch",
+            "reason_key": "cad.disabled.onlyIn.sketch"
+          }
+        ],
+        "phase": "CV-4",
+        "places": []
+      },
+      {
+        "kind": "ui",
+        "id": "sk.collinear",
+        "action": "sk.collinear",
+        "icon": "collinear",
+        "tab": "sketch",
+        "group": "constrain",
+        "order": 130,
+        "shortcut": null,
+        "shortcut_scope": null,
+        "shortcuts_alt": [],
+        "label_key": "cad.sk.collinear",
+        "help_key": "cad.help.sk.collinear",
+        "keywords_key": "cad.kw.sk.collinear",
         "in_ribbon": true,
         "overflow": true,
         "contexts": [],
@@ -10209,6 +12012,71 @@
       "order": 60,
       "shortcut": null,
       "icon": "rib",
+      "phase": "CV-5"
+    },
+    {
+      "op": "move_body",
+      "category": "modify",
+      "label_key": "cad.ops.move_body",
+      "category_key": "cad.categories.modify",
+      "command_id": "op.move_body",
+      "tab": "solid",
+      "group": "move",
+      "order": 10,
+      "shortcut": null,
+      "icon": "move-body",
+      "phase": "CV-5"
+    },
+    {
+      "op": "rotate_body",
+      "category": "modify",
+      "label_key": "cad.ops.rotate_body",
+      "category_key": "cad.categories.modify",
+      "command_id": "op.rotate_body",
+      "tab": "solid",
+      "group": "move",
+      "order": 20,
+      "shortcut": null,
+      "icon": "rotate-body",
+      "phase": "CV-5"
+    },
+    {
+      "op": "scale_body",
+      "category": "modify",
+      "label_key": "cad.ops.scale_body",
+      "category_key": "cad.categories.modify",
+      "command_id": "op.scale_body",
+      "tab": "solid",
+      "group": "move",
+      "order": 30,
+      "shortcut": null,
+      "icon": "scale-body",
+      "phase": "CV-5"
+    },
+    {
+      "op": "datum_axis",
+      "category": "workplane",
+      "label_key": "cad.ops.datum_axis",
+      "category_key": "cad.categories.workplane",
+      "command_id": "op.datum_axis",
+      "tab": "construct",
+      "group": "axis",
+      "order": 10,
+      "shortcut": null,
+      "icon": "axis",
+      "phase": "CV-5"
+    },
+    {
+      "op": "datum_point",
+      "category": "workplane",
+      "label_key": "cad.ops.datum_point",
+      "category_key": "cad.categories.workplane",
+      "command_id": "op.datum_point",
+      "tab": "construct",
+      "group": "axis",
+      "order": 20,
+      "shortcut": null,
+      "icon": "point",
       "phase": "CV-5"
     }
   ],
@@ -11885,6 +13753,141 @@
     },
     {
       "kind": "ui",
+      "id": "sk.arc_center",
+      "action": "sk.arc_center",
+      "icon": "arc-center",
+      "tab": "sketch",
+      "group": "draw",
+      "order": 21,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.arc_center",
+      "help_key": "cad.help.sk.arc_center",
+      "keywords_key": "cad.kw.sk.arc_center",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.arc"
+    },
+    {
+      "kind": "ui",
+      "id": "sk.arc_tangent",
+      "action": "sk.arc_tangent",
+      "icon": "arc-tangent",
+      "tab": "sketch",
+      "group": "draw",
+      "order": 22,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.arc_tangent",
+      "help_key": "cad.help.sk.arc_tangent",
+      "keywords_key": "cad.kw.sk.arc_tangent",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.arc"
+    },
+    {
+      "kind": "ui",
+      "id": "sk.rect_center",
+      "action": "sk.rect_center",
+      "icon": "rect-center",
+      "tab": "sketch",
+      "group": "draw",
+      "order": 31,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.rect_center",
+      "help_key": "cad.help.sk.rect_center",
+      "keywords_key": "cad.kw.sk.rect_center",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.rect"
+    },
+    {
+      "kind": "ui",
+      "id": "sk.rect_3pt",
+      "action": "sk.rect_3pt",
+      "icon": "rect-3pt",
+      "tab": "sketch",
+      "group": "draw",
+      "order": 32,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.rect_3pt",
+      "help_key": "cad.help.sk.rect_3pt",
+      "keywords_key": "cad.kw.sk.rect_3pt",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.rect"
+    },
+    {
+      "kind": "ui",
+      "id": "sk.ellipse",
+      "action": "sk.ellipse",
+      "icon": "ellipse",
+      "tab": "sketch",
+      "group": "draw",
+      "order": 41,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.ellipse",
+      "help_key": "cad.help.sk.ellipse",
+      "keywords_key": "cad.kw.sk.ellipse",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.circle"
+    },
+    {
+      "kind": "ui",
       "id": "sk.slot",
       "action": "sk.slot",
       "icon": "slot",
@@ -12093,6 +14096,60 @@
     },
     {
       "kind": "ui",
+      "id": "sk.extend",
+      "action": "sk.extend",
+      "icon": "extend",
+      "tab": "sketch",
+      "group": "modify",
+      "order": 11,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.extend",
+      "help_key": "cad.help.sk.extend",
+      "keywords_key": "cad.kw.sk.extend",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.trim"
+    },
+    {
+      "kind": "ui",
+      "id": "sk.split",
+      "action": "sk.split",
+      "icon": "sketch-split",
+      "tab": "sketch",
+      "group": "modify",
+      "order": 12,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.split",
+      "help_key": "cad.help.sk.split",
+      "keywords_key": "cad.kw.sk.split",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.trim"
+    },
+    {
+      "kind": "ui",
       "id": "sk.fillet",
       "action": "sk.fillet",
       "icon": "sketch-fillet",
@@ -12116,6 +14173,86 @@
       ],
       "phase": "CV-4",
       "places": []
+    },
+    {
+      "kind": "ui",
+      "id": "sk.chamfer",
+      "action": "sk.chamfer",
+      "icon": "sketch-chamfer",
+      "tab": "sketch",
+      "group": "modify",
+      "order": 41,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.chamfer",
+      "help_key": "cad.help.sk.chamfer",
+      "keywords_key": "cad.kw.sk.chamfer",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.fillet"
+    },
+    {
+      "kind": "ui",
+      "id": "sk.pattern_linear",
+      "action": "sk.pattern_linear",
+      "icon": "sketch-pattern-linear",
+      "tab": "sketch",
+      "group": "modify",
+      "order": 50,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.pattern_linear",
+      "help_key": "cad.help.sk.pattern_linear",
+      "keywords_key": "cad.kw.sk.pattern_linear",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": []
+    },
+    {
+      "kind": "ui",
+      "id": "sk.pattern_circular",
+      "action": "sk.pattern_circular",
+      "icon": "sketch-pattern-circular",
+      "tab": "sketch",
+      "group": "modify",
+      "order": 51,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.pattern_circular",
+      "help_key": "cad.help.sk.pattern_circular",
+      "keywords_key": "cad.kw.sk.pattern_circular",
+      "in_ribbon": true,
+      "overflow": false,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": [],
+      "variant_of": "sk.pattern_linear"
     },
     {
       "kind": "ui",
@@ -12391,6 +14528,58 @@
       "label_key": "cad.sk.fix",
       "help_key": "cad.help.sk.fix",
       "keywords_key": "cad.kw.sk.fix",
+      "in_ribbon": true,
+      "overflow": true,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": []
+    },
+    {
+      "kind": "ui",
+      "id": "sk.midpoint",
+      "action": "sk.midpoint",
+      "icon": "midpoint",
+      "tab": "sketch",
+      "group": "constrain",
+      "order": 120,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.midpoint",
+      "help_key": "cad.help.sk.midpoint",
+      "keywords_key": "cad.kw.sk.midpoint",
+      "in_ribbon": true,
+      "overflow": true,
+      "contexts": [],
+      "enabled_when": [
+        {
+          "when": "in_context:sketch",
+          "reason_key": "cad.disabled.onlyIn.sketch"
+        }
+      ],
+      "phase": "CV-4",
+      "places": []
+    },
+    {
+      "kind": "ui",
+      "id": "sk.collinear",
+      "action": "sk.collinear",
+      "icon": "collinear",
+      "tab": "sketch",
+      "group": "constrain",
+      "order": 130,
+      "shortcut": null,
+      "shortcut_scope": null,
+      "shortcuts_alt": [],
+      "label_key": "cad.sk.collinear",
+      "help_key": "cad.help.sk.collinear",
+      "keywords_key": "cad.kw.sk.collinear",
       "in_ribbon": true,
       "overflow": true,
       "contexts": [],

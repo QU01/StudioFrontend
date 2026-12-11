@@ -22,6 +22,7 @@ import type {
   OpTree,
   OpTreeBody,
 } from "./cadGenerators";
+import { defaultSweepPath, sweepSummary } from "./cadSweep";
 
 /** Profundidad máxima del historial de sesión (undo). */
 export const MAX_HISTORY = 200;
@@ -178,6 +179,8 @@ export function defaultStepFor(
   op: string,
   tree?: OpTree,
   bodyName?: string,
+  /** Paso tras el que se insertará (null/omitido = al final del cuerpo). */
+  afterStepId?: string | null,
 ): CadStep {
   const step: CadStep = { op, step_id: tree ? nextStepId(tree, op) : `${op}1`, enabled: true };
   const fallbackMm = opXCad(schema, op)?.category === "modify" ? 1 : 10;
@@ -238,6 +241,15 @@ export function defaultStepFor(
       default:
         step[f.name] = "";
     }
+  }
+  if (op === "sweep" && step.path_points === undefined && step.path_sketch === undefined) {
+    // La trayectoria es una de tres y ninguna es obligatoria sola: el último boceto abierto ANTES del
+    // punto de inserción (lo que acaba de dibujar el usuario) o, si no hay, un camino por puntos.
+    const body = tree?.bodies.find((b) => b.name === bodyName) ?? tree?.bodies[tree.bodies.length - 1];
+    const steps = body?.steps ?? [];
+    const at = afterStepId ? steps.findIndex((s) => s.step_id === afterStepId) : -1;
+    const before = at >= 0 ? steps.slice(0, at + 1) : steps;
+    Object.assign(step, defaultSweepPath(before.filter((s) => s.enabled !== false)));
   }
   return step;
 }
@@ -753,11 +765,9 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
     case "mirror":
       return String(s.plane ?? "XY");
     // Slice final (09-17, D-158): sweep · loft · spline · thread.
-    case "sweep": {
-      const parts = [`${String(s.path_plane ?? "XZ")} · ${Array.isArray(s.path_points) ? s.path_points.length : 0} pts`];
-      if (s.is_frenet === true) parts.push("frenet");
-      return parts.join(" · ");
-    }
+    case "sweep":
+      // Por puntos «XZ · 3 pts», por boceto «→ path», por hélice «helix 5 × 30 mm · r 10 mm · XY».
+      return sweepSummary(s);
     case "loft": {
       if (s.profile_kind === "sketches") return s.ruled === true ? "sketches · ruled" : "sketches";
       const parts = [`${s.offset !== undefined && Number(s.offset) > 0 ? "+" : ""}${qty(schema, s, "offset")}`];

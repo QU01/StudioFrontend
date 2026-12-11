@@ -96,7 +96,7 @@ export function SketchPanel({ ed, frame, planeLabel }: { ed: Editor; frame: Plan
                   const color = state === "conflict" ? "var(--error)" : state === "fixed" ? "var(--ink-primary)" : "var(--electric-bright)";
                   return (
                     <li key={id} className="flex items-center" style={{ gap: 8, fontSize: 12 }}>
-                      <CadIcon name={state === "conflict" ? "cancel" : state === "fixed" ? "fix" : e.kind === "arc" ? "arc" : e.kind === "circle" ? "circle" : e.kind === "spline" ? "spline" : "line"} style={{ color }} />
+                      <CadIcon name={state === "conflict" ? "cancel" : state === "fixed" ? "fix" : e.kind === "arc" ? "arc" : e.kind === "circle" ? "circle" : e.kind === "spline" ? "spline" : e.kind === "ellipse" ? "ellipse" : "line"} style={{ color }} />
                       <span style={{ color: "var(--ink-primary)" }}>{t("cad.skEditor.entityAria", { kind: t(`cad.skEditor.kind.${e.kind}`), id, state: t(`cad.skEditor.state.${state}`) })}</span>
                     </li>
                   );

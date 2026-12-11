@@ -39,6 +39,7 @@ import { displayFromAction, filterFromAction, mouseMapping, orthoFrustum, orthoH
 import { iconShapes } from "./cadIcons";
 import { acceptApproximate, addRef, afterScript, describeRef, isRef, lostReferenceSteps, parseAt, refsAt, refsPatch, removeRefAt, rowFor, slotAccepts, slotKinds, solidRefFrom, stepRefState, treeBefore, visibleSlots, type CadRef, type CadRefRow } from "./cadRefs";
 import { faceOfTriangle, nextInStack, polylineDistance, stackAt, visibleAt } from "./cadPick";
+import { axisSegment, axisStepOptions, parseDatums, transformFieldVisible } from "./cadTransform";
 import { en } from "./i18n/en";
 import { es } from "./i18n/es";
 
@@ -561,6 +562,90 @@ check("CV-3: textos de referencias en en y es con la misma forma", () => {
   const keys = (o: unknown, p = ""): string[] => (o && typeof o === "object" ? Object.entries(o as Record<string, unknown>).flatMap(([k, v]) => keys(v, `${p}${k}.`)) : [p]);
   const r = (d: unknown) => (d as { cad: { refs: unknown } }).cad.refs;
   assert.deepEqual(keys(r(en)).sort(), keys(r(es)).sort());
+});
+
+check("transformar: comandos de mover/girar/escalar y de ejes y puntos con icono y textos en en/es", () => {
+  const ops = ["move_body", "rotate_body", "scale_body", "datum_axis", "datum_point"];
+  const cmds = real.commands.filter((c) => c.kind === "op" && ops.includes(String(c.op)));
+  assert.equal(cmds.filter((c) => !c.variantOf).length, ops.length, "un comando principal por operación");
+  assert.ok(cmds.length >= ops.length + 5, "y sus variantes (dos puntos, copias, eje por dos puntos/entidad, punto en entidad)");
+  for (const c of cmds) {
+    assert.ok(iconShapes(c.icon), `icono ${c.icon}`);
+    for (const dict of [en, es]) {
+      assert.equal(typeof lookup(dict, c.label_key), "string", `${c.label_key}`);
+      if (!c.variantOf) {
+        assert.equal(typeof lookup(dict, c.help_key ?? ""), "string", `${c.help_key}`);
+        assert.equal(typeof lookup(dict, c.keywords_key ?? ""), "string", `${c.keywords_key}`);
+      }
+      for (const s of c.slots) assert.equal(typeof lookup(dict, s.label_key ?? ""), "string", `${s.label_key}`);
+    }
+  }
+  const tabs = ribbonModel(real);
+  const solid = tabs.find((t) => t.tab === "solid")!;
+  assert.ok(solid.groups.some((g) => g.group === "move"), "grupo Mover en Sólido");
+  assert.equal(typeof lookup(en, "cad.ribbon.groups.solid_move"), "string");
+  assert.equal(typeof lookup(es, "cad.ribbon.groups.solid_move"), "string");
+});
+check("boceto extra: variantes de interfaz en el desplegable de su botón, sin atajo, con icono y textos", () => {
+  const sketch = ribbonModel(real, { filter: sketchModeFilter(true) }).find((t) => t.tab === "sketch")!;
+  const buttons = sketch.groups.flatMap((g) => g.buttons);
+  const variantsOf = (id: string) => buttons.find((b) => b.command.id === id)?.variants.map((v) => v.id) ?? [];
+  assert.deepEqual(variantsOf("sk.arc"), ["sk.arc_center", "sk.arc_tangent"]);
+  assert.deepEqual(variantsOf("sk.rect"), ["sk.rect_center", "sk.rect_3pt"]);
+  assert.deepEqual(variantsOf("sk.circle"), ["sk.ellipse"]);
+  assert.deepEqual(variantsOf("sk.trim"), ["sk.extend", "sk.split"]);
+  assert.deepEqual(variantsOf("sk.fillet"), ["sk.chamfer"]);
+  assert.deepEqual(variantsOf("sk.pattern_linear"), ["sk.pattern_circular"]);
+  const more = sketch.groups.find((g) => g.group === "constrain")!.more.map((c) => c.id);
+  assert.ok(more.includes("sk.midpoint") && more.includes("sk.collinear"), "punto medio y colineal en «Más»");
+  const added = real.commands.filter((c) => c.kind === "ui" && /^sk\.(arc_|rect_|ellipse|extend|split|chamfer|pattern_|midpoint|collinear)/.test(c.id));
+  assert.equal(added.length, 12);
+  for (const c of added) {
+    assert.equal(c.shortcut, null, `${c.id} sin atajo`);
+    assert.ok(iconShapes(c.icon), `icono ${c.icon}`);
+    for (const dict of [en, es]) for (const k of [c.label_key, c.help_key, c.keywords_key]) assert.equal(typeof lookup(dict, k ?? ""), "string", `${k}`);
+  }
+});
+check("transformar: con una referencia no se ven las coordenadas; slots según la fuente", () => {
+  assert.ok(!transformFieldVisible({ step_id: "m", op: "move_body", points_refs: [] }, "dx"));
+  assert.ok(transformFieldVisible({ step_id: "m", op: "move_body" }, "dx"));
+  assert.ok(!transformFieldVisible({ step_id: "r", op: "rotate_body", axis_step: "a" }, "axis_dir"));
+  assert.ok(!transformFieldVisible({ step_id: "r", op: "rotate_body", axis_ref: { selector: 'edges(">Z")' } }, "axis_step"));
+  assert.ok(transformFieldVisible({ step_id: "r", op: "rotate_body" }, "axis_origin"));
+  assert.ok(!transformFieldVisible({ step_id: "s", op: "scale_body", about: "centroid" }, "center"));
+  assert.ok(transformFieldVisible({ step_id: "s", op: "scale_body", about: "point" }, "center"));
+  assert.ok(!transformFieldVisible({ step_id: "a", op: "datum_axis", axis_origin: null, axis_ref: null }, "axis_origin"));
+  assert.ok(transformFieldVisible({ step_id: "a", op: "datum_axis", axis_origin: [0, 0, 0] }, "axis_origin"));
+  assert.ok(!transformFieldVisible({ step_id: "p", op: "datum_point", position: null, point_ref: null }, "position"));
+  assert.ok(!transformFieldVisible({ step_id: "m", op: "mirror", face_ref: { selector: 'faces(">X")' } }, "plane"));
+  assert.ok(!transformFieldVisible({ step_id: "r", op: "revolve", axis_step: "a" }, "axis_start"));
+  assert.ok(!transformFieldVisible({ step_id: "p", op: "pattern_circular", axis_step: "a" }, "axis_dir"));
+  const slots = [{ field: "points_refs", accepts: ["vertex"] }, { field: "axis_ref", accepts: ["edge", "face"] }];
+  const fields = (step: Record<string, unknown>) => visibleSlots({ step_id: "a", op: "datum_axis", ...step }, slots).map((s) => s.field);
+  assert.deepEqual(fields({ points_refs: [] }), ["points_refs"]);
+  assert.deepEqual(fields({ axis_ref: null, axis_origin: null }), ["axis_ref"]);
+  assert.deepEqual(fields({ axis_origin: [0, 0, 0] }), ["points_refs", "axis_ref"]);
+  const scale = [{ field: "point_ref", accepts: ["vertex"] }];
+  assert.deepEqual(visibleSlots({ step_id: "s", op: "scale_body", about: "centroid" }, scale), []);
+  assert.deepEqual(visibleSlots({ step_id: "s", op: "scale_body", about: "point" }, scale).length, 1);
+  assert.deepEqual(refsPatch("point_ref", [{ selector: 'vertices(">X")' }]), { point_ref: { selector: 'vertices(">X")' } });
+});
+check("transformar: ejes anteriores para axis_step y lectura de cad.datums", () => {
+  assert.deepEqual(axisStepOptions([{ step_id: "a1", op: "datum_axis" }, { step_id: "p", op: "datum_point" },
+    { step_id: "a2", op: "datum_axis", enabled: false }]), ["a1"]);
+  const d = parseDatums([
+    { step_id: "a", kind: "axis", origin: [15, 0, 5], dir: [0, 0, 2], length: 10 },
+    { step_id: "p", kind: "point", origin: [1, 2, 3] },
+    { step_id: "x", kind: "axis", origin: [0, 0, 0], dir: [0, 0, 0] },
+    { step_id: "y", kind: "plane", origin: [0, 0, 0] },
+    { kind: "point", origin: [0, 0, 0] },
+  ]);
+  assert.deepEqual(d.map((x) => x.step_id), ["a", "p"]);
+  assert.deepEqual(d[0].dir, [0, 0, 1]);
+  assert.deepEqual(axisSegment(d[0], 10), [[15, 0, -1.5], [15, 0, 11.5]], "1,3 veces la longitud del cilindro");
+  assert.deepEqual(axisSegment({ step_id: "c", kind: "axis", origin: [0, 0, 0], dir: [1, 0, 0], length: null }, 100), [[-30, 0, 0], [30, 0, 0]]);
+  assert.equal(axisSegment(d[1], 100), null);
+  assert.deepEqual(parseDatums(null), []);
 });
 
 console.log(`cad-shell: OK (${passed} comprobaciones)`);

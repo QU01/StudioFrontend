@@ -162,6 +162,7 @@ import { SketchPanel } from "./sketch/SketchPanel";
 import "./sketch/sketchStepKind"; // CV-4: icono del paso `sketch` en el árbol
 import { useMeshEdges } from "./viewer/useEntityPicking";
 import { lostReferenceSteps, parseRefRows, type CadRefRow } from "@/lib/cadRefs";
+import { parseDatums, type CadDatum } from "@/lib/cadTransform";
 import { stepKind } from "./shell/stepKinds";
 import { OpTreeDiff } from "./OpTreeDiff";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
@@ -396,6 +397,8 @@ interface RegenResult {
   url: string | null;
   meshIndexUrl: string | null;
   workplanes: CadWorkplane[];
+  /** Ejes y puntos de referencia evaluados por el worker (`cad.datums`). */
+  datums: CadDatum[];
   triangles: number | null;
   toleranceMm: number | null;
   /** Árbol con el que se regeneró (para detectar pasos obsoletos). */
@@ -427,6 +430,7 @@ const EMPTY_REGEN: RegenResult = {
   url: null,
   meshIndexUrl: null,
   workplanes: [],
+  datums: [],
   triangles: null,
   toleranceMm: null,
   tree: null,
@@ -1005,6 +1009,7 @@ export function CadEditor({
               url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
               meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
               workplanes: v.workplanes ?? [],
+              datums: parseDatums(v.datums),
               triangles,
               toleranceMm: tol,
               tree,
@@ -1050,6 +1055,7 @@ ${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", {
               ...r,
               nonce: v.nonce,
               workplanes: v.workplanes ?? [],
+              datums: parseDatums(v.datums),
               tree,
               failedStep: failed,
               stepErrors: { [failed]: stepError },
@@ -1070,6 +1076,7 @@ ${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", {
             ...r,
             nonce: v.nonce,
             workplanes: v.workplanes ?? [],
+            datums: parseDatums(v.datums),
             tree,
             failedStep: null,
             stepErrors: {},
@@ -1185,6 +1192,7 @@ ${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", {
             url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
             meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
             workplanes: v.workplanes ?? [],
+            datums: parseDatums(v.datums),
             triangles: preview && typeof preview.triangles === "number" ? preview.triangles : null,
             toleranceMm: v.tolerances?.linear_mm ?? null,
             tree: null,
@@ -1201,7 +1209,7 @@ ${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", {
           setScriptRun(EMPTY_RUN);
           return;
         }
-        setRegen((r) => ({ ...r, workplanes: v.workplanes ?? [] }));
+        setRegen((r) => ({ ...r, workplanes: v.workplanes ?? [], datums: parseDatums(v.datums) }));
         // Error del sandbox / de OCCT / del worker: código + mensaje + stderr ÍNTEGROS (§S2.6).
         const err = v.error && typeof v.error === "object" ? v.error : null;
         const code = err && typeof err.code === "string" ? err.code : "error";
@@ -1497,7 +1505,7 @@ ${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", {
   // ── Handlers de los paneles ─────────────────────────────────────────────────
   const onAdd = useCallback(
     (op: string, afterStepId: string | null, bodyName: string) => {
-      edit(null, (d) => addStep(d, bodyName, defaultStepFor(schema, op, d.tree, bodyName), afterStepId));
+      edit(null, (d) => addStep(d, bodyName, defaultStepFor(schema, op, d.tree, bodyName, afterStepId), afterStepId));
     },
     [edit, schema],
   );
@@ -2366,6 +2374,7 @@ ${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", {
         url={cadRefs.viewer ? cadRefs.viewer.url : dxfPicking ? regen.url : pickReady ? pick.url : viewerOnRollback ? rollbackPreview.url : proposalPreviewReady ? proposalPreview.url : regen.url}
         meshIndexUrl={cadRefs.viewer ? cadRefs.viewer.meshIndexUrl : dxfPicking ? regen.meshIndexUrl : pickReady ? pick.meshIndexUrl : viewerOnRollback ? rollbackPreview.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
         workplanes={cadRefs.viewer ? cadRefs.viewer.workplanes : dxfPicking ? regen.workplanes : pickReady ? pick.workplanes : viewerOnRollback ? rollbackPreview.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
+        datums={cadRefs.viewer || (!dxfPicking && (pickReady || viewerOnRollback || proposalPreviewReady)) ? undefined : regen.datums}
         active={active && stage === "design" && view !== "code"}
         height="100%"
         highlight={dxfPicking ? dxfHighlight : faceSelect && faceHighlight ? faceHighlight : highlight}

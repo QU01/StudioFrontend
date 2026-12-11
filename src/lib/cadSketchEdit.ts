@@ -31,6 +31,7 @@ import {
   newId,
   pointOf,
   scale,
+  splineSamples,
   splitRef,
   sub,
   type ConstraintKind,
@@ -63,7 +64,7 @@ export interface Guide {
 }
 
 /** Restricciones automáticas al soltar un punto con un enganche. */
-function snapConstraints(snap: Snap | null, pointRef: string): SkConstraint[] {
+export function snapConstraints(snap: Snap | null, pointRef: string): SkConstraint[] {
   if (!snap) return [];
   if (snap.ref && (snap.kind === "endpoint" || snap.kind === "center" || snap.kind === "origin")) return [{ kind: "coincident", refs: [pointRef, snap.ref] }];
   if (snap.entity && snap.kind === "midpoint") return [{ kind: "midpoint", refs: [pointRef, snap.entity] }];
@@ -72,7 +73,7 @@ function snapConstraints(snap: Snap | null, pointRef: string): SkConstraint[] {
 }
 
 /** Horizontal/vertical automática de una línea casi alineada (tolerancia angular). */
-function hvConstraint(id: string, a: P2, b: P2, tolDeg = 0.5): SkConstraint[] {
+export function hvConstraint(id: string, a: P2, b: P2, tolDeg = 0.5): SkConstraint[] {
   const d = sub(b, a);
   if (len(d) < EPS) return [];
   const ang = Math.abs((Math.atan2(d[1], d[0]) * 180) / Math.PI);
@@ -400,6 +401,10 @@ export function dimensionFor(m: SketchModel, refs: string[], place?: P2): SkDime
     const e = entityById(m, a);
     if (e?.kind === "circle") return mk("diameter", [a]);
     if (e?.kind === "arc") return mk("radius", [a]);
+    if (e?.kind === "ellipse") {
+      const hasMajor = m.dimensions.some((d) => d.kind === "distance" && d.refs.includes(`${a}.center`) && d.refs.includes(`${a}.start`));
+      return hasMajor ? mk("radius", [a]) : mk("distance", [`${a}.center`, `${a}.start`]);
+    }
     return null;
   }
   if (refs.length !== 2 || a === b) return null;
@@ -475,6 +480,16 @@ export function constraintFor(m: SketchModel, kind: ConstraintKind, refs: string
       return refs.length === 1 && a !== "origin" && !["axis_x", "axis_y"].includes(a) ? { kind, refs: [a] } : null;
     case "midpoint":
       return refs.length === 2 && P(a) && L(b) ? { kind, refs: [a, b] } : refs.length === 2 && P(b) && L(a) ? { kind, refs: [b, a] } : null;
+    case "collinear": {
+      // Dos rectas (una puede ser un eje): la primera que no es un eje manda la portadora.
+      if (refs.length !== 2 || !L(a) || !L(b) || a === b) return null;
+      const axis = (r: string) => r === "axis_x" || r === "axis_y";
+      if (axis(a) && axis(b)) return null;
+      return { kind, refs: axis(b) ? [b, a] : [a, b] };
+    }
+    case "pattern_linear":
+    case "pattern_circular":
+      return null; // las crean los patrones (lib/cadSketchTools), no se eligen a mano
   }
 }
 
@@ -503,7 +518,7 @@ export function toggleConstruction(m: SketchModel, ids: ReadonlySet<string>): Sk
  */
 export function trim(m: SketchModel, id: string, q: P2): SketchModel | null {
   const e = entityById(m, id);
-  if (!e || e.kind === "point" || e.kind === "spline" || e.fixed) return null;
+  if (!e || e.kind === "point" || e.kind === "spline" || e.kind === "ellipse" || e.fixed) return null;
   const others = m.entities.filter((o) => o.id !== id && o.kind !== "point");
   const cuts = others.flatMap((o) => intersections(e, o));
   if (e.kind === "line") {
@@ -699,14 +714,16 @@ function carrierHits(a: SkEntity, b: SkEntity): P2[] {
  * (recta) o concéntrica (arco, círculo) con su original.
  */
 export function offset(m: SketchModel, ids: readonly string[], d: number, toward?: P2): Created {
-  const src = ids.map((id) => entityById(m, id)).filter((e): e is SkEntity => !!e && e.kind !== "point" && e.kind !== "spline");
-  if (!src.length || Math.abs(d) < EPS) return { model: m, ids: [] };
+  const all = ids.map((id) => entityById(m, id)).filter((e): e is SkEntity => !!e && e.kind !== "point" && e.kind !== "ellipse");
+  const src = all.filter((e) => e.kind !== "spline");
+  const splines = all.filter((e) => e.kind === "spline" && (e.pts?.length ?? 0) >= 2);
+  if (!all.length || Math.abs(d) < EPS) return { model: m, ids: [] };
   const taken = new Set<string>();
   const out: SkEntity[] = [];
   const cs: SkConstraint[] = [];
   let dimPair: [SkEntity, SkEntity] | null = null;
   const fresh = (kind: string): string => {
-    const id = newId(m, kind === "line" ? "l" : kind === "arc" ? "a" : "c", taken);
+    const id = newId(m, kind === "line" ? "l" : kind === "arc" ? "a" : kind === "spline" ? "s" : "c", taken);
     taken.add(id);
     return id;
   };
@@ -773,10 +790,74 @@ export function offset(m: SketchModel, ids: readonly string[], d: number, toward
     cs.push({ kind: "concentric", refs: [e.id, n.id] });
   }
 
+  // Splines: copia por sus puntos (y los de mitad de vano) desplazados sobre la normal de la curva.
+  for (const e of splines) {
+    const pts = offsetSplinePoints(e.pts!, d, toward);
+    if (pts) out.push({ id: fresh("spline"), kind: "spline", pts });
+  }
+
   const res = withAdded(m, out, cs);
   const dp = dimPair as [SkEntity, SkEntity] | null;
   if (dp) res.model.dimensions.push({ kind: "distance", refs: [dp[0].id, dp[1].id], value: Math.abs(d) });
   return res;
+}
+
+/**
+ * Puntos de una spline equidistante a `d` de la que pasa por `pts` (Catmull-Rom del cliente): se
+ * muestrea la curva, se desplaza cada muestra sobre su normal y se interpola por las muestras que
+ * caen en los puntos originales y en los octavos de cada vano (8(n − 1) + 1 puntos, menos si no caben
+ * en los 500 de una spline). Lado: el de `toward` respecto
+ * al punto más cercano de la curva; sin `toward`, `d` > 0 = izquierda del recorrido. Es una
+ * APROXIMACIÓN (la equidistante de una spline no es una spline): su error frente a la equidistante
+ * exacta lo mide `cadSketchTools.check.ts`. Si `|d|` supera el radio de curvatura la copia se pliega
+ * (no se detecta). null si sale degenerada.
+ */
+/**
+ * Tangente (sin normalizar) de una polilínea muestreada en su muestra `i`, con la diferencia para
+ * PASO DESIGUAL: en las uniones de vanos de Catmull-Rom las muestras de cada lado no están igual de
+ * separadas y la diferencia centrada simple daba la tangente con error de primer orden.
+ */
+export function curveTangent(smp: readonly P2[], i: number): P2 {
+  if (i <= 0) return sub(smp[1], smp[0]);
+  if (i >= smp.length - 1) return sub(smp[smp.length - 1], smp[smp.length - 2]);
+  const u1 = sub(smp[i], smp[i - 1]);
+  const u2 = sub(smp[i + 1], smp[i]);
+  const h1 = len(u1) || 1;
+  const h2 = len(u2) || 1;
+  return add(scale(u1, h2 / h1), scale(u2, h1 / h2));
+}
+
+export function offsetSplinePoints(pts: readonly P2[], d: number, toward?: P2): P2[] | null {
+  if (pts.length < 2) return null;
+  const per = 48;
+  const smp = pts.length === 2 ? [pts[0], pts[1]] : splineSamples([...pts], per);
+  const normal = (i: number): P2 => {
+    const u = unitOf(curveTangent(smp, i));
+    return [-u[1], u[0]];
+  };
+  let s = d;
+  if (toward) {
+    let bi = 0;
+    let bd = Infinity;
+    smp.forEach((p, i) => {
+      const dd = dist(p, toward);
+      if (dd < bd) {
+        bd = dd;
+        bi = i;
+      }
+    });
+    s = Math.abs(d) * (dot(normal(bi), sub(toward, smp[bi])) >= 0 ? 1 : -1);
+  }
+  const off = smp.map((p, i) => add(p, scale(normal(i), s)));
+  if (pts.length === 2) return off;
+  // Puntos por vano de la copia: 8 (con 2 el error era del 9,9 % de la distancia y con 4 del 2,5 %;
+  // con 8, 0,73 %: cadSketchTools.check) mientras quepan en los 500 puntos de una spline.
+  const perSpan = Math.max(1, Math.min(8, Math.floor(499 / (pts.length - 1))));
+  const out: P2[] = [];
+  for (let k = 0; k + 1 < pts.length; k++) for (let j = 0; j < perSpan; j++) out.push(off[k * per + Math.round((j * per) / perSpan)]);
+  out.push(off[off.length - 1]);
+  const clean = out.filter((p, i) => i === 0 || dist(p, out[i - 1]) > EPS);
+  return clean.length >= 2 ? clean : null;
 }
 
 // ── Simetría ──────────────────────────────────────────────────────────────────────
@@ -800,7 +881,7 @@ export function mirror(m: SketchModel, ids: readonly string[], axis: string): Cr
   for (const id of ids) {
     const e = entityById(m, id);
     if (!e || id === axis) continue;
-    const nid = newId(m, e.kind === "line" ? "l" : e.kind === "arc" ? "a" : e.kind === "circle" ? "c" : e.kind === "spline" ? "s" : "p", taken);
+    const nid = newId(m, e.kind === "line" ? "l" : e.kind === "arc" ? "a" : e.kind === "circle" ? "c" : e.kind === "spline" ? "s" : e.kind === "ellipse" ? "e" : "p", taken);
     taken.add(nid);
     let n: SkEntity;
     switch (e.kind) {
@@ -828,6 +909,11 @@ export function mirror(m: SketchModel, ids: readonly string[], axis: string): Cr
       case "spline":
         n = { id: nid, kind: "spline", pts: (e.pts ?? []).map(R) };
         cs.push({ kind: "symmetric", refs: [`${id}.start`, `${nid}.start`, axis] }, { kind: "symmetric", refs: [`${id}.end`, `${nid}.end`, axis] });
+        break;
+      case "ellipse":
+        // Centro y vértice mayor simétricos; el semieje menor, igual (`equal` entre elipses).
+        n = { id: nid, kind: "ellipse", c: R(e.c!), a: R(e.a!), r: e.r! };
+        cs.push({ kind: "symmetric", refs: [`${id}.center`, `${nid}.center`, axis] }, { kind: "symmetric", refs: [`${id}.start`, `${nid}.start`, axis] }, { kind: "equal", refs: [id, nid] });
         break;
     }
     if (e.construction) n.construction = true;

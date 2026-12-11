@@ -16,7 +16,7 @@ import { circleThrough, endTangent, samePoint, segmentsIntersect, tangentArc, ty
 import { contourPoints, segEnds } from "./cadDimensions";
 
 export type P2 = [number, number];
-export type EntityKind = "point" | "line" | "circle" | "arc" | "spline";
+export type EntityKind = "point" | "line" | "circle" | "arc" | "spline" | "ellipse";
 
 export interface SkEntity {
   id: string;
@@ -28,6 +28,7 @@ export interface SkEntity {
   a?: P2;
   b?: P2;
   c?: P2;
+  /** Radio (círculo) o semieje menor (elipse: `c` centro, `a` vértice del semieje mayor). */
   r?: number;
   pts?: P2[];
   /** Arista del modelo de la que sale una proyección (`{selector}` o `{fp}`, nunca un índice). */
@@ -68,9 +69,14 @@ export interface CurveTag {
 
 export type ConstraintKind =
   | "coincident" | "horizontal" | "vertical" | "parallel" | "perpendicular" | "tangent" | "equal"
-  | "concentric" | "symmetric" | "fix" | "midpoint";
+  | "concentric" | "symmetric" | "fix" | "midpoint"
+  // Herramientas de BOCETO-EXTRA: dos rectas en la misma portadora, y las copias de un patrón
+  // (`[original, copia, dir.start, dir.end]` con `value` = múltiplo del paso; `[original, copia,
+  // centro]` con `value` = giro en grados, antihorario).
+  | "collinear" | "pattern_linear" | "pattern_circular";
 export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
   "coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal", "concentric", "symmetric", "fix", "midpoint",
+  "collinear", "pattern_linear", "pattern_circular",
 ];
 
 export interface SkConstraint {
@@ -191,9 +197,31 @@ export function splineSamples(pts: P2[], perSpan?: number): P2[] {
   return out;
 }
 
+/** Muestras de la vista previa de una elipse: con 96 el polígono se separa de la curva exacta menos
+ * de un 0,06 % del semieje mayor (medido en `backend/validation/cad_convencional/ellipse_probe.py`). */
+export const ELLIPSE_SAMPLES = 96;
+
+/** Semiejes y giro (radianes) de una elipse (`c`, vértice mayor `a`, semieje menor `r`). */
+export function ellipseAxes(e: Pick<SkEntity, "a" | "c" | "r">): { c: P2; major: number; minor: number; angle: number } {
+  const d = sub(e.a!, e.c!);
+  return { c: e.c!, major: len(d), minor: e.r!, angle: Math.atan2(d[1], d[0]) };
+}
+
+/** Punto de parámetro `t` de una elipse. */
+export function ellipsePoint(e: Pick<SkEntity, "a" | "c" | "r">, t: number): P2 {
+  const { c, major, minor, angle } = ellipseAxes(e);
+  const x = major * Math.cos(t);
+  const y = minor * Math.sin(t);
+  return [c[0] + x * Math.cos(angle) - y * Math.sin(angle), c[1] + x * Math.sin(angle) + y * Math.cos(angle)];
+}
+
 /** Polilínea que dibuja una entidad (los círculos cerrados, con el primer punto repetido). */
 export function entitySamples(e: SkEntity, n = 48): P2[] {
   switch (e.kind) {
+    case "ellipse": {
+      const k = Math.max(n, ELLIPSE_SAMPLES);
+      return Array.from({ length: k + 1 }, (_, i) => (i === k ? ellipsePoint(e, 0) : ellipsePoint(e, (2 * Math.PI * i) / k)));
+    }
     case "point":
       return [e.p!];
     case "line":
@@ -308,6 +336,8 @@ export const SUBREFS: Record<EntityKind, readonly string[]> = {
   arc: ["start", "end", "center"],
   circle: ["center"],
   spline: ["start", "end"],
+  // `start` de una elipse = el vértice del semieje mayor (`a`).
+  ellipse: ["center", "start"],
 };
 
 export function splitRef(ref: string): { id: string; sub: string | null } {
@@ -322,7 +352,8 @@ export function pointOf(m: SketchModel, ref: string): P2 | null {
   const e = entityById(m, id);
   if (!e) return null;
   if (e.kind === "point" && !s) return e.p!;
-  if (s === "center" && (e.kind === "circle" || e.kind === "arc")) return e.c!;
+  if (s === "center" && (e.kind === "circle" || e.kind === "arc" || e.kind === "ellipse")) return e.c!;
+  if (s === "start" && e.kind === "ellipse") return e.a!;
   if (s === "start") return e.kind === "spline" ? (e.pts ?? [])[0] ?? null : e.kind === "line" || e.kind === "arc" ? e.a! : null;
   if (s === "end") return e.kind === "spline" ? (e.pts ?? [])[(e.pts ?? []).length - 1] ?? null : e.kind === "line" || e.kind === "arc" ? e.b! : null;
   return null;
@@ -425,6 +456,9 @@ export function measureDimension(m: SketchModel, d: SkDimension): number | null 
     }
     case "radius":
     case "diameter": {
+      // En una elipse, `radius` es su semieje menor (el mayor se acota como distancia centro–vértice).
+      const el = r0 ? entityById(m, r0) : undefined;
+      if (el?.kind === "ellipse") return d.kind === "radius" ? el.r! : null;
       const c = r0 ? circleOf(m, r0) : null;
       return c ? (d.kind === "radius" ? c.r : 2 * c.r) : null;
     }
@@ -470,9 +504,11 @@ export interface ContourSegment {
 
 export type SketchContourOut =
   | { kind: "path"; start: P2; segments: ContourSegment[]; closed: boolean }
-  | { kind: "circle"; center: P2; radius: number; closed: true };
+  | { kind: "circle"; center: P2; radius: number; closed: true }
+  /** Elipse completa: semieje mayor `radius`, menor `minor_radius` y giro `angle` en grados. */
+  | { kind: "ellipse"; center: P2; radius: number; minor_radius: number; angle: number; closed: true };
 
-export type ContourProblemKind = "abierto" | "ramificado" | "cruce" | "isla" | "vacio" | "demasiados";
+export type ContourProblemKind = "abierto" | "ramificado" | "cruce" | "isla" | "vacio" | "demasiados" | "elipse";
 
 export interface ContourProblem {
   kind: ContourProblemKind;
@@ -525,6 +561,11 @@ function insidePoly(p: P2, poly: P2[]): boolean {
 /** Polilínea muestreada de un contorno (sin repetir el primer punto al final). */
 export function contourPolygon(c: SketchContourOut): P2[] {
   if (c.kind === "circle") return entitySamples({ id: "_", kind: "circle", c: c.center, r: c.radius }, 48).slice(0, -1);
+  if (c.kind === "ellipse") {
+    const t = (c.angle * Math.PI) / 180;
+    const a: P2 = [c.center[0] + c.radius * Math.cos(t), c.center[1] + c.radius * Math.sin(t)];
+    return entitySamples({ id: "_", kind: "ellipse", c: c.center, a, r: c.minor_radius }).slice(0, -1);
+  }
   const out: P2[] = [c.start];
   let cur = c.start;
   for (const s of c.segments) {
@@ -558,12 +599,19 @@ export function sketchContours(m: SketchModel): { contours: SketchContourOut[]; 
     if (e.kind === "circle") {
       contours.push({ kind: "circle", center: r6(e.c!), radius: round6(e.r!), closed: true });
       owners.push([e.id]);
+    } else if (e.kind === "ellipse") {
+      const ax = ellipseAxes(e);
+      // Una cota puede dejar el semieje menor más largo que el mayor: el backend rechazaría la
+      // entidad (`boceto_entidad`), así que no se deja finalizar.
+      if (ax.minor > ax.major * (1 + 1e-9)) problems.push({ kind: "elipse", at: e.c, entities: [e.id] });
+      contours.push({ kind: "ellipse", center: r6(e.c!), radius: round6(ax.major), minor_radius: round6(Math.min(ax.minor, ax.major)), angle: round6((ax.angle * 180) / Math.PI), closed: true });
+      owners.push([e.id]);
     }
   }
   // Splines cerradas (primer punto = último): un contorno propio partido en dos tramos.
   const open: SkEntity[] = [];
   for (const e of curves) {
-    if (e.kind === "circle") continue;
+    if (e.kind === "circle" || e.kind === "ellipse") continue;
     const ends = curveEnds(e);
     if (!ends) continue;
     if (e.kind === "spline" && dist(ends[0], ends[1]) <= tol && e.pts!.length >= 4) {
@@ -660,11 +708,13 @@ export function sketchContours(m: SketchModel): { contours: SketchContourOut[]; 
     if (depth >= 2) problems.push({ kind: "isla", at: poly[0], entities: owners[i] });
   });
   if (contours.length > MAX_CONTOURS) problems.push({ kind: "demasiados", entities: [] });
-  // CV-5 · Nervio: sin contornos cerrados y con sólo extremos sueltos, las cadenas de RECTAS abiertas
-  // se guardan como contornos abiertos (`closed: false`), que sólo consume un nervio (el backend lo
-  // comprueba: `boceto_contorno_abierto`). Mezclar abiertos y cerrados sigue siendo un problema.
-  if (contours.length === 0 && open.length > 0 && problems.every((x) => x.kind === "abierto") && open.every((e) => e.kind === "line")) {
-    const chains = openLineChains(open, ends, node, degree, nodes);
+  // CV-5 · Nervio y trayectoria de un barrido: sin contornos cerrados y con sólo extremos sueltos, las
+  // cadenas abiertas (rectas, arcos y splines) se guardan como contornos abiertos (`closed: false`).
+  // Las consume un nervio (sólo rectas: el backend da `nervio_tramos`) o un barrido que nombra el
+  // boceto en `path_sketch` (un solo contorno: `barrido_boceto`); si no, `boceto_contorno_abierto`.
+  // Mezclar abiertos y cerrados sigue siendo un problema.
+  if (contours.length === 0 && open.length > 0 && problems.every((x) => x.kind === "abierto")) {
+    const chains = openChains(open, ends, node, degree, nodes);
     if (chains) return { contours: chains, problems: [] };
   }
   // CV-5 · Taladro: un boceto con sólo puntos (los centros) es válido y no lleva contornos.
@@ -673,10 +723,15 @@ export function sketchContours(m: SketchModel): { contours: SketchContourOut[]; 
   return { contours, problems };
 }
 
-/** Cadenas abiertas de rectas (cada una de un extremo suelto a otro); null si alguna se cierra. */
-function openLineChains(open: SkEntity[], ends: CurveEnd[], node: number[], degree: number[], nodes: P2[]): SketchContourOut[] | null {
+/**
+ * Cadenas abiertas (cada una de un extremo suelto a otro) con rectas, arcos y splines; null si alguna
+ * se cierra. Cada tramo acaba en el nodo compartido (no en el extremo de su entidad, que puede
+ * diferir en la tolerancia): así la cadena es continua tal como la lee el backend.
+ */
+function openChains(open: SkEntity[], ends: CurveEnd[], node: number[], degree: number[], nodes: P2[]): SketchContourOut[] | null {
   const used = new Set<string>();
   const out: SketchContourOut[] = [];
+  const byId = new Map(open.map((e) => [e.id, e]));
   for (let i = 0; i < ends.length; i++) {
     if (degree[node[i]] !== 1 || used.has(ends[i].id)) continue;
     const start = r6(nodes[node[i]]);
@@ -686,7 +741,7 @@ function openLineChains(open: SkEntity[], ends: CurveEnd[], node: number[], degr
       const ce = ends[idx];
       used.add(ce.id);
       const exitIdx = ends.findIndex((x) => x.id === ce.id && x.end !== ce.end);
-      segs.push({ kind: "line", to: r6(nodes[node[exitIdx]]) });
+      segs.push({ ...segmentOf(byId.get(ce.id)!, ce.end), to: r6(nodes[node[exitIdx]]) });
       if (degree[node[exitIdx]] === 1) break;
       const nextIdx = ends.findIndex((x, k) => node[k] === node[exitIdx] && k !== exitIdx);
       if (nextIdx < 0 || used.has(ends[nextIdx].id)) return null;
@@ -780,6 +835,7 @@ export function sketchFromStep(step: Record<string, unknown>): SketchModel | nul
     else if (kind === "circle" && isP2(raw.c) && isNum(raw.r) && raw.r > 0) Object.assign(e, { c: [...raw.c], r: raw.r });
     else if (kind === "arc" && isP2(raw.c) && isP2(raw.a) && isP2(raw.b)) Object.assign(e, { c: [...raw.c], a: [...raw.a], b: [...raw.b] });
     else if (kind === "spline" && Array.isArray(raw.pts) && raw.pts.length >= 2 && raw.pts.every(isP2)) e.pts = (raw.pts as P2[]).map((p) => [p[0], p[1]]);
+    else if (kind === "ellipse" && isP2(raw.c) && isP2(raw.a) && isNum(raw.r) && raw.r > 0 && dist(raw.a, raw.c) > 0) Object.assign(e, { c: [...raw.c], a: [...raw.a], r: raw.r });
     else continue;
     entities.push(e);
   }
@@ -959,7 +1015,7 @@ export function sketchStepFields(m: SketchModel, contours: SketchContourOut[], d
   }));
   return {
     op: "sketch",
-    contours: contours.map((c) => (c.kind === "circle" ? { ...c } : { ...c, segments: c.segments.map((s) => ({ ...s })) })),
+    contours: contours.map((c) => (c.kind === "path" ? { ...c, segments: c.segments.map((s) => ({ ...s })) } : { ...c })),
     entities: ent,
     constraints: m.constraints.map((c) => ({ kind: c.kind, refs: [...c.refs], ...(c.value !== undefined ? { value: c.value } : {}) })),
     dimensions: m.dimensions.map((d) => ({ kind: d.kind, refs: [...d.refs], value: round6(d.value), ...(d.param ? { param: d.param } : d.link ? { link: d.link } : {}) })),

@@ -153,8 +153,12 @@ ok(openC.problems.length === 0 && openC.contours.length === 1 && openC.contours[
   && openC.contours[0].closed === false && openC.contours[0].segments.length === 2, "cadena de rectas abierta: contorno abierto (nervio)");
 const mixed = addLine(addRect(EMPTY_SKETCH, [50, 50], [60, 60]).model, [0, 0], [10, 0]).model;
 ok(sketchContours(mixed).problems.some((p) => p.kind === "abierto"), "abierta junto a un cerrado: problema «abierto»");
+// Trayectoria de un barrido: un arco abierto (o rectas, arcos y splines encadenados) también es un
+// contorno abierto; el nervio sólo admite rectas y eso lo dice el backend (`nervio_tramos`).
 const openArc = addArc3(EMPTY_SKETCH, [0, 0], [5, 5], [10, 0]).model;
-ok(sketchContours(openArc).problems.some((p) => p.kind === "abierto"), "arco abierto: problema «abierto» (el nervio sólo admite rectas)");
+const openArcC = sketchContours(openArc);
+ok(openArcC.problems.length === 0 && openArcC.contours.length === 1 && openArcC.contours[0].closed === false
+  && openArcC.contours[0].kind === "path" && openArcC.contours[0].segments[0].kind === "arc", "arco abierto: contorno abierto con su tramo arc");
 const pointsOnly: typeof EMPTY_SKETCH = { ...EMPTY_SKETCH, entities: [{ id: "p1", kind: "point", p: [3, 4] }] };
 ok(sketchContours(pointsOnly).problems.length === 0 && sketchContours(pointsOnly).contours.length === 0, "boceto de sólo puntos: válido (taladro)");
 let island = addRect(EMPTY_SKETCH, [0, 0], [100, 100]).model;

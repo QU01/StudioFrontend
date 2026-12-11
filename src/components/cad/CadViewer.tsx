@@ -59,6 +59,8 @@ import { ViewCube, type CubeView, type Quat } from "./ViewCube";
 import { buildSectionGroup, capSources, disposeSectionGroup, sectionCoordinate, sectionPlane, DEFAULT_SECTION, type CadSection } from "./cadSection";
 import { CadViewerHud, HUD_PLANES, type HudPlane } from "./CadViewerHud";
 import { sketchFillMesh } from "./viewer/sketchFill";
+import { useDatumOverlay } from "./viewer/datumOverlay";
+import type { CadDatum } from "@/lib/cadTransform";
 import { applyDisplay, applyNavigation, disposeModes, faceNormal, flyAlong, flyToPlane, setProjection, syncOrtho, viewCamera } from "./viewer/cadViewerModes";
 import { mouseMapping, type DisplayMode, type NavPreset, type LeftDrag, type Projection } from "@/lib/cadNavigation";
 import type { SketchWire } from "@/lib/cadSketch";
@@ -99,6 +101,8 @@ export interface CadViewerProps {
   /** false mientras la vista CAD está oculta: no se inicializa WebGL ni se renderiza. */
   active: boolean;
   workplanes?: CadWorkplane[];
+  /** Ejes y puntos de referencia evaluados por el worker (`cad.datums`). */
+  datums?: CadDatum[];
   height?: string;
   highlight?: CadViewerHighlight | null;
   /** Regeneración en curso: se conserva la malla anterior bajo el overlay. */
@@ -222,6 +226,7 @@ const HOVER_THROTTLE_MS = 90;
 const WORK_PLANES = HUD_PLANES.map((p) => ({ ...p, fallback: ({ XY: "dodgerblue", XZ: "seagreen", YZ: "orange" } as const)[p.name] }));
 type WorkPlaneName = HudPlane;
 const NO_WORKPLANES: CadWorkplane[] = [];
+const NO_DATUMS: CadDatum[] = [];
 const NO_SKETCHES: SketchWire[] = [];
 const IDENTITY_QUAT: Quat = [0, 0, 0, 1];
 
@@ -1052,6 +1057,7 @@ export function CadViewer({
   active,
   height: viewerHeight = "100%",
   workplanes = NO_WORKPLANES,
+  datums = NO_DATUMS,
   highlight = null,
   regenerating = false,
   elapsedS = 0,
@@ -1258,6 +1264,9 @@ export function CadViewer({
   useEffect(() => {
     setDesignPlaneVisibility(stRef.current, showWorkplanes);
   }, [showWorkplanes, workplanes, active]);
+
+  const getScene = useCallback(() => stRef.current.scene, []);
+  useDatumOverlay(getScene, datums, loaded?.box, showWorkplanes, active);
 
   // ── Efecto 3 `[meshIndexUrl]`: mesh_index.json (rangos de triángulos por cara) ─
   useEffect(() => {

@@ -18,6 +18,7 @@ import {
   blankDecisionCriterionValues,
   blankDecisionDatumValues,
   blankDecisionValues,
+  fieldDomId,
   newRowKey,
   type DecisionAlternativeRow,
   type DecisionAlternativeValues,
@@ -259,6 +260,8 @@ export function FormDecisionsSection({ form, onChange, errors, preserved }: Sect
             <RowTable
               nested
               title={d("data")}
+              // Un hallazgo sobre un dato que ya no existe lleva a la lista (`locateField`: subfila de la alternativa, `datos`).
+              addId={fieldDomId("decisions", ar.key, "datos")}
               itemLabel={d("datum")}
               itemsLabel={d("dataItems")}
               rows={a.datos}
@@ -319,6 +322,7 @@ export function FormDecisionsSection({ form, onChange, errors, preserved }: Sect
         <RowTable
           nested
           title={d("criteria")}
+          addId={fieldDomId("decisions", row.key, "criterios")}
           itemLabel={d("criterion")}
           itemsLabel={d("criteriaItems")}
           rows={criteria}
@@ -335,6 +339,7 @@ export function FormDecisionsSection({ form, onChange, errors, preserved }: Sect
         <RowTable
           nested
           title={d("alternatives")}
+          addId={fieldDomId("decisions", row.key, "alternativas")}
           itemLabel={d("alternative")}
           itemsLabel={d("alternativesItems")}
           rows={v.alternativas}

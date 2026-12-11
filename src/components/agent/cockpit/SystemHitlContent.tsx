@@ -37,7 +37,17 @@ import { useEffect, type ReactNode } from "react";
 
 import { Badge, Notice, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
-import { riskModeChange, unreadableDraftBlocks, unreadableMultipointHitl, type DraftReviewBlock } from "@/lib/systemsModel";
+import {
+  readHitlChangeImpact,
+  readHitlChangeRefs,
+  riskModeChange,
+  unreadableChangeProposal,
+  unreadableDraftBlocks,
+  unreadableMultipointHitl,
+  type DraftReviewBlock,
+  type HitlChangeImpact,
+  type HitlChangeRef,
+} from "@/lib/systemsModel";
 import { agentMeta } from "../agentMeta";
 import { DiffView, type DiffSection } from "./DiffView";
 import { readEditSections } from "./EditHitlContent";
@@ -202,7 +212,9 @@ export function systemHitlBlockedReason(payload: unknown, t: Translate, tool: st
   if (tool === CHANGE_TOOL) {
     // Claves del payload de 25-14: sin solicitud ni impacto del servidor no hay nada que decidir.
     if (!asString(p.cr_id).trim() || !asString(p.ref).trim() || !asString(p.titulo).trim()) return unreadable;
-    if (!readChangeImpact(p.impacto)) return unreadable;
+    // D-532 (FE-WR-04, D-115): `ref_ids` no vacío y legible entero, impacto con su forma mínima y cada fila
+    // de `resultados` legible; si no, nace bloqueada. Mismo predicado que `ChangeProposeBody`.
+    if (unreadableChangeProposal(p) !== null) return unreadable;
     if (p.blocking === true) return t("agent.systemEdit.blocked");
     return null;
   }
@@ -744,64 +756,14 @@ function RiskBody({ p, payload, t }: { p: Record<string, unknown>; payload: unkn
 
 // ── Rama `system_change_propose` (25-17; SYS-68, D-497, D-498, D-519) ──────────────────
 
-interface ChangeRef {
-  seccion: string;
-  id: string;
-}
+// Los lectores (`readHitlChangeRefs`, `readHitlChangeImpact`) y el predicado de legibilidad
+// (`unreadableChangeProposal`, D-532) viven en `systemsModel.ts` (25-26): la puerta y el cuerpo usan los mismos.
 
-interface ChangeImpactRead {
-  resultados: { seccion: string; id: string; etiqueta: string }[];
-  impacto_ids: unknown[];
-  elementos_nuevos: ChangeRef[];
-  ambiguos: ChangeRef[];
-  impacto_incompleto: boolean;
-  truncado: boolean;
-  total: number;
-}
-
-function readChangeRefs(v: unknown): ChangeRef[] {
-  if (!Array.isArray(v)) return [];
-  const out: ChangeRef[] = [];
-  for (const item of v) {
-    const r = asRecord(item);
-    if (r && typeof r.seccion === "string" && typeof r.id === "string") out.push({ seccion: r.seccion, id: r.id });
-  }
-  return out;
-}
-
-/**
- * Impacto de la tarjeta (`changes.impact_union` de 25-14) leído a la defensiva, o `null` si no tiene la forma
- * mínima (`total` numérico, `impacto_ids` y `resultados` como listas): la puerta y el cuerpo usan el mismo
- * predicado, así no pueden divergir.
- */
-function readChangeImpact(v: unknown): ChangeImpactRead | null {
-  const r = asRecord(v);
-  if (!r) return null;
-  const total = asNumber(r.total);
-  if (total === null || !Array.isArray(r.impacto_ids) || !Array.isArray(r.resultados)) return null;
-  const resultados: ChangeImpactRead["resultados"] = [];
-  for (const item of r.resultados) {
-    const row = asRecord(item);
-    if (row && typeof row.seccion === "string" && typeof row.id === "string") {
-      resultados.push({ seccion: row.seccion, id: row.id, etiqueta: asString(row.etiqueta) });
-    }
-  }
-  return {
-    resultados,
-    impacto_ids: r.impacto_ids,
-    elementos_nuevos: readChangeRefs(r.elementos_nuevos),
-    ambiguos: readChangeRefs(r.ambiguos),
-    impacto_incompleto: r.impacto_incompleto === true,
-    truncado: r.truncado === true,
-    total,
-  };
-}
-
-function changeRefText(r: ChangeRef, t: Translate): string {
+function changeRefText(r: HitlChangeRef | HitlChangeImpact["resultados"][number], t: Translate): string {
   return r.seccion === "general" ? t("systems.changes.picker.general") : `${sectionName(r.seccion, t)} · ${r.id}`;
 }
 
-function ChangeRefList({ refs, t }: { refs: ChangeRef[]; t: Translate }) {
+function ChangeRefList({ refs, t }: { refs: HitlChangeRef[]; t: Translate }) {
   return (
     <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 2 }}>
       {refs.map((r, i) => (
@@ -818,8 +780,11 @@ function ChangeProposeBody({ p, payload, t }: { p: Record<string, unknown>; payl
   const ref = asString(p.ref, "—") || "—";
   const descripcion = asString(p.descripcion).trim();
   const informe = asString(p.informe).trim();
-  const refs = readChangeRefs(p.ref_ids);
-  const impacto = readChangeImpact(p.impacto);
+  const refs = readHitlChangeRefs(p.ref_ids);
+  const impacto = readHitlChangeImpact(p.impacto);
+  // D-532: la misma ruta ilegible que bloquea la puerta se enseña en el cuerpo (el impacto sin forma mínima
+  // ya tiene su propio aviso más abajo).
+  const unreadablePath = unreadableChangeProposal(p);
   const counts = { directo: 0, indirecto: 0, potencial: 0 };
   for (const r of impacto?.resultados ?? []) {
     if (r.etiqueta === "directo" || r.etiqueta === "indirecto" || r.etiqueta === "potencial") counts[r.etiqueta] += 1;
@@ -827,6 +792,13 @@ function ChangeProposeBody({ p, payload, t }: { p: Record<string, unknown>; payl
   return (
     <div data-edit-kind="system_change_propose" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <Body>{t("systems.changes.hitl.intro", { id: crId, ref })}</Body>
+      {unreadablePath !== null && unreadablePath !== "impacto" ? (
+        <div data-change-unreadable={unreadablePath}>
+          <Notice tone="err">
+            {t("agent.diff.unreadable")} <span style={monoStyle}>{unreadablePath}</span>
+          </Notice>
+        </div>
+      ) : null}
       <Field label={t("systems.changes.hitl.titleField")}>{asString(p.titulo, "—") || "—"}</Field>
       {descripcion ? <Field label={t("systems.changes.hitl.description")}>{descripcion}</Field> : null}
       <Field label={t("systems.changes.hitl.base")}>

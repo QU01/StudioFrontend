@@ -391,6 +391,10 @@ export const SYSTEM_RULES = [
   "alcance_invalido",
   "alcance_demasiado_grande",
   "riesgo_aceptado_incompleto",
+  // Cierre de huecos de la fase 25 (25-24, 25-25): nombre que sólo difiere en mayúsculas (D-524) y
+  // aprobación con impacto incompleto o ambiguo sin riesgo aceptado (D-526).
+  "nombre_en_uso",
+  "incertidumbre_sin_aceptar",
   "orden_no_rechazable",
   "orden_no_devolvible",
   "orden_no_reevaluable",
@@ -2476,6 +2480,91 @@ export function unreadableMultipointHitl(payload: unknown): string | null {
   return null;
 }
 
+// ── Tarjeta `system_change_propose` (25-17, 25-26; SYS-68, D-497, D-532, D-115) ─────────
+
+/** Elemento de una solicitud de cambio: sección de la spec e id (`general` para la ficha general). */
+export interface HitlChangeRef {
+  seccion: string;
+  id: string;
+}
+
+/** Impacto de la tarjeta (`changes.impact_union` de 25-14), ya leído. */
+export interface HitlChangeImpact {
+  resultados: { seccion: string; id: string; etiqueta: string }[];
+  impacto_ids: unknown[];
+  elementos_nuevos: HitlChangeRef[];
+  ambiguos: HitlChangeRef[];
+  impacto_incompleto: boolean;
+  truncado: boolean;
+  total: number;
+}
+
+function hitlFiniteNumber(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function readableHitlChangeRef(v: unknown): v is HitlChangeRef & Record<string, unknown> {
+  return isPlainRecord(v) && typeof v.seccion === "string" && typeof v.id === "string";
+}
+
+/** Elementos `{seccion, id}` legibles de una lista; descarta en silencio el resto (lo detecta `unreadableChangeProposal`). */
+export function readHitlChangeRefs(v: unknown): HitlChangeRef[] {
+  if (!Array.isArray(v)) return [];
+  const out: HitlChangeRef[] = [];
+  for (const item of v) {
+    if (readableHitlChangeRef(item)) out.push({ seccion: item.seccion, id: item.id });
+  }
+  return out;
+}
+
+/**
+ * Impacto de la tarjeta (`changes.impact_union` de 25-14) leído a la defensiva, o `null` si no tiene la forma
+ * mínima (`total` numérico, `impacto_ids` y `resultados` como listas): la puerta y el cuerpo usan el mismo
+ * predicado, así no pueden divergir. Movido tal cual desde `SystemHitlContent.tsx` (25-26).
+ */
+export function readHitlChangeImpact(v: unknown): HitlChangeImpact | null {
+  if (!isPlainRecord(v)) return null;
+  const total = hitlFiniteNumber(v.total);
+  if (total === null || !Array.isArray(v.impacto_ids) || !Array.isArray(v.resultados)) return null;
+  const resultados: HitlChangeImpact["resultados"] = [];
+  for (const item of v.resultados) {
+    if (readableHitlChangeRef(item)) {
+      resultados.push({ seccion: item.seccion, id: item.id, etiqueta: typeof item.etiqueta === "string" ? item.etiqueta : "" });
+    }
+  }
+  return {
+    resultados,
+    impacto_ids: v.impacto_ids,
+    elementos_nuevos: readHitlChangeRefs(v.elementos_nuevos),
+    ambiguos: readHitlChangeRefs(v.ambiguos),
+    impacto_incompleto: v.impacto_incompleto === true,
+    truncado: v.truncado === true,
+    total,
+  };
+}
+
+/**
+ * Primera ruta ilegible de la carga de `system_change_propose`, o `null` si se lee entera (D-532, FE-WR-04):
+ * `ref_ids` tiene que ser una lista NO vacía de `{seccion, id}` y cada fila de `impacto.resultados` también.
+ * Los lectores descartan en silencio lo que no leen; este predicado lo convierte en bloqueo, así la persona no
+ * acepta una solicitud con elementos que no ha visto (D-115). Lo comparten la puerta y el cuerpo de la tarjeta.
+ * No mira `cr_id`, `ref` ni `titulo` (la puerta los comprueba aparte). Pura: sin React, i18n ni DOM.
+ */
+export function unreadableChangeProposal(payload: unknown): string | null {
+  const p = isPlainRecord(payload) ? payload : {};
+  const refs = p.ref_ids;
+  if (!Array.isArray(refs) || refs.length === 0) return "ref_ids";
+  for (let i = 0; i < refs.length; i += 1) {
+    if (!readableHitlChangeRef(refs[i])) return `ref_ids[${i}]`;
+  }
+  if (readHitlChangeImpact(p.impacto) === null) return "impacto";
+  const rows = (p.impacto as Record<string, unknown>).resultados as unknown[];
+  for (let i = 0; i < rows.length; i += 1) {
+    if (!readableHitlChangeRef(rows[i])) return `impacto.resultados[${i}]`;
+  }
+  return null;
+}
+
 /** Cambio de modos de una propuesta `system_risk_propose` (23-14, FE-CR-01). */
 export type RiskModeChange =
   | { kind: "absent" }
@@ -3749,4 +3838,34 @@ export const PUBLISH_GATE_CODES = Object.keys(PUBLISH_GATE_KEYS) as PublishGateC
 /** Clave `systems.publishGate.*` de una regla de la puerta; `null` para cualquier otra. */
 export function publishGateMessageKey(code: string | null | undefined): string | null {
   return code && Object.hasOwn(PUBLISH_GATE_KEYS, code) ? PUBLISH_GATE_KEYS[code as PublishGateCode] : null;
+}
+
+// D-531 (FE-WR-01): «Publicar» bajo una orden de cambio sólo con el borrador guardado y contrastado.
+
+/** Motivo por el que la publicación bajo una orden no puede salir todavía (D-531). */
+export type OrderPublishBlock = "noDraft" | "otherBase" | "unsaved" | "contrastStale";
+
+/**
+ * Motivo por el que «Publicar» bajo una orden acabaría en un 409 de la puerta P4b, o `null` si puede salir
+ * (D-531). Prioridad fija: sin borrador guardado, borrador sobre otra base, cambios sin guardar y contraste
+ * obsoleto tras el último guardado. «Otra base» sólo cuando el borrador declara su base y no es la efectiva
+ * de la orden. La autoridad sigue en el servidor: esto sólo evita ofrecer un acto que no puede salir bien.
+ */
+export function orderPublishBlock(s: {
+  dirty: boolean;
+  contrastStale: boolean;
+  hasSavedDraft: boolean;
+  draftBase: string | null;
+  effectiveBase: string;
+}): OrderPublishBlock | null {
+  if (!s.hasSavedDraft) return "noDraft";
+  if (s.draftBase !== null && s.draftBase !== s.effectiveBase) return "otherBase";
+  if (s.dirty) return "unsaved";
+  if (s.contrastStale) return "contrastStale";
+  return null;
+}
+
+/** Clave `systems.changes.orderDraft.publishBlocked.<motivo>` del aviso de la revisión (D-531). */
+export function orderPublishBlockKey(reason: OrderPublishBlock): string {
+  return `systems.changes.orderDraft.publishBlocked.${reason}`;
 }

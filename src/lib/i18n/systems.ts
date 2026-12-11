@@ -212,6 +212,8 @@ const rulesEn = {
   alcance_invalido: "The scope contains an element that cannot be authorised",
   alcance_demasiado_grande: "The scope or the accepted risks exceed the allowed size",
   riesgo_aceptado_incompleto: "An accepted risk needs its description and its justification",
+  nombre_en_uso: "A system with this name already exists with different letter case",
+  incertidumbre_sin_aceptar: "The impact is incomplete or ambiguous: record at least one accepted risk with its justification",
   orden_no_rechazable: "A rejected or published change cannot be rejected",
   orden_no_devolvible: "Only an approved or contrasted order can be returned to review",
   orden_no_reevaluable: "The change order cannot be re-evaluated in its current state",
@@ -2821,6 +2823,14 @@ export const systemsEn = {
       backToOrder: "Back to order {id}",
       fileRequest: "Open Technical management to file a change request",
       openManagement: "Open Technical management",
+      // 25-26 (D-531): por qué «Publicar» bajo la orden está deshabilitado en la revisión.
+      publishBlocked: {
+        noDraft: "Publishing is disabled: order {id} has no saved draft. Save the order draft and contrast it in Technical management.",
+        otherBase:
+          "Publishing is disabled: the draft of order {id} is on another base than the order. Bring it to the order's base in Technical management.",
+        unsaved: "Publishing is disabled: there are unsaved changes. Save the draft of order {id} and contrast it again in Technical management.",
+        contrastStale: "Publishing is disabled: the last save left the contrast of order {id} out of date. Contrast it again in Technical management.",
+      },
     },
     // 25-19 (D-501): rebase a tres vías del borrador de la orden tras una reevaluación dentro de alcance.
     rebase: {
@@ -4468,6 +4478,8 @@ export const systemsEs: Widen<typeof systemsEn> = {
     alcance_invalido: "El alcance contiene un elemento que no se puede autorizar",
     alcance_demasiado_grande: "El alcance o los riesgos aceptados superan el tamaño permitido",
     riesgo_aceptado_incompleto: "Un riesgo aceptado necesita su descripción y su justificación",
+    nombre_en_uso: "Ya existe un sistema con este nombre escrito con otras mayúsculas",
+    incertidumbre_sin_aceptar: "El impacto está incompleto o es ambiguo: registra al menos un riesgo aceptado con su justificación",
     orden_no_rechazable: "Un cambio rechazado o publicado no se puede rechazar",
     orden_no_devolvible: "Sólo una orden aprobada o contrastada vuelve a revisión",
     orden_no_reevaluable: "La orden de cambio no se puede reevaluar en su estado actual",
@@ -5944,6 +5956,14 @@ export const systemsEs: Widen<typeof systemsEn> = {
       backToOrder: "Volver a la orden {id}",
       fileRequest: "Abrir Gestión técnica para registrar una solicitud de cambio",
       openManagement: "Abrir Gestión técnica",
+      // 25-26 (D-531): por qué «Publicar» bajo la orden está deshabilitado en la revisión.
+      publishBlocked: {
+        noDraft: "No se puede publicar: la orden {id} no tiene borrador guardado. Guarda el borrador de la orden y contrástalo en Gestión técnica.",
+        otherBase:
+          "No se puede publicar: el borrador de la orden {id} está sobre otra base que la orden. Llévalo a la base de la orden en Gestión técnica.",
+        unsaved: "No se puede publicar: hay cambios sin guardar. Guarda el borrador de la orden {id} y vuelve a contrastarlo en Gestión técnica.",
+        contrastStale: "No se puede publicar: el último guardado dejó obsoleto el contraste de la orden {id}. Vuelve a contrastarlo en Gestión técnica.",
+      },
     },
     // 25-19 (D-501): rebase a tres vías del borrador de la orden tras una reevaluación dentro de alcance.
     rebase: {

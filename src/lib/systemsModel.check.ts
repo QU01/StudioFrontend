@@ -121,8 +121,13 @@ import {
   trendSummary,
   unresolvedKeys,
   variantItemRows,
+  orderPublishBlock,
+  orderPublishBlockKey,
+  readHitlChangeImpact,
+  readHitlChangeRefs,
+  unreadableChangeProposal,
 } from "./systemsModel";
-import type { Merge3ResolutionState } from "./systemsModel";
+import type { Merge3ResolutionState, OrderPublishBlock } from "./systemsModel";
 import type {
   DecisionJson,
   MeasureTrend,
@@ -3121,6 +3126,107 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
   }
   assert.equal(publishGateMessageKey("version_existente"), null);
   assert.equal(publishGateMessageKey(null), null);
+}
+
+// 25-26 (D-524, D-526): los códigos nuevos del cierre de huecos tienen texto en las dos tablas.
+{
+  const known = new Set<string>(SYSTEM_RULES);
+  for (const code of ["nombre_en_uso", "incertidumbre_sin_aceptar", "base_inexistente"]) {
+    assert.ok(known.has(code), `falta ${code} en SYSTEM_RULES`);
+    assert.equal(ruleCopyKey(code), `systems.rules.${code}`);
+  }
+  assert.equal(new Set(SYSTEM_RULES).size, SYSTEM_RULES.length, "sin reglas repetidas tras el cierre de la fase 25");
+}
+
+// 25-26 (D-531, FE-WR-01): por qué «Publicar» bajo una orden no puede salir todavía.
+{
+  const clear = { dirty: false, contrastStale: false, hasSavedDraft: true, draftBase: "1.1.0", effectiveBase: "1.1.0" };
+  assert.equal(orderPublishBlock(clear), null);
+  assert.equal(orderPublishBlock({ ...clear, hasSavedDraft: false }), "noDraft");
+  assert.equal(orderPublishBlock({ ...clear, hasSavedDraft: false, dirty: true }), "noDraft", "sin borrador manda aunque haya cambios");
+  assert.equal(orderPublishBlock({ ...clear, effectiveBase: "1.2.0" }), "otherBase");
+  assert.equal(orderPublishBlock({ ...clear, dirty: true }), "unsaved");
+  assert.equal(orderPublishBlock({ ...clear, contrastStale: true }), "contrastStale");
+  assert.equal(
+    orderPublishBlock({ dirty: true, contrastStale: true, hasSavedDraft: false, draftBase: "1.1.0", effectiveBase: "1.2.0" }),
+    "noDraft",
+  );
+  assert.equal(orderPublishBlock({ ...clear, dirty: true, contrastStale: true, effectiveBase: "1.2.0" }), "otherBase");
+  assert.equal(orderPublishBlock({ ...clear, dirty: true, contrastStale: true }), "unsaved");
+  // Sin base del borrador (aún no hay) no hay «otra base».
+  assert.equal(orderPublishBlock({ ...clear, draftBase: null, effectiveBase: "1.2.0" }), null);
+  const reasons: OrderPublishBlock[] = ["noDraft", "otherBase", "unsaved", "contrastStale"];
+  for (const r of reasons) assert.equal(orderPublishBlockKey(r), `systems.changes.orderDraft.publishBlocked.${r}`);
+}
+
+// 25-26 (D-532, FE-WR-04, D-115): la tarjeta `system_change_propose` sólo se acepta si se lee entera.
+{
+  const impacto = {
+    total: 2,
+    impacto_ids: ["requirements:REQ-1", "requirements:REQ-2"],
+    resultados: [
+      { seccion: "requirements", id: "REQ-1", etiqueta: "directo" },
+      { seccion: "requirements", id: "REQ-2", etiqueta: "indirecto" },
+    ],
+    elementos_nuevos: [{ seccion: "requirements", id: "REQ-9" }, { seccion: 1, id: "X" }],
+    ambiguos: [],
+    impacto_incompleto: true,
+  };
+  const payload = {
+    kind: "system_change_propose",
+    cr_id: "CR-001",
+    ref: "1.1.0",
+    titulo: "Cambio",
+    ref_ids: [
+      { seccion: "requirements", id: "REQ-1" },
+      { seccion: "general", id: "general" },
+    ],
+    impacto,
+  };
+  assert.equal(unreadableChangeProposal(payload), null);
+  assert.equal(unreadableChangeProposal({ ...payload, ref_ids: undefined }), "ref_ids");
+  assert.equal(unreadableChangeProposal({ ...payload, ref_ids: "REQ-1" }), "ref_ids");
+  assert.equal(unreadableChangeProposal({ ...payload, ref_ids: [] }), "ref_ids");
+  assert.equal(
+    unreadableChangeProposal({ ...payload, ref_ids: [{ seccion: "requirements", id: "REQ-1" }, { seccion: 3, id: "X" }] }),
+    "ref_ids[1]",
+  );
+  assert.equal(unreadableChangeProposal({ ...payload, ref_ids: [null] }), "ref_ids[0]");
+  assert.equal(unreadableChangeProposal({ ...payload, impacto: { ...impacto, total: "2" } }), "impacto");
+  assert.equal(unreadableChangeProposal({ ...payload, impacto: null }), "impacto");
+  assert.equal(
+    unreadableChangeProposal({ ...payload, impacto: { ...impacto, resultados: [{ seccion: "requirements" }] } }),
+    "impacto.resultados[0]",
+  );
+  assert.equal(
+    unreadableChangeProposal({ ...payload, impacto: { ...impacto, resultados: [impacto.resultados[0], "REQ-2"] } }),
+    "impacto.resultados[1]",
+  );
+  assert.equal(unreadableChangeProposal(null), "ref_ids");
+
+  // Los lectores movidos desde la tarjeta conservan su filtrado y sus valores por defecto.
+  assert.deepEqual(readHitlChangeRefs([{ seccion: "a", id: "1", extra: true }, { seccion: "b" }, 7, null]), [{ seccion: "a", id: "1" }]);
+  assert.deepEqual(readHitlChangeRefs("x"), []);
+  assert.equal(readHitlChangeImpact(null), null);
+  assert.equal(readHitlChangeImpact([]), null);
+  assert.equal(readHitlChangeImpact({ total: 1, impacto_ids: [], resultados: {} }), null);
+  assert.equal(readHitlChangeImpact({ total: Number.NaN, impacto_ids: [], resultados: [] }), null);
+  assert.deepEqual(
+    readHitlChangeImpact({ ...impacto, resultados: [...impacto.resultados, { seccion: "x", id: "y", etiqueta: 4 }, { id: "z" }] }),
+    {
+      resultados: [
+        { seccion: "requirements", id: "REQ-1", etiqueta: "directo" },
+        { seccion: "requirements", id: "REQ-2", etiqueta: "indirecto" },
+        { seccion: "x", id: "y", etiqueta: "" },
+      ],
+      impacto_ids: impacto.impacto_ids,
+      elementos_nuevos: [{ seccion: "requirements", id: "REQ-9" }],
+      ambiguos: [],
+      impacto_incompleto: true,
+      truncado: false,
+      total: 2,
+    },
+  );
 }
 
 console.log("systems-model: OK");

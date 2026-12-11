@@ -1099,6 +1099,41 @@ export const systemsEn = {
     openRef: "Open {ref}",
     noRefs: "No references",
     empty: "This baseline declares no decisions.",
+    // 2.0 (fase 25, D-506..D-509): tabla de alternativas, tipos de dato, efectos y sustitución.
+    table: {
+      title: "Alternatives by criterion",
+      criterion: "Criterion",
+      chosen: "Chosen",
+      unit: "Unit {u}",
+      noUnit: "No unit",
+      weight: "Weight {w}",
+      noWeight: "No weight",
+      deciding: "Deciding criterion",
+      decidingWhy: "Criterion that weighed most:",
+      source: "Source: {s}",
+      noSource: "No source recorded",
+      noValue: "No value",
+      missing: "No datum for this criterion: it reads as unknown.",
+      pending: "Pending datum, agreed anyway because:",
+    },
+    kind: {
+      medido: "Measured",
+      estimado: "Estimated",
+      desconocido: "Unknown",
+      legado: "Legacy rating",
+    },
+    effects: {
+      chosen: "Effects of the chosen alternative",
+      contemplated: "Effects only contemplated",
+      none: "None",
+      noChosen: "No alternative is chosen yet: every effect is only contemplated.",
+    },
+    supersession: {
+      vigente: "In force",
+      sustituida: "Superseded",
+      sustituye: "Supersedes",
+      sustituidaPor: "Superseded by",
+    },
   },
   // 2.0 (fase 20): misión, interesados, escenarios y Matriz de Validación.
   mission: {
@@ -3725,6 +3760,41 @@ export const systemsEs: Widen<typeof systemsEn> = {
     openRef: "Abrir {ref}",
     noRefs: "Sin referencias",
     empty: "Esta baseline no declara ninguna decisión.",
+    // 2.0 (fase 25, D-506..D-509): tabla de alternativas, tipos de dato, efectos y sustitución.
+    table: {
+      title: "Alternativas por criterio",
+      criterion: "Criterio",
+      chosen: "Elegida",
+      unit: "Unidad {u}",
+      noUnit: "Sin unidad",
+      weight: "Peso {w}",
+      noWeight: "Sin peso",
+      deciding: "Criterio determinante",
+      decidingWhy: "Criterio que más pesó:",
+      source: "Fuente: {s}",
+      noSource: "Sin fuente registrada",
+      noValue: "Sin valor",
+      missing: "No hay dato para este criterio: se lee como desconocido.",
+      pending: "Dato pendiente; se acordó igualmente porque:",
+    },
+    kind: {
+      medido: "Medido",
+      estimado: "Estimado",
+      desconocido: "Desconocido",
+      legado: "Valoración heredada",
+    },
+    effects: {
+      chosen: "Efectos de la alternativa elegida",
+      contemplated: "Efectos sólo contemplados",
+      none: "Ninguno",
+      noChosen: "Todavía no hay alternativa elegida: todos los efectos son sólo contemplados.",
+    },
+    supersession: {
+      vigente: "Vigente",
+      sustituida: "Sustituida",
+      sustituye: "Sustituye a",
+      sustituidaPor: "Sustituida por",
+    },
   },
   // 2.0 (fase 20): misión, interesados, escenarios y Matriz de Validación.
   mission: {

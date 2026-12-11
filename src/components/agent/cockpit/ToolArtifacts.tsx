@@ -19,7 +19,7 @@ import { API_BASE } from "@/lib/agent-api";
 import { useCadBlobUrl, CadDownloadButton } from "@/components/cad/CadArtifactDownload";
 import { StlViewer } from "@/components/geometry/StlViewer";
 import { cadArtifactFilename, cadRunArtifactUrl, getCadRun, type CadRunStatus } from "@/lib/cadGenerators";
-import { geometryArtifactUrl, getGeometryStatus, type GeometryInvocation } from "@/lib/geometry";
+import { geometryArtifactUrl, getGeometryStatus, retentionReasonText, type GeometryInvocation } from "@/lib/geometry";
 import { parsearResultado } from "./StructuredValue";
 import { useT } from "@/lib/i18n";
 
@@ -274,7 +274,7 @@ function vistaCad(run: CadRunStatus): RunView {
   return {
     status: run.status,
     artifacts: run.artifacts ?? [],
-    error: run.error ? `${run.error.code ?? ""} ${run.error.message ?? ""}`.trim() : run.reason ?? null,
+    error: run.error ? `${run.error.code ?? ""} ${run.error.message ?? ""}`.trim() : retentionReasonText(run.reason),
     urlOf: (f) => cadRunArtifactUrl(run.invocation_id, f),
   };
 }
@@ -283,7 +283,7 @@ function vistaGeo(runId: string, g: GeometryInvocation): RunView {
   return {
     status: g.status,
     artifacts: g.artifacts ?? [],
-    error: g.error ? String((g.error as { message?: string }).message ?? "") || null : g.reason ?? null,
+    error: g.error ? String((g.error as { message?: string }).message ?? "") || null : retentionReasonText(g.reason),
     urlOf: (f) => geometryArtifactUrl(runId, g.invocation_id, f),
   };
 }

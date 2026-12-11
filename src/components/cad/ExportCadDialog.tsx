@@ -18,6 +18,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { Download, FileBox, MousePointerClick } from "lucide-react";
 import type { CadEstimate, CadRunStatus } from "@/lib/cadGenerators";
 import { cadArtifactFilename, cadRunArtifactUrl, exportCadDraft, getCadEstimate, getCadRun } from "@/lib/cadGenerators";
+import { retentionReasonText } from "@/lib/geometry";
 import { Badge, Notice, ProgressBar, SectionTitle, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { CadDownloadButton } from "./CadArtifactDownload";
@@ -353,7 +354,7 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose, dxfFaces
               <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>{t("cad.export.invocation", { id: run.invocation_id })}</span>
             </div>
 
-            {run.retained && run.reason ? <Notice tone="err">{t("cad.export.retainedBody", { reason: run.reason })}</Notice> : null}
+            {run.retained && retentionReasonText(run.reason) ? <Notice tone="err">{t("cad.export.retainedBody", { reason: retentionReasonText(run.reason) ?? "" })}</Notice> : null}
             {run.status === "error" && runError ? (
               <Notice tone="err">
                 {t("cad.export.failed", { code: runError.code ?? "error", message: runError.message ?? "" })}

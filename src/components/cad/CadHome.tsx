@@ -24,7 +24,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cuboid, Play, Trash2 } from "lucide-react";
-import type { GeometryBackend } from "@/lib/geometry";
+import { retentionReasonText, type GeometryBackend } from "@/lib/geometry";
 import type {
   CadArtifact,
   CadDraftSummary,
@@ -953,7 +953,7 @@ function RunGeneratorDialog({
                 {t("cad.home.runErrorLine", { code: run.error.code ?? "—", message: run.error.message ?? "" })}
               </Notice>
             ) : null}
-            {run.reason ? <Notice tone="warn">{run.reason}</Notice> : null}
+            {retentionReasonText(run.reason) ? <Notice tone="warn">{retentionReasonText(run.reason)}</Notice> : null}
             <span style={labelStyle}>{t("cad.home.runArtifacts")}</span>
             {artifacts.length === 0 ? (
               <span style={{ ...monoStyle, fontSize: "12px" }}>{t("cad.home.runNoArtifacts")}</span>

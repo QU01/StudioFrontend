@@ -18,7 +18,7 @@ import type { CadDraftMaterials, CadSolidInfo } from "@/lib/cadMaterials";
 import { fetchWithAuth, getAccessToken } from "./auth";
 import { API_BASE } from "./api";
 import type { ValidationError } from "./designers";
-import { artifactFilename } from "./geometry";
+import { artifactFilename, type RetentionReason } from "./geometry";
 import type { CadFingerprint, CadRef, CadRefRow } from "./cadRefs";
 
 const CAD_BASE = `${API_BASE}/api/cad-generators`;
@@ -383,7 +383,7 @@ export interface CadRunStatus {
   fidelity?: Record<string, unknown> | null;
   cad?: Record<string, unknown> | null;
   retained?: boolean;
-  reason?: string | null;
+  reason?: RetentionReason | null;
   degraded?: string[] | null;
   error?: CadRunError | null;
   duration_s?: number | null;

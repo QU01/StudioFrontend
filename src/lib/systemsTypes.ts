@@ -1248,7 +1248,11 @@ export type DiffSectionName =
   | "mode_transitions"
   // 2.0, fase 24 (`qse_core.diff`: relaciones por id, contratos por hook)
   | "relations"
-  | "hook_contracts";
+  | "hook_contracts"
+  // 2.0, fase 25 (`qse_core.diff`: paquetes, medidas y variantes por id)
+  | "work_packages"
+  | "measures"
+  | "variants";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */

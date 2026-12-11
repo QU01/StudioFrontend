@@ -42,6 +42,7 @@ import { CfdExtractsPanel } from "./CfdExtractsPanel";
 import { CfdDiagnosticsPanel } from "./CfdDiagnosticsPanel";
 import { CfdRotorResults } from "./CfdRotorResults";
 import { CfdThermalResults } from "./CfdThermalResults";
+import { CfdInductionResults } from "./CfdInductionResults";
 import { CfdTransientResults } from "./CfdTransientResults";
 import { CfdVofResults } from "./CfdVofResults";
 import { CfdTransportResults } from "./CfdTransportResults";
@@ -387,6 +388,7 @@ export function CfdResultsInspector({ runId, report: originalReport, surface, vi
         <>
           <CfdRotorResults report={report} />
           <CfdThermalResults report={report} />
+          <CfdInductionResults report={report} />
           <CfdTransientResults report={report} />
           <CfdVofResults report={report} />
           <CfdTransportResults report={report} />

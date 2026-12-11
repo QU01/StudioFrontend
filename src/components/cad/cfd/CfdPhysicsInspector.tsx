@@ -36,6 +36,8 @@ import { CfdReferenceEditor } from "./CfdReferenceEditor";
 import { CfdRotationPanel } from "./CfdRotationPanel";
 import { CfdPeriodicPanel } from "./CfdPeriodicPanel";
 import { CfdVofPanel } from "./CfdVofPanel";
+import { CfdInductionPanel } from "./CfdInductionPanel";
+import { CfdConductivityPanel } from "./CfdConductivityPanel";
 import { periodicZone } from "@/lib/cfdPeriodic";
 import { wallMotion, type CellZoneInfo } from "@/lib/cfdRotation";
 
@@ -327,6 +329,8 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
       </Block>
 
       {!fluent ? <CfdVofPanel form={form} setForm={setForm} /> : null}
+      {!fluent && !form.system?.multiphase ? <CfdConductivityPanel form={form} setForm={setForm} /> : null}
+      {!fluent && !form.system?.multiphase ? <CfdInductionPanel form={form} setForm={setForm} /> : null}
       {!fluent && !form.system?.multiphase ? <CfdRotationPanel form={form} setForm={setForm} zones={zones} cellZones={cellZones} bodyLength={bodyLength} /> : null}
       {!fluent && !form.system?.multiphase ? <CfdPeriodicPanel form={form} setForm={setForm} zones={zones} /> : null}
 
@@ -369,8 +373,13 @@ export function CfdPhysicsInspector({ engine, zones, form, setForm, selectedZone
               <select data-testid="cfd-compute" value={form.compute ?? "auto"} onChange={(e) => setForm((f) => ({ ...f, compute: e.target.value as CfdCaseForm["compute"] }))} style={small}>
                 <option value="auto">{t("cad.cfd.physics.computeAuto")}</option>
                 <option value="numpy">{t("cad.cfd.physics.computeCpu")}</option>
-                <option value="torch">{t("cad.cfd.physics.computeGpu")}</option>
+                <option value="torch" disabled={!!form.induction}>{t("cad.cfd.physics.computeGpu")}</option>
               </select>
+            </label>
+            <label className="col-span-2 flex flex-col gap-1" title={t("cad.cfd.induction.fastHint")}>
+              <span style={hint}>{t("cad.cfd.induction.fastTitle")}</span>
+              <span style={hint}><input type="checkbox" data-testid="cfd-fast-cpu" checked={(num.jacobian_lag ?? 3) > 1}
+                onChange={(e) => setNum(e.target.checked ? { jacobian_lag: 3, krylov: "native" } : { jacobian_lag: 1, krylov: "scipy" })} /> {t("cad.cfd.induction.fast")}</span>
             </label>
             <NumberField id="num-cfl0" label={t("cad.cfd.physics.cflStart")} value={num.cfl_start} onChange={(v) => setNum({ cfl_start: v ?? NaN })} />
             <NumberField id="num-cflmax" label={t("cad.cfd.physics.cflMax")} value={num.cfl_max} onChange={(v) => setNum({ cfl_max: v ?? NaN })} />

@@ -16,6 +16,7 @@ import { cfdThermalEn, cfdThermalEs } from "./cfdThermal";
 import { cfdTransportEn, cfdTransportEs } from "./cfdTransport";
 import { cfdTransientEn, cfdTransientEs } from "./cfdTransient";
 import { cfdVofEn, cfdVofEs } from "./cfdVof";
+import { cfdInductionEn, cfdInductionEs } from "./cfdInduction";
 import { cfdBatchEn, cfdBatchEs } from "./cfdBatch";
 import { cfdNeuralEn, cfdNeuralEs } from "./cfdNeural";
 import { cfdAdjointEn, cfdAdjointEs } from "./cfdAdjoint";
@@ -31,6 +32,7 @@ export const cfdEn = {
   transport: cfdTransportEn,
   transient: cfdTransientEn,
   vof: cfdVofEn,
+  induction: cfdInductionEn,
   batch: cfdBatchEn,
   neural: cfdNeuralEn,
   adjoint: cfdAdjointEn,
@@ -209,6 +211,7 @@ export const cfdEs: Widen<typeof cfdEn> = {
   transport: cfdTransportEs,
   transient: cfdTransientEs,
   vof: cfdVofEs,
+  induction: cfdInductionEs,
   batch: cfdBatchEs,
   neural: cfdNeuralEs,
   adjoint: cfdAdjointEs,

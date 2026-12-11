@@ -101,6 +101,43 @@ export interface FluidSpec {
   sutherland_T_ref: number;
   sutherland_S: number;
   prandtl: number;
+  /** MHD: conductividad eléctrica del fluido; null o ausente ⇒ no conductor. */
+  electrical_conductivity?: ElectricalConductivitySpec | null;
+}
+
+/** Conductividad eléctrica del fluido. Espejo de `ElectricalConductivitySpec` (contract.py). */
+export interface ElectricalConductivitySpec {
+  model: "constant" | "table" | "saha";
+  /** S/m (constant). */
+  value?: number | null;
+  /** Pares [T (K), σ (S/m)] con T creciente (table). */
+  table?: number[][] | null;
+  interpolation?: "log" | "linear";
+  /** saha: σ = min(preion + σ_Saha(T, p), sigma_max). */
+  preion?: number;
+  ionization_eV?: number;
+  g?: number;
+  km?: number;
+  seed_fraction?: number;
+  sigma_max?: number | null;
+}
+
+export const DEFAULT_CONDUCTIVITY: ElectricalConductivitySpec = { model: "constant", value: 5 };
+
+/** σ del fluido a la temperatura T con la conductividad configurada (Saha: sólo la base de preionización,
+ *  que es lo que manda en frío). NaN si la especificación está incompleta. */
+export function fluidConductivityAt(k: ElectricalConductivitySpec, T: number): number {
+  if (k.model === "constant") return k.value ?? NaN;
+  if (k.model === "saha") return k.preion ?? 1;
+  const rows = k.table ?? [];
+  if (rows.length < 2 || rows.some(r => !Number.isFinite(r[0]) || !Number.isFinite(r[1]))) return NaN;
+  if (T <= rows[0][0]) return rows[0][1];
+  if (T >= rows[rows.length - 1][0]) return rows[rows.length - 1][1];
+  const i = rows.findIndex(r => r[0] > T) - 1;
+  const w = (T - rows[i][0]) / (rows[i + 1][0] - rows[i][0]);
+  if ((k.interpolation ?? "log") === "log" && rows[i][1] > 0 && rows[i + 1][1] > 0)
+    return Math.exp(Math.log(rows[i][1]) + w * (Math.log(rows[i + 1][1]) - Math.log(rows[i][1])));
+  return rows[i][1] + w * (rows[i + 1][1] - rows[i][1]);
 }
 
 export const AIR: FluidSpec = { gamma: 1.4, R: 287.058, viscosity_law: "sutherland", mu: 1.716e-5, sutherland_T_ref: 273.15, sutherland_S: 110.4, prandtl: 0.72 };
@@ -114,6 +151,63 @@ export interface NumericsSpec {
   preconditioning: "auto" | "on" | "off";
   cfl_start: number;
   cfl_max: number;
+  /** CPU: iteraciones que se reutiliza la parte espacial del Jacobiano (ausente ⇒ 3; 1 = recalcular siempre). */
+  jacobian_lag?: number;
+  /** CPU: GMRES propio con CGS2 (ausente ⇒ native) o el de SciPy. */
+  krylov?: "scipy" | "native";
+}
+
+/** Bloque M (MHD): calentamiento por inducción de una bobina exterior. Espejo de `InductionSpec` (contract.py). */
+export interface CfdInductionSpec {
+  current: number;
+  frequency: number;
+  duct_radius: number;
+  coil: { turns: number; radius: number; length: number; center: number; wire_diameter?: number; k_prox?: number; conductor_sigma?: number };
+  axis_origin?: number[];
+  axis_direction?: number[];
+  lorentz_force?: boolean;
+  implicit_feedback?: boolean;
+  stations?: number | null;
+}
+
+/** Punto representativo de la cámara EPIC (a 5 cm, 1 MHz, 250 A, 100 vueltas). La conductividad es del fluido. */
+export const DEFAULT_INDUCTION: CfdInductionSpec = {
+  current: 250,
+  frequency: 1e6,
+  duct_radius: 0.05,
+  coil: { turns: 100, radius: 0.06, length: 0.2, center: 0.25, wire_diameter: 0.004 },
+  axis_origin: [0, 0, 0],
+  axis_direction: [1, 0, 0],
+  lorentz_force: false,
+  implicit_feedback: false,
+};
+
+/** a/δ con la conductividad del fluido a la temperatura de entrada: δ = √(2/(ω μ₀ σ)). NaN si falta algo. */
+export function coldSkinRatio(ind: CfdInductionSpec, k: ElectricalConductivitySpec | null, T: number): number {
+  const sigma = k ? fluidConductivityAt(k, T) : NaN, omega = 2 * Math.PI * ind.frequency;
+  if (!(sigma > 0) || !(omega > 0) || !(ind.duct_radius > 0)) return NaN;
+  return ind.duct_radius / Math.sqrt(2 / (omega * 4e-7 * Math.PI * sigma));
+}
+
+/** Informe de la inducción de una corrida (`report.induction`). */
+export interface InductionReport {
+  gas_power_W: number;
+  gas_power_cells_W: number;
+  deposition_mismatch: number;
+  coil_loss_W: number;
+  coupling_efficiency: number;
+  coil_resistance_ohm: number;
+  wall_field_max_T: number;
+  sigma_min_S_m: number;
+  sigma_max_S_m: number;
+  skin_ratio_min: number;
+  skin_ratio_max: number;
+  core_field_min: number;
+  heating_max_W_m3: number;
+  radial_cells: number;
+  stations: number;
+  T_max_K?: number;
+  model?: Record<string, unknown>;
 }
 
 export interface ConvergenceSpec {
@@ -178,6 +272,8 @@ export interface CfdNativeRequest {
   system?: CfdSystemSpec | null;
   /** Fase 20: gravedad con densidad de operación (presión modificada p − ρ₀ g·x). */
   buoyancy?: { gravity: number[]; operating_density?: number | null } | null;
+  /** Bloque M (MHD): bobina de inducción; null o ausente ⇒ sin inducción. */
+  induction?: CfdInductionSpec | null;
   /** Fase 35: backend numérico; null o ausente ⇒ automático (lo decide el worker). */
   compute?: ComputeSpec | null;
   /** Fase 38: estado inicial; null o ausente ⇒ corriente libre. */
@@ -616,6 +712,8 @@ export interface NativeReport {
   system?: SystemReport;
   /** Fase 19: cargas finales y coeficientes de hélice de cada rotor. */
   rotors?: Record<string, RotorLoads>;
+  /** Bloque M (MHD): potencias y eficiencia de acoplamiento de la bobina. */
+  induction?: InductionReport;
   thermal?: ThermalReport;
   cht?: ChtReport;
   exchanger?: ExchangerReport | null;
@@ -1209,6 +1307,8 @@ export interface CfdCaseForm {
   periodic?: RotationalPeriodicSpec[];
   /** Fase 35: «Cálculo»: automático, CPU o GPU. Ausente ⇒ automático. */
   compute?: ComputeBackend;
+  /** Bloque M (MHD): bobina de inducción; null o ausente ⇒ sin inducción. */
+  induction?: CfdInductionSpec | null;
 }
 
 export function defaultCaseForm(): CfdCaseForm {
@@ -1434,6 +1534,7 @@ export function buildNativeRequest(form: CfdCaseForm, meshRunId: string, zones: 
     snapshot_every: 25,
     snapshot_keep: form.snapshotKeep ?? 3,
     ...(form.compute && form.compute !== "auto" ? { compute: { backend: form.compute } } : {}),
+    ...(form.induction && form.fluid.electrical_conductivity && !form.system?.multiphase ? { induction: form.induction } : {}),
   };
 }
 
@@ -1483,6 +1584,7 @@ export function formFromRequest(req: CfdNativeRequest): CfdCaseForm {
     numerics: { ...base.numerics, ...req.numerics },
     convergence: { ...base.convergence, ...req.convergence },
     compute: req.compute?.backend ?? "auto",
+    induction: req.induction ?? null,
   };
 }
 

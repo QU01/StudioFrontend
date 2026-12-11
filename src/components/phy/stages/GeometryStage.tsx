@@ -333,7 +333,14 @@ export function GeometryStage({
         </Notice>
       ) : null}
 
-      {architecture ? (
+      {architecture?.startsWith("printable-") ? (
+        <Notice tone="info">
+          Geometría imprimible <code style={monoStyle}>{architecture}</code>: una sola pieza
+          construida con PicoGK. El θ del optimizador no la redimensiona; la refrigeración que
+          se indica es la de esta pieza en el punto de la corrida. Validación funcional y
+          liberación de fabricación pendientes.
+        </Notice>
+      ) : architecture ? (
         <Notice tone="info">
           Geometría fija aprobada <code style={monoStyle}>{architecture}</code>: el θ del
           optimizador no la redimensiona y sus resultados térmicos no la validan. Validación

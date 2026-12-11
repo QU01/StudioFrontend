@@ -13,27 +13,33 @@
 //   abrir al montar (`focus`: una orden o el registro de una solicitud).
 // - 25-19 (D-502..D-504): el segmento «Variante» sólo aparece si la spec en pantalla declara un origen propio
 //   (`selfDeclaredOrigin`, espejo de `management.origin_ref`) y pinta `VariantComparison`.
+// - 25-22 (D-510..D-513, D-516, D-520): el segmento «Seguimiento» pinta `TrackingPanel` (RID, paquetes, tendencias y
+//   avisos). El foco `tracking` (llegada desde el rail de gates o el panel de causas) abre este segmento con el RID
+//   resaltado.
 
 import { useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
 import type { SystemSpecJson } from "@/lib/systemsTypes";
 import { ChangesPanel } from "./ChangesPanel";
+import { TrackingPanel } from "./TrackingPanel";
 import { VariantComparison, selfDeclaredOrigin } from "./VariantComparison";
 import { FOCUS_RING } from "./ui";
 
-/** Segmentos de la pestaña; «Variante» sólo con un origen autodeclarado. 25-22 añade el suyo aquí. */
+/** Segmentos de la pestaña; «Variante» sólo con un origen autodeclarado. */
 const SEGMENTS = [
   { id: "changes", labelKey: "systems.management.segments.changes" },
   { id: "variant", labelKey: "systems.management.segments.variant" },
+  { id: "tracking", labelKey: "systems.management.segments.tracking" },
 ] as const;
 
 type SegmentId = (typeof SEGMENTS)[number]["id"];
 
 /**
- * Qué abrir al montar el panel «Cambios» (25-18): una orden concreta (vuelta desde la revisión o desde su
- * borrador) o el formulario de registro (D-521: publicar sin orden sobre una base aprobada).
+ * Qué abrir al montar (25-18, 25-22): una orden concreta (vuelta desde la revisión o desde su borrador), el
+ * formulario de registro (D-521: publicar sin orden sobre una base aprobada) o el segmento «Seguimiento» con un RID
+ * resaltado (D-510: llegada desde un gate bloqueado por un hallazgo).
  */
-export type ManagementFocus = { kind: "order"; crId: string } | { kind: "file" };
+export type ManagementFocus = { kind: "order"; crId: string } | { kind: "file" } | { kind: "tracking"; ridId?: string | null };
 
 export interface ManagementViewProps {
   name: string;
@@ -45,11 +51,14 @@ export interface ManagementViewProps {
   onEditOrderDraft?: (crId: string, baseVersion: string) => void;
   /** Orden o registro que se abre al montar; sólo cuenta en el montaje. */
   focus?: ManagementFocus | null;
+  /** Tras registrar un RID o un paquete en «Seguimiento»: el contenedor puede reevaluar el veredicto. */
+  onTrackingChanged?: () => void;
 }
 
-export function ManagementView({ name, version, spec, onEditOrderDraft, focus = null }: ManagementViewProps) {
+export function ManagementView({ name, version, spec, onEditOrderDraft, focus = null, onTrackingChanged }: ManagementViewProps) {
   const t = useT();
-  const [chosen, setSegment] = useState<SegmentId>("changes");
+  const [chosen, setSegment] = useState<SegmentId>(focus?.kind === "tracking" ? "tracking" : "changes");
+  const focusRidId = focus?.kind === "tracking" ? (focus.ridId ?? null) : null;
   const hasOrigin = selfDeclaredOrigin(spec, name) !== null;
   const visible = SEGMENTS.filter((s) => s.id !== "variant" || hasOrigin);
   // Un segmento que deja de verse (otra versión sin origen) vuelve a «Cambios».
@@ -122,6 +131,18 @@ export function ManagementView({ name, version, spec, onEditOrderDraft, focus = 
       {segment === "variant" ? (
         <div role="tabpanel" aria-label={t("systems.management.segments.variant")}>
           <VariantComparison key={`${name}@${version}`} name={name} version={version} spec={spec} />
+        </div>
+      ) : null}
+      {segment === "tracking" ? (
+        <div role="tabpanel" aria-label={t("systems.management.segments.tracking")}>
+          <TrackingPanel
+            key={`${name}@${version}`}
+            name={name}
+            version={version}
+            spec={spec}
+            focusRidId={focusRidId}
+            onChanged={onTrackingChanged}
+          />
         </div>
       ) : null}
     </div>

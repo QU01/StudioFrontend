@@ -1,10 +1,18 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { pickRender, type RenderLang } from "./lang";
+
+const FALLBACK_TEXT = {
+  es: "No se pudo renderizar este widget",
+  en: "This widget could not be rendered",
+};
 
 interface Props {
   children: ReactNode;
   /** Clave que, al cambiar, reinicia el boundary (p. ej. el id del widget). */
   resetKey?: string;
   fallback?: ReactNode;
+  /** Idioma del texto de fallback (lo pasa el host; por defecto español). */
+  lang?: RenderLang;
 }
 
 interface State {
@@ -36,7 +44,7 @@ export class WidgetErrorBoundary extends Component<Props, State> {
       return (
         this.props.fallback ?? (
           <div className="flex h-full items-center justify-center px-4 text-center text-xs text-red-300">
-            No se pudo renderizar este widget
+            {pickRender(this.props.lang ?? "es", FALLBACK_TEXT)}
           </div>
         )
       );

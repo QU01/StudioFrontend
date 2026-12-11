@@ -44,14 +44,74 @@ export function getAccessToken(): string | null {
   return localStorage.getItem("quasar_access_token");
 }
 
+// ── Generación de autenticación ────────────────────────────────────────────────
+// Identifica "la sesión de login actual" sin guardar ni exponer ningún token: un epoch aleatorio
+// local que rota en cada login/logout (setTokens/clearTokens) y NO en la renovación del access
+// token de la misma cuenta. Sirve para invalidar lo que una identidad anterior dejó pendiente
+// (cola de mensajes, socket, confirmaciones); no es la autoridad del owner — esa la deriva el
+// backend del JWT del handshake.
+const GENERATION_KEY = "quasar_auth_generation";
+const generationListeners = new Set<(generation: string) => void>();
+let storageListenerInstalled = false;
+
+function randomEpoch(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function getAuthGeneration(): string {
+  let current = localStorage.getItem(GENERATION_KEY);
+  if (!current) {
+    current = randomEpoch();
+    localStorage.setItem(GENERATION_KEY, current);
+  }
+  return current;
+}
+
+function rotateAuthGeneration(): void {
+  const next = randomEpoch();
+  localStorage.setItem(GENERATION_KEY, next);
+  notifyGeneration(next);
+}
+
+function notifyGeneration(generation: string): void {
+  for (const listener of [...generationListeners]) listener(generation);
+}
+
+/**
+ * Avisa de un login/logout del mismo proceso y, por el evento `storage`, de los de otra ventana.
+ * Devuelve la función que da de baja el oyente.
+ */
+export function subscribeAuthGeneration(listener: (generation: string) => void): () => void {
+  generationListeners.add(listener);
+  if (!storageListenerInstalled && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    storageListenerInstalled = true;
+    window.addEventListener("storage", (e) => {
+      if ((e as StorageEvent).key !== GENERATION_KEY) return;
+      const generation = localStorage.getItem(GENERATION_KEY);
+      if (generation) notifyGeneration(generation);
+    });
+  }
+  return () => {
+    generationListeners.delete(listener);
+  };
+}
+
 export function setTokens(access: string, refresh: string) {
   localStorage.setItem("quasar_access_token", access);
   localStorage.setItem("quasar_refresh_token", refresh);
+  rotateAuthGeneration();
 }
 
 export function clearTokens() {
   localStorage.removeItem("quasar_access_token");
   localStorage.removeItem("quasar_refresh_token");
+  rotateAuthGeneration();
 }
 
 /**
@@ -98,6 +158,14 @@ function refreshAccessToken(): Promise<RefreshResult> {
       });
   }
   return refreshEnVuelo;
+}
+
+/**
+ * Renueva el access token de la MISMA cuenta (misma generación) para reconectar el socket del
+ * agente tras un 4401. `true` sólo si hay token nuevo; nunca expone el token.
+ */
+export async function renewAccessToken(): Promise<boolean> {
+  return (await refreshAccessToken()).kind === "ok";
 }
 
 async function renovar(): Promise<RefreshResult> {

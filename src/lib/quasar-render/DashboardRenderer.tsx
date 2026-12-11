@@ -2,6 +2,12 @@ import { useMemo } from "react";
 import { DEFAULT_RENDER_META, type LayoutItem, type PublishedDashboardDoc, type PublishedWidget } from "./types";
 import { useMediaQuery } from "./useMediaQuery";
 import { WidgetCard } from "./WidgetCard";
+import { RenderLangContext, pickRender, useRenderLang, type RenderLang } from "./lang";
+
+const EMPTY_TEXT = {
+  es: "Este dashboard no tiene widgets.",
+  en: "This dashboard has no widgets.",
+};
 
 const GAP_PX = 12;
 const STACK_QUERY = "(max-width: 639px)";
@@ -49,7 +55,18 @@ export function cellsOf(doc: PublishedDashboardDoc, cols: number): Cell[] {
  * Dashboard publicado como CSS grid estático (sin react-grid-layout): 12 columnas ×
  * filas de `row_height` px. Por debajo de 640 px los widgets se apilan a ancho completo.
  */
-export function DashboardRenderer({ doc, compact = false }: { doc: PublishedDashboardDoc; compact?: boolean }) {
+export function DashboardRenderer({
+  doc,
+  compact = false,
+  lang,
+}: {
+  doc: PublishedDashboardDoc;
+  compact?: boolean;
+  /** Idioma de los textos fijos; si se omite, hereda el del padre (por defecto español). */
+  lang?: RenderLang;
+}) {
+  const inherited = useRenderLang();
+  const L = lang ?? inherited;
   const meta = doc.render_meta ?? DEFAULT_RENDER_META;
   const cols = clampInt(meta.cols, 1, 24, DEFAULT_RENDER_META.cols);
   const rowHeight = clampInt(meta.row_height, 20, 400, DEFAULT_RENDER_META.row_height);
@@ -57,7 +74,13 @@ export function DashboardRenderer({ doc, compact = false }: { doc: PublishedDash
   const cells = useMemo(() => cellsOf(doc, cols), [doc, cols]);
 
   if (cells.length === 0) {
-    return <div className="rounded-xl border border-white/10 p-6 text-center text-sm text-ink-dim">Este dashboard no tiene widgets.</div>;
+    return (
+      <RenderLangContext.Provider value={L}>
+        <div className="rounded-xl border border-white/10 p-6 text-center text-sm text-ink-dim">
+          {pickRender(L, EMPTY_TEXT)}
+        </div>
+      </RenderLangContext.Provider>
+    );
   }
 
   const gridStyle = stacked
@@ -70,29 +93,31 @@ export function DashboardRenderer({ doc, compact = false }: { doc: PublishedDash
       };
 
   return (
-    <div className={compact ? "" : "space-y-4"} data-dashboard-id={doc.id}>
-      {!compact && (
-        <header>
-          <h2 className="text-xl font-semibold text-ink-primary">{doc.title}</h2>
-          {doc.summary && <p className="mt-1 text-sm text-ink-muted">{doc.summary}</p>}
-        </header>
-      )}
-      <div style={gridStyle}>
-        {cells.map(({ widget, item }) => (
-          <WidgetCard
-            key={item.i}
-            widget={widget}
-            style={
-              stacked
-                ? { height: Math.max(2, Math.min(item.h, 8)) * rowHeight + (Math.min(item.h, 8) - 1) * GAP_PX }
-                : { gridColumn: `${item.x + 1} / span ${item.w}`, gridRow: `${item.y + 1} / span ${item.h}` }
-            }
-          />
-        ))}
+    <RenderLangContext.Provider value={L}>
+      <div className={compact ? "" : "space-y-4"} data-dashboard-id={doc.id}>
+        {!compact && (
+          <header>
+            <h2 className="text-xl font-semibold text-ink-primary">{doc.title}</h2>
+            {doc.summary && <p className="mt-1 text-sm text-ink-muted">{doc.summary}</p>}
+          </header>
+        )}
+        <div style={gridStyle}>
+          {cells.map(({ widget, item }) => (
+            <WidgetCard
+              key={item.i}
+              widget={widget}
+              style={
+                stacked
+                  ? { height: Math.max(2, Math.min(item.h, 8)) * rowHeight + (Math.min(item.h, 8) - 1) * GAP_PX }
+                  : { gridColumn: `${item.x + 1} / span ${item.w}`, gridRow: `${item.y + 1} / span ${item.h}` }
+              }
+            />
+          ))}
+        </div>
+        {!compact && doc.description && (
+          <p className="whitespace-pre-line text-sm leading-relaxed text-ink-muted">{doc.description}</p>
+        )}
       </div>
-      {!compact && doc.description && (
-        <p className="whitespace-pre-line text-sm leading-relaxed text-ink-muted">{doc.description}</p>
-      )}
-    </div>
+    </RenderLangContext.Provider>
   );
 }

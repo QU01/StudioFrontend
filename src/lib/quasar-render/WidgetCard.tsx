@@ -2,16 +2,22 @@ import type { CSSProperties } from "react";
 import type { PublishedWidget } from "./types";
 import { WidgetErrorBoundary } from "./WidgetErrorBoundary";
 import { widgetComponentOf } from "./widgets";
+import { useRenderLang, useRenderT, type RenderDict } from "./lang";
 
-const TYPE_LABEL: Record<string, string> = {
-  PlotlyChart: "Gráfico",
-  MetricCard: "Métrica",
-  DataTable: "Tabla",
-  Markdown: "Texto",
-  qoi_comparison_table: "Comparativa de QoIs",
-  pareto_overlay: "Frentes de Pareto",
-  theta_delta: "Δθ",
-  CustomJS: "Widget JS",
+const TYPE_LABEL: Record<string, RenderDict<string>> = {
+  PlotlyChart: { es: "Gráfico", en: "Chart" },
+  MetricCard: { es: "Métrica", en: "Metric" },
+  DataTable: { es: "Tabla", en: "Table" },
+  Markdown: { es: "Texto", en: "Text" },
+  qoi_comparison_table: { es: "Comparativa de QoIs", en: "QoI comparison" },
+  pareto_overlay: { es: "Frentes de Pareto", en: "Pareto fronts" },
+  theta_delta: { es: "Δθ", en: "Δθ" },
+  CustomJS: { es: "Widget JS", en: "JS widget" },
+};
+
+const CARD_TEXT = {
+  es: { unsupported: "Tipo de widget no soportado" },
+  en: { unsupported: "Unsupported widget type" },
 };
 
 /** Tarjeta de un widget publicado: cabecera con título + cuerpo protegido por el boundary. */
@@ -26,9 +32,12 @@ export function WidgetCard({
   className?: string;
   showHeader?: boolean;
 }) {
+  const lang = useRenderLang();
+  const text = useRenderT(CARD_TEXT);
   const Comp = widgetComponentOf(widget.type);
   const title = typeof widget.config?.title === "string" && widget.config.title.trim() ? widget.config.title : null;
-  const label = TYPE_LABEL[widget.type] ?? widget.type;
+  const typeLabel = TYPE_LABEL[widget.type];
+  const label = typeLabel ? typeLabel[lang] : widget.type;
 
   return (
     <section
@@ -44,12 +53,12 @@ export function WidgetCard({
         </header>
       )}
       <div className="relative min-h-0 flex-1">
-        <WidgetErrorBoundary resetKey={widget.id}>
+        <WidgetErrorBoundary resetKey={widget.id} lang={lang}>
           {Comp ? (
             <Comp widget={widget} />
           ) : (
             <div className="flex h-full items-center justify-center px-4 text-center text-xs text-ink-dim">
-              Tipo de widget no soportado
+              {text.unsupported}
             </div>
           )}
         </WidgetErrorBoundary>

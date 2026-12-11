@@ -13,6 +13,30 @@ import type { ValidationError } from "./designers";
 
 const GEO_BASE = `${API_BASE}/api/designers`;
 
+/** Motivo de retención honesta (D-103). El backend (`geometry_bridge/fidelity.py`) lo manda
+ *  como objeto estructurado — `{no_se, missing}` o `{no_se, detail}` —, no como cadena. */
+export type RetentionReason =
+  | string
+  | { no_se?: string; missing?: string[]; detail?: string; [extra: string]: unknown };
+
+/** Texto legible del motivo de retención; `null` si no hay. Nunca devuelve un objeto
+ *  (renderizarlo como hijo de React rompe la vista). */
+export function retentionReasonText(reason: RetentionReason | null | undefined): string | null {
+  if (reason == null) return null;
+  if (typeof reason === "string") return reason.trim() || null;
+  if (typeof reason.no_se === "string" && reason.no_se.trim()) {
+    return typeof reason.detail === "string" && reason.detail.trim()
+      ? `${reason.no_se} (${reason.detail})`
+      : reason.no_se;
+  }
+  if (Array.isArray(reason.missing) && reason.missing.length > 0) return reason.missing.join(", ");
+  try {
+    return JSON.stringify(reason);
+  } catch {
+    return null;
+  }
+}
+
 // ── Backend de geometría (manifest declarativo, D-97/D-100) ───────────────────
 // Espejo de ManifestV1 tal como lo serializa GET /geometry-backends (05-04).
 
@@ -122,7 +146,7 @@ export interface GeometryInvocation {
   request_sha256?: string | null;
   response_sha256?: string | null;
   /** Motivo de retención honesta (D-103) cuando el contrato quedó incompleto. */
-  reason?: string | null;
+  reason?: RetentionReason | null;
   /** Representaciones declaradas-como-no-soportadas y por eso omitidas (D-100). */
   degraded?: string[] | null;
   /** Relación de fidelidad declarada por el backend (D-102/GEO-3). */

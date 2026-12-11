@@ -28,8 +28,12 @@ interface StageParetoPresupuestoProps {
   onPareto: (p: ParetoSpec) => void;
   bounds: Record<string, [number, number]>;
   onBounds: (b: Record<string, [number, number]>) => void;
-  presupuesto: { n_evals: number; wall_clock_s?: number | null };
-  onPresupuesto: (p: { n_evals: number; wall_clock_s?: number | null }) => void;
+  presupuesto: { n_evals: number; wall_clock_s?: number | null; solver_hours?: number | null };
+  onPresupuesto: (p: {
+    n_evals: number;
+    wall_clock_s?: number | null;
+    solver_hours?: number | null;
+  }) => void;
   seed: number;
   onSeed: (s: number) => void;
   modelSpec: DomainModelSpec | null;
@@ -388,6 +392,34 @@ export function StageParetoPresupuesto({
           />
           <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-dim)" }}>
             {t("designWorkflows.builder.pareto.wallClockHint")}
+          </span>
+        </div>
+        {/* Fase 30 del CFD: tope en horas de solver de los niveles CFD/FEM. */}
+        <div className="flex items-center gap-3 flex-wrap">
+          <span
+            className="min-w-[96px]"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "var(--text-xs)",
+              color: "var(--ink-primary)",
+            }}
+          >
+            {t("designWorkflows.sim.solverHours")}
+          </span>
+          <NumberField
+            value={presupuesto.solver_hours ?? null}
+            min={0}
+            step={0.5}
+            widthClass="w-24"
+            onChange={(n) =>
+              onPresupuesto({
+                ...presupuesto,
+                solver_hours: n != null && n > 0 ? n : null,
+              })
+            }
+          />
+          <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-dim)" }}>
+            {t("designWorkflows.sim.solverHoursHint")}
           </span>
         </div>
       </div>

@@ -1,9 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Eye, FolderOpen, RefreshCw } from "lucide-react";
-import { downloadSessionFile, listSessionFiles, type SessionFile, type SessionFileKind } from "@/lib/agent-api";
+import { Download, ExternalLink, Eye, FileDown, FolderOpen, Loader2, RefreshCw } from "lucide-react";
+import {
+  WORKSPACE_OPENERS,
+  downloadSessionFile,
+  downloadSessionFileAsPdf,
+  getWorkspaceOpeners,
+  isMarkdownPath,
+  listSessionFiles,
+  openSessionWorkspace,
+  type SessionFile,
+  type SessionFileKind,
+  type WorkspaceOpener,
+} from "@/lib/agent-api";
 import { useT } from "@/lib/i18n";
+import { useAgentProjects } from "@/stores/agentProjects";
+import { useAgentSessions } from "@/stores/agentSessions";
 import { useAgentStream } from "@/stores/agentStream";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { FileViewer, isViewable } from "./FileViewer";
@@ -49,6 +62,12 @@ export function WorkspaceFiles() {
   const t = useT();
   const sessionId = useAgentStream((s) => s.sessionId);
   const isStreaming = useAgentStream((s) => s.isStreaming);
+  // ADR 0018: en un chat de proyecto el listado es el del proyecto (mismo contrato); sólo
+  // se nombra el proyecto para que el ingeniero sepa que lo comparten otros chats.
+  const sesiones = useAgentSessions((s) => s.sessions);
+  const proyectos = useAgentProjects((s) => s.projects);
+  const pid = sesiones?.find((x) => x.id === sessionId)?.project_id;
+  const proyecto = pid ? (proyectos?.find((p) => p.id === pid) ?? null) : null;
   /** `null` = cargando; `[]` = el backend dice que no hay ficheros. */
   const [ficheros, setFicheros] = useState<SessionFile[] | null>(null);
   const [bajando, setBajando] = useState<string | null>(null);
@@ -91,6 +110,44 @@ export function WorkspaceFiles() {
     };
   }, [isStreaming, sessionId]);
 
+  // «Abrir en…»: explorador, VS Code, Devin o terminal sobre la carpeta del workspace. Qué
+  // programas hay se pide al abrir el menú (no en un efecto) y se recuerda en el componente.
+  const [menuAbrir, setMenuAbrir] = useState(false);
+  const [abridores, setAbridores] = useState<Record<WorkspaceOpener, boolean> | null>(null);
+  const abrirRef = useRef<HTMLDivElement>(null);
+
+  const alternarMenuAbrir = useCallback(() => {
+    setMenuAbrir((v) => !v);
+    if (abridores === null) void getWorkspaceOpeners().then(setAbridores);
+  }, [abridores]);
+
+  useEffect(() => {
+    if (!menuAbrir) return;
+    const fuera = (e: MouseEvent) => {
+      if (abrirRef.current && !abrirRef.current.contains(e.target as Node)) setMenuAbrir(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuAbrir(false);
+    };
+    document.addEventListener("mousedown", fuera);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", fuera);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [menuAbrir]);
+
+  const abrirEn = useCallback(
+    async (destino: WorkspaceOpener) => {
+      setMenuAbrir(false);
+      if (!sessionId) return;
+      setFallo(null);
+      const error = await openSessionWorkspace(sessionId, destino);
+      if (error) setFallo(t("cards.cockpit.workspaceFiles.openFailed", { error }));
+    },
+    [sessionId, t],
+  );
+
   const descargar = useCallback(
     async (path: string) => {
       if (!sessionId) return;
@@ -103,6 +160,20 @@ export function WorkspaceFiles() {
     [sessionId, t],
   );
 
+  /** Ruta del `.md` que se está exportando a PDF (`null` = ninguna). */
+  const [exportando, setExportando] = useState<string | null>(null);
+  const exportarPdf = useCallback(
+    async (path: string) => {
+      if (!sessionId) return;
+      setExportando(path);
+      setFallo(null);
+      const ok = await downloadSessionFileAsPdf(sessionId, path);
+      setExportando(null);
+      if (!ok) setFallo(t("cards.cockpit.workspaceFiles.pdfFailed", { path }));
+    },
+    [sessionId, t],
+  );
+
   const grupos = ORDEN.map((kind) => ({
     kind,
     items: (ficheros ?? []).filter((f) => f.kind === kind),
@@ -110,6 +181,27 @@ export function WorkspaceFiles() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {proyecto && (
+        <div
+          title={proyecto.name}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontFamily: "var(--quasar-font-mono)",
+            fontSize: "11px",
+            color: "var(--ink-dim)",
+            overflow: "hidden",
+            whiteSpace: "nowrap",
+            textOverflow: "ellipsis",
+          }}
+        >
+          <FolderOpen size={12} style={{ flexShrink: 0 }} />
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+            {t("cards.cockpit.workspaceFiles.projectLabel", { name: proyecto.name })}
+          </span>
+        </div>
+      )}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <span
           style={{
@@ -130,16 +222,100 @@ export function WorkspaceFiles() {
                   { n: ficheros.length },
                 )}
         </span>
-        <button
-          type="button"
-          onClick={() => void recargar()}
-          aria-label={t("cards.cockpit.workspaceFiles.refreshAria")}
-          title={t("cards.cockpit.workspaceFiles.refresh")}
-          className="hitl-focusable"
-          style={{ background: "transparent", border: "none", cursor: "pointer", padding: 4, color: "var(--ink-muted)" }}
-        >
-          <RefreshCw size={13} />
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <div ref={abrirRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              onClick={alternarMenuAbrir}
+              disabled={!sessionId}
+              aria-label={t("cards.cockpit.workspaceFiles.openInAria")}
+              aria-haspopup="menu"
+              aria-expanded={menuAbrir}
+              title={t("cards.cockpit.workspaceFiles.openInAria")}
+              className="hitl-focusable"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 4,
+                background: menuAbrir ? "var(--surface-3)" : "transparent",
+                border: "none",
+                borderRadius: "var(--radius-sm)",
+                cursor: sessionId ? "pointer" : "not-allowed",
+                padding: "4px 6px",
+                color: "var(--ink-muted)",
+                fontFamily: "var(--quasar-font-mono)",
+                fontSize: "11px",
+              }}
+            >
+              <ExternalLink size={13} />
+              {t("cards.cockpit.workspaceFiles.openIn")}
+            </button>
+            {menuAbrir && (
+              <div
+                role="menu"
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: "calc(100% + 4px)",
+                  zIndex: 60,
+                  minWidth: 210,
+                  padding: "4px 0",
+                  borderRadius: "var(--radius-md)",
+                  background: "var(--surface-2)",
+                  border: "1px solid var(--border)",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.5)",
+                }}
+              >
+                {WORKSPACE_OPENERS.map((destino) => {
+                  const noInstalado = abridores !== null && !abridores[destino];
+                  return (
+                    <button
+                      key={destino}
+                      type="button"
+                      role="menuitem"
+                      disabled={noInstalado}
+                      onClick={() => void abrirEn(destino)}
+                      className="hitl-focusable"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        width: "100%",
+                        padding: "8px 12px",
+                        background: "transparent",
+                        border: "none",
+                        cursor: noInstalado ? "not-allowed" : "pointer",
+                        opacity: noInstalado ? 0.45 : 1,
+                        textAlign: "left",
+                        fontFamily: "var(--quasar-font-sans)",
+                        fontSize: "13px",
+                        color: "var(--ink-primary)",
+                      }}
+                    >
+                      <span>{t(`cards.cockpit.workspaceFiles.openers.${destino}`)}</span>
+                      {noInstalado && (
+                        <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: "var(--ink-dim)" }}>
+                          {t("cards.cockpit.workspaceFiles.notInstalled")}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void recargar()}
+            aria-label={t("cards.cockpit.workspaceFiles.refreshAria")}
+            title={t("cards.cockpit.workspaceFiles.refresh")}
+            className="hitl-focusable"
+            style={{ background: "transparent", border: "none", cursor: "pointer", padding: 4, color: "var(--ink-muted)" }}
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
       </div>
 
       {fallo && (
@@ -254,6 +430,19 @@ export function WorkspaceFiles() {
                     style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2, color: "var(--ink-muted)", flexShrink: 0 }}
                   >
                     <Eye size={13} />
+                  </button>
+                )}
+                {isMarkdownPath(f.path) && (
+                  <button
+                    type="button"
+                    onClick={() => void exportarPdf(f.path)}
+                    disabled={exportando === f.path}
+                    aria-label={t("cards.cockpit.workspaceFiles.exportPdfAria", { path: f.path })}
+                    title={t("cards.cockpit.workspaceFiles.exportPdf")}
+                    className="hitl-focusable disabled:opacity-40"
+                    style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2, color: "var(--ink-muted)", flexShrink: 0 }}
+                  >
+                    {exportando === f.path ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
                   </button>
                 )}
                 <button

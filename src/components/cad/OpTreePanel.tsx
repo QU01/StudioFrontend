@@ -98,6 +98,8 @@ export interface OpTreePanelProps {
   onToggle: (stepId: string) => void;
   onSelect: (stepId: string) => void;
   onAddBody: () => void;
+  /** Dibujo libre con líneas (cuerpo nuevo desde un contorno cerrado). */
+  onDraw?: () => void;
   onRemoveBody?: (name: string) => void;
   onSetResultBody?: (name: string) => void;
   /**
@@ -258,6 +260,7 @@ export function OpTreePanel({
   onToggle,
   onSelect,
   onAddBody,
+  onDraw,
   onRemoveBody,
   onSetResultBody,
   diffOverlay,
@@ -453,6 +456,19 @@ export function OpTreePanel({
             <Plus size={14} aria-hidden="true" />
             {t("cad.tree.addBodyShort")}
           </button>
+          {onDraw ? (
+            <button
+              type="button"
+              onClick={onDraw}
+              disabled={!editable}
+              title={!editable ? t("cad.tree.readOnlyTitle") : t("cad.sketch.drawTitle")}
+              className={actionButtonClass}
+              style={ghostActionStyle}
+            >
+              <PenTool size={14} aria-hidden="true" />
+              {t("cad.sketch.draw")}
+            </button>
+          ) : null}
           {menuOpen && typeof document !== "undefined" ? createPortal(
             <div
               ref={popRef}

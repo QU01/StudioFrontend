@@ -1,12 +1,23 @@
-import { fetchWithAuth } from "./auth";
+import { fetchWithAuth, getAccessToken, renewAccessToken } from "./auth";
+import type { PipelineTurnTarget } from "./pipeline/contracts";
 // Sólo tipos (se borra en compilación): el cliente de tareas importa `API_BASE`/`_detail` de
 // aquí, así que un import de valor en sentido contrario sería un ciclo en runtime.
 import type { TaskSnapshot } from "./agentTasks";
 // Ídem (11-25): `attention.ts` importa `getQuasarBridge` de aquí.
 import type { AttentionBridge } from "./attention";
+import type { SubagentInnerEvent } from "./subagentEvents";
 
 // Exportado para los clientes REST hermanos (`agentTasks.ts`, 11-15): una sola base de API.
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+export interface ProviderCatalogGroup {
+  provider: ProviderId; label: string; status: "ok" | "unavailable" | "error";
+  error?: string; fetched_at?: string; models: {id: string; label: string; vision: boolean | null}[];
+}
+export async function fetchProvidersCatalog(): Promise<ProviderCatalogGroup[]> {
+  const response = await fetchWithAuth(`${API_BASE}/api/system/providers/catalog`);
+  if (!response.ok) throw new Error("No se pudo obtener el catálogo de proveedores");
+  return response.json();
+}
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 // ── Provider / model / key wiring (D-24, RQ-X-1) ────────────────────────────────
@@ -19,6 +30,8 @@ export type ProviderId =
   | "opencode_go" // ADR 0005 (D-168): suscripción OpenCode Go, gateway OpenAI-compatible
   | "codex"
   | "claude_code" // ADR 0007: suscripción Claude del usuario, vía el binario oficial de Claude Code
+  | "devin" // Devin CLI local vía ACP sobre stdio
+  | "agy" // Antigravity CLI (Google) local vía ACP sobre stdio
   | "anthropic"; // ADR 0007 (F5): API de Anthropic con API key propia
 
 /**
@@ -26,7 +39,7 @@ export type ProviderId =
  * usuario a través del CLI de Codex (`~/.codex/auth.json`, creado por `codex login`):
  * pedirle una clave sería pedirle algo que en ese proveedor no existe.
  */
-export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex", "claude_code"];
+export const PROVIDERS_SIN_CLAVE: readonly ProviderId[] = ["codex", "claude_code", "devin", "agy"];
 
 export interface ProviderConfig {
   provider: ProviderId;
@@ -88,6 +101,32 @@ export interface ProviderStatus {
   model_id: string | null;
   api_base: string | null;
   configured: boolean;
+  /** Nivel de esfuerzo de razonamiento de la sesión; `null` = el del modelo. */
+  reasoning_effort?: ReasoningEffort | null;
+  /** Niveles que acepta el backend, en orden creciente. */
+  reasoning_efforts?: ReasoningEffort[];
+}
+
+/** Niveles de esfuerzo de razonamiento (mismo vocabulario en todos los runtimes). */
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
+export const REASONING_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * POST /api/system/provider/effort — fija el nivel de esfuerzo de razonamiento de la sesión
+ * (`null` = el del modelo). Vale para QUO y para los subagentes a los que QUO no pida otro.
+ */
+export async function setReasoningEffort(level: ReasoningEffort | null): Promise<ReasoningEffort | null> {
+  const res = await fetchWithAuth(`${API_BASE}/api/system/provider/effort`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reasoning_effort: level }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "setReasoningEffort failed" }));
+    throw new Error(err.detail ?? "setReasoningEffort failed");
+  }
+  const data = (await res.json()) as { reasoning_effort?: ReasoningEffort | null };
+  return data.reasoning_effort ?? null;
 }
 
 /**
@@ -169,6 +208,73 @@ export async function fetchClaudeCodeStatus(): Promise<ClaudeCodeStatus> {
   }
 }
 
+export interface DevinStatus {
+  available: boolean;
+  installed?: boolean;
+  version?: string | null;
+  account?: string | null;
+  plan?: string | null;
+  error?: string | null;
+}
+
+export interface AgyStatus {
+  available: boolean;
+  installed?: boolean;
+  version?: string | null;
+  account?: string | null;
+  /** `account` = sesión iniciada en agy; `api_key` = clave de Gemini. */
+  auth_mode?: AgyAuthMode;
+  /** `true` si `QUASAR_AGY_AUTH` fija el modo y Ajustes no puede cambiarlo. */
+  auth_mode_locked?: boolean;
+  /** Hay una clave de Gemini disponible (nunca viaja la clave). */
+  has_api_key?: boolean;
+  error?: string | null;
+}
+
+export type AgyAuthMode = "account" | "api_key";
+
+/** Cambia el modo de autenticación de Antigravity CLI; devuelve el estado nuevo. */
+export async function setAgyAuthMode(mode: AgyAuthMode): Promise<AgyStatus> {
+  const res = await fetchWithAuth(`${API_BASE}/api/system/provider/agy-auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as AgyStatus;
+}
+
+export async function fetchAgyStatus(): Promise<AgyStatus> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider/agy-status`);
+    if (!res.ok) return { available: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as AgyStatus;
+    if (!data || typeof data.available !== "boolean") {
+      return { available: false, error: "Respuesta inesperada del backend" };
+    }
+    return data;
+  } catch {
+    return { available: false, error: "Sin conexión con el backend" };
+  }
+}
+
+export async function fetchDevinStatus(): Promise<DevinStatus> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/system/provider/devin-status`);
+    if (!res.ok) return { available: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as DevinStatus;
+    if (!data || typeof data.available !== "boolean") {
+      return { available: false, error: "Respuesta inesperada del backend" };
+    }
+    return data;
+  } catch {
+    return { available: false, error: "Sin conexión con el backend" };
+  }
+}
+
 /**
  * On startup (Electron only): re-apply the saved provider + decrypted key to the
  * backend so QUO works after a restart WITHOUT the user re-pasting the key (D-24).
@@ -191,6 +297,43 @@ export async function restoreProviderFromBridge(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Checks whether at least one chat AI service (Codex, Claude Code, or ADK provider)
+ * is currently activated and ready to handle turns.
+ */
+export async function hasActiveChatService(): Promise<boolean> {
+  let status = await fetchProviderStatus();
+  if (!status?.provider && getQuasarBridge()) {
+    await restoreProviderFromBridge();
+    status = await fetchProviderStatus();
+  }
+  if (!status || !status.provider) return false;
+  const provider = status.provider;
+  if (provider === "codex") {
+    const codex = await fetchCodexStatus();
+    return codex.available === true;
+  }
+  if (provider === "claude_code") {
+    const claude = await fetchClaudeCodeStatus();
+    return claude.available === true;
+  }
+  if (provider === "devin") {
+    const devin = await fetchDevinStatus();
+    return devin.available === true;
+  }
+  if (provider === "agy") {
+    const agy = await fetchAgyStatus();
+    return agy.available === true;
+  }
+  if (provider === "ollama") {
+    return Boolean(status.model_id);
+  }
+  if (provider === "openai_compatible") {
+    return Boolean(status.configured || (status.api_base && status.model_id));
+  }
+  return status.configured === true;
 }
 
 /**
@@ -236,6 +379,7 @@ export interface AgentEvent {
     | "thinking" // {content} ← Part(thought=True): reasoning_content/thinking_blocks
     // ── ADR 0005 (aditivos) ────────────────────────────────────────────────────
     | "session_created" // {id} ← el servidor materializó el chat al primer mensaje (D-163)
+    | "session_title" // {session_id, title} ← Claude Code tituló el chat (refrescar la lista)
     | "cancelled" // el turno se cortó a petición del usuario (D-167)
     // ── ADR 0008 · tareas asíncronas (11-07/11-15, aditivos) ───────────────────
     | "task_update" // {session_id, task} ← cambio de una tarea (snapshot completo)
@@ -243,7 +387,12 @@ export interface AgentEvent {
     // ── ADR 0008 · confirmaciones persistentes (11-13/11-22, aditivo) ──────────
     | "confirmation_update" // {session_id, id, status} ← transición en el registro de confirmaciones
     // ── Documentos pedidos al usuario (11-30/11-39, aditivo) ───────────────────
-    | "documents_update"; // {session_id, request} ← solicitud completa de request_documents_from_user
+    | "documents_update" // {session_id, request} ← solicitud completa de request_documents_from_user
+    // ── Eventos de un sub-agente en segundo plano (ADR 0008, aditivo) ──────────
+    | "task_event" // {session_id, task_id, agent, event} ← texto/tools del sub-agente desacoplado
+    // ── Modo auto EXPERIMENTAL (2026-12-11, aditivos) ──────────────────────────
+    | "tool_auto_approved" // {tool, id, hint, agent, task_id} ← confirmación aprobada sola por el modo auto
+    | "auto_mode_state"; // {session_id, state, reason?, hours?, remaining_s?, turns?} ← objetivo del modo auto
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -257,7 +406,12 @@ export interface AgentEvent {
   agent?: string; // emisor, de event.author — presente en text_chunk/tool_start/tool_end
   from?: string; // agent_transfer: agente que cede la conversación
   to?: string; // agent_transfer: agente receptor
-  state?: "idle" | "running" | "blocked"; // agent_state: estado derivado del agente
+  state?: "idle" | "running" | "blocked" | "finished"; // agent_state · auto_mode_state (running|finished)
+  // auto_mode_state: por qué terminó el objetivo (done|deadline|idle|cancelled|disabled) y su horizonte.
+  reason?: string;
+  hours?: number;
+  remaining_s?: number;
+  turns?: number;
   // session_mode: modo de sesión (D-92) · tool_confirmation (11-13): `foreground` bloquea el
   // turno, `pending` no (D-187). El reductor lo estrecha según `type`.
   mode?: "production" | "research" | "foreground" | "pending";
@@ -274,6 +428,7 @@ export interface AgentEvent {
   task?: TaskSnapshot; // task_update: snapshot completo (se valida antes de reducir)
   task_id?: string | null; // task_notice · tool_confirmation (11-13): tarea de origen, si la hay
   auto_resume?: boolean; // task_notice: `auto_resume_on_task_done` del chat (D-210)
+  turn_seq?: number; // posición del evento en su turno (descarta lo ya visto en `live_turn`)
   // ── Additive 11-13/11-22 (tool_confirmation; opcionales — consumidores viejos los ignoran) ──
   created_at?: string; // ISO-8601 UTC: cuándo se pidió la confirmación
   expires_at?: string; // ISO-8601 UTC: cuándo caduca sin respuesta (D-187)
@@ -285,6 +440,8 @@ export interface AgentEvent {
   result_handle?: string | null;
   // ── Additive 11-30/11-39 (documents_update; se valida antes de reducir) ──
   request?: unknown;
+  // ── Additive task_event: el evento interior del sub-agente (text_chunk, tool_start…) ──
+  event?: SubagentInnerEvent;
 }
 
 export interface ToolCallDisplay {
@@ -312,6 +469,22 @@ export interface SendMessageOptions {
    * activo no tiene visión, D-119) en vez de como bytes. Sin él: multimodal ("inline").
    */
   attachments_mode?: "inline" | "text";
+  /**
+   * Identificador del mensaje, generado UNA vez al escribirlo: los reintentos y la cola lo
+   * conservan para que el servidor deduplique. Nunca es una prueba de autoridad.
+   */
+  client_message_id?: string;
+  /**
+   * Documento de pipeline al que se refería el mensaje al escribirlo ({doc_id, revision}); `null`
+   * explícito = no había ninguno. Es una REFERENCIA: el owner y el origen los deriva el backend
+   * del JWT del handshake, no de este campo ni de ningún otro del cliente.
+   */
+  pipeline_target?: PipelineTurnTarget | null;
+  /**
+   * CV-6: selección y vista del editor CAD (`lib/cadQuo.cadContext`). Es un DATO del cliente: el
+   * backend lo valida contra el borrador antes de añadirlo al turno; nunca lleva índices.
+   */
+  cad_context?: Record<string, unknown> | null;
 }
 
 export interface AgentWebSocket {
@@ -330,6 +503,8 @@ export interface AgentWebSocket {
   ) => void;
   /** D-167: pide al backend cortar el turno en curso del chat. */
   sendCancel: (sessionId: string) => void;
+  /** Avisa de que el chat está abierto: el backend le reenvía sus eventos de tareas y turnos. */
+  sendWatch: (sessionId: string) => void;
   close: () => void;
 }
 
@@ -347,13 +522,20 @@ export function createAgentWebSocket(
 
   function connect() {
     if (closed) return;
-    ws = new WebSocket(`${WS_BASE}/api/agent/ws`);
+    // Handshake autenticado: el owner del chat sale SIEMPRE del JWT (authenticate_websocket), nunca
+    // de un campo del mensaje. El token se lee en cada (re)conexión para usar el renovado.
+    const token = getAccessToken();
+    ws = new WebSocket(
+      `${WS_BASE}/api/agent/ws${token ? `?token=${encodeURIComponent(token)}` : ""}`,
+    );
 
     ws.onopen = () => {
       onStatus?.(true);
     };
 
     ws.onmessage = (e) => {
+      // Un socket cerrado por el cliente (cambio de cuenta) ya no entrega eventos a nadie.
+      if (closed) return;
       try {
         const event = JSON.parse(e.data) as AgentEvent;
         onEvent(event);
@@ -362,12 +544,17 @@ export function createAgentWebSocket(
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (e) => {
+      if (closed) return;
       onStatus?.(false);
-      if (!closed) {
-        // Single reconnect attempt after 1s
-        setTimeout(connect, 1000);
+      if (e?.code === 4401) {
+        // Token caducado: se intenta renovar el de la MISMA cuenta; si no se puede, se espera más
+        // en vez de martillear el handshake cada segundo con un token que el servidor rechaza.
+        void renewAccessToken().then((renewed) => setTimeout(connect, renewed ? 1000 : 30000));
+        return;
       }
+      // Single reconnect attempt after 1s
+      setTimeout(connect, 1000);
     };
 
     ws.onerror = () => {
@@ -395,6 +582,14 @@ export function createAgentWebSocket(
         message_.attachment_ids = opts.attachment_ids;
       }
       if (opts?.attachments_mode === "text") message_.attachments_mode = "text";
+      if (opts?.cad_context && typeof opts.cad_context === "object") message_.cad_context = opts.cad_context;
+      // Lista permitida: sólo estos dos campos del binding viajan, y nunca owner ni origen.
+      if (typeof opts?.client_message_id === "string") message_.client_message_id = opts.client_message_id;
+      if (opts?.pipeline_target !== undefined) {
+        message_.pipeline_target = opts.pipeline_target
+          ? { doc_id: opts.pipeline_target.doc_id, revision: opts.pipeline_target.revision }
+          : null;
+      }
       const payload = JSON.stringify(message_);
 
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -402,7 +597,9 @@ export function createAgentWebSocket(
       } else {
         // Queue send after connection opens
         const interval = setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
+          if (closed) {
+            clearInterval(interval);
+          } else if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(payload);
             clearInterval(interval);
           }
@@ -439,6 +636,12 @@ export function createAgentWebSocket(
       // Sólo tiene sentido con el socket abierto: si no hay canal no hay turno que cortar.
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "cancel", session_id: sessionId }));
+      }
+    },
+    sendWatch(sessionId: string) {
+      // Sin socket abierto no hace falta: el siguiente mensaje del chat ya lo da por visto.
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "watch", session_id: sessionId }));
       }
     },
     close() {
@@ -517,6 +720,8 @@ export interface AgentSession {
   id: string;
   title: string;
   last_update_time: number;
+  /** Proyecto del chat (ADR 0018); `null`/ausente = chat suelto. */
+  project_id?: string | null;
 }
 
 export interface SessionHistory {
@@ -528,6 +733,20 @@ export interface SessionHistory {
    * valida elemento a elemento antes de reducirlo.
    */
   entries: unknown[];
+  /** El chat tiene un turno en curso ahora mismo (aditivo; ausente = no). */
+  turn_active?: boolean;
+  /**
+   * Lo que el turno en curso lleva emitido y aún no está en `entries`: los runtimes externos
+   * (Claude Code, Codex, Devin) sólo persisten el turno al cerrarlo. `next_seq` es el
+   * `turn_seq` del primer evento en vivo que falta por ver.
+   */
+  live_turn?: SessionLiveTurn | null;
+}
+
+export interface SessionLiveTurn {
+  user_message: string | null;
+  events: unknown[];
+  next_seq: number;
 }
 
 /** GET /api/agent/sessions — lista de chats. Degrada a [] (empty state del UI-SPEC). */
@@ -569,10 +788,19 @@ export async function getAgentSession(id: string): Promise<SessionHistory | null
   }
 }
 
-/** POST /api/agent/sessions — crea un chat nuevo. Degrada a null. */
-export async function createAgentSession(): Promise<AgentSession | null> {
+/**
+ * POST /api/agent/sessions — crea un chat nuevo. Degrada a null.
+ *
+ * Con `projectId` (ADR 0018) el chat nace dentro de ese proyecto y comparte su workspace.
+ */
+export async function createAgentSession(projectId?: string): Promise<AgentSession | null> {
   try {
-    const res = await fetchWithAuth(`${API_BASE}/api/agent/sessions`, { method: "POST" });
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions`,
+      projectId
+        ? { method: "POST", body: JSON.stringify({ project_id: projectId }) }
+        : { method: "POST" },
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as AgentSession;
     if (!data || typeof data.id !== "string") return null;
@@ -604,6 +832,142 @@ export async function deleteAgentSession(id: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+// ── Proyectos del agente (ADR 0018) ─────────────────────────────────────────────
+// Un proyecto agrupa chats que comparten workspace. Mismo patrón tolerante que las
+// sesiones: nunca lanza, degrada a null/[]/false.
+
+export interface AgentProject {
+  id: string;
+  name: string;
+  description: string;
+  created: string | null;
+  /** Chats vinculados (ids). */
+  sessions: string[];
+}
+
+function esProyecto(x: unknown): x is AgentProject {
+  return !!x && typeof (x as AgentProject).id === "string" && typeof (x as AgentProject).name === "string";
+}
+
+/** GET /api/agent/projects — degrada a []. */
+export async function listAgentProjects(): Promise<AgentProject[]> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { projects?: unknown[] };
+    return Array.isArray(data?.projects) ? data.projects.filter(esProyecto) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** POST /api/agent/projects — proyecto vacío. Degrada a null. */
+export async function createAgentProject(name: string): Promise<AgentProject | null> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as unknown;
+    return esProyecto(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * POST /api/agent/projects con `from_session` — convierte un chat en proyecto moviendo su
+ * material (ADR 0018 §6). Devuelve el proyecto o un error legible (409: el chat ya tiene
+ * proyecto o tareas en curso).
+ */
+export async function convertSessionToProject(
+  sessionId: string,
+  name?: string,
+): Promise<{ project: AgentProject | null; error: string | null }> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects`, {
+      method: "POST",
+      body: JSON.stringify(name ? { from_session: sessionId, name } : { from_session: sessionId }),
+    });
+    const data = (await res.json().catch(() => null)) as unknown;
+    if (!res.ok) {
+      const detalle = (data as { detail?: unknown } | null)?.detail;
+      return { project: null, error: typeof detalle === "string" ? detalle : `HTTP ${res.status}` };
+    }
+    return { project: esProyecto(data) ? data : null, error: null };
+  } catch (e) {
+    return { project: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** PATCH /api/agent/projects/{id} — renombra. Degrada a false. */
+export async function renameAgentProject(id: string, name: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** DELETE /api/agent/projects/{id} — sólo sin chats (409 si le queda alguno). Degrada a false. */
+export async function deleteAgentProject(id: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ── Abrir el workspace fuera de Quasar ──────────────────────────────────────────
+// El backend lanza el programa en la máquina del ingeniero sobre la carpeta del workspace
+// del chat (la del proyecto si tiene uno). Sólo funciona en la app de escritorio.
+
+export type WorkspaceOpener = "explorer" | "vscode" | "devin" | "terminal";
+
+export const WORKSPACE_OPENERS: readonly WorkspaceOpener[] = ["explorer", "vscode", "devin", "terminal"];
+
+/** GET /api/agent/workspace-openers — qué destinos hay instalados. Degrada a todo `false`. */
+export async function getWorkspaceOpeners(): Promise<Record<WorkspaceOpener, boolean>> {
+  const ninguno = { explorer: false, vscode: false, devin: false, terminal: false };
+  try {
+    const res = await fetchWithAuth(`${API_BASE}/api/agent/workspace-openers`);
+    if (!res.ok) return ninguno;
+    const data = (await res.json()) as { openers?: Partial<Record<WorkspaceOpener, unknown>> };
+    const o = data?.openers ?? {};
+    return {
+      explorer: o.explorer === true,
+      vscode: o.vscode === true,
+      devin: o.devin === true,
+      terminal: o.terminal === true,
+    };
+  } catch {
+    return ninguno;
+  }
+}
+
+/** POST /api/agent/sessions/{id}/workspace/open — `null` si se abrió, o el error legible. */
+export async function openSessionWorkspace(sessionId: string, target: WorkspaceOpener): Promise<string | null> {
+  try {
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/workspace/open`,
+      { method: "POST", body: JSON.stringify({ target }) },
+    );
+    if (res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+    return typeof data?.detail === "string" ? data.detail : `HTTP ${res.status}`;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
   }
 }
 
@@ -652,6 +1016,40 @@ export async function downloadSessionFile(sessionId: string, path: string): Prom
     const a = document.createElement("a");
     a.href = url;
     a.download = path.split("/").pop() || "fichero";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Extensiones Markdown que se pueden exportar a PDF (`GET /sessions/{id}/pdf/{path}`). */
+export function isMarkdownPath(path: string): boolean {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  return ext === "md" || ext === "markdown";
+}
+
+/**
+ * Exporta un Markdown del workspace del chat a PDF y lo descarga. El backend lo genera al
+ * vuelo con el mismo motor que la tool `export_document` de QUO, sin escribirlo en
+ * `outputs/`. El nombre se pone aquí (`<nombre>.pdf`), sin depender de la cabecera.
+ */
+export async function downloadSessionFileAsPdf(sessionId: string, path: string): Promise<boolean> {
+  try {
+    const ruta = path.split("/").map(encodeURIComponent).join("/");
+    const res = await fetchWithAuth(
+      `${API_BASE}/api/agent/sessions/${encodeURIComponent(sessionId)}/pdf/${ruta}`
+    );
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const base = (path.split("/").pop() || "documento").replace(/\.(md|markdown)$/i, "");
+    a.download = `${base}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -15,7 +15,10 @@ import {
   applyTaskUpdate,
   isTaskSnapshot,
   listSessionTasks,
+  notifyAutoModeSetting,
+  putSessionSettings,
   seedTasks,
+  TERMINAL_TASK_STATUSES,
   type TaskSnapshot,
 } from "@/lib/agentTasks";
 import {
@@ -45,8 +48,13 @@ import {
   scheduleAttentionReminder,
 } from "@/lib/attention";
 import { readStoredLocale, translate } from "@/lib/i18n";
+import { getAccessToken, getAuthGeneration, subscribeAuthGeneration } from "@/lib/auth";
+import type { PipelineTurnTarget } from "@/lib/pipeline/contracts";
+import { getAgentTarget } from "@/stores/pipeline";
+import { useAgentSessions } from "@/stores/agentSessions";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
+import { applySubagentEvent } from "@/lib/subagentEvents";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
 // en runtime aunque AgentPage importe este store). Es el mismo patrón que ya usan
 // OperationsStream/TopologyGraph/AgentCards para StreamEntry.
@@ -74,6 +82,34 @@ let socket: AgentWebSocket | null = null;
 let creandoSesion: Promise<string | null> | null = null;
 
 /**
+ * Contador de selecciones de chat: sube cada vez que el usuario cambia o reinicia el chat activo
+ * (`setSessionId`, `switchSession`, `clear`) y NO cuando `ensureSession` adopta el chat recién
+ * creado. Un envío que esperaba su sesión compara el valor capturado al escribir: si cambió, el
+ * usuario eligió otro chat y el mensaje no debe aterrizar en él.
+ */
+let seleccionChat = 0;
+
+/**
+ * Volver a un chat con un turno en curso. Los eventos en vivo de ese chat que llegan mientras
+ * `switchSession` lee su historial se guardan aquí (pintarlos antes del historial los dejaría
+ * encima y luego duplicados); al terminar se aplican los que no venían ya en `live_turn`.
+ */
+let eventosDuranteCarga: AgentEvent[] = [];
+
+/**
+ * `turn_seq` desde el que un evento en vivo del turno reabierto es nuevo: los anteriores ya se
+ * pintaron desde `live_turn` (o desde el historial, con ADK). Vale sólo para ese turno: se
+ * olvida con su `done`, al enviar otro mensaje y al cambiar de chat.
+ */
+let umbralTurno: { sessionId: string; seq: number } | null = null;
+
+/** Generación de login con la que se abrió el socket vigente (null = sin socket). */
+let generacionSocket: string | null = null;
+
+/** El oyente de cambio de cuenta se instala una vez con el primer `connect()`. */
+let oyenteCuentaInstalado = false;
+
+/**
  * Oyente del clic en la notificación del SO (11-25 · D-187). Se instala UNA vez con el primer
  * `connect()` y sobrevive a `disconnect()`: el puente de Electron es de la ventana, no del socket.
  */
@@ -81,6 +117,83 @@ let clicAtencionInstalado = false;
 
 function nanoid(): string {
   return Math.random().toString(36).slice(2, 10);
+}
+
+/** Resultado de DOMINIO de una tool (D-219): lo que pasó, no si el transporte terminó. */
+export type ToolOutcomeKind = "success" | "failed" | "rejected" | "unknown";
+
+/**
+ * Objeto JSON de la salida de una tool: la salida entera o, si trae texto antes, su última línea
+ * (las tools de diseño terminan con `{ok, doc_id, run_id, node_ids}`). `null` si no es JSON.
+ */
+export function parseToolResult(output: string): Record<string, unknown> | null {
+  const text = output.trim();
+  if (!text) return null;
+  const objeto = (raw: string): Record<string, unknown> | null => {
+    try {
+      const value: unknown = JSON.parse(raw);
+      return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  if (text.startsWith("{")) {
+    const entero = objeto(text);
+    if (entero) return entero;
+  }
+  const ultima = text.split(/\r?\n/).pop()?.trim() ?? "";
+  return ultima.startsWith("{") ? objeto(ultima) : null;
+}
+
+/** Cabeceras de error de las tools heredadas, que devuelven prosa en vez de JSON. */
+const TEXTO_DE_ERROR =
+  /^\s*(error\b|traceback\b|training (failed|error)\b|validation error\b|visualization error\b|neural network is invalid\b)/i;
+
+/**
+ * Resultado de dominio de una tool a partir de su salida estructurada. `wasRejected`: el humano
+ * denegó su tarjeta HITL. Sólo `"success"` puede producir efectos en la UI; `"unknown"` (salida
+ * vacía o aprobación pendiente) tampoco los produce.
+ */
+export function toolOutcome(tool: string, output: string, wasRejected: boolean): ToolOutcomeKind {
+  void tool;
+  if (wasRejected) return "rejected";
+  if (!output.trim()) return "unknown";
+  const data = parseToolResult(output);
+  if (data) {
+    const outcome = typeof data.outcome === "string" ? data.outcome : "";
+    if (outcome === "rejected") return "rejected";
+    if (outcome === "pending_approval") return "unknown";
+    if (data.ok === false || outcome === "failed" || outcome === "conflict") return "failed";
+    if (data.ok !== true && ((typeof data.error === "string" && data.error) || data.status === "error")) return "failed";
+    return "success";
+  }
+  return TEXTO_DE_ERROR.test(output) ? "failed" : "success";
+}
+
+/** El humano denegó la tarjeta HITL de la tool que acaba de terminar (entradas posteriores a su inicio). */
+function tarjetaRechazada(entries: readonly StreamEntry[], tool: string | undefined): boolean {
+  if (!tool) return false;
+  let inicio = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "tool" && e.tool === tool && e.status === "running") {
+      inicio = i;
+      break;
+    }
+  }
+  if (inicio < 0) return false;
+  return entries.slice(inicio + 1).some((e) => e.kind === "hitl" && e.tool === tool && e.status === "rejected");
+}
+
+/**
+ * Sella con id definitivo las burbujas que se quedaron en `"streaming"`. Sólo `done` y la
+ * cancelación las sellaban; un turno cerrado por `error` o por desconexión dejaba la suya
+ * colgada y la siguiente nacía con la MISMA key (React: «two children with the same key»).
+ */
+function sellarStreaming(messages: ChatMessage[]): ChatMessage[] {
+  return messages.some((m) => m.id === "streaming")
+    ? messages.map((m) => (m.id === "streaming" ? { ...m, id: nanoid() } : m))
+    : messages;
 }
 
 const AGENT_FALLBACK = "quo";
@@ -150,6 +263,18 @@ export interface PendingAttachment {
  * bloquea la cola de mensajes. Las de modo `pending` viven en el mapa `confirmations` y en sus
  * entradas del stream, y no bloquean nada. `expired`: el registro la venció sin respuesta.
  */
+/** Último estado del objetivo del modo auto experimental (`auto_mode_state`). */
+export interface AutoModeLive {
+  sessionId: string;
+  state: "running" | "finished";
+  reason: string | null;
+  hours: number | null;
+  remainingS: number | null;
+  turns: number | null;
+  /** epoch ms en que llegó (para descontar el tiempo restante en la UI). */
+  at: number;
+}
+
 export interface PendingConfirmation {
   id: string;
   tool: string;
@@ -178,6 +303,15 @@ export interface QueuedMessage {
   id: string;
   content: string;
   refs: AttachmentRef[];
+  /**
+   * Opciones del envío congeladas al escribir el mensaje (`client_message_id`, `pipeline_target`):
+   * la cola las reenvía tal cual, sin recapturar el documento abierto al drenar.
+   */
+  options: Readonly<SendMessageOptions>;
+  /** Chat en el que se escribió. Al drenar el activo debe seguir siendo éste. */
+  sessionId: string;
+  /** Generación de login (cuenta) con la que se escribió. */
+  generation: string;
 }
 
 export interface AgentStreamState {
@@ -237,6 +371,13 @@ export interface AgentStreamState {
   /** Veredictos por run_id — gating de recommend_candidate (D-79). */
   verdicts: Record<string, AgentVerdict>;
   sessionMode: "production" | "research";
+  /** Modo auto experimental: último `auto_mode_state` recibido (con su chat). */
+  autoMode: AutoModeLive | null;
+  /**
+   * Interruptor «Auto» del compositor en un chat que aún no existe: se guarda como ajuste del
+   * chat al crearlo, ANTES de enviar el primer mensaje (`crearChatDelEnvio`).
+   */
+  autoModeDraft: boolean;
   isStreaming: boolean;
 
   // ── Acciones ──────────────────────────────────────────────────────────────────
@@ -252,6 +393,8 @@ export interface AgentStreamState {
   /** D-167: corta el turno en curso del chat activo. */
   cancelTurn: () => void;
   setSessionId: (id: string | null) => void;
+  /** Interruptor «Auto» de un chat nuevo (ver `autoModeDraft`). */
+  setAutoModeDraft: (on: boolean) => void;
   /**
    * Garantiza un chat REAL (D-163): devuelve el activo o crea uno en el backend (uuid de
    * ADK — el cliente nunca inventa ids, T-05.1-13). `null` si el backend no responde.
@@ -302,6 +445,8 @@ const INITIAL = {
   activeAgent: null as string | null,
   verdicts: {} as Record<string, AgentVerdict>,
   sessionMode: "production" as const,
+  autoMode: null as AutoModeLive | null,
+  autoModeDraft: false,
   isStreaming: false,
 };
 
@@ -318,14 +463,39 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       clicAtencionInstalado = true;
       onAttentionClick((id) => abrirConfirmacion(get, id));
     }
+    if (!oyenteCuentaInstalado) {
+      oyenteCuentaInstalado = true;
+      subscribeAuthGeneration(() => alCambiarCuenta(set, get));
+    }
+    generacionSocket = getAuthGeneration();
+    let cayo = false;
     socket = createAgentWebSocket(
-      (event) => reduce(set, get, event),
+      (event) => {
+        // El título generado puede llegar a mitad de turno: la barra lateral lo pinta ya.
+        if (event.type === "session_title") {
+          void useAgentSessions.getState().refresh();
+          return;
+        }
+        reduce(set, get, event);
+      },
       // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
       // `isStreaming` bloquea el compositor, así que un turno que se cortó (el backend se
       // reinició, la red parpadeó) dejaba el chat mudo para siempre esperando un `done`
       // que ya no puede llegar. Lo que se sabe es que no hay canal; se dice y se devuelve
       // el control. Las tool calls en curso se marcan "conexión perdida" en el stream.
-      (connected) => set(connected ? { connected } : { connected, isStreaming: false }),
+      (connected) => {
+        set(connected ? { connected } : { connected, isStreaming: false });
+        if (!connected) {
+          cayo = true;
+          return;
+        }
+        // Reconexión: el `task_update` del cierre (`interrupted · shutdown` cuando el backend se
+        // reinicia) se publicó con el socket ya caído y no llegó; sin releer el registro la
+        // tarjeta seguía en «running» para siempre.
+        const id = get().sessionId;
+        if (cayo && id && !get().loadingSession) sincronizarTareas(set, get, id);
+        cayo = false;
+      },
     );
   },
 
@@ -334,6 +504,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   disconnect: () => {
     socket?.close();
     socket = null;
+    generacionSocket = null;
     set({ connected: false });
   },
 
@@ -341,8 +512,11 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     const actual = get().sessionId;
     if (actual) return actual;
     if (!creandoSesion) {
+      const generacion = getAuthGeneration();
       creandoSesion = createAgentSession()
         .then((creada) => {
+          // El chat creado para otra cuenta no se adopta: pertenece a la identidad anterior.
+          if (getAuthGeneration() !== generacion) return null;
           // Si mientras tanto alguien fijó un chat (SessionPicker), gana ése.
           if (get().sessionId) return get().sessionId;
           if (!creada) return null;
@@ -365,17 +539,42 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // en silencio (los `error` sí se descartan: el usuario los vio en rojo y envió).
     const listos = get().pendingAttachments.filter((a) => a.status === "ready" && a.ref);
     const refs = listos.map((a) => a.ref as AttachmentRef);
+    // Todo lo que identifica el mensaje (destino de pipeline, chat, cuenta, id) se captura AQUÍ,
+    // de forma síncrona y antes de cualquier await: lo que cambie después (otro documento, otro
+    // chat, otra cuenta) no redirige un mensaje ya escrito.
+    const captura = capturarEnvio(get, opts);
+    // Chat REAL antes de hablar (D-163). Si no se pudo crear, el turno no sale.
+    const chat = captura.chat ?? (await crearChatDelEnvio(set, get, captura.generation));
+    if (getAuthGeneration() !== captura.generation) {
+      avisarEnvioCancelado(set, "cuenta");
+      return "sent";
+    }
+    if (!chat) return "sent";
+    if (get().sessionId !== chat || seleccionChat !== captura.seleccion) {
+      avisarEnvioCancelado(set, "chat");
+      return "sent";
+    }
+    const envio: Envio = {
+      text,
+      refs,
+      options: congelar({ ...captura.options, session_id: chat }),
+      sessionId: chat,
+      generation: captura.generation,
+    };
     // Turno en curso → a la cola (D-170). El backend rechaza dos turnos solapados en
     // el mismo chat; en vez de bloquear el compositor, el mensaje espera y sale solo.
     // Los adjuntos listos se van CON él: la barra queda libre para el siguiente.
     if (get().isStreaming) {
       set((s) => ({
-        queuedMessages: [...s.queuedMessages, { id: nanoid(), content: text, refs }],
+        queuedMessages: [
+          ...s.queuedMessages,
+          { id: nanoid(), content: text, refs, options: envio.options, sessionId: chat, generation: envio.generation },
+        ],
         pendingAttachments: [],
       }));
       return "queued";
     }
-    await dispatchMessage(set, get, text, refs, opts);
+    dispatchMessage(set, get, envio);
     return "sent";
   },
 
@@ -404,6 +603,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   },
 
   sendConfirmation: (id, approved, payload) => {
+    // Un socket de otra cuenta no responde confirmaciones de la identidad anterior.
+    if (generacionSocket !== null && generacionSocket !== getAuthGeneration()) return;
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
     // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
     socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
@@ -433,8 +634,13 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     }));
   },
 
+  setAutoModeDraft: (on) => set({ autoModeDraft: on }),
+
   // Cambiar de sesión NO reconecta el WS: mismo socket, distinto session_id.
-  setSessionId: (id) => set({ sessionId: id }),
+  setSessionId: (id) => {
+    seleccionChat++;
+    set({ sessionId: id });
+  },
 
   // ── Alternar de chat (D-122/D-123) ──────────────────────────────────────────
   // Ni una línea de esta acción toca `socket`: el WS es el MISMO, sólo cambia el
@@ -448,6 +654,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   // y le cambiaría la vista al ingeniero a Neural sin que él pidiera nada.
   switchSession: async (id) => {
     if (!id || get().sessionId === id) return;
+    // Lo que esperaba en la cola del chat anterior no se envía al nuevo: se descarta con aviso.
+    const descartados = get().queuedMessages.length;
     get().clear();
     set({ sessionId: id, loadingSession: true });
 
@@ -465,26 +673,41 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
         if (isAgentEvent(raw)) reduce(set, get, raw, true);
       }
     }
+    if (descartados > 0) avisarEnvioCancelado(set, "chat");
+
+    // Turno en curso: Claude Code, Codex y Devin sólo escriben el turno en el historial al
+    // cerrarlo, así que lo emitido hasta ahora (y el mensaje del usuario) viene en `live_turn`.
+    // Sin esto, volver a un chat a mitad de turno lo mostraba vacío, con el compositor libre y
+    // sin botón de parar, y el backend rechazaba el siguiente mensaje por el turno vivo.
+    const vivo = history?.turn_active ? history.live_turn : null;
+    let turnoVivo = Boolean(history?.turn_active);
+    if (vivo) {
+      if (vivo.user_message) {
+        reduce(set, get, { type: "text_chunk", agent: USER_AUTHOR, content: vivo.user_message }, true);
+      }
+      for (const raw of vivo.events) {
+        if (!isAgentEvent(raw)) continue;
+        reduce(set, get, raw, true);
+        if (raw.type === "done") turnoVivo = false; // terminó mientras volaba el fetch
+      }
+      umbralTurno = turnoVivo ? { sessionId: id, seq: vivo.next_seq } : null;
+    }
+
     // El historial no tiene por qué cerrar con `done` (`_adapt_event` no lo emite: lo
     // añade `stream_events` al cerrar el turno). Sin sellar aquí, el input quedaría
-    // bloqueado en "enviando" por un turno que terminó hace días.
-    set({ loadingSession: false, isStreaming: false, activeTool: null });
+    // bloqueado en "enviando" por un turno que terminó hace días. Con un turno vivo, al revés:
+    // el compositor se bloquea y el botón de parar aparece hasta su `done`.
+    set({ loadingSession: false, isStreaming: turnoVivo, activeTool: null });
+    // Desde aquí el backend reenvía a esta conexión los eventos del chat que no nacen de ella.
+    socket?.sendWatch(id);
+    const pendientes = eventosDuranteCarga.filter((e) => e.session_id === id);
+    eventosDuranteCarga = [];
+    for (const ev of pendientes) reduce(set, get, ev);
 
     // Tarjetas de tarea (D-184): se reconstruyen desde el REGISTRO de tareas del backend, no
     // desde el replay del WS — el historial de ADK no las contiene y una tarea sigue viva
-    // aunque su turno terminara. Por promesa y con el mismo guard de chat que el historial.
-    void listSessionTasks(id).then((lista) => {
-      if (get().sessionId !== id || lista.length === 0) return;
-      set((s) => {
-        // Un `task_update` en vivo pudo llegar mientras volaba el fetch: gana el más nuevo.
-        const frescas = lista.filter((t) => {
-          const actual = s.tasks[t.task_id];
-          return !actual || actual.updated_at <= t.updated_at;
-        });
-        const r = seedTasks(s.entries, s.tasks, frescas, id);
-        return { ...r, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
-      });
-    });
+    // aunque su turno terminara.
+    sincronizarTareas(set, get, id);
 
     // Documentos pedidos (11-39 · D-192): el replay dejó cada tarjeta con la salida de la tool
     // (todo `pendiente`); el backend dice qué llegó de verdad, y además conoce las solicitudes de
@@ -530,7 +753,10 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   setActiveModel: (provider, modelId, vision) =>
     set({ activeProvider: provider, activeModelId: modelId, activeVision: vision }),
 
-  clear: () =>
+  clear: () => {
+    seleccionChat++;
+    eventosDuranteCarga = [];
+    umbralTurno = null;
     set({
       entries: [],
       messages: [],
@@ -551,7 +777,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
       // descarta — el agente no vería los ficheros y el usuario no sabría por qué.
       pendingAttachments: [],
       queuedMessages: [],
-    }),
+    });
+  },
 }));
 
 type SetState = (
@@ -572,21 +799,101 @@ function withTaskUpdate(
   return { tasks: r.tasks, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
 }
 
+/**
+ * Relee las tareas del chat del REGISTRO del backend y las aplica: al abrir el chat y al
+ * reconectar el socket. Por promesa, con guard de chat (el usuario pudo cambiar mientras volaba).
+ */
+function sincronizarTareas(set: SetState, get: () => AgentStreamState, id: string): void {
+  void listSessionTasks(id).then((lista) => {
+    if (get().sessionId !== id || lista.length === 0) return;
+    set((s) => {
+      // Un `task_update` en vivo pudo llegar mientras volaba el fetch: gana el más nuevo.
+      const frescas = lista.filter((t) => {
+        const actual = s.tasks[t.task_id];
+        return !actual || actual.updated_at <= t.updated_at;
+      });
+      const r = seedTasks(s.entries, s.tasks, frescas, id);
+      return { ...r, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
+    });
+  });
+}
+
 // ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──
 
-async function dispatchMessage(
+/** Mensaje listo para salir: todo lo que lo identifica ya está capturado (inmutable). */
+interface Envio {
+  text: string;
+  refs: AttachmentRef[];
+  options: Readonly<SendMessageOptions>;
+  sessionId: string;
+  generation: string;
+}
+
+interface Captura {
+  options: SendMessageOptions;
+  chat: string | null;
+  generation: string;
+  seleccion: number;
+}
+
+function nuevoMensajeId(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `m-${Date.now().toString(36)}-${nanoid()}${nanoid()}`;
+}
+
+function copiarTarget(target: PipelineTurnTarget | null): PipelineTurnTarget | null {
+  return target ? Object.freeze({ doc_id: target.doc_id, revision: target.revision }) : null;
+}
+
+function congelar(options: SendMessageOptions): Readonly<SendMessageOptions> {
+  return Object.freeze({
+    ...options,
+    ...(options.attachment_ids ? { attachment_ids: Object.freeze([...options.attachment_ids]) as string[] } : {}),
+  });
+}
+
+/**
+ * Captura síncrona del envío. Propiedad `pipeline_target` AUSENTE → se completa una sola vez con el
+ * documento abierto ahora (`getAgentTarget`); `null` EXPLÍCITO → «sin documento al escribir» y así
+ * se queda aunque luego se active uno.
+ */
+function capturarEnvio(get: () => AgentStreamState, opts?: SendMessageOptions): Captura {
+  const { session_id: _chatAjeno, ...resto } = opts ?? {};
+  void _chatAjeno;
+  const target = copiarTarget(opts?.pipeline_target !== undefined ? opts.pipeline_target : getAgentTarget());
+  return {
+    options: { ...resto, pipeline_target: target, client_message_id: opts?.client_message_id ?? nuevoMensajeId() },
+    chat: get().sessionId,
+    generation: getAuthGeneration(),
+    seleccion: seleccionChat,
+  };
+}
+
+async function crearChatDelEnvio(
   set: SetState,
   get: () => AgentStreamState,
-  text: string,
-  refs: AttachmentRef[],
-  opts?: SendMessageOptions,
-): Promise<void> {
-  // Chat REAL antes de hablar (D-163). Si no se pudo crear, el turno no sale: el
-  // backend lo habría creado igual, pero el store se quedaría sin saber en qué chat
-  // aterrizó el mensaje hasta el `session_created` — y los adjuntos ya subidos
-  // vivirían en otro workspace.
+  generation: string,
+): Promise<string | null> {
   const sessionId = await get().ensureSession();
-  if (!sessionId) {
+  // Modo auto experimental pedido antes de que el chat existiera: se guarda ya, antes del envío,
+  // para que el primer mensaje abra el objetivo. Un fallo se avisa y el mensaje sale igual.
+  if (sessionId && get().autoModeDraft) {
+    set({ autoModeDraft: false });
+    const r = await putSessionSettings(sessionId, { auto_mode: true });
+    if ("error" in r) {
+      set((s) => ({
+        entries: [
+          ...s.entries,
+          { kind: "error", id: nanoid(), message: `Modo auto: ${r.error}`, ts: Date.now() },
+        ],
+      }));
+    } else {
+      notifyAutoModeSetting(sessionId, true);
+    }
+  }
+  // Con la cuenta cambiada no es un fallo del backend: lo explica el aviso de cancelación.
+  if (!sessionId && getAuthGeneration() === generation) {
     set((s) => ({
       entries: [
         ...s.entries,
@@ -598,16 +905,68 @@ async function dispatchMessage(
         },
       ],
     }));
-    return;
+  }
+  return sessionId;
+}
+
+/** Un envío que ya no corresponde al chat o a la cuenta actuales se cancela a la vista. */
+function avisarEnvioCancelado(set: SetState, motivo: "chat" | "cuenta"): void {
+  set((s) => ({
+    entries: [
+      ...s.entries,
+      {
+        kind: "error",
+        id: nanoid(),
+        message:
+          motivo === "cuenta"
+            ? "El mensaje no se envió porque cambiaste de cuenta antes de que saliera."
+            : "El mensaje no se envió porque cambiaste de chat antes de que saliera.",
+        ts: Date.now(),
+      },
+    ],
+  }));
+}
+
+/**
+ * Identidad nueva (login/logout propio o de otra ventana): se cierra el socket de la anterior, se
+ * descartan su cola, confirmaciones y chat, y se reabre el transporte con el JWT nuevo si había uno.
+ */
+function alCambiarCuenta(set: SetState, get: () => AgentStreamState): void {
+  const habiaSocket = socket !== null;
+  socket?.close();
+  socket = null;
+  generacionSocket = null;
+  creandoSesion = null;
+  for (const id of Object.keys(get().confirmations)) clearAttention(id);
+  get().clear();
+  set({ connected: false, sessionId: null, loadingSession: false });
+  if (habiaSocket && getAccessToken()) get().connect();
+}
+
+/**
+ * Sale el mensaje ya capturado. Revalida cuenta y chat justo antes de enviar —también en el tick
+ * diferido de la cola—, sin recapturar documento ni revisión. `false` = cancelado con aviso.
+ */
+function dispatchMessage(set: SetState, get: () => AgentStreamState, envio: Envio): boolean {
+  // Un turno nuevo vuelve a numerar desde 0: el umbral del turno reabierto ya no vale.
+  if (umbralTurno?.sessionId === envio.sessionId) umbralTurno = null;
+  if (getAuthGeneration() !== envio.generation || (generacionSocket !== null && generacionSocket !== envio.generation)) {
+    avisarEnvioCancelado(set, "cuenta");
+    return false;
+  }
+  if (get().sessionId !== envio.sessionId) {
+    avisarEnvioCancelado(set, "chat");
+    return false;
   }
   const { messages, activeVision } = get();
+  const { refs, text } = envio;
   const userMsg: ChatMessage = {
     id: nanoid(),
     role: "user",
     content: text,
     timestamp: Date.now(),
   };
-  const opciones: SendMessageOptions = { session_id: sessionId, ...opts };
+  const opciones: SendMessageOptions = { ...envio.options, session_id: envio.sessionId };
   // `attachment_ids` sólo viaja si hay adjuntos (extensión aditiva, Pitfall 9):
   // sin ellos el JSON del WS es bit-idéntico al de antes de esta fase.
   if (refs.length > 0) {
@@ -636,6 +995,7 @@ async function dispatchMessage(
     pendingAttachments: [],
   }));
   socket?.send(text, messages, opciones);
+  return true;
 }
 
 /**
@@ -678,7 +1038,15 @@ function flushQueue(set: SetState, get: () => AgentStreamState): void {
   const [siguiente, ...resto] = queuedMessages;
   set({ queuedMessages: resto });
   setTimeout(() => {
-    void dispatchMessage(set, get, siguiente.content, siguiente.refs);
+    const enviado = dispatchMessage(set, get, {
+      text: siguiente.content,
+      refs: siguiente.refs,
+      options: siguiente.options,
+      sessionId: siguiente.sessionId,
+      generation: siguiente.generation,
+    });
+    // Un mensaje cancelado no bloquea a los siguientes de la cola: cada uno se revalida solo.
+    if (!enviado) flushQueue(set, get);
   }, 0);
 }
 
@@ -745,6 +1113,25 @@ function isAgentEvent(x: unknown): x is AgentEvent {
 }
 
 /**
+ * Eventos del turno en curso. El socket es uno para todos los chats y el turno sigue vivo si el
+ * usuario cambia de chat: sin este filtro su respuesta se pintaba en el chat abierto, que en el
+ * backend sigue vacío. El resto de eventos ya comprueba su chat en su propio `case`.
+ */
+const EVENTOS_DEL_TURNO = new Set([
+  "text_chunk",
+  "thinking",
+  "tool_start",
+  "tool_end",
+  "agent_transfer",
+  "agent_state",
+  "verdict",
+  "session_mode",
+  "cancelled",
+  "done",
+  "error",
+]);
+
+/**
  * `replay = true` → MODO LECTURA: se re-proyecta el historial de un chat, no llega
  * nada en vivo. Misma proyección, sin efectos de borde ni estado vivo resucitado
  * (el análogo exacto de `_adapt_event(track_calls=False)` del backend, 05.1-04).
@@ -755,6 +1142,39 @@ function reduce(
   event: AgentEvent,
   replay = false,
 ): void {
+  if (
+    !replay &&
+    event.session_id &&
+    event.session_id !== get().sessionId &&
+    EVENTOS_DEL_TURNO.has(event.type)
+  ) {
+    // El dot del navbar lo encendió ese turno: si nada más corre, se apaga con su cierre.
+    if (event.type === "done" && !get().isStreaming) {
+      dispatchAgentEvent("activity", { kind: "idle" });
+    }
+    return;
+  }
+
+  // Turno de ESTE chat mientras `switchSession` lee su historial: se aplica al terminar.
+  if (!replay && EVENTOS_DEL_TURNO.has(event.type) && event.session_id && get().loadingSession) {
+    eventosDuranteCarga.push(event);
+    return;
+  }
+
+  // Turno reabierto: lo anterior a `umbralTurno.seq` ya se pintó desde `live_turn`.
+  if (
+    !replay &&
+    umbralTurno &&
+    event.session_id === umbralTurno.sessionId &&
+    EVENTOS_DEL_TURNO.has(event.type)
+  ) {
+    // El `done` nunca se descarta: es lo que libera el compositor.
+    const yaVisto =
+      event.type !== "done" && typeof event.turn_seq === "number" && event.turn_seq < umbralTurno.seq;
+    if (event.type === "done" || event.type === "cancelled") umbralTurno = null;
+    if (yaVisto) return;
+  }
+
   const agent = event.agent ?? AGENT_FALLBACK;
 
   switch (event.type) {
@@ -813,7 +1233,7 @@ function reduce(
                 { ...lastMsg, content: lastMsg.content + (event.content ?? "") },
               ]
             : [
-                ...s.messages,
+                ...sellarStreaming(s.messages),
                 {
                   id: "streaming",
                   role: "assistant",
@@ -876,7 +1296,7 @@ function reduce(
                 { ...lastMsg, toolCalls: [...(lastMsg.toolCalls ?? []), newTc] },
               ]
             : [
-                ...s.messages,
+                ...sellarStreaming(s.messages),
                 {
                   id: "streaming",
                   role: "assistant",
@@ -913,7 +1333,9 @@ function reduce(
       // drawer; con un único consumidor de eventos se emite aquí una sola vez.
       // En REPLAY se suprime: releer un chat no puede repintar los canvases del
       // ingeniero con el resultado de una tool que corrió hace días.
-      if (!replay) dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
+      // Sólo un ÉXITO de dominio produce efectos (D-219): una tool fallida o rechazada no pinta nada.
+      const outcome = toolOutcome(event.tool ?? "", event.output ?? "", tarjetaRechazada(get().entries, event.tool));
+      if (!replay && outcome === "success") dispatchCanvasEvent(event.tool ?? "", event.input ?? {}, event.output ?? "");
       set((s) => {
         // entries: cerrar la última tool-call running que coincida por nombre
         let entries = [...s.entries];
@@ -929,8 +1351,10 @@ function reduce(
         let closed = -1;
         for (let i = entries.length - 1; i >= 0; i--) {
           const e = entries[i];
-          if (e.kind === "tool" && e.tool === event.tool && e.status === "running") {
-            entries[i] = { ...e, output: event.output ?? "", status: "done", ...recorte };
+          // `!e.taskId`: la tool en curso de un sub-agente en segundo plano la cierra SU
+          // `task_event`, no el `tool_end` del turno aunque compartan nombre.
+          if (e.kind === "tool" && !e.taskId && e.tool === event.tool && e.status === "running") {
+            entries[i] = { ...e, output: event.output ?? "", status: "done", outcome, ...recorte };
             closed = i;
             break;
           }
@@ -1109,7 +1533,8 @@ function reduce(
     }
 
     case "agent_state": {
-      if (event.agent && event.state) {
+      // `finished` sólo lo usa `auto_mode_state`: aquí no es un estado de agente.
+      if (event.agent && event.state && event.state !== "finished") {
         const mapped: AgentDisplayState = event.state === "blocked" ? "blocked" : event.state;
         set((s) => ({ agentStates: { ...s.agentStates, [event.agent as string]: mapped } }));
       }
@@ -1125,6 +1550,24 @@ function reduce(
           entries: [...s.entries, { kind: "verdict", id: nanoid(), verdict: v, ts: Date.now() }],
         }));
       }
+      break;
+    }
+
+    case "auto_mode_state": {
+      // Modo auto experimental: estado del objetivo del chat (banner del chat). En replay no.
+      if (replay || !event.session_id) break;
+      if (event.state !== "running" && event.state !== "finished") break;
+      set({
+        autoMode: {
+          sessionId: event.session_id,
+          state: event.state,
+          reason: event.reason ?? null,
+          hours: typeof event.hours === "number" ? event.hours : null,
+          remainingS: typeof event.remaining_s === "number" ? event.remaining_s : null,
+          turns: typeof event.turns === "number" ? event.turns : null,
+          at: Date.now(),
+        },
+      });
       break;
     }
 
@@ -1246,10 +1689,16 @@ function reduce(
     case "done": {
       if (!replay) dispatchAgentEvent("activity", { kind: "idle" }); // apaga el dot del navbar (D-88)
       set((s) => {
-        // Todos los agentes en running vuelven a idle al cerrar el turno.
+        // Los agentes en running vuelven a idle al cerrar el turno, salvo los sub-agentes con
+        // una tarea viva en segundo plano: su trabajo no terminó con el turno de QUO (ADR 0008).
+        const conTareaViva = new Set(
+          Object.values(s.tasks)
+            .filter((tk) => !TERMINAL_TASK_STATUSES.has(tk.status))
+            .map((tk) => tk.agent),
+        );
         const agentStates: AgentStates = {};
         for (const [name, st] of Object.entries(s.agentStates)) {
-          agentStates[name] = st === "running" ? "idle" : st;
+          agentStates[name] = st === "running" && !conTareaViva.has(name) ? "idle" : st;
         }
         // La burbuja en streaming del drawer se sella con un id definitivo.
         const lastMsg = s.messages[s.messages.length - 1];
@@ -1287,7 +1736,7 @@ function reduce(
           },
         ],
         messages: [
-          ...s.messages,
+          ...sellarStreaming(s.messages),
           {
             id: nanoid(),
             role: "assistant",
@@ -1312,7 +1761,39 @@ function reduce(
       if (!isTaskSnapshot(snap)) break;
       const sid = event.session_id ?? snap.session_id;
       if (!sid || sid !== get().sessionId || snap.session_id !== sid) break;
-      set((s) => withTaskUpdate(s, snap));
+      set((s) => {
+        const next = withTaskUpdate(s, snap);
+        // Tarea terminada: su sub-agente deja de «ejecutar» en las pestañas (el `done` del turno
+        // no lo apaga si la tarea seguía viva en segundo plano).
+        if (TERMINAL_TASK_STATUSES.has(snap.status) && s.agentStates[snap.agent] === "running") {
+          return { ...next, agentStates: { ...s.agentStates, [snap.agent]: "idle" as AgentDisplayState } };
+        }
+        return next;
+      });
+      break;
+    }
+
+    case "task_event": {
+      // ADR 0008: texto y tools de un sub-agente que corre DESACOPLADO del turno (delegación
+      // asíncrona). Llegan por el hub `session_events` y sólo cuentan para el chat activo. Antes
+      // se ignoraban y los mensajes de los sub-agentes no aparecían con codex ni claude_code.
+      // En replay no llegan nunca: el historial de la tarea lo cuenta su diario (TaskCard).
+      if (replay) break;
+      const inner = event.event;
+      const tid = event.task_id;
+      if (!inner || !tid || !event.session_id || event.session_id !== get().sessionId) break;
+      const quien = event.agent ?? inner.agent ?? AGENT_FALLBACK;
+      set((s) => {
+        const entries = applySubagentEvent(
+          s.entries, inner, quien, tid, nanoid, Date.now(),
+          (tool, output) => toolOutcome(tool, output, false),
+        );
+        if (entries === s.entries) return {};
+        const estado = s.agentStates[quien];
+        return estado === "running" || estado === "awaiting"
+          ? { entries }
+          : { entries, agentStates: { ...s.agentStates, [quien]: "running" as AgentDisplayState } };
+      });
       break;
     }
 

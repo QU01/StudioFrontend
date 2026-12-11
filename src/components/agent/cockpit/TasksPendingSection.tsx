@@ -22,6 +22,7 @@ import { LocateFixed } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { Notice, labelStyle } from "@/components/phy/ui";
 import { SmallSwitch } from "@/components/design-workflows/builder/bits/controls";
+import { AutoModeToggle } from "@/components/agent/cockpit/AutoModeControls";
 import {
   TERMINAL_TASK_STATUSES,
   getSessionSettings,
@@ -447,6 +448,7 @@ export function TasksPendingSection({
         </>
       )}
       {sessionId && <AutoResumeToggle sessionId={sessionId} />}
+      {sessionId && <AutoModeToggle sessionId={sessionId} />}
     </div>
   );
 }

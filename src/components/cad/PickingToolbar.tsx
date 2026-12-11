@@ -79,8 +79,9 @@ export function PickingToolbar({ target, active, loading, readOnly, stepLabel, o
         onClick={() => (ready ? onToggle(target.stepId, target.field) : undefined)}
         disabled={readOnly || !ready}
         aria-pressed={active}
+        aria-label={t("cad.picking.button")}
         title={title}
-        className={toggleClass}
+        className={compact ? `${toggleClass} shrink-0 whitespace-nowrap` : toggleClass}
         style={{
           fontFamily: "var(--quasar-font-mono)",
           fontSize: "12px",
@@ -91,10 +92,11 @@ export function PickingToolbar({ target, active, loading, readOnly, stepLabel, o
         }}
       >
         <MousePointerClick size={14} aria-hidden="true" />
-        {t("cad.picking.button")}
+        {/* En la barra del editor (`compact`, dentro de su `@container`) el texto cede primero. */}
+        <span className={compact ? "@max-[112rem]:hidden" : undefined}>{t("cad.picking.button")}</span>
       </button>
       {active ? (
-        <span style={hintStyle} aria-live="polite">
+        <span style={compact ? { ...hintStyle, whiteSpace: "nowrap" } : hintStyle} aria-live="polite">
           {loading ? t("cad.picking.loading") : t("cad.picking.hint")}
         </span>
       ) : stateHint && !compact ? (

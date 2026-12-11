@@ -28,7 +28,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { FolderOpen, GraduationCap, Plus, Rocket, Trash2, X } from "lucide-react";
+import { GraduationCap, Plus, Rocket, X } from "lucide-react";
 import { toast } from "sonner";
 import { useT } from "@/lib/i18n";
 import {
@@ -38,15 +38,21 @@ import {
   listWorkflows,
   runWorkflow,
   type DesignRunListEntry,
+  type DesignWorkflowSpec,
   type WorkflowIndexEntry,
   type WorkflowVersionDetail,
 } from "@/lib/designWorkflows";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DesignersView } from "@/components/designers/DesignersView";
 import { useTourStore } from "@/store/tourStore";
+import { useDesignRunNavigation } from "@/stores/designRunNavigation";
 import { WorkflowBuilder, type StageId } from "./builder/WorkflowBuilder";
 import { CampaignRunMonitor } from "./run/CampaignRunMonitor";
 import { DesignTour, DESIGN_TOUR_ID } from "./DesignTour";
+import { CampaignGallery, DesignQuoHero } from "./DesignHome";
+import { ModuleHeader } from "@/components/shell/ModuleHeader";
+import { ModuleTabs } from "@/components/shell/ModuleTabs";
+import { STAGE_COLORS } from "@/components/pipeline/stages";
 
 interface DesignWorkflowsViewProps {
   onNavigate?: (view: string) => void;
@@ -89,11 +95,12 @@ const outlineButtonStyle: CSSProperties = {
   border: "1px solid var(--surface-3)",
 };
 
-const outlineDestructiveStyle: CSSProperties = {
-  background: "transparent",
-  color: "var(--error)",
-  border: "1px solid rgba(239,68,68,0.45)",
-};
+const PRIMARY =
+  "inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]";
+const GHOST =
+  "inline-flex h-10 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-3)] px-3.5 text-sm font-semibold text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--electric)]";
+const PAGE = "min-h-full bg-[var(--surface-0)] text-sm text-[var(--ink-primary)]";
+const BODY = "mx-auto max-w-[1640px] px-6 pb-10 pt-5";
 
 function truncate12(value: string | undefined | null): string {
   if (!value) return "—";
@@ -126,6 +133,9 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
   const [wfState, setWfState] = useState<LoadState>("loading");
   const [wfTick, setWfTick] = useState(0);
 
+  // Spec de cada campaña publicada (cadena de etapas de su tarjeta), por name@version.
+  const [specs, setSpecs] = useState<Record<string, DesignWorkflowSpec>>({});
+
   // ── Corridas ────────────────────────────────────────────────────────────────
   const [runs, setRuns] = useState<DesignRunListEntry[]>([]);
   const [runsState, setRunsState] = useState<LoadState>("loading");
@@ -154,6 +164,19 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
   }, [hydrateTours]);
 
   const showTourInvite = !inviteDismissed && !tourCompleted.includes(DESIGN_TOUR_ID);
+
+  // Corrida exacta pedida desde Sistemas (17-07, D-341): `openDesignRun(runId)`
+  // deja el id en el store, `page.tsx` activa esta vista y aquí se consume y se
+  // abre el nivel `run`. El setState va en el callback de la suscripción, no en
+  // el cuerpo del efecto (mismo patrón que la de Phy en page.tsx).
+  useEffect(() => {
+    return useDesignRunNavigation.subscribe((state, prev) => {
+      if (state.pendingRunId && state.pendingRunId !== prev.pendingRunId) {
+        const runId = useDesignRunNavigation.getState().consumePending();
+        if (runId) setLevel({ level: "run", runId, workflowRef: null });
+      }
+    });
+  }, []);
 
   /**
    * Cada tramo del tour vive en una rama distinta de esta vista. El runner
@@ -225,6 +248,26 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
       alive = false;
     };
   }, [wfTick]);
+
+  // Detalle de las campañas aún sin spec en memoria (las versiones publicadas son inmutables,
+  // así que basta pedir cada name@version una vez). El setState vive en el callback async.
+  useEffect(() => {
+    const missing = workflows.filter((wf) => !(`${wf.name}@${wf.version}` in specs));
+    if (missing.length === 0) return;
+    let alive = true;
+    (async () => {
+      const details = await Promise.all(missing.map((wf) => getWorkflow(wf.name, wf.version)));
+      if (!alive) return;
+      setSpecs((prev) => {
+        const next = { ...prev };
+        for (const d of details) if (d) next[`${d.name}@${d.version}`] = d.spec;
+        return next;
+      });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [workflows, specs]);
 
   // Carga del listado de corridas.
   useEffect(() => {
@@ -302,32 +345,40 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
     [reloadWorkflows, t],
   );
 
+  const moduleHeader = (children?: React.ReactNode) => (
+    <div data-tour="dw-hero">
+      <ModuleHeader
+        glyphColor={STAGE_COLORS.model}
+        title={t("designWorkflows.nav.label")}
+        subtitle={t("designWorkflows.layout.tagline")}
+      >
+        {children}
+      </ModuleHeader>
+    </div>
+  );
+
   // ── Nivel builder ───────────────────────────────────────────────────────────
   if (level.level === "builder") {
     const crumbName = level.initial
       ? level.initial.name
       : t("designWorkflows.list.newCampaignCrumb");
     return (
-      <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
-        <div className="max-w-7xl mx-auto px-8 pt-10 pb-12">
-          {/* Breadcrumb ligero: Campañas / {nombre} */}
-          <div className="mb-6 flex items-center gap-2">
+      <div className={PAGE}>
+        {moduleHeader(
+          // Breadcrumb ligero: Campañas / {nombre}
+          <nav aria-label={t("designWorkflows.list.breadcrumbRoot")} className="flex items-center gap-2 text-[13px]">
             <button
               type="button"
               onClick={() => setLevel({ level: "list" })}
-              className="text-[length:var(--text-sm)] transition-colors"
-              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
+              className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
             >
               {t("designWorkflows.list.breadcrumbRoot")}
             </button>
-            <span style={{ color: "var(--ink-dim)", fontSize: "var(--text-sm)" }}>/</span>
-            <span
-              className="text-[length:var(--text-sm)]"
-              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-primary)" }}
-            >
-              {crumbName}
-            </span>
-          </div>
+            <span aria-hidden="true" className="text-[var(--ink-dim)]">/</span>
+            <span className="font-mono font-semibold">{crumbName}</span>
+          </nav>,
+        )}
+        <div className={BODY}>
           <WorkflowBuilder
             initial={level.initial}
             tourStage={tourBuilderStage}
@@ -354,8 +405,28 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
   // ── Nivel run ───────────────────────────────────────────────────────────────
   if (level.level === "run") {
     return (
-      <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
-        <div className="max-w-7xl mx-auto px-8 pt-10 pb-12">
+      <div className={PAGE}>
+        {moduleHeader(
+          // Breadcrumb ligero: Campañas / {campaña o run}
+          <nav aria-label={t("designWorkflows.list.breadcrumbRoot")} className="flex items-center gap-2 text-[13px]">
+            <button
+              type="button"
+              onClick={() => {
+                setLevel({ level: "list" });
+                setTab("corridas");
+                reloadRuns();
+              }}
+              className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+            >
+              {t("designWorkflows.list.breadcrumbRoot")}
+            </button>
+            <span aria-hidden="true" className="text-[var(--ink-dim)]">/</span>
+            <span className="font-mono font-semibold" title={level.runId}>
+              {level.workflowRef ?? truncate12(level.runId)}
+            </span>
+          </nav>,
+        )}
+        <div className={BODY}>
           <CampaignRunMonitor
             runId={level.runId}
             active={active !== false}
@@ -373,49 +444,50 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
   }
 
   // ── Nivel lista ─────────────────────────────────────────────────────────────
-  const tabs: { id: ListTab; label: string }[] = [
-    { id: "campanas", label: t("designWorkflows.list.tabs.campaigns") },
-    { id: "corridas", label: t("designWorkflows.list.tabs.runs") },
+  const tabs: { id: ListTab; label: string; count?: number }[] = [
+    {
+      id: "campanas",
+      label: t("designWorkflows.list.tabs.campaigns"),
+      ...(wfState === "ready" ? { count: workflows.length } : {}),
+    },
+    {
+      id: "corridas",
+      label: t("designWorkflows.list.tabs.runs"),
+      ...(runsState === "ready" ? { count: runs.length } : {}),
+    },
     { id: "artefactos", label: t("designWorkflows.list.tabs.artifacts") },
   ];
 
   return (
-    <div className="min-h-full" style={{ background: "var(--surface-1)" }}>
-      <div className="max-w-6xl mx-auto px-8 pt-10 pb-8">
-        {/* Hero. El primary eléctrico de la pantalla ("Nueva campaña") no
-            cambia: el lanzador del tour es ghost/outline. */}
-        <div className="mb-8 flex items-start justify-between gap-6" data-tour="dw-hero">
-          <div>
-            <h1
-              className="text-[length:var(--text-xl)] font-semibold leading-tight"
-              style={{ fontFamily: "var(--quasar-font-display)", color: "var(--ink-primary)" }}
-            >
-              {t("designWorkflows.list.title")}
-            </h1>
-            <p
-              className="mt-2 max-w-2xl text-[length:var(--text-sm)]"
-              style={{
-                fontFamily: "var(--quasar-font-sans)",
-                color: "var(--ink-muted)",
-                lineHeight: 1.5,
-              }}
-            >
-              {t("designWorkflows.list.intro")}
-            </p>
-          </div>
-          <div className="shrink-0 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => startTour(DESIGN_TOUR_ID)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-              style={outlineButtonStyle}
-            >
-              <GraduationCap size={14} />
+    <div className={PAGE}>
+      {moduleHeader(
+        <>
+          <ModuleTabs
+            ariaLabel={t("designWorkflows.layout.tabsLabel")}
+            active={tab}
+            onChange={(id) => setTab(id as ListTab)}
+            tabs={tabs}
+          />
+          <div className="ml-auto flex flex-wrap items-center gap-3">
+            {/* El primary eléctrico de la pantalla ("Nueva campaña") no cambia: el lanzador
+                del tour es ghost. */}
+            <button type="button" onClick={() => startTour(DESIGN_TOUR_ID)} className={GHOST}>
+              <GraduationCap size={14} aria-hidden="true" />
               {t("designWorkflows.tour.launch")}
             </button>
+            <button
+              type="button"
+              onClick={() => setLevel({ level: "builder", initial: null })}
+              className={PRIMARY}
+              style={{ background: "var(--electric)", color: "var(--surface-0)" }}
+            >
+              <Plus size={16} aria-hidden="true" />
+              {t("designWorkflows.list.newCampaign")}
+            </button>
           </div>
-        </div>
-
+        </>,
+      )}
+      <div className={BODY}>
         {/* Invitación al tour: OFRECE, nunca autoarranca. Descartable. */}
         {showTourInvite && (
           <div
@@ -461,35 +533,10 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
           </div>
         )}
 
-        {/* Tabs custom con tokens (patrón DomainModelsView) */}
-        <div
-          className="flex items-center gap-1 mb-6"
-          style={{ borderBottom: "1px solid var(--border)" }}
-        >
-          {tabs.map(({ id, label }) => {
-            const isActive = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className="px-4 py-2 text-[length:var(--text-sm)] font-medium transition-colors"
-                style={{
-                  fontFamily: "var(--quasar-font-sans)",
-                  color: isActive ? "var(--ink-primary)" : "var(--ink-dim)",
-                  borderBottom: isActive ? "2px solid var(--electric)" : "2px solid transparent",
-                  marginBottom: "-1px",
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
         {/* ══ Tab Campañas ══ */}
         {tab === "campanas" && (
-          <>
+          <div className="flex flex-col gap-7">
+            <DesignQuoHero />
             {/* Loading: 3 skeleton cards */}
             {wfState === "loading" && (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -580,163 +627,24 @@ export function DesignWorkflowsView({ onNavigate, active }: DesignWorkflowsViewP
               </div>
             )}
 
-            {/* Populated: toolbar (primary único) + grid de cards */}
+            {/* Populated: galería con la cadena de etapas de cada campaña */}
             {wfState === "ready" && workflows.length > 0 && (
-              <>
-                <div className="mb-5 flex items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setLevel({ level: "builder", initial: null })}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-[length:var(--text-sm)] font-semibold transition-all"
-                    style={{ background: "var(--electric)", color: "var(--surface-0)" }}
-                  >
-                    <Plus size={14} />
-                    {t("designWorkflows.list.newCampaign")}
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                  {workflows.map((wf) => {
-                    const key = `${wf.name}@${wf.version}`;
-                    const isRecent = recentlyPublished === key;
-                    const isConfirming = confirmDelete === wf.name;
-                    return (
-                      <div
-                        key={key}
-                        className="rounded-xl p-5 flex flex-col gap-3"
-                        style={{
-                          background: "var(--surface-2)",
-                          border: isRecent
-                            ? "1px solid color-mix(in srgb, var(--electric) 45%, transparent)"
-                            : "1px solid rgba(255,255,255,0.06)",
-                        }}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <span
-                            className="truncate text-[length:var(--text-sm)]"
-                            style={{
-                              fontFamily: "var(--quasar-font-mono)",
-                              color: "var(--ink-primary)",
-                            }}
-                            title={key}
-                          >
-                            {key}
-                          </span>
-                          {isRecent && (
-                            <span
-                              className="shrink-0 rounded-full px-2 py-0.5 text-[length:var(--text-xs)]"
-                              style={{
-                                fontFamily: "var(--quasar-font-mono)",
-                                color: "var(--electric)",
-                                border: "1px solid color-mix(in srgb, var(--electric) 35%, transparent)",
-                              }}
-                            >
-                              {t("designWorkflows.list.card.recentlyPublished")}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Chip del Modelo de Dominio ancla */}
-                        <div>
-                          <span
-                            className="inline-flex max-w-full items-center rounded-full px-2.5 py-1 text-[length:var(--text-xs)]"
-                            style={{
-                              fontFamily: "var(--quasar-font-mono)",
-                              color: "var(--ink-muted)",
-                              background: "var(--surface-3)",
-                              border: "1px solid var(--border)",
-                            }}
-                            title={wf.domain_model_ref}
-                          >
-                            <span className="truncate">{wf.domain_model_ref || "—"}</span>
-                          </span>
-                        </div>
-
-                        <span
-                          className="text-[length:var(--text-xs)]"
-                          style={{ fontFamily: "var(--quasar-font-mono)", color: "var(--ink-dim)" }}
-                          title={wf.sha256}
-                        >
-                          sha {truncate12(wf.sha256)}
-                        </span>
-
-                        {isConfirming ? (
-                          <div className="mt-1 flex items-center gap-2 flex-wrap">
-                            <span
-                              className="text-[length:var(--text-sm)]"
-                              style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-muted)" }}
-                            >
-                              {t("designWorkflows.list.card.deleteQuestion")}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={deleting === wf.name}
-                              onClick={() => void removeWorkflow(wf.name)}
-                              className="px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all disabled:opacity-60"
-                              style={outlineDestructiveStyle}
-                            >
-                              {deleting === wf.name
-                                ? t("designWorkflows.list.card.deleting")
-                                : t("common.delete")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDelete(null)}
-                              className="px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all"
-                              style={outlineButtonStyle}
-                            >
-                              {t("common.cancel")}
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="mt-1 flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={launching === key}
-                              onClick={() => void launch(wf.name, wf.version)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all disabled:opacity-60"
-                              style={{
-                                background: "transparent",
-                                color: "var(--electric)",
-                                border: "1px solid color-mix(in srgb, var(--electric) 40%, transparent)",
-                              }}
-                            >
-                              <Rocket size={14} />
-                              {launching === key
-                                ? t("designWorkflows.list.card.launching")
-                                : t("designWorkflows.list.card.launch")}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={opening === key}
-                              onClick={() => void openInBuilder(wf.name, wf.version)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[length:var(--text-sm)] font-medium transition-all disabled:opacity-60"
-                              style={outlineButtonStyle}
-                            >
-                              <FolderOpen size={14} />
-                              {opening === key
-                                ? t("designWorkflows.list.card.opening")
-                                : t("designWorkflows.list.card.open")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDelete(wf.name)}
-                              aria-label={t("designWorkflows.list.card.deleteAria", {
-                                name: wf.name,
-                              })}
-                              className="ml-auto inline-flex items-center px-2.5 py-1.5 rounded-lg transition-all"
-                              style={outlineDestructiveStyle}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
+              <CampaignGallery
+                workflows={workflows}
+                specs={specs}
+                recentlyPublished={recentlyPublished}
+                launching={launching}
+                opening={opening}
+                confirmDelete={confirmDelete}
+                deleting={deleting}
+                onLaunch={(name, version) => void launch(name, version)}
+                onOpen={(name, version) => void openInBuilder(name, version)}
+                onAskDelete={setConfirmDelete}
+                onDelete={(name) => void removeWorkflow(name)}
+                onOpenRegistry={onNavigate ? () => onNavigate("domain-models") : undefined}
+              />
             )}
-          </>
+          </div>
         )}
 
         {/* ══ Tab Corridas ══ */}

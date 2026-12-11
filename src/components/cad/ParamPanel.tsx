@@ -19,7 +19,7 @@
 // `despromover`. Sin panel de expresiones (D-148). Copy por `t` bajo `cad.params.*` (D-162).
 
 import { useMemo, useState, type CSSProperties, type InputHTMLAttributes } from "react";
-import { Plus, Trash2, Variable } from "lucide-react";
+import { PenTool, Plus, Trash2, Variable } from "lucide-react";
 import type { CadParamSpec, CadSchemaResponse, CadStep } from "@/lib/cadGenerators";
 import {
   IDENT_RE,
@@ -35,6 +35,8 @@ import {
 } from "@/lib/cadDocument";
 import { Badge, Notice, inputStyle, labelStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
+import { SWEEP_PATH_MODES, pathSketchOptions, sweepFieldVisible, sweepModePatch, sweepPathMode, type SweepPathMode } from "@/lib/cadSweep";
+import { axisStepOptions, transformFieldVisible } from "@/lib/cadTransform";
 import { SelectorInput } from "./SelectorInput";
 import { CategoryTile, opLabel } from "./OpTreePanel";
 
@@ -81,6 +83,8 @@ export interface ParamPanelProps {
   selectorHelper: ParamPanelSelectorHelper;
   /** Plantillas extra del schema (`x-cad-selectors`), si el backend las expone. */
   selectorTemplates?: readonly string[];
+  /** Abre el lienzo de dibujo con los vértices de la polilínea seleccionada. */
+  onEditDrawing?: (stepId: string) => void;
 }
 
 const microLabel: CSSProperties = { ...labelStyle };
@@ -437,6 +441,130 @@ function BodyRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProp
   );
 }
 
+// CV-5: pasos del documento como campo (patrones y simetría de operaciones, puntos de un boceto).
+/** Campos del loft que describen el segundo perfil generado (sin uso al unir bocetos). */
+const LOFT_SECOND_PROFILE_FIELDS = new Set(["offset", "x_len", "y_len", "radius", "n_sides", "diameter"]);
+/** Pasos que dejan un perfil (espejo de `_PROFILE_OPS` del backend): lo que un loft puede unir. */
+const PROFILE_OPS = new Set(["rect", "circle", "polygon", "polyline", "profile", "sketch", "slot", "spline"]);
+// Ops que no se copian con un patrón de operaciones (espejo de `_NOT_PATTERNABLE` del backend, que
+// es quien valida: aquí sólo se filtran las opciones).
+const NOT_PATTERNABLE = new Set(["workplane", "rect", "circle", "polygon", "polyline", "profile", "sketch", "slot",
+  "spline", "rarray", "polar_array", "script"]);
+
+function previousSteps(doc: CadDocument, stepId: string): CadStep[] {
+  const loc = findStep(doc.tree, stepId);
+  return loc ? loc.body.steps.slice(0, loc.index).filter((s) => s.enabled !== false) : [];
+}
+
+function StepsField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProps) {
+  const raw = step[field.name];
+  const chosen: string[] = Array.isArray(raw) ? (raw as string[]) : [];
+  // `profiles` (loft entre bocetos): se eligen bocetos; el resto de campos `steps`, operaciones.
+  const profiles = field.name === "profiles";
+  const options = previousSteps(doc, step.step_id).filter((s) => (profiles ? PROFILE_OPS.has(s.op) : !NOT_PATTERNABLE.has(s.op)));
+  const toggle = (id: string) =>
+    onUpdateStep(step.step_id, { [field.name]: chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id] });
+  // Nombre como en el árbol («Boceto 2»): el ordinal del paso entre los de su misma operación.
+  const all = doc.tree.bodies.flatMap((b) => b.steps);
+  const treeName = (s: CadStep) => {
+    const label = t(`cad.ops.${s.op}`);
+    return `${label === `cad.ops.${s.op}` ? s.op : label} ${all.filter((x) => x.op === s.op).findIndex((x) => x.step_id === s.step_id) + 1}`;
+  };
+  return (
+    <fieldset className="flex flex-col gap-1" style={{ border: 0, padding: 0, margin: 0 }}>
+      <legend style={microLabel}>{field.name}</legend>
+      {profiles ? <span style={microLabel}>{t(chosen.length ? "cad.params.loftProfilesOrder" : "cad.params.loftProfilesAuto")}</span> : null}
+      {options.length === 0 ? <span style={microLabel}>{t(profiles ? "cad.params.noSketch" : "cad.params.noSteps")}</span> : null}
+      {options.map((s) => (
+        <label key={s.step_id} className="flex items-center gap-2" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-primary)" }}>
+          <input type="checkbox" checked={chosen.includes(s.step_id)} disabled={readOnly} onChange={() => toggle(s.step_id)} />
+          {profiles ? `${chosen.includes(s.step_id) ? `${chosen.indexOf(s.step_id) + 1}. ` : ""}${treeName(s)}` : `${s.step_id} · ${s.op}`}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+const SWEEP_MODE_LABEL: Record<SweepPathMode, string> = {
+  sketch: "cad.params.sweepPathSketch",
+  helix: "cad.params.sweepPathHelix",
+  points: "cad.params.sweepPathPoints",
+};
+
+/** Trayectoria de un barrido: boceto dibujado, hélice o puntos (cada modo anula los campos de los otros). */
+function SweepPathField({ t, doc, step, readOnly, onUpdateStep }: Omit<FieldProps, "field">) {
+  const previous = previousSteps(doc, step.step_id);
+  const mode = sweepPathMode(step);
+  const noSketch = pathSketchOptions(previous).length === 0;
+  return (
+    <div className="flex flex-col gap-1">
+      <span style={microLabel}>{t("cad.params.sweepPath")}</span>
+      <div role="radiogroup" aria-label={t("cad.params.sweepPath")} className="flex items-center gap-2 flex-wrap">
+        {SWEEP_PATH_MODES.map((m) => {
+          const active = m === mode;
+          const patch = active ? null : sweepModePatch(step, m, previous);
+          return (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={readOnly || (!active && patch === null)}
+              onClick={() => patch && onUpdateStep(step.step_id, patch)}
+              className="rounded-full px-3 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+              style={{
+                fontFamily: "var(--quasar-font-sans)",
+                fontSize: "12px",
+                color: active ? "var(--ink-primary)" : "var(--ink-muted)",
+                background: active ? "rgba(58,160,255,0.08)" : "var(--surface-2)",
+                border: `1px solid ${active ? "var(--electric)" : "rgba(255,255,255,0.10)"}`,
+              }}
+            >
+              {t(SWEEP_MODE_LABEL[m])}
+            </button>
+          );
+        })}
+      </div>
+      {mode !== "sketch" && noSketch ? <span style={microLabel}>{t("cad.params.sweepNoOpenSketch")}</span> : null}
+      {mode === "helix" ? <span style={microLabel}>{t("cad.params.sweepHelixHint")}</span> : null}
+    </div>
+  );
+}
+
+function StepRefField({ t, doc, step, field, readOnly, onUpdateStep }: FieldProps) {
+  // `path_sketch` (barrido): sólo bocetos con UN contorno abierto; `sketch_points` (taladro): cualquier boceto.
+  const prev = previousSteps(doc, step.step_id);
+  const axis = field.name === "axis_step";
+  const options = axis
+    ? axisStepOptions(prev)
+    : field.name === "path_sketch" ? pathSketchOptions(prev) : prev.filter((s) => s.op === "sketch").map((s) => s.step_id);
+  const value = typeof step[field.name] === "string" ? String(step[field.name]) : "";
+  const id = `${step.step_id}-${field.name}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} style={microLabel}>
+        {field.name}
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={readOnly}
+        onChange={(e) => onUpdateStep(step.step_id, { [field.name]: e.target.value || null })}
+        className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+        style={monoInput}
+      >
+        <option value="">{options.length ? "—" : t(axis ? "cad.params.noAxis" : "cad.params.noSketch")}</option>
+        {value && !options.includes(value) ? <option value={value}>{value}</option> : null}
+        {options.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function PointsField({ t, step, field, readOnly, onUpdateStep }: FieldProps) {
   const raw = step[field.name];
   const points: number[][] = Array.isArray(raw) ? (raw as number[][]) : [];
@@ -701,6 +829,7 @@ export function ParamPanel({
   onParamRename,
   selectorHelper,
   selectorTemplates,
+  onEditDrawing,
 }: ParamPanelProps) {
   const t = useT();
   const loc = selectedStepId ? findStep(doc.tree, selectedStepId) : null;
@@ -735,6 +864,17 @@ export function ParamPanel({
       </div>
 
       <div className="flex flex-col gap-3.5 px-4 pb-4 pt-2">
+        {step && (step.op === "polyline" || step.op === "profile") && onEditDrawing && !readOnly ? (
+          <button
+            type="button"
+            onClick={() => onEditDrawing(step.step_id)}
+            className="inline-flex h-8 items-center gap-2 self-start rounded-lg px-3 transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-primary)", border: "1px solid var(--surface-3)", background: "transparent", cursor: "pointer" }}
+          >
+            <PenTool size={13} aria-hidden="true" />
+            {t("cad.sketch.editDrawing")}
+          </button>
+        ) : null}
         {!step ? null : !known ? (
           <>
             <Notice tone="info">{t("cad.params.unknownOp", { kind: step.op })}</Notice>
@@ -755,7 +895,21 @@ export function ParamPanel({
           <Notice tone="info">{t("cad.params.noFields")}</Notice>
         ) : (
           <div className="flex flex-col gap-3.5" style={readOnly ? { opacity: 0.55 } : undefined}>
+            {step.op === "sweep" ? <SweepPathField t={t} doc={doc} step={step} readOnly={readOnly} onUpdateStep={onUpdateStep} /> : null}
             {fields.map((field) => {
+              // CV-3: las referencias se eligen en el visor (`shell/RefSlots`), no se escriben; el
+              // selector textual sólo se muestra si el paso lo usa (1.0 o QUO) como detalle avanzado.
+              if (field.type === "ref" || field.type === "refs") return null;
+              if (field.type === "selector" && Array.isArray(step.refs)) return null;
+              // Loft entre bocetos: no hay segundo perfil que describir ni distancia que dar.
+              if (step.op === "loft" && step.profile_kind === "sketches" && LOFT_SECOND_PROFILE_FIELDS.has(field.name)) return null;
+              if (step.op === "loft" && step.profile_kind !== "sketches" && field.name === "profiles") return null;
+              // Barrido: sólo los campos de su trayectoria (boceto, hélice o puntos) y los comunes.
+              if (step.op === "sweep" && !sweepFieldVisible(step, field.name)) return null;
+              if (step.op === "workplane" && field.name === "plane" && (step.face_ref !== undefined || Array.isArray(step.points_refs) || step.plane === null)) return null;
+              if (step.op === "workplane" && field.name === "angle" && !("axis_ref" in step) && typeof step.angle !== "number") return null;
+              // Transformaciones y ejes/puntos de referencia: con una referencia no se ven las coordenadas.
+              if (!transformFieldVisible(step, field.name)) return null;
               switch (field.type) {
                 case "number":
                 case "integer":
@@ -803,8 +957,23 @@ export function ParamPanel({
                   return <VectorField key={field.name} {...fieldProps(field)} />;
                 case "body_ref":
                   return <BodyRefField key={field.name} {...fieldProps(field)} />;
+                case "steps":
+                  return <StepsField key={field.name} {...fieldProps(field)} />;
+                case "step_ref":
+                  return <StepRefField key={field.name} {...fieldProps(field)} />;
                 case "points":
                   return <PointsField key={field.name} {...fieldProps(field)} />;
+                case "point":
+                case "segments":
+                  // Contorno con curvas: se edita en el lienzo («Editar dibujo»); aquí sólo el resumen.
+                  return (
+                    <div key={field.name} className="flex items-baseline gap-2">
+                      <span style={microLabel}>{field.name}</span>
+                      <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "12px", color: "var(--ink-muted)" }}>
+                        {field.type === "point" ? JSON.stringify(step[field.name]) : row?.summary ?? ""}
+                      </span>
+                    </div>
+                  );
                 default:
                   return <StringField key={field.name} {...fieldProps(field)} />;
               }

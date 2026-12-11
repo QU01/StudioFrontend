@@ -52,6 +52,12 @@
 //     «Rechazar» no toca nada; el preview de la propuesta (opcional) se muestra en el visor con
 //     el badge «preview de la propuesta» y NO persiste. Si la card del cockpit aceptó/rechazó
 //     antes, el editor converge con el estado de la propuesta (recarga el árbol como un paso).
+//   · CV-1 (CAD convencional, ADR 0021): la carcasa vive en `shell/` y su orquestación en
+//     `shell/useCadShell` — barra de aplicación, cinta GENERADA del catálogo de comandos del
+//     schema, paleta (S), menú contextual, árbol con Origen/retroceso, panel de operación con
+//     Aceptar/Cancelar y barra de estado. Con una herramienta abierta `doc` es la copia de
+//     trabajo: se regenera pero NO se autoguarda; Aceptar = una entrada de deshacer, Cancelar =
+//     el documento base (`lib/cadTool`). Sin catálogo completo, árbol y panel clásicos.
 //   · Sin `setState` síncrono en efectos (React Compiler): los efectos programan temporizadores
 //     o `await`s y el estado se escribe desde sus callbacks. Copy por `t` (`cad.editor.*`).
 
@@ -63,7 +69,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ArrowLeft, Box, Code2, Columns2, Layers, Redo2, Undo2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CadDeviation,
@@ -84,6 +90,7 @@ import {
   getCadDraft,
   getCadSchema,
   getDraftProposal,
+  migrateCadDraft,
   parseCadGeneratorRef,
   previewCadDraft,
   previewProposal,
@@ -105,7 +112,6 @@ import {
   moveStep,
   opFields,
   paramValues,
-  pickTarget,
   promoteField,
   promotedNames,
   redo,
@@ -123,24 +129,53 @@ import {
   undo,
   updateStep,
   type CadDocument,
-  type CadParamMeta,
-} from "@/lib/cadDocument";
+  type CadParamMeta, withRequiredVersion } from "@/lib/cadDocument";
+import { syncSketchLinks } from "@/lib/cadSketchLinks";
 import { Badge, Notice, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { sketchWires, type SketchWire } from "@/lib/cadSketch";
+import { scriptErrorHintKey, splitStateId } from "@/lib/cadScript";
 import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
+import { onAgentEvent, type AgentCadDraftChanged } from "@/lib/agent-events";
 import type { CadBackendState } from "./BackendStatusBadge";
-import { CadViewer, type CadViewerHighlight } from "./CadViewer";
-import { CategoryTile, OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
-import { FloatingPanel } from "./FloatingPanel";
+import { CadViewer, type CadFrameRequest, type CadMeshIndexEntry, type CadViewerApi, type CadViewerHighlight } from "./CadViewer";
+import { OpTreePanel, opLabel, type StepState } from "./OpTreePanel";
 import { QuoSuggestionsPanel } from "./QuoSuggestionsPanel";
-import { PickingToolbar } from "./PickingToolbar";
 import { ViewerStatus, deriveViewerStatus } from "./ViewerStatus";
+import { CadAppBar } from "./shell/CadAppBar";
+import { CadRibbon } from "./shell/CadRibbon";
+import { CadDesignTree } from "./shell/CadDesignTree";
+import { CadOperationPanel } from "./shell/CadOperationPanel";
+import { CadStatusBar, type RegenStatus } from "./shell/CadStatusBar";
+import { CadViewerOverlays } from "./shell/CadViewerOverlays";
+import { CadCommandPalette } from "./shell/CadCommandPalette";
+import { CadContextMenu } from "./shell/CadContextMenu";
+import { useCadShell, type ShellActions, type ShellSketchBridge } from "./shell/useCadShell";
+import { useRollbackPreview } from "./shell/useRollbackPreview";
+import { useCadRefs, type CadRefsBridge } from "./shell/useCadRefs";
+import { useMeasure, type MeasurePick } from "./shell/useMeasure";
+import { useQuoContext } from "./shell/useQuoContext";
+import { useScriptToOps } from "./shell/useScriptToOps";
+import { useSketchEditor, type ShellForSketch, type SketchSession } from "./sketch/useSketchEditor";
+import { SketchOverlay } from "./sketch/SketchOverlay";
+import { SketchPanel } from "./sketch/SketchPanel";
+import "./sketch/sketchStepKind"; // CV-4: icono del paso `sketch` en el árbol
+import { useMeshEdges } from "./viewer/useEntityPicking";
+import { lostReferenceSteps, parseRefRows, type CadRefRow } from "@/lib/cadRefs";
+import { parseDatums, type CadDatum } from "@/lib/cadTransform";
+import { stepKind } from "./shell/stepKinds";
 import { OpTreeDiff } from "./OpTreeDiff";
 import { ParamPanel, type ParamPanelSelectorHelper } from "./ParamPanel";
 import { ScriptPane, type ScriptRunState } from "./ScriptPane";
 import { ExportCadDialog } from "./ExportCadDialog";
+import { SketchDrawDialog, type SketchDrawResult } from "./SketchDrawDialog";
+import { contourFromStep, contourStepFields, contourSteps, type Contour, type DrawPlane } from "@/lib/cadDraw";
 import { PublishGeneratorDialog } from "./PublishGeneratorDialog";
+import { MeshStudio } from "./mesh/MeshStudio";
+import { SolidsPanel, solidLabel } from "./SolidsPanel";
+import { SolidChip } from "./SolidChip";
+import { listFemMaterials } from "@/lib/fem";
+import { EMPTY_MATERIALS, normalizeMaterials, solidColors as solidColorsOf, type CadDraftMaterials, type CadSolidInfo, type MaterialLike } from "@/lib/cadMaterials";
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera. */
 export type CadEditorOpenedFrom =
@@ -156,7 +191,15 @@ export interface CadEditorProps {
   backend: CadBackendState;
   openedFrom?: CadEditorOpenedFrom | null;
   onBack: () => void;
+  /** Etapa con la que abre el editor (p. ej. `mesh` cuando se pide mallar un borrador). */
+  initialStage?: CadEditorStage;
 }
+
+/**
+ * Etapas del editor: diseñar la pieza, mallarla (CFD o FEM) y simularla (FEM). Mallado y
+ * Simulación son el `MeshStudio` embebido sobre ESTE borrador (se exporta su STEP al mallar).
+ */
+export type CadEditorStage = "design" | "mesh" | "solve";
 
 const SAVE_DEBOUNCE_MS = 1000;
 const REGEN_DEBOUNCE_MS = 300;
@@ -257,16 +300,6 @@ interface PickResult {
 
 const EMPTY_PICK_RESULT: PickResult = { stepId: null, field: null, translated: false, notice: null };
 
-const displayStyle: CSSProperties = {
-  fontFamily: "var(--quasar-font-display)",
-  fontSize: "14px",
-  fontWeight: 600,
-  color: "var(--ink-primary)",
-  letterSpacing: "0.04em",
-  lineHeight: 1.15,
-  margin: 0,
-};
-
 const ghostButtonClass =
   "inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
 const ghostButtonStyle: CSSProperties = {
@@ -277,8 +310,8 @@ const ghostButtonStyle: CSSProperties = {
   border: "1px solid var(--surface-3)",
   cursor: "pointer",
 };
-const iconButtonClass =
-  "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-3)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50";
+/** Pausa tras teclear un parámetro del script antes de regenerar la geometría. */
+const PARAM_RUN_DEBOUNCE_MS = 600;
 
 type SaveState = "saved" | "saving" | "conflict" | "error";
 
@@ -364,6 +397,8 @@ interface RegenResult {
   url: string | null;
   meshIndexUrl: string | null;
   workplanes: CadWorkplane[];
+  /** Ejes y puntos de referencia evaluados por el worker (`cad.datums`). */
+  datums: CadDatum[];
   triangles: number | null;
   toleranceMm: number | null;
   /** Árbol con el que se regeneró (para detectar pasos obsoletos). */
@@ -378,6 +413,11 @@ interface RegenResult {
   stepStatus: Record<string, string>;
   /** 09-25 (G4): deviations estructuradas del worker (`solido_invalido`/`solido_vacio`/`operacion_sin_efecto`). */
   deviations: CadDeviation[];
+  /** Inventario de sólidos del último preview correcto (lista de sólidos y materiales). */
+  solids: CadSolidInfo[];
+  /** CV-3: aristas con identidad y vértices de la malla, y estado de cada referencia resuelta. */
+  edgesUrl: string | null;
+  refs: CadRefRow[];
 }
 
 /** `steps[].status` del worker como mapa por paso (`ok` si el worker no lo informó). */
@@ -390,6 +430,7 @@ const EMPTY_REGEN: RegenResult = {
   url: null,
   meshIndexUrl: null,
   workplanes: [],
+  datums: [],
   triangles: null,
   toleranceMm: null,
   tree: null,
@@ -399,7 +440,31 @@ const EMPTY_REGEN: RegenResult = {
   ran: new Set(),
   stepStatus: {},
   deviations: [],
+  solids: [],
+  edgesUrl: null,
+  refs: [],
 };
+
+/** Inventario del preview tal como llega (filas con índice y clave). */
+function solidsOf(v: CadPreviewResult): CadSolidInfo[] {
+  return Array.isArray(v.solids) ? v.solids.filter((x) => x && typeof x.index === "number" && typeof x.key === "string") : [];
+}
+
+const NO_SOLID_KEYS: ReadonlySet<string> = new Set();
+const NO_LABELS: Record<string, string> = {};
+
+/** `solid_labels` del borrador saneado (sólo pares texto → texto no vacío). */
+function normalizeLabels(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object") return NO_LABELS;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "string" && v.trim()) out[k] = v;
+  return out;
+}
+
+/** Instantánea estable de lo que guarda el panel de sólidos (patch del borrador). */
+function solidMetaJson(materials: CadDraftMaterials, labels: Record<string, string>): string {
+  return JSON.stringify({ materials, solid_labels: labels });
+}
 
 export function CadEditor({
   draftId,
@@ -408,6 +473,7 @@ export function CadEditor({
   backend,
   openedFrom = null,
   onBack,
+  initialStage = "design",
 }: CadEditorProps) {
   const t = useT();
 
@@ -489,23 +555,50 @@ export function CadEditor({
   );
   // 09-28: pestaña de la barra y paneles flotantes (en pantallas estrechas nacen plegados).
   const [view, setView] = useState<EditorView>("viewer");
-  const [treeOpen, setTreeOpen] = useState<boolean>(() => !narrowInitial());
-  const [paramsOpen, setParamsOpen] = useState<boolean>(() => !narrowInitial());
+  const [stage, setStageState] = useState<CadEditorStage>(initialStage);
+  // `MeshStudio` se monta la primera vez que se entra en Mallado/Simulación y sigue montado
+  // (oculto) al volver a Diseño: la configuración, la malla y los resultados no se pierden.
+  const [meshMounted, setMeshMounted] = useState(initialStage !== "design");
+  const setStage = useCallback((next: CadEditorStage) => {
+    setStageState(next);
+    if (next !== "design") setMeshMounted(true);
+  }, []);
+  // «Extraer fluido» (CFD nativo, fase 5): abre Mallado en la pantalla «Extraer volumen de fluido».
+  const [extractSignal, setExtractSignal] = useState(0);
+  // Pantallas estrechas: el panel de operación sólo se acopla con una herramienta abierta (CV-1).
+  const [, setTreeOpen] = useState<boolean>(() => !narrowInitial());
+  const [, setParamsOpen] = useState<boolean>(() => !narrowInitial());
   const [quoOpen, setQuoOpen] = useState(false);
   const lastEdit = useRef<{ key: string; at: number } | null>(null);
 
   // Panel de script (09-16): hash del último árbol compilado en disco, texto libre en edición,
   // último texto libre confirmado, parámetros de la cabecera y estado de la ejecución.
   const [savedHash, setSavedHash] = useState<string | null>(initialDraft?.script_sha256 ?? null);
+  // Leído por el aviso «QUO cambió el borrador» para no regenerar si el script es el mismo.
+  const savedHashRef = useRef<string | null>(savedHash);
+  useEffect(() => {
+    savedHashRef.current = savedHash;
+  }, [savedHash]);
   const [freeScript, setFreeScript] = useState<string | null>(null);
   const [scriptSaved, setScriptSaved] = useState<string | null>(null);
   const [headerParams, setHeaderParams] = useState<Record<string, number>>(() => headerDefaults(initialDraft?.params ?? []));
+  /** El ingeniero cambió un parámetro de la cabecera (no la carga del borrador): dispara la regeneración. */
+  const paramsTouched = useRef(false);
   const [scriptRun, setScriptRun] = useState<ScriptRunState>(EMPTY_RUN);
   const scriptCtrl = useRef<AbortController | null>(null);
   const scriptSeq = useRef(0);
 
   // Diálogos de export / publicación (09-16, §S2.7/§S2.8).
   const [exportOpen, setExportOpen] = useState(false);
+  // Caras del DXF elegidas sobre el preview completo; sólo valen para el `nonce` en que se eligieron.
+  const [dxfPick, setDxfPick] = useState<{ nonce: string | null; faces: CadMeshIndexEntry[]; active: boolean; notice: string | null }>({
+    nonce: null,
+    faces: [],
+    active: false,
+    notice: null,
+  });
+  // Dibujo libre con líneas: nuevo (stepId null) o edición de una polilínea.
+  const [draw, setDraw] = useState<{ stepId: string | null; initial: { contour: Contour; plane: DrawPlane | null } | null } | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
   // Propuesta de QUO sobre el borrador abierto (09-19, D-153): última conocida (cualquier
@@ -513,12 +606,34 @@ export function CadEditor({
   const [proposal, setProposal] = useState<CadProposal | null>(null);
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState<string | null>(null);
+  // ── Sólidos: pestaña del panel izquierdo, materiales (guardados en el borrador), visibilidad ──
+  const [leftTab, setLeftTab] = useState<"tree" | "solids">("tree");
+  const [materials, setMaterials] = useState<CadDraftMaterials>(EMPTY_MATERIALS);
+  /** Nombres visibles por clave de sólido (`solid_labels` del borrador). */
+  const [labels, setLabels] = useState<Record<string, string>>(NO_LABELS);
+  /** Último `{materials, solid_labels}` guardado (JSON): el guardado corto compara contra él. */
+  const [materialsSaved, setMaterialsSaved] = useState<string>(solidMetaJson(EMPTY_MATERIALS, NO_LABELS));
+  /** Aislar el sólido destacado (los demás, en fantasma) y petición de encuadre del visor. */
+  const [isolate, setIsolate] = useState(false);
+  const [frameRequest, setFrameRequest] = useState<CadFrameRequest | null>(null);
+  const [materialsError, setMaterialsError] = useState<string | null>(null);
+  const [materialLib, setMaterialLib] = useState<MaterialLike[] | null>(null);
+  const [materialLibError, setMaterialLibError] = useState(false);
+  /** Ocultos y destacado por CLAVE de sólido: sobreviven a una regeneración que reordena. */
+  const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(NO_SOLID_KEYS);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const [proposalPreview, setProposalPreview] = useState<{ proposalId: string; url: string | null; meshIndexUrl: string | null; workplanes: CadWorkplane[]; loading: boolean } | null>(null);
   const proposalCtrl = useRef<AbortController | null>(null);
   const proposalSeq = useRef(0);
   /** Propuestas ya convergidas en este montaje (aceptadas/rechazadas aquí o desde el cockpit). */
   const handledProposals = useRef<Set<string>>(new Set());
   const [proposalTick, setProposalTick] = useState(0);
+
+  /** CV-2: marca del paso de script donde falló la última regeneración. */
+  const [failedMark, setFailedMark] = useState<{ stepId: string; mark: string } | null>(null);
+  /** CV-2: motivo por el que un script libre no se pudo abrir como árbol (sigue en modo script). */
+  const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
+  const migrationTried = useRef<string | null>(null);
 
   const freeMode = draft?.mode === "script";
   const degraded = !backend.loading && !backend.available;
@@ -552,9 +667,16 @@ export function CadEditor({
     setFreeScript(null);
     setScriptSaved(null);
     setHeaderParams(headerDefaults(next.params ?? []));
+    paramsTouched.current = false; // los valores por defecto del borrador no son una edición
     setDraft(next);
     setDoc(nextDoc);
     setSaved({ state: "saved", seq: editSeqRef.current, at: Date.now(), error: null });
+    const mats = normalizeMaterials(next.materials);
+    const names = normalizeLabels(next.solid_labels);
+    setMaterials(mats);
+    setLabels(names);
+    setMaterialsSaved(solidMetaJson(mats, names));
+    setMaterialsError(null);
   }, []);
 
   const reload = useCallback(() => {
@@ -577,6 +699,26 @@ export function CadEditor({
     };
   }, [draftId, initialDraft, applyDraft]);
 
+  // ── CV-2: un script libre se abre como árbol con un único paso `script` ──────
+  // (`POST /drafts/{id}/migrate`, idempotente). Si el script no cumple las reglas del paso, el
+  // borrador sigue en modo script y se dice por qué. Una vez por borrador y montaje.
+  useEffect(() => {
+    if (!draft || draft.mode !== "script" || migrationTried.current === draft.draft_id) return;
+    migrationTried.current = draft.draft_id;
+    const draftId0 = draft.draft_id;
+    void migrateCadDraft(draft.draft_id, draft.rev).then((out) => {
+      // Sólo si el editor sigue en ese borrador (el ref cambia al abrir otro).
+      if (migrationTried.current !== draftId0) return;
+      if ("ok" in out) {
+        setMigrationNotice(null);
+        applyDraft(out.value);
+        return;
+      }
+      const detail = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : "error" in out ? out.error : "";
+      setMigrationNotice(detail);
+    });
+  }, [draft, applyDraft]);
+
   // ── Layout responsive ───────────────────────────────────────────────────────
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -597,6 +739,16 @@ export function CadEditor({
       return false;
     }
     if (next === before) return true;
+    // Cotas de boceto ligadas a un parámetro: si la edición lo cambió, sus bocetos se recalculan
+    // aquí; si alguno no admite el valor nuevo, la edición no se aplica (y se dice cuál).
+    if (next.tree !== before.tree) {
+      const synced = syncSketchLinks(next.tree, paramValues(next));
+      if (synced.failed.length) {
+        setActionError(t("cad.skEditor.link.blocked", { param: synced.failed[0].param, step: synced.failed[0].stepId }));
+        return false;
+      }
+      if (synced.tree !== next.tree) next = { ...next, tree: synced.tree };
+    }
     const now = Date.now();
     if (key && lastEdit.current && lastEdit.current.key === key && now - lastEdit.current.at < COALESCE_MS && next.history.length > before.history.length) {
       // Misma ráfaga sobre el mismo campo: no se apila otra entrada de historia.
@@ -610,15 +762,20 @@ export function CadEditor({
       setEditSeq(editSeqRef.current);
     }
     return true;
-  }, []);
+  }, [t]);
 
   /** Devuelve la clave de error (para que los paneles la traduzcan) o null si aplicó. */
   const tryEdit = useCallback(
     (fn: (d: CadDocument) => CadDocument): string | null => {
       try {
         const before = docRef.current;
-        const next = fn(before);
+        let next = fn(before);
         if (next === before) return null;
+        if (next.tree !== before.tree) {
+          const synced = syncSketchLinks(next.tree, paramValues(next));
+          if (synced.failed.length) return "cad.skEditor.link.blockedShort";
+          if (synced.tree !== next.tree) next = { ...next, tree: synced.tree };
+        }
         lastEdit.current = null;
         setDoc(next);
         setActionError(null);
@@ -633,39 +790,89 @@ export function CadEditor({
     },
     [],
   );
+  /** Sustituye el documento tal cual (Aceptar / Cancelar de la herramienta, CV-1). */
+  const setDocument = useCallback((incoming: CadDocument) => {
+    const before = docRef.current;
+    let next = incoming;
+    if (next.tree !== before.tree) {
+      // Sin veto: un boceto ligado que no admita el valor queda como estaba y la guarda del
+      // backend lo dice al regenerar.
+      const synced = syncSketchLinks(next.tree, paramValues(next));
+      if (synced.tree !== next.tree) next = { ...next, tree: synced.tree };
+    }
+    lastEdit.current = null;
+    setDoc(next);
+    if (next.tree !== before.tree) {
+      editSeqRef.current += 1;
+      setEditSeq(editSeqRef.current);
+    }
+  }, []);
 
-  // ── Autoguardado (debounce 1 s, expected_rev; WR-01: nunca con un PUT en vuelo) ──────────
+  // ── Librería de materiales (la del solver FEM, SI): una vez por editor ─────────────────
   useEffect(() => {
-    if (!draft || draftMissing) return;
-    if (currentJson === savedJson) return;
+    let alive = true;
+    void listFemMaterials()
+      .then((lib) => {
+        if (!alive) return;
+        setMaterialLib(lib);
+        setMaterialLibError(lib.length === 0);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setMaterialLib([]);
+        setMaterialLibError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // ── Materiales por sólido: guardado corto con expected_rev (WR-01: un solo PUT en vuelo) ──
+  const materialsJson = solidMetaJson(materials, labels);
+  useEffect(() => {
+    if (!draft || draftMissing || materialsJson === materialsSaved) return;
     if (saved.state === "conflict" || saved.state === "saving" || saveInFlight.current) return;
-    const seqAtSchedule = editSeqRef.current;
+    const snapshot = materialsJson;
     const timer = setTimeout(() => {
       saveInFlight.current = true;
-      setSaved((s) => ({ ...s, state: "saving" }));
-      void saveCadDraft(draftId, toPatch(docRef.current), revRef.current).then((out) => {
-        // El ref cae ANTES de cualquier `setSaved`: el efecto que ese setState dispara ya ve el
-        // `rev` nuevo y sólo reprograma si el árbol cambió durante el PUT (WR-01).
+      setSaved((st) => ({ ...st, state: "saving" }));
+      void saveCadDraft(draftId, JSON.parse(snapshot) as { materials: CadDraftMaterials; solid_labels: Record<string, string> }, revRef.current).then((out) => {
         saveInFlight.current = false;
         if ("ok" in out) {
           revRef.current = out.value.rev;
-          setSavedJson(currentJson);
-          setSavedHash(out.value.script_sha256 ?? null);
+          setMaterialsSaved(snapshot);
+          setMaterialsError(null);
           setDraft(out.value);
-          setSaved({ state: "saved", seq: seqAtSchedule, at: Date.now(), error: null });
-          setProposalTick((n) => n + 1); // una propuesta calculada sobre la rev anterior es obsoleta
+          setSaved((st) => ({ ...st, state: "saved", at: Date.now(), error: null }));
           return;
         }
         if ("conflict" in out) {
-          setSaved((s) => ({ ...s, state: "conflict", error: null }));
+          setSaved((st) => ({ ...st, state: "conflict", error: null }));
           return;
         }
         const message = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
-        setSaved((s) => ({ ...s, state: "error", error: message }));
+        setMaterialsError(message);
+        // No se reintenta en bucle: se da por «guardado» el intento fallido y el error queda visible.
+        setMaterialsSaved(snapshot);
+        setSaved((st) => ({ ...st, state: "saved" }));
       });
-    }, SAVE_DEBOUNCE_MS);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [currentJson, savedJson, draft, draftId, draftMissing, saved.state]);
+  }, [materialsJson, materialsSaved, draft, draftId, draftMissing, saved.state]);
+
+  // Colores, ocultos y destacado por ÍNDICE para el visor (memo: el visor rehace la sección
+  // y el color por vértice cuando cambian, no en cada render del editor).
+  const viewerSolidColors = useMemo(() => solidColorsOf(regen.solids, materials, materialLib), [regen.solids, materials, materialLib]);
+  const viewerHidden = useMemo(
+    () => new Set(regen.solids.filter((x) => hiddenKeys.has(x.key)).map((x) => x.index)),
+    [regen.solids, hiddenKeys],
+  );
+  const viewerFocus = useMemo(() => regen.solids.find((x) => x.key === focusKey)?.index ?? null, [regen.solids, focusKey]);
+  const viewerSolidNames = useMemo(() => {
+    const out: string[] = [];
+    for (const x of regen.solids) out[x.index] = solidLabel(t, x, labels);
+    return out;
+  }, [regen.solids, labels, t]);
 
   // ── Script libre: autoguardado 1 s con expected_rev (D-147: sólo `{script}` en modo script) ──
   const scriptDirty = freeMode && freeScript !== null && freeScript !== (scriptSaved ?? draft?.script ?? "");
@@ -730,7 +937,7 @@ export function CadEditor({
         const ctrl = new AbortController();
         selectCtrl.current = ctrl;
         setSelector({ stepId, field, count: null, kind: null, error: null, checking: true });
-        const source: CadSourceSpec = { kind: "optree", optree: src.tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+        const source: CadSourceSpec = { kind: "optree", optree: withRequiredVersion(src.tree), script: SOURCE_SCRIPT_PLACEHOLDER };
         void selectInDraft(
           { draft_id: draftId, session_id: sessionId, source, params: {}, step_id: src.prevStepId, selector: value.trim(), nonce: regen.nonce },
           ctrl.signal,
@@ -780,7 +987,7 @@ export function CadEditor({
       lastRegenJson.current = currentJson;
       setRunning({ startedAt: Date.now() });
       setElapsedS(0);
-      const source: CadSourceSpec = { kind: "optree", optree: tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+      const source: CadSourceSpec = { kind: "optree", optree: withRequiredVersion(tree), script: SOURCE_SCRIPT_PLACEHOLDER };
       void previewCadDraft(
         { draft_id: draftId, session_id: sessionId, source, params: paramValues(d) },
         ctrl.signal,
@@ -796,11 +1003,13 @@ export function CadEditor({
           const triangles = preview && typeof preview.triangles === "number" ? preview.triangles : null;
           const tol = v.tolerances?.linear_mm ?? null;
           if (v.status !== "error") {
+            setFailedMark(null);
             setRegen({
               nonce: v.nonce,
               url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
               meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
               workplanes: v.workplanes ?? [],
+              datums: parseDatums(v.datums),
               triangles,
               toleranceMm: tol,
               tree,
@@ -810,6 +1019,9 @@ export function CadEditor({
               ran,
               stepStatus: stepStatusOf(v.steps),
               deviations: v.deviations ?? [],
+              solids: solidsOf(v),
+              edgesUrl: v.mesh_edges_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_edges_name) : null,
+              refs: parseRefRows(v.refs),
             });
             // El resaltado del selector se recalcula sobre la malla nueva.
             const sel = selectorRef.current;
@@ -820,7 +1032,11 @@ export function CadEditor({
             }
             return;
           }
-          const failed = v.failed_step ?? null;
+          // CV-2: un fallo dentro de un paso de script llega como `"<paso>:<marca>"`.
+          const failedRaw = v.failed_step ?? null;
+          const failedSplit = failedRaw ? splitStateId(failedRaw) : null;
+          const failed = failedSplit ? failedSplit.stepId : null;
+          setFailedMark(failedSplit && failedSplit.mark ? { stepId: failedSplit.stepId, mark: failedSplit.mark } : null);
           const message = errorMessage(v.error) || t("cad.editor.unknownError");
           const code = v.error && typeof v.error === "object" && typeof v.error.code === "string" ? v.error.code : "";
           if (failed && labels.has(failed)) {
@@ -828,13 +1044,18 @@ export function CadEditor({
             const label = opLabel(t, row.label_key, row.op);
             // 09-27: «BRep_API: command not done» en fillet/chamfer/shell no explica nada por sí
             // solo (radio que no cabe, aristas de costura); la pista va detrás del mensaje íntegro.
-            const hintKey = failureHint(row.op, message);
+            // CV-2: sólido objetivo detrás de un script y marca del bloque donde falló.
+            const hintKey =
+              scriptErrorHintKey(code) ??
+              (failedSplit?.mark ? "cad.scriptStep.failedInMark" : null) ??
+              failureHint(row.op, message);
             const stepError = hintKey ? `${t("cad.editor.stepFailed", { label, message })}
-${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
+${t(hintKey, { mark: failedSplit?.mark ?? "" })}` : t("cad.editor.stepFailed", { label, message });
             setRegen((r) => ({
               ...r,
               nonce: v.nonce,
               workplanes: v.workplanes ?? [],
+              datums: parseDatums(v.datums),
               tree,
               failedStep: failed,
               stepErrors: { [failed]: stepError },
@@ -855,11 +1076,12 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             ...r,
             nonce: v.nonce,
             workplanes: v.workplanes ?? [],
+            datums: parseDatums(v.datums),
             tree,
             failedStep: null,
             stepErrors: {},
             notice: isTimeout
-              ? t("cad.editor.timeout", { t: message.match(/\d+\s*s/)?.[0] ?? "60 s", n: lastN })
+              ? t("cad.editor.timeout", { t: message.match(/\d+\s*s/)?.[0] ?? "900 s", n: lastN })
               : t("cad.editor.regenError", { code: code || "error", message }),
             ran,
             stepStatus: stepStatusOf(v.steps),
@@ -970,6 +1192,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             url: v.stl_name ? draftPreviewUrl(draftId, v.nonce, v.stl_name) : null,
             meshIndexUrl: v.mesh_index_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_index_name) : null,
             workplanes: v.workplanes ?? [],
+            datums: parseDatums(v.datums),
             triangles: preview && typeof preview.triangles === "number" ? preview.triangles : null,
             toleranceMm: v.tolerances?.linear_mm ?? null,
             tree: null,
@@ -979,11 +1202,14 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
             ran: new Set(v.steps.map((s) => s.step_id)),
             stepStatus: stepStatusOf(v.steps),
             deviations: v.deviations ?? [],
+            solids: solidsOf(v),
+            edgesUrl: v.mesh_edges_name ? draftPreviewUrl(draftId, v.nonce, v.mesh_edges_name) : null,
+            refs: parseRefRows(v.refs),
           });
           setScriptRun(EMPTY_RUN);
           return;
         }
-        setRegen((r) => ({ ...r, workplanes: v.workplanes ?? [] }));
+        setRegen((r) => ({ ...r, workplanes: v.workplanes ?? [], datums: parseDatums(v.datums) }));
         // Error del sandbox / de OCCT / del worker: código + mensaje + stderr ÍNTEGROS (§S2.6).
         const err = v.error && typeof v.error === "object" ? v.error : null;
         const code = err && typeof err.code === "string" ? err.code : "error";
@@ -997,6 +1223,65 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       setScriptRun({ running: false, elapsedS: 0, error: message, stderr: null });
     });
   }, [draft, degraded, freeScript, draftId, sessionId, headerParams, t]);
+
+  // Al abrir un borrador en modo script libre se genera la geometría sin pulsar «Ejecutar script»
+  // (en modo árbol ya se regenera sola). Una vez por borrador; el temporizador evita el setState
+  // síncrono en el efecto.
+  const autoRanDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !draft || draft.mode !== "script" || degraded || backend.loading) return;
+    if (autoRanDraft.current === draftId) return;
+    if (!(freeScript ?? draft.script).trim()) return;
+    const timer = setTimeout(() => {
+      autoRanDraft.current = draftId;
+      runScript();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [active, draft, draftId, degraded, backend.loading, freeScript, runScript]);
+
+  // Cambiar un parámetro en modo script regenera la geometría sola, como en modo árbol, tras una
+  // pausa al teclear (cada ejecución nueva aborta la anterior). Con un valor fuera de rango no se
+  // lanza: el campo ya lo marca en rojo. `runScript` va por ref para que editar el CÓDIGO no
+  // dispare ejecuciones: eso sigue siendo «Ejecutar script».
+  const runScriptRef = useRef(runScript);
+  const paramSpecsRef = useRef(draft?.params ?? []);
+  useEffect(() => {
+    runScriptRef.current = runScript;
+    paramSpecsRef.current = draft?.params ?? [];
+  }, [runScript, draft]);
+  useEffect(() => {
+    if (!paramsTouched.current || !active || degraded) return;
+    const fuera = paramSpecsRef.current.some((p) => {
+      const v = headerParams[p.nombre] ?? p.default;
+      return (typeof p.min === "number" && v < p.min) || (typeof p.max === "number" && v > p.max);
+    });
+    if (fuera) return;
+    const timer = setTimeout(() => runScriptRef.current(), PARAM_RUN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [headerParams, active, degraded]);
+
+  // QUO guardó un script nuevo en ESTE borrador (`cad_script_edit` aprobado desde el drawer, el
+  // cockpit o el panel): se recarga y se vuelve a generar la geometría. Con cambios locales sin
+  // guardar no se pisan: se marca el conflicto de rev y el ingeniero decide con «Recargar».
+  const unsavedRef = useRef(false);
+  useEffect(
+    () =>
+      onAgentEvent<AgentCadDraftChanged>("cad:draftChanged", ({ draftId: changed, rev }) => {
+        if (changed !== draftId || (rev !== null && rev <= revRef.current)) return;
+        if (unsavedRef.current) {
+          setSaved((s) => ({ ...s, state: "conflict", error: null }));
+          return;
+        }
+        void getCadDraft(draftId).then((d) => {
+          if (!d) return;
+          // Script nuevo ⇒ el efecto de arriba regenera la geometría. Si sólo cambiaron nombres
+          // o materiales de los sólidos (`cad_solids_update`), la malla vigente sigue valiendo.
+          if (d.script_sha256 !== savedHashRef.current) autoRanDraft.current = null;
+          applyDraft(d);
+        });
+      }),
+    [draftId, applyDraft],
+  );
 
   // ── Propuestas de QUO (09-19, D-153, CAD-25) ────────────────────────────────
   const canPollProposals = active && !!draft && draft.mode === "optree" && !draftMissing;
@@ -1161,29 +1446,9 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     });
   }, [pendingProposal, degraded, proposalPreview, draftId, sessionId, t]);
 
-  // ── Deshacer / rehacer (botones + Ctrl+Z / Ctrl+Shift+Z fuera de Monaco e inputs) ───
+  // ── Deshacer / rehacer (botones; el teclado lo despacha `useCadShell`) ───
   const doUndo = useCallback(() => edit(null, undo), [edit]);
   const doRedo = useCallback(() => edit(null, redo), [edit]);
-  useEffect(() => {
-    if (!active || readOnly) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const key = e.key.toLowerCase();
-      if (key !== "z" && key !== "y") return;
-      const el = document.activeElement as HTMLElement | null;
-      if (el) {
-        if (el.closest(".monaco-editor")) return;
-        const tag = el.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return;
-      }
-      e.preventDefault();
-      if (key === "y" || e.shiftKey) doRedo();
-      else doUndo();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, readOnly, doUndo, doRedo]);
-
   // ── Estados por paso (dot del árbol) ────────────────────────────────────────
   const staleIds = useMemo(() => {
     const out = new Set<string>();
@@ -1240,7 +1505,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   // ── Handlers de los paneles ─────────────────────────────────────────────────
   const onAdd = useCallback(
     (op: string, afterStepId: string | null, bodyName: string) => {
-      edit(null, (d) => addStep(d, bodyName, defaultStepFor(schema, op, d.tree, bodyName), afterStepId));
+      edit(null, (d) => addStep(d, bodyName, defaultStepFor(schema, op, d.tree, bodyName, afterStepId), afterStepId));
     },
     [edit, schema],
   );
@@ -1254,17 +1519,54 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       return addBody(d, name);
     });
   }, [edit, t]);
-  // 09-26 (G3, CAD-24): objetivo del picking derivado del documento — una sola verdad para la
-  // barra persistente sobre el visor y el toggle del panel (`canPick`).
-  const target = useMemo(() => pickTarget(doc, schema ?? null), [doc, schema]);
-  const onAddFillet = useCallback(() => {
-    const d = docRef.current;
-    const loc = d.selectedStepId ? findStep(d.tree, d.selectedStepId) : null;
-    const body = loc?.body.name ?? d.tree.bodies[0]?.name;
-    if (!body) return;
-    // `addStep` deja seleccionado el paso nuevo ⇒ la barra pasa a `ready` sin más.
-    onAdd("fillet", loc?.step.step_id ?? null, body);
-  }, [onAdd]);
+  // Dibujo libre: un cuerpo con `workplane` + `polyline` + `extrude`/`revolve` en UNA entrada de historia.
+  // Si el cuerpo resultado sólo tiene planos de trabajo (documento recién creado), se rellena ése.
+  const onDrawCreate = useCallback(
+    (r: SketchDrawResult) => {
+      const ok = edit(null, (d) => {
+        const [wp, ...rest] = contourSteps(r.plane, r.contour, r.operation);
+        const target = d.tree.bodies.find((b) => b.name === d.tree.result_body);
+        let work = d;
+        let name: string;
+        if (target && target.steps.every((s) => s.op === "workplane")) {
+          name = target.name;
+          const tree = structuredClone(d.tree);
+          tree.bodies.find((b) => b.name === name)!.steps = [];
+          work = replaceTree(d, tree);
+        } else {
+          const used = new Set(d.tree.bodies.map((b) => b.name));
+          for (const n of promotedNames(d.tree)) used.add(n);
+          let n = d.tree.bodies.length + 1;
+          name = t("cad.editor.bodyDefaultName", { n });
+          while (used.has(name)) name = t("cad.editor.bodyDefaultName", { n: ++n });
+          work = addBody(work, name);
+          const tree = structuredClone(work.tree);
+          tree.bodies.find((b) => b.name === name)!.steps = [];
+          work = replaceTree(work, tree);
+        }
+        let after: string | null = null;
+        let sketchId: string | null = null;
+        for (const step of [wp, ...rest]) {
+          work = addStep(work, name, step, after);
+          after = work.selectedStepId;
+          if (step.op === "polyline") sketchId = after;
+        }
+        if (r.makeResult) work = setResultBody(work, name);
+        return selectStep(replaceTree(d, work.tree), sketchId);
+      });
+      if (ok) setDraw(null);
+    },
+    [edit, t],
+  );
+  const onEditDrawing = useCallback((stepId: string) => {
+    const loc = findStep(docRef.current.tree, stepId);
+    const contour = loc ? contourFromStep(loc.step as unknown as Record<string, unknown>) : null;
+    if (!loc || !contour) return;
+    const steps = loc.body.steps.slice(0, loc.index).reverse();
+    const wp = steps.find((s) => s.op === "workplane");
+    const plane = wp && ["XZ", "XY", "YZ"].includes(String(wp.plane)) ? (wp.plane as DrawPlane) : null;
+    setDraw({ stepId, initial: { contour, plane } });
+  }, []);
   // ── Picking 3D (09-18, D-159 slice final) ───────────────────────────────────
   const cancelPick = useCallback(() => {
     pickSeq.current += 1;
@@ -1290,7 +1592,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       setPickResult({ stepId, field, translated: false, notice: null });
       // Preview del árbol truncado ANTES del paso: es la geometría sobre la que el selector se
       // aplica en el script, así que los índices de cara del click y los del worker coinciden.
-      const source: CadSourceSpec = { kind: "optree", optree: src.tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+      const source: CadSourceSpec = { kind: "optree", optree: withRequiredVersion(src.tree), script: SOURCE_SCRIPT_PLACEHOLDER };
       void previewCadDraft(
         { draft_id: draftId, session_id: sessionId, source, params: paramValues(d) },
         ctrl.signal,
@@ -1338,7 +1640,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       pickCtrl.current = ctrl;
       const seq = ++pickSeq.current;
       setPick({ ...p, loading: true });
-      const source: CadSourceSpec = { kind: "optree", optree: p.tree, script: SOURCE_SCRIPT_PLACEHOLDER };
+      const source: CadSourceSpec = { kind: "optree", optree: withRequiredVersion(p.tree), script: SOURCE_SCRIPT_PLACEHOLDER };
       void translateSelection(
         {
           draft_id: draftId,
@@ -1388,6 +1690,48 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   }, [pick, cancelPick]);
 
   const canPick = useCallback((stepId: string) => hasPreviousStep(doc.tree, stepId), [doc.tree]);
+
+  // ── Caras del DXF (export): selección múltiple en el visor ───────────────────
+  const dxfFaces = useMemo(() => (dxfPick.nonce !== null && dxfPick.nonce === regen.nonce ? dxfPick.faces : []), [dxfPick, regen.nonce]);
+  // Los índices de cara son los del preview del árbol entero: sin preview al día no hay qué pinchar.
+  const dxfPickable = regen.url !== null && regen.meshIndexUrl !== null && regen.nonce !== null && !isStale && running === null;
+  const startDxfPick = useCallback(() => {
+    cancelPick();
+    if (view === "code") setView("split");
+    setDxfPick((p) => ({ nonce: regen.nonce, faces: p.nonce === regen.nonce ? p.faces : [], active: true, notice: null }));
+  }, [cancelPick, view, regen.nonce]);
+  const finishDxfPick = useCallback(() => setDxfPick((p) => ({ ...p, active: false, notice: null })), []);
+  const onDxfPick = useCallback(
+    (faceIndex: number, entry: CadMeshIndexEntry | null) => {
+      if (!entry) return;
+      if (entry.geom !== "PLANE") {
+        setDxfPick((p) => ({ ...p, notice: t("cad.export.dxfNotPlanar", { geom: entry.geom ?? "?" }) }));
+        return;
+      }
+      setDxfPick((p) => {
+        // Si el preview se regeneró mientras tanto, lo elegido antes ya no indexa estas caras.
+        const faces = p.nonce === regen.nonce ? p.faces : [];
+        return {
+          ...p,
+          nonce: regen.nonce,
+          notice: null,
+          faces: faces.some((f) => f.face === faceIndex) ? faces.filter((f) => f.face !== faceIndex) : [...faces, entry],
+        };
+      });
+    },
+    [t, regen.nonce],
+  );
+  // Esc termina la selección (vuelve al diálogo con lo elegido).
+  useEffect(() => {
+    if (!dxfPick.active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finishDxfPick();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dxfPick.active, finishDxfPick]);
+  const dxfPicking = dxfPick.active && exportOpen;
+  const dxfHighlight = useMemo<CadViewerHighlight>(() => ({ faces: dxfFaces.map((f) => f.face), edges: [] }), [dxfFaces]);
 
   const onSelect = useCallback(
     (stepId: string) => {
@@ -1480,6 +1824,9 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     : null;
 
   const unsaved = treeDirty || scriptDirty || saved.state === "saving" || saved.state === "conflict" || saved.state === "error";
+  useEffect(() => {
+    unsavedRef.current = unsaved;
+  }, [unsaved]);
   const disabledTitle = degraded
     ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") })
     : hasFailedStep
@@ -1504,6 +1851,205 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     });
   }, [draftId]);
 
+  // ── CV-1 · Carcasa convencional: cinta, paleta, menú contextual, herramienta y retroceso ──
+  // La orquestación vive en `shell/useCadShell`; aquí sólo se le dan las acciones del editor.
+  const viewerApi = useRef<CadViewerApi | null>(null);
+  const refsBridge = useRef<CadRefsBridge | null>(null);
+  const measureToggle = useRef<(() => void) | null>(null);
+  // CV-6 · «Convertir en operaciones» (lógica en `shell/useScriptToOps`); cierra la herramienta de la
+  // carcasa por una referencia porque la carcasa se crea después.
+  const shellCancelRef = useRef<(() => void) | null>(null);
+  const closeToolForToOps = useCallback(() => shellCancelRef.current?.(), []);
+  const toOps = useScriptToOps({ t, draftId, sessionId, docRef, edit, closeTool: closeToolForToOps });
+  const { run: toOpsRun, busy: toOpsBusy } = toOps;
+  const regenLostSteps = useMemo(() => lostReferenceSteps(regen.refs, regen.stepStatus), [regen.refs, regen.stepStatus]);
+  const [sectionState, setSectionState] = useState({ on: false, available: false });
+  const onSectionState = useCallback((on: boolean, available: boolean) => {
+    setSectionState((s) => (s.on === on && s.available === available ? s : { on, available }));
+  }, []);
+  const shellActions = useMemo<ShellActions>(
+    () => ({
+      undo: doUndo,
+      redo: doRedo,
+      canUndo: !readOnly && doc.history.length > 0,
+      canRedo: !readOnly && doc.future.length > 0,
+      exportCad: actionsDisabled ? null : () => setExportOpen(true),
+      publish: actionsDisabled ? null : () => setPublishOpen(true),
+      openDraw: () => setDraw({ stepId: null, initial: null }),
+      askQuo: () => setQuoOpen(true),
+      setView,
+      setStage,
+      showSolids: () => setLeftTab("solids"),
+      showAllSolids: () => setHiddenKeys(NO_SOLID_KEYS),
+      fit: () => viewerApi.current?.fit(),
+      viewAt: (v) => viewerApi.current?.view(v),
+      normalTo: (face) => viewerApi.current?.normalTo(face) ?? false,
+      toggleSection: () => viewerApi.current?.toggleSection(),
+      sectionAvailable: sectionState.available,
+      selectStep: onSelect,
+      // CV-3: el puente se rellena con `useCadRefs` (que necesita la carcasa ya creada).
+      selectOther: () => refsBridge.current?.selectOther() ?? false,
+      repick: (stepId) => refsBridge.current?.repick(stepId),
+      refsCheck: () => refsBridge.current?.refsCheck(),
+      sketchOnFace: () => refsBridge.current?.sketchOnFace() ?? false,
+      // CV-5: Medir (la herramienta vive en `shell/useMeasure`, creada más abajo).
+      toggleMeasure: () => measureToggle.current?.(),
+      // CV-6: «Convertir en operaciones» de un paso script.
+      scriptToOps: (stepId) => void toOpsRun(stepId),
+      scriptToOpsBusy: toOpsBusy,
+    }),
+    [doUndo, doRedo, readOnly, doc.history.length, doc.future.length, actionsDisabled, sectionState.available, onSelect, setStage, toOpsRun, toOpsBusy],
+  );
+  // ── CV-4 · Boceto en el visor: la sesión vive aquí porque la carcasa necesita saber si hay un
+  // boceto abierto (contexto `sketch`); la lógica está en `sketch/useSketchEditor`.
+  const [sketchSession, setSketchSession] = useState<SketchSession | null>(null);
+  const sketchBridgeRef = useRef<ShellSketchBridge | null>(null);
+  const sketchOpen = sketchSession !== null;
+  const sketchProxy = useMemo<ShellSketchBridge>(
+    () => ({
+      active: sketchOpen,
+      // OJO: `actionState` devuelve null cuando la acción está disponible; un `??` aquí convertía
+      // ese null en «no disponible» y apagaba todas las herramientas del boceto.
+      actionState: (a) => {
+        const bridge = sketchBridgeRef.current;
+        return bridge ? bridge.actionState(a) : "cad.disabled.notInClient";
+      },
+      run: (a) => sketchBridgeRef.current?.run(a),
+      editStep: (id) => sketchBridgeRef.current?.editStep(id) ?? false,
+      newSketch: () => sketchBridgeRef.current?.newSketch() ?? false,
+    }),
+    [sketchOpen],
+  );
+  const shell = useCadShell({
+    t,
+    schema,
+    doc,
+    docRef,
+    rows,
+    stepStatus: regen.stepStatus,
+    edit,
+    setDocument,
+    readOnly,
+    degraded,
+    active,
+    designVisible: stage === "design" && view !== "code" && !freeMode,
+    keyboardBusy: pick !== null || dxfPicking || draw !== null || exportOpen || publishOpen || nameDraft !== null,
+    proposalPending: pendingProposal !== null,
+    draftId,
+    actions: shellActions,
+    lostSteps: regenLostSteps,
+    sketch: sketchProxy,
+  });
+  /** Sin catálogo completo de comandos el árbol y el panel vuelven al flujo clásico (degradación honesta). */
+  const legacyTree = shell.catalog.status !== "ok";
+  const rollbackPreview = useRollbackPreview({
+    draftId,
+    sessionId,
+    tree: shell.truncatedTree,
+    params: paramValues(doc),
+    enabled: !degraded && !freeMode && stage === "design",
+    until: shell.previewUntil,
+  });
+
+  // Cara elegida con el filtro «Caras»: sólo vale para la malla en la que se eligió.
+  const selectedFace = shell.face && shell.face.nonce === regen.nonce ? shell.face : null;
+  const faceHighlight = useMemo<CadViewerHighlight | null>(() => (selectedFace ? { faces: [selectedFace.face], edges: [] } : null), [selectedFace]);
+  const rightDown = useRef<{ x: number; y: number } | null>(null);
+  // Estable: el visor re-registra sus listeners de picking cuando cambia `onPick`.
+  const setShellFace = shell.setFace;
+  const selectedFaceIndex = selectedFace?.face ?? null;
+  const onFacePick = useCallback(
+    (faceIndex: number, entry: CadMeshIndexEntry | null) =>
+      setShellFace(selectedFaceIndex === faceIndex ? null : { face: faceIndex, entry, nonce: regen.nonce }),
+    [setShellFace, selectedFaceIndex, regen.nonce],
+  );
+
+  // ── CV-3 · Selección directa y referencias (lógica en `shell/useCadRefs`) ──────────
+  const cadRefs = useCadRefs({
+    t, draftId, sessionId, doc, docRef, edit, paramValues, readOnly, rows,
+    regen: { nonce: regen.nonce, tree: regen.tree, edgesUrl: regen.edgesUrl, refs: regen.refs, stepStatus: regen.stepStatus },
+    shell: { tool: shell.tool, catalog: shell.catalog, filter: shell.viewSettings.filter, face: shell.face, createStep: shell.createStep, beginEdit: shell.beginEdit },
+    viewerApi,
+    viewerOnRegen: !dxfPicking && pick === null && proposalPreview === null && !(rollbackPreview && rollbackPreview.url),
+  });
+  useEffect(() => {
+    refsBridge.current = cadRefs.bridge;
+  });
+
+  // ── CV-5 · Medir (lógica en `shell/useMeasure` y `lib/cadMeasure`) ─────────────
+  const measurePick = useMemo((): MeasurePick | null => {
+    if (selectedFace) return { kind: "face", index: selectedFace.face };
+    const ent = cadRefs.selectedEntity;
+    return ent && (ent.kind === "edge" || ent.kind === "vertex") ? { kind: ent.kind, index: ent.index } : null;
+  }, [selectedFace, cadRefs.selectedEntity]);
+  const measureTool = useMeasure({ t, draftId, sessionId, docRef, paramValues, tree: regen.tree, nonce: regen.nonce, pick: measurePick });
+  useEffect(() => {
+    measureToggle.current = measureTool.toggle;
+    shellCancelRef.current = shell.cancelCurrent;
+  });
+  // CV-6 · selección y vista para el mensaje a QUO (lógica en `shell/useQuoContext`).
+  const quoContext = useQuoContext({ t, draftId, sessionId, rev: draft?.rev ?? 0, docRef, paramValues, tree: regen.tree, nonce: regen.nonce, pick: measurePick, viewerApi });
+
+  // ── CV-4 · Boceto en el visor (lógica en `sketch/useSketchEditor`) ─────────────
+  const shellForSketch = useRef<ShellForSketch | null>(null);
+  useEffect(() => {
+    shellForSketch.current = { tool: shell.tool, catalog: shell.catalog, createStep: shell.createStep, beginEdit: shell.beginEdit, finishWith: shell.finishWith, cancelCurrent: shell.cancelCurrent };
+  });
+  const sketchEdges = useMeshEdges(sketchOpen ? regen.edgesUrl : null);
+  const sketchEd = useSketchEditor({
+    t, doc, docRef, session: sketchSession, setSession: setSketchSession, shellTool: shell.tool, readOnly,
+    shellRef: shellForSketch, refsBridge, viewerApi, workplanes: regen.workplanes, face: selectedFace,
+    regen: { nonce: regen.nonce, tree: regen.tree, edges: sketchEdges }, draftId, sessionId, paramValues,
+  });
+  useEffect(() => {
+    sketchBridgeRef.current = sketchEd.bridge;
+  });
+  const sketchPlaneLabel = (() => {
+    const wpId = sketchEd.session?.wpStepId;
+    const wp = wpId ? findStep(doc.tree, wpId)?.step : null;
+    if (!wp) return t("cad.skEditor.plane.named", { name: "XY" });
+    if (typeof wp.label === "string" && wp.label) return wp.label;
+    if (wp.face_ref && !wp.axis_ref) return t("cad.skEditor.plane.face");
+    if (wp.points_refs || wp.axis_ref) return t("cad.skEditor.plane.built");
+    return t("cad.skEditor.plane.named", { name: String(wp.plane ?? "XY") });
+  })();
+
+  // ── Autoguardado (debounce 1 s, expected_rev; WR-01: nunca con un PUT en vuelo) ──────────
+  useEffect(() => {
+    if (!draft || draftMissing) return;
+    // CV-1: con una herramienta abierta el documento es la copia de trabajo: no se guarda.
+    if (shell.tool) return;
+    if (currentJson === savedJson) return;
+    if (saved.state === "conflict" || saved.state === "saving" || saveInFlight.current) return;
+    const seqAtSchedule = editSeqRef.current;
+    const timer = setTimeout(() => {
+      saveInFlight.current = true;
+      setSaved((s) => ({ ...s, state: "saving" }));
+      void saveCadDraft(draftId, toPatch(docRef.current), revRef.current).then((out) => {
+        // El ref cae ANTES de cualquier `setSaved`: el efecto que ese setState dispara ya ve el
+        // `rev` nuevo y sólo reprograma si el árbol cambió durante el PUT (WR-01).
+        saveInFlight.current = false;
+        if ("ok" in out) {
+          revRef.current = out.value.rev;
+          setSavedJson(currentJson);
+          setSavedHash(out.value.script_sha256 ?? null);
+          setDraft(out.value);
+          setSaved({ state: "saved", seq: seqAtSchedule, at: Date.now(), error: null });
+          setProposalTick((n) => n + 1); // una propuesta calculada sobre la rev anterior es obsoleta
+          return;
+        }
+        if ("conflict" in out) {
+          setSaved((s) => ({ ...s, state: "conflict", error: null }));
+          return;
+        }
+        const message = "errors" in out ? out.errors.map((e) => e.mensaje).join(" · ") : out.error;
+        setSaved((s) => ({ ...s, state: "error", error: message }));
+      });
+    }, SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [currentJson, savedJson, draft, draftId, draftMissing, saved.state, shell.tool]);
+
+
   // 09-28: wires de los bocetos del árbol para el visor (puro: `cadSketch`). Con el preview del
   // picking o de una propuesta el árbol mostrado es OTRO, así que no se superponen.
   const sketches = useMemo(
@@ -1516,6 +2062,12 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
         selectedStepId: doc.selectedStepId,
       }),
     [doc.tree, rows, regen.workplanes, regen.stepStatus, doc.selectedStepId],
+  );
+  // CV-4: el boceto en edición lo pinta el overlay, no el visor 3D.
+  const editingSketchStep = sketchEd.session?.editStepId ?? null;
+  const viewerSketches = useMemo(
+    () => (editingSketchStep ? sketches.filter((w) => w.stepId !== editingSketchStep) : sketches),
+    [sketches, editingSketchStep],
   );
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -1540,7 +2092,67 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     );
   }
 
-  const treePanel = (
+  const solidsList = regen.solids;
+  const solidsPanel = (
+    <SolidsPanel
+      solids={solidsList}
+      materials={materials}
+      library={materialLib}
+      libraryError={materialLibError}
+      hidden={viewerHidden}
+      onToggleHidden={(index) => {
+        const key = solidsList.find((x) => x.index === index)?.key;
+        if (!key) return;
+        setHiddenKeys((prev) => {
+          const next = new Set(prev);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+      }}
+      onShowAll={() => setHiddenKeys(NO_SOLID_KEYS)}
+      focus={viewerFocus}
+      onFocus={(index) => setFocusKey(index === null ? null : solidsList.find((x) => x.index === index)?.key ?? null)}
+      onChangeMaterials={setMaterials}
+      labels={labels}
+      onRename={(key, name) =>
+        setLabels((prev) => {
+          const next = { ...prev };
+          if (name && name.trim()) next[key] = name.trim().slice(0, 120);
+          else delete next[key];
+          return next;
+        })
+      }
+      onFrame={(index) => {
+        const box = solidsList.find((x) => x.index === index)?.bbox;
+        if (box) setFrameRequest((prev) => ({ box: [box.min, box.max], seq: (prev?.seq ?? 0) + 1 }));
+      }}
+      readOnly={degraded}
+      outdated={regen.notice !== null || isStale}
+      freeMode={freeMode}
+      saveError={materialsError}
+    />
+  );
+
+  const diffOverlay = pendingProposal ? (
+    <OpTreeDiff
+      proposal={pendingProposal}
+      doc={doc}
+      schema={schema ?? null}
+      currentRev={draft.rev}
+      busy={proposalBusy}
+      previewing={proposalPreview !== null && proposalPreview.proposalId === pendingProposal.proposal_id}
+      previewDisabledTitle={degraded ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") }) : null}
+      error={proposalError}
+      onAccept={onAcceptProposal}
+      onReject={onRejectProposal}
+      onPreview={onPreviewProposal}
+    />
+  ) : undefined;
+
+  // Árbol clásico (añadir · arrastrar · suprimir · borrar) cuando el schema no trae el catálogo de
+  // comandos completo: sin él la cinta y los menús no pueden generarse y no se inventan.
+  const legacyTreePanel = (
     <OpTreePanel
       doc={doc}
       catalog={catalog}
@@ -1557,25 +2169,57 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       onToggle={(stepId) => edit(null, (d) => setStepEnabled(d, stepId, !(findStep(d.tree, stepId)?.step.enabled !== false)))}
       onSelect={onSelect}
       onAddBody={onAddBody}
+      onDraw={() => setDraw({ stepId: null, initial: null })}
       onRemoveBody={(name) => edit(null, (d) => removeBody(d, name))}
       onSetResultBody={(name) => edit(null, (d) => setResultBody(d, name))}
-      diffOverlay={
-        pendingProposal ? (
-          <OpTreeDiff
-            proposal={pendingProposal}
-            doc={doc}
-            schema={schema ?? null}
-            currentRev={draft.rev}
-            busy={proposalBusy}
-            previewing={proposalPreview !== null && proposalPreview.proposalId === pendingProposal.proposal_id}
-            previewDisabledTitle={degraded ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") }) : null}
-            error={proposalError}
-            onAccept={onAcceptProposal}
-            onReject={onRejectProposal}
-            onPreview={onPreviewProposal}
-          />
-        ) : undefined
-      }
+      diffOverlay={diffOverlay}
+    />
+  );
+
+  const treePanel = (
+    <CadDesignTree
+      designName={draft.name || t("cad.editor.untitled")}
+      rows={rows}
+      bodies={doc.tree.bodies.map((b) => b.name)}
+      resultBody={doc.tree.result_body}
+      stepStates={stepStates}
+      stepErrors={regen.stepErrors}
+      stepDeviations={stepDeviations}
+      iconFor={shell.iconFor}
+      nameOf={shell.nameOf}
+      known={(op) => opFields(schema ?? null, op).length > 0 || catalog.some((c) => c.op === op)}
+      selectedStepId={doc.selectedStepId}
+      toolStepId={shell.tool?.stepId ?? null}
+      rollback={shell.rollback}
+      onRollback={shell.setRollback}
+      notEvaluatedIds={shell.notEvaluatedIds}
+      refStateOf={cadRefs.stateOf}
+      refTitleOf={cadRefs.titleOf}
+      readOnly={readOnly}
+      paramsCount={promotedNames(doc.tree).size}
+      originPlanes={shell.planes}
+      onTogglePlane={(p) => shell.setPlanes((prev) => ({ ...prev, [p]: !prev[p] }))}
+      onSelect={onSelect}
+      onEdit={(id) => shell.beginEdit(id)}
+      onStepMenu={shell.openStepMenu}
+      onMove={(stepId, idx) => edit(null, (d) => moveStep(d, stepId, idx))}
+      onAddBody={onAddBody}
+      onRemoveBody={(name) => edit(null, (d) => removeBody(d, name))}
+      onSetResultBody={(name) => edit(null, (d) => setResultBody(d, name))}
+      onDraw={() => setDraw({ stepId: null, initial: null })}
+      onShowParams={() => {
+        if (shell.tool) shell.cancelCurrent();
+        edit(null, (d) => selectStep(d, null));
+      }}
+      diffOverlay={diffOverlay}
+      tab={leftTab}
+      onTab={setLeftTab}
+      solidsCount={solidsList.length}
+      solidsPanel={solidsPanel}
+      historyOverride={legacyTree ? legacyTreePanel : undefined}
+      stepOf={(id) => findStep(doc.tree, id)?.step ?? null}
+      stateOf={(id) => regen.stepStatus[id]}
+      failedMark={failedMark}
     />
   );
 
@@ -1584,13 +2228,16 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       params={draft.params ?? []}
       values={headerParams}
       readOnly={degraded}
-      onChange={(nombre, value) => setHeaderParams((prev) => ({ ...prev, [nombre]: value }))}
+      onChange={(nombre, value) => {
+        paramsTouched.current = true;
+        setHeaderParams((prev) => ({ ...prev, [nombre]: value }));
+      }}
     />
   ) : (
     <ParamPanel
       doc={doc}
       schema={schema ?? null}
-      selectedStepId={doc.selectedStepId}
+      selectedStepId={shell.tool ? shell.tool.stepId : legacyTree ? doc.selectedStepId : null}
       readOnly={readOnly}
       onUpdateStep={(stepId, patch) => {
         const key = `${stepId}:${Object.keys(patch).join(",")}`;
@@ -1624,6 +2271,7 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       onParamRename={(oldName, newName) => tryEdit((d) => renameParam(d, oldName, newName))}
       selectorHelper={selectorHelper}
       selectorTemplates={selectorTemplates}
+      onEditDrawing={onEditDrawing}
     />
   );
 
@@ -1635,8 +2283,6 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
   // Etiqueta del paso que explica el visor (`cad.ops.*`; el id si el árbol ya no lo tiene).
   const viewerStatusRow = viewerStatus ? rows.find((r) => r.step_id === viewerStatus.stepId) : undefined;
   const viewerStatusLabel = viewerStatusRow ? opLabel(t, viewerStatusRow.label_key, viewerStatusRow.op) : (viewerStatus?.stepId ?? "");
-  const selectedRow = doc.selectedStepId ? rows.find((r) => r.step_id === doc.selectedStepId) : undefined;
-  const pickStepLabel = selectedRow ? opLabel(t, selectedRow.label_key, selectedRow.op) : null;
   const previewDisabledTitle = degraded ? t("cad.degraded.disabledTitle", { reason: backend.reason ?? t("cad.backend.unavailable") }) : null;
 
   // Bandas: degradación fija (§T), conflicto de rev, error de guardado, origen, catálogo, acción.
@@ -1668,84 +2314,230 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
     </>
   );
 
-  const treeWidth = narrow ? 280 : 300;
-  const paramsWidth = narrow ? 320 : 340;
-  const stepsBadge = <Badge tone="dim">{t("cad.tree.steps", { n: rows.length })}</Badge>;
+  // Colores/visibilidad por sólido sólo cuando el visor muestra la malla del preview vigente
+  // (no la del picking ni la de una propuesta: sus índices de sólido no son los mismos).
+  const viewerOnRegen = dxfPicking || (!pickReady && !proposalPreviewReady);
+  const focusedSolid = solidsList.find((x) => x.key === focusKey) ?? null;
+  /** Clic sobre una pieza en el visor: la destaca (y la lista la muestra); vacío ⇒ nada. */
+  const onSolidClick = (index: number | null) => {
+    if (index === null) {
+      setFocusKey(null);
+      return;
+    }
+    const key = solidsList.find((x) => x.index === index)?.key ?? null;
+    setFocusKey((prev) => (prev === key ? null : key));
+  };
 
-  /** Visor a pantalla completa con el árbol y los parámetros FLOTANDO encima (09-28). */
+  // CV-1: con el marcador retrocedido el visor muestra el árbol truncado (como el picking).
+  const rollbackReady = rollbackPreview !== null && rollbackPreview.url !== null && !rollbackPreview.loading;
+  const viewerOnRollback = rollbackReady && !dxfPicking && !pickReady;
+  // Filtro «Caras» sin herramienta: un clic elige una cara de la malla vigente (menú contextual, «Mirar de frente»).
+  const faceSelect = viewerOnRegen && !rollbackReady && shell.viewSettings.filter === "faces" && shell.tool === null && !dxfPicking;
+  const faceLabel = (entry: CadMeshIndexEntry | null) => (entry?.geom === "PLANE" ? t("cad.shell.panel.faceTitle") : t("cad.shell.panel.faceGeneric"));
+  // Menú contextual del visor: sólo si el catálogo le da filas (si no, nada se traga el clic).
+  const onViewerContextMenu = (e: React.MouseEvent) => {
+    const down = rightDown.current;
+    rightDown.current = null;
+    // Arrastrar con el derecho desplaza (OrbitControls): no abre menú.
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+    const hit = viewerOnRegen && !rollbackReady ? viewerApi.current?.hitTest(e.clientX, e.clientY) ?? null : null;
+    const at = { x: e.clientX, y: e.clientY };
+    if (hit && shell.viewSettings.filter === "faces") {
+      if (!shell.openMenu({ kind: "face", ...at, header: faceLabel(hit.entry) })) return;
+      shell.setFace({ face: hit.face, entry: hit.entry, nonce: regen.nonce });
+    } else if (cadRefs.entityActive && cadRefs.hoverMain) {
+      // CV-3: arista o vértice bajo el cursor (filtro de selección).
+      if (!shell.openMenu({ kind: cadRefs.hoverMain.kind, ...at, header: null })) return;
+    } else if (hit && hit.solid !== null && shell.viewSettings.filter === "bodies") {
+      const solid = solidsList.find((x) => x.index === hit.solid);
+      if (!shell.openMenu({ kind: "body", ...at, header: solid ? solidLabel(t, solid, labels) : null })) return;
+      onSolidClick(hit.solid);
+    } else if (!shell.openMenu({ kind: "empty", ...at, header: null })) return;
+    e.preventDefault();
+  };
+  const toolRowForChip = shell.tool ? rows.find((r) => r.step_id === shell.tool?.stepId) : undefined;
+  const toolInfo = shell.tool
+    ? { name: toolRowForChip ? shell.nameOf(toolRowForChip) : shell.tool.stepId, icon: (toolRowForChip && shell.iconFor(toolRowForChip.op)) || "generic" }
+    : null;
+
+  /** Visor (CV-1): lienzo three.js + chip, esquina de confirmación y barra de navegación. */
   const viewerBlock = (
-    <div className="relative h-full min-h-0 w-full overflow-hidden" style={{ background: "var(--surface-0)" }}>
+    <div
+      className="relative h-full min-h-0 w-full overflow-hidden"
+      style={{ background: "var(--cad-viewport)" }}
+      onPointerDownCapture={(e) => {
+        if (e.button === 2) rightDown.current = { x: e.clientX, y: e.clientY };
+      }}
+      onContextMenu={onViewerContextMenu}
+    >
       <CadViewer
-        url={pickReady ? pick.url : proposalPreviewReady ? proposalPreview.url : regen.url}
-        meshIndexUrl={pickReady ? pick.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
-        workplanes={pickReady ? pick.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
-        active={active && view !== "code"}
+        url={cadRefs.viewer ? cadRefs.viewer.url : dxfPicking ? regen.url : pickReady ? pick.url : viewerOnRollback ? rollbackPreview.url : proposalPreviewReady ? proposalPreview.url : regen.url}
+        meshIndexUrl={cadRefs.viewer ? cadRefs.viewer.meshIndexUrl : dxfPicking ? regen.meshIndexUrl : pickReady ? pick.meshIndexUrl : viewerOnRollback ? rollbackPreview.meshIndexUrl : proposalPreviewReady ? proposalPreview.meshIndexUrl : regen.meshIndexUrl}
+        workplanes={cadRefs.viewer ? cadRefs.viewer.workplanes : dxfPicking ? regen.workplanes : pickReady ? pick.workplanes : viewerOnRollback ? rollbackPreview.workplanes : proposalPreviewReady ? proposalPreview.workplanes : regen.workplanes}
+        datums={cadRefs.viewer || (!dxfPicking && (pickReady || viewerOnRollback || proposalPreviewReady)) ? undefined : regen.datums}
+        active={active && stage === "design" && view !== "code"}
         height="100%"
-        highlight={highlight}
-        pickMode={pickReady && !pick.loading}
-        onPick={onPick}
-        regenerating={running !== null || (pick !== null && pick.loading) || (proposalPreview !== null && proposalPreview.loading)}
+        highlight={dxfPicking ? dxfHighlight : faceSelect && faceHighlight ? faceHighlight : highlight}
+        pickMode={!cadRefs.slotActive && !cadRefs.entityActive && (dxfPicking || (pickReady && !pick.loading) || faceSelect)}
+        onPick={dxfPicking ? onDxfPick : pickReady ? onPick : onFacePick}
+        regenerating={running !== null || cadRefs.viewerLoading || (pick !== null && pick.loading) || (proposalPreview !== null && proposalPreview.loading) || (rollbackPreview !== null && rollbackPreview.loading)}
         elapsedS={elapsedS}
         triangles={regen.triangles}
         toleranceMm={regen.toleranceMm}
         degraded={degraded}
         stale={isStale}
         error={regen.notice}
-        sketches={pickReady || proposalPreviewReady ? NO_SKETCHES : sketches}
+        sketches={pickReady || proposalPreviewReady || viewerOnRollback ? NO_SKETCHES : viewerSketches}
+        solidColors={viewerOnRegen ? viewerSolidColors : undefined}
+        hiddenSolids={viewerOnRegen ? viewerHidden : undefined}
+        focusSolid={viewerOnRegen ? viewerFocus : null}
+        isolateFocus={viewerOnRegen && isolate}
+        solidNames={viewerOnRegen ? viewerSolidNames : undefined}
+        onSolidClick={viewerOnRegen && shell.viewSettings.filter === "bodies" ? onSolidClick : undefined}
+        frameRequest={frameRequest}
+        chrome="cad"
+        originPlanes={shell.planes}
+        viewMode={shell.viewSettings}
+        apiRef={viewerApi}
+        onSectionState={onSectionState}
       />
-      {viewerStatus && pick === null && !proposalPreviewReady ? (
+      {sketchEd.session && sketchEd.frame ? <SketchOverlay ed={sketchEd} frame={sketchEd.frame} viewerApi={viewerApi} /> : null}
+      {sketchEd.session && !sketchEd.frame ? (
+        <div role="status" className="pointer-events-none absolute" style={{ left: "50%", top: 12, transform: "translateX(-50%)", zIndex: 12, padding: "4px 10px", borderRadius: 6, background: "var(--surface-1)", border: "1px solid var(--border)", color: "var(--ink-muted)", fontSize: 12 }}>
+          {t("cad.skEditor.waitingPlane")}
+        </div>
+      ) : null}
+      <CadViewerOverlays
+        tool={sketchEd.session ? { name: sketchEd.session.name } : toolInfo}
+        onAccept={sketchEd.session ? sketchEd.finish : shell.acceptCurrent}
+        onCancel={sketchEd.session ? sketchEd.cancel : shell.cancelCurrent}
+        chip={selectedFace && !toolInfo ? (selectedFace.entry?.geom === "PLANE" ? t("cad.shell.viewer.chipFace") : t("cad.shell.viewer.chipFaceGeneric")) : null}
+        leftDrag={shell.viewSettings.leftDrag}
+        onLeftDrag={(m) => shell.updateView({ leftDrag: m })}
+        onFit={() => viewerApi.current?.fit()}
+        sectionOn={sectionState.on}
+        sectionDisabled={!sectionState.available}
+        onSection={() => viewerApi.current?.toggleSection()}
+        display={shell.viewSettings.display}
+        onDisplay={(d) => shell.updateView({ display: d })}
+        projection={shell.viewSettings.projection}
+        onProjection={(p) => shell.updateView({ projection: p })}
+      />
+      {viewerOnRegen && focusedSolid ? (
+        <div className="pointer-events-none absolute inset-x-0 flex justify-center px-3" style={{ top: "70px", zIndex: 15 }}>
+          <div className="pointer-events-auto">
+            <SolidChip
+              solid={focusedSolid}
+              name={solidLabel(t, focusedSolid, labels)}
+              total={solidsList.length}
+              materials={materials}
+              library={materialLib}
+              isolated={isolate}
+              hidden={hiddenKeys.has(focusedSolid.key)}
+              onIsolate={() => setIsolate((v) => !v)}
+              onFrame={() => {
+                const box = focusedSolid.bbox;
+                if (box) setFrameRequest((prev) => ({ box: [box.min, box.max], seq: (prev?.seq ?? 0) + 1 }));
+              }}
+              onHide={() => {
+                setHiddenKeys((prev) => new Set(prev).add(focusedSolid.key));
+                setFocusKey(null);
+              }}
+              onShowInList={() => {
+                setLeftTab("solids");
+                setTreeOpen(true);
+              }}
+              onClose={() => setFocusKey(null)}
+            />
+          </div>
+        </div>
+      ) : null}
+      {viewerStatus && pick === null && !proposalPreviewReady && !viewerOnRollback ? (
         <ViewerStatus kind={viewerStatus.kind} label={viewerStatusLabel} />
       ) : null}
 
-      {/* Columna central: avisos + badge del preview de la propuesta (la barra de picking vive en la barra superior). */}
-      <div className="pointer-events-none absolute left-1/2 top-3 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center gap-2 px-3">
+      {/* Selección de caras del DXF: el diálogo de export queda oculto (montado) hasta «Listo» o Esc. */}
+      {dxfPicking ? (
+        <div className="absolute bottom-16 left-1/2 z-20 flex w-full max-w-xl -translate-x-1/2 flex-col gap-2 px-3">
+          {dxfPick.notice ? <Notice tone="warn">{dxfPick.notice}</Notice> : null}
+          <div
+            role="toolbar"
+            aria-label={t("cad.export.dxfPick")}
+            className="flex items-center gap-3 flex-wrap rounded-xl px-4 py-3"
+            style={{ background: "var(--surface-2)", border: "1px solid var(--electric)" }}
+          >
+            <span className="flex-1" style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-primary)" }}>
+              {t("cad.export.dxfPickHint")}
+            </span>
+            <Badge tone={dxfFaces.length > 0 ? "ok" : "dim"}>{t("cad.export.dxfPickCount", { n: dxfFaces.length })}</Badge>
+            {dxfFaces.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setDxfPick((p) => ({ ...p, faces: [], notice: null }))}
+                className={ghostButtonClass}
+                style={ghostButtonStyle}
+              >
+                {t("cad.export.dxfClear")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={finishDxfPick}
+              className={ghostButtonClass}
+              style={{ ...ghostButtonStyle, color: "var(--surface-0)", background: "var(--electric)", borderColor: "var(--electric)", fontWeight: 600 }}
+            >
+              {t("cad.export.dxfDone")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Columna central: avisos + badges del preview de la propuesta y del retroceso. */}
+      <div className="pointer-events-none absolute left-1/2 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center gap-2 px-3" style={{ top: "52px", zIndex: 14 }}>
         {proposalPreviewReady ? <Badge tone="warn">{t("cad.diff.previewBadge")}</Badge> : null}
+        {shell.rolledBack ? (
+          <Badge tone={rollbackPreview?.error ? "err" : "dim"}>
+            {rollbackPreview?.error ?? (rollbackPreview?.loading ? t("cad.shell.tree.rollbackLoading") : shell.insertion ? t("cad.shell.tree.rollbackNotice", { n: rows.length - (shell.notEvaluatedIds?.size ?? 0), total: rows.length }) : t("cad.shell.tree.rollbackStartNotice"))}
+          </Badge>
+        ) : null}
         <div className="pointer-events-auto flex w-full flex-col gap-2">{notices}</div>
       </div>
-
-      <FloatingPanel
-        label={t("cad.tree.title")}
-        title={t("cad.tree.title")}
-        badges={
-          <>
-            {stepsBadge}
-            {pendingProposal ? <Badge tone="warn">{t("cad.diff.badge")}</Badge> : null}
-          </>
-        }
-        side="left"
-        width={treeWidth}
-        bottomReserve={62}
-        open={treeOpen}
-        onToggle={() => setTreeOpen((o) => !o)}
-        collapsedSummary={t("cad.tree.steps", { n: rows.length })}
-        collapsedIcon={<Layers size={16} aria-hidden="true" style={{ color: "var(--electric-bright)" }} />}
-      >
-        {treePanel}
-      </FloatingPanel>
-
-      <FloatingPanel
-        label={t("cad.editor.tabParams")}
-        title={t("cad.editor.tabParams")}
-        badges={
-          selectedRow ? (
-            <span className="truncate" style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)" }}>
-              {t("cad.params.stepShort", { n: selectedRow.n })}
-            </span>
-          ) : null
-        }
-        side="right"
-        width={paramsWidth}
-        bottomReserve={164}
-        open={paramsOpen}
-        onToggle={() => setParamsOpen((o) => !o)}
-        collapsedSummary={
-          selectedRow ? `${t("cad.params.stepShort", { n: selectedRow.n })} · ${opLabel(t, selectedRow.label_key, selectedRow.op)}` : t("cad.params.noStepTitle")
-        }
-        collapsedIcon={<CategoryTile category={selectedRow?.category ?? null} size={26} />}
-      >
-        {paramPanel}
-      </FloatingPanel>
     </div>
+  );
+
+  /**
+   * Sugerencias de QUO. Un único panel con dos sitios: al lado del script en «Código» y «Mixta»
+   * (`aside` de `ScriptPane`) y acoplado a la derecha del visor en la vista de siempre. Pedir algo a
+   * QUO no cambia de vista: quien está modelando no tiene por qué ver el código.
+   */
+  const quoPanel = (width: number) => (
+    <QuoSuggestionsPanel
+      draft={draft}
+      doc={doc}
+      schema={schema ?? null}
+      proposal={proposal}
+      pendingProposal={pendingProposal}
+      currentRev={draft.rev}
+      busy={proposalBusy}
+      previewing={proposalPreview !== null && pendingProposal !== null && proposalPreview.proposalId === pendingProposal.proposal_id}
+      previewDisabledTitle={previewDisabledTitle}
+      error={proposalError}
+      onAccept={onAcceptProposal}
+      onReject={onRejectProposal}
+      onPreview={() => {
+        onPreviewProposal();
+        if (view === "code") setView("split");
+      }}
+      onClose={() => setQuoOpen(false)}
+      freeMode={freeMode}
+      width={width}
+      collectContext={quoContext.collect}
+      hasSelection={quoContext.hasSelection}
+      stepLabel={(id) => {
+        const row = rows.find((r) => r.step_id === id);
+        return row ? shell.nameOf(row) : id;
+      }}
+    />
   );
 
   /** Pestaña «Código»: el script a todo el alto + las sugerencias de QUO (09-28). */
@@ -1762,73 +2554,38 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
       onRunScript={runScript}
       runState={scriptRun.running ? { ...scriptRun, elapsedS } : scriptRun}
       quo={{ open: quoOpen, pending: pendingProposal ? 1 : 0, onToggle: () => setQuoOpen((o) => !o) }}
-      aside={
-        quoOpen ? (
-          <QuoSuggestionsPanel
-            draft={draft}
-            doc={doc}
-            schema={schema ?? null}
-            proposal={proposal}
-            pendingProposal={pendingProposal}
-            currentRev={draft.rev}
-            busy={proposalBusy}
-            previewing={proposalPreview !== null && pendingProposal !== null && proposalPreview.proposalId === pendingProposal.proposal_id}
-            previewDisabledTitle={previewDisabledTitle}
-            error={proposalError}
-            onAccept={onAcceptProposal}
-            onReject={onRejectProposal}
-            onPreview={() => {
-              onPreviewProposal();
-              if (view === "code") setView("split");
-            }}
-            onClose={() => setQuoOpen(false)}
-            freeMode={freeMode}
-            width={view === "split" ? 380 : 440}
-          />
-        ) : null
-      }
+      aside={quoOpen ? quoPanel(view === "split" ? 380 : 440) : null}
     />
   );
 
-  const viewTab = (key: EditorView, label: string, Icon: typeof Box) => {
-    const on = view === key;
-    return (
-      <button
-        key={key}
-        type="button"
-        role="tab"
-        aria-selected={on}
-        onClick={() => setView(key)}
-        className="inline-flex h-[30px] items-center gap-2 rounded-[7px] px-3.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-        style={{
-          fontFamily: "var(--quasar-font-sans)",
-          fontSize: "12.5px",
-          fontWeight: 600,
-          cursor: "pointer",
-          background: on ? "var(--surface-3)" : "transparent",
-          color: on ? "var(--electric-bright)" : "var(--ink-muted)",
-          border: `1px solid ${on ? "rgba(255,255,255,0.12)" : "transparent"}`,
-        }}
-      >
-        <Icon size={15} aria-hidden="true" />
-        {label}
-      </button>
-    );
-  };
+  const failedRow = regen.failedStep ? rows.find((r) => r.step_id === regen.failedStep) : undefined;
+  const regenStatus: RegenStatus = running
+    ? { kind: "running" }
+    : failedRow
+      ? { kind: "error", label: shell.nameOf(failedRow) }
+      : isStale
+        ? { kind: "stale" }
+        : regen.tree
+          ? { kind: "ok" }
+          : { kind: "none" };
+  const faceRows: Array<[string, string]> = selectedFace?.entry
+    ? [
+        [t("cad.shell.panel.faceGeom"), selectedFace.entry.geom ?? "—"],
+        [t("cad.shell.panel.faceArea"), typeof selectedFace.entry.area === "number" ? `${Number(selectedFace.entry.area.toFixed(2))} mm²` : "—"],
+        [t("cad.shell.panel.faceCenter"), Array.isArray(selectedFace.entry.center) ? selectedFace.entry.center.map((v) => Number(Number(v).toFixed(2))).join(", ") : "—"],
+        ...(typeof selectedFace.entry.solid === "number" && solidsList.find((x) => x.index === selectedFace.entry?.solid)
+          ? [[t("cad.shell.panel.faceSolid"), solidLabel(t, solidsList.find((x) => x.index === selectedFace.entry?.solid)!, labels)] as [string, string]]
+          : []),
+      ]
+    : [];
+  const showRibbon = stage === "design" && view !== "code" && !freeMode;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Barra de herramientas única (09-28): lo que antes era la cabecera + las pestañas de vista. */}
-      <header
-        className="flex shrink-0 items-center gap-3 px-4"
-        style={{ height: "52px", background: "var(--surface-1)", borderBottom: "1px solid rgba(255,255,255,0.08)" }}
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <button type="button" onClick={onBack} title={t("cad.editor.backTitle")} className={ghostButtonClass} style={ghostButtonStyle}>
-            <ArrowLeft size={14} aria-hidden="true" />
-            {t("cad.nav.label")}
-          </button>
-          {nameDraft !== null ? (
+    <div className="flex h-full min-h-0 flex-col" style={{ background: "var(--surface-0)" }}>
+      <CadAppBar
+        name={draft.name || t("cad.editor.untitled")}
+        nameEditor={
+          nameDraft !== null ? (
             <input
               type="text"
               value={nameDraft}
@@ -1843,160 +2600,228 @@ ${t(hintKey)}` : t("cad.editor.stepFailed", { label, message });
                 } else if (e.key === "Escape") setNameDraft(null);
               }}
               className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-              style={{
-                fontFamily: "var(--quasar-font-mono)",
-                fontSize: "14px",
-                color: "var(--ink-primary)",
-                background: "var(--surface-0)",
-                border: "1px solid rgba(255,255,255,0.10)",
-                borderRadius: "8px",
-                padding: "4px 10px",
-                minWidth: "240px",
+              style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "13px", color: "var(--ink-primary)", background: "var(--surface-1)", border: "1px solid var(--border-strong)", borderRadius: "var(--radius-control)", padding: "3px 8px", minWidth: "220px" }}
+            />
+          ) : null
+        }
+        onRename={readOnly && !freeMode ? null : () => setNameDraft(draft.name)}
+        badges={
+          <>
+            {freeMode ? (
+              <span className="shrink-0 whitespace-nowrap" title={t("cad.studio.modeScript")}>
+                <Badge tone="warn">{t("cad.studio.modeScriptShort")}</Badge>
+              </span>
+            ) : null}
+            {draft.published_as ? (
+              <span className="shrink-0 whitespace-nowrap">
+                <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge>
+              </span>
+            ) : null}
+            {pendingProposal ? <Badge tone="warn">{t("cad.diff.badge")}</Badge> : null}
+          </>
+        }
+        saveLabel={saveLabel}
+        saveWarn={saveWarn}
+        onBack={onBack}
+        stage={stage}
+        onStage={setStage}
+        view={view}
+        onView={setView}
+        canUndo={shellActions.canUndo}
+        canRedo={shellActions.canRedo}
+        onUndo={() => shell.runAction("undo")}
+        onRedo={() => shell.runAction("redo")}
+        undoTitle={t("cad.editor.undo")}
+        redoTitle={t("cad.editor.redo")}
+        onSearch={freeMode ? null : () => shell.setPaletteOpen(true)}
+        searchShortcut={shell.paletteShortcut}
+        onExtract={() => {
+          setStage("mesh");
+          setExtractSignal((n) => n + 1);
+        }}
+        extractLabel={t("cad.cfd.extract.openFromEditor")}
+        extractTitle={t("cad.cfd.extract.intro")}
+        onExport={() => setExportOpen(true)}
+        onPublish={() => setPublishOpen(true)}
+        actionsDisabled={actionsDisabled}
+        actionsTitle={disabledTitle}
+        exportSecondary={pendingProposal !== null}
+      />
+      {showRibbon ? (
+        <CadRibbon
+          tabs={shell.tabs}
+          activeTab={shell.activeTab}
+          onTab={shell.setActiveTab}
+          stateOf={shell.stateOf}
+          pressedId={shell.tool?.commandId ?? null}
+          onRun={shell.run}
+          status={shell.catalog.status}
+          opsWithoutCommand={shell.catalog.opsWithoutCommand.length}
+        />
+      ) : null}
+
+      {/* Mallado / Simulación: el estudio de malla embebido sobre este borrador. Oculto (no
+          desmontado) en Diseño para conservar configuración, malla y resultados. */}
+      {meshMounted ? (
+        <div className="min-h-0 flex-1" style={{ display: stage === "design" ? "none" : "flex", flexDirection: "column" }}>
+          <MeshStudio
+            active={active && stage !== "design"}
+            target={{ kind: "mesh_new", draftId, draftName: draft.name || draftId }}
+            embedded
+            focus={stage === "solve" ? "solve" : "mesh"}
+            exportBlockedReason={actionsDisabled ? (disabledTitle ?? t("cad.editor.loading")) : null}
+            onFocusSolve={() => setStage("solve")}
+            onFocusMesh={() => setStage("mesh")}
+            extractSignal={extractSignal}
+          />
+        </div>
+      ) : null}
+
+      {/* Zona de trabajo de Diseño (CV-1): árbol · visor / código / mixta · panel de operación. */}
+      <div className="relative flex min-h-0 flex-1" style={stage === "design" ? undefined : { display: "none" }}>
+        {view !== "code" && !freeMode ? treePanel : null}
+        <div className="relative min-w-0 flex-1" style={{ minHeight: 0 }}>
+          {view === "viewer" ? viewerBlock : null}
+          {view === "code" ? (
+            <div className="flex h-full min-h-0 flex-col">
+              {degraded || saved.state === "conflict" || (saved.state === "error" && saved.error) || actionError ? (
+                <div className="flex shrink-0 flex-col gap-2 px-3 pt-3">{notices}</div>
+              ) : null}
+              <div className="min-h-0 flex-1">{codeBlock}</div>
+            </div>
+          ) : null}
+          {view === "split" ? (
+            <div className="flex h-full min-h-0">
+              <div className="relative min-w-0" style={{ flex: "11 1 0" }}>
+                {viewerBlock}
+              </div>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                className="flex shrink-0 items-center justify-center"
+                style={{ width: "8px", background: "var(--surface-1)", borderLeft: "1px solid var(--border)" }}
+              >
+                <span aria-hidden="true" style={{ width: "2px", height: "36px", borderRadius: "2px", background: "var(--ink-dim)" }} />
+              </div>
+              <div className="min-w-0" style={{ flex: "9 1 0" }}>
+                {codeBlock}
+              </div>
+            </div>
+          ) : null}
+          {shell.paletteOpen ? (
+            <CadCommandPalette
+              items={shell.paletteItems}
+              recents={shell.recents}
+              activeTab={shell.activeTab}
+              onClose={() => shell.setPaletteOpen(false)}
+              onRun={shell.runPaletteItem}
+              onAskQuo={() => {
+                shell.setPaletteOpen(false);
+                setQuoOpen(true);
               }}
             />
-          ) : (
-            <button
-              type="button"
-              onClick={() => (readOnly ? undefined : setNameDraft(draft.name))}
-              disabled={readOnly && !freeMode}
-              title={t("cad.editor.rename")}
-              aria-label={t("cad.editor.rename")}
-              className="min-w-0 truncate rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-default"
-              style={{ background: "transparent", border: "none" }}
-            >
-              <h1 className="truncate" style={displayStyle}>
-                {draft.name || t("cad.editor.untitled")}
-              </h1>
-            </button>
-          )}
-          {freeMode ? <Badge tone="warn">{t("cad.studio.modeScript")}</Badge> : <Badge tone="dim">{t("cad.studio.modeTree")}</Badge>}
-          {draft.published_as ? <Badge tone="ok">{t("cad.editor.publishedAs", { ref: draft.published_as })}</Badge> : null}
-          <span
-            role="status"
-            className="truncate"
-            style={{ ...labelStyle, textTransform: "none", letterSpacing: 0, color: saveWarn ? "var(--warning)" : "var(--ink-dim)" }}
-          >
-            {saveLabel}
-          </span>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label={t("cad.editor.viewTabs")}
-          className="flex shrink-0 items-center gap-0.5 rounded-[10px] p-[3px]"
-          style={{ background: "var(--surface-0)", border: "1px solid rgba(255,255,255,0.08)" }}
-        >
-          {viewTab("viewer", t("cad.editor.viewViewer"), Box)}
-          {viewTab("code", t("cad.editor.viewCode"), Code2)}
-          {viewTab("split", t("cad.editor.viewSplit"), Columns2)}
-        </div>
-
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={doUndo}
-            disabled={readOnly || doc.history.length === 0}
-            aria-label={t("cad.editor.undo")}
-            title={`${t("cad.editor.undo")} (Ctrl+Z)`}
-            className={iconButtonClass}
-            style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
-          >
-            <Undo2 size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={doRedo}
-            disabled={readOnly || doc.future.length === 0}
-            aria-label={t("cad.editor.redo")}
-            title={`${t("cad.editor.redo")} (Ctrl+Shift+Z)`}
-            className={iconButtonClass}
-            style={{ color: "var(--ink-muted)", background: "transparent", border: "1px solid var(--surface-3)" }}
-          >
-            <Redo2 size={16} aria-hidden="true" />
-          </button>
-          <span aria-hidden="true" style={{ width: "1px", height: "22px", background: "rgba(255,255,255,0.12)", margin: "0 4px" }} />
-          {/* Picking persistente (G3) en modo compacto: botón siempre visible, motivo en el tooltip. */}
-          {view !== "code" ? (
-            <PickingToolbar
-              compact
-              target={target}
-              active={pick !== null}
-              loading={pick?.loading ?? false}
-              readOnly={readOnly}
-              stepLabel={pickStepLabel}
-              onToggle={startPick}
-              onAddFillet={schema ? onAddFillet : undefined}
-            />
           ) : null}
-          <button
-            type="button"
-            onClick={() => setExportOpen(true)}
-            disabled={actionsDisabled}
-            title={disabledTitle ?? undefined}
-            className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "13px",
-              background: "var(--electric)",
-              color: "var(--surface-0)",
-              border: "1px solid var(--electric)",
-              fontWeight: 600,
-            }}
-          >
-            {t("cad.editor.export")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setPublishOpen(true)}
-            disabled={actionsDisabled}
-            title={disabledTitle ?? undefined}
-            className="inline-flex h-8 items-center gap-2 rounded-lg px-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "13px",
-              background: "var(--surface-3)",
-              color: "var(--ink-primary)",
-              border: "1px solid rgba(255,255,255,0.10)",
-            }}
-          >
-            {t("cad.editor.publish")}
-          </button>
         </div>
-      </header>
-
-      {/* Cuerpo: visor a pantalla completa · código · mixta (visor + código). */}
-      <div className="relative min-h-0 flex-1">
-        {view === "viewer" ? viewerBlock : null}
-        {view === "code" ? (
-          <div className="flex h-full min-h-0 flex-col">
-            {degraded || saved.state === "conflict" || (saved.state === "error" && saved.error) || actionError ? (
-              <div className="flex shrink-0 flex-col gap-2 px-3 pt-3">{notices}</div>
-            ) : null}
-            <div className="min-h-0 flex-1">{codeBlock}</div>
-          </div>
+        {view === "viewer" && quoOpen ? quoPanel(360) : null}
+        {view !== "code" && sketchEd.session ? <SketchPanel ed={sketchEd} frame={sketchEd.frame} planeLabel={sketchPlaneLabel} /> : null}
+        {view !== "code" && !sketchEd.session && (freeMode || !narrow || shell.tool !== null || legacyTree) ? (
+          <CadOperationPanel
+            tool={toolInfo}
+            onAccept={shell.acceptCurrent}
+            onCancel={shell.cancelCurrent}
+            selection={measureTool.active && !toolInfo ? { title: t("cad.measure.title"), rows: measureTool.rows } : selectedFace && !toolInfo ? { title: faceLabel(selectedFace.entry), rows: faceRows } : !toolInfo ? cadRefs.selection : null}
+            notice={
+              shell.toolNotice ? (
+                <Notice tone="warn">{shell.toolNotice}</Notice>
+              ) : cadRefs.notice ? (
+                <Notice tone="warn">{cadRefs.notice}</Notice>
+              ) : measureTool.active && measureTool.notice ? (
+                <Notice tone="warn">{measureTool.notice}</Notice>
+              ) : toOps.notice ? (
+                <Notice tone={toOps.notice.tone === "warn" ? "warn" : "info"}>{toOps.notice.text}</Notice>
+              ) : freeMode && migrationNotice !== null ? (
+                <Notice tone="warn">{t("cad.scriptStep.notMigrated", { reason: migrationNotice })}</Notice>
+              ) : null
+            }
+          >
+            {(() => {
+              // CV-2: un tipo de paso registrado (p. ej. `script`) pinta su propio panel; el
+              // cambio va por `edit` como el de `ParamPanel` (vale el ciclo Aceptar/Cancelar).
+              const toolStep = shell.tool ? (findStep(doc.tree, shell.tool.stepId)?.step ?? null) : null;
+              const kind = toolStep ? stepKind(toolStep.op) : null;
+              if (!toolStep || !kind?.renderPanel) return <>{cadRefs.panel}{paramPanel}</>;
+              return kind.renderPanel({
+                step: toolStep,
+                readOnly,
+                onChange: (patch) => {
+                  edit(`${toolStep.step_id}:${Object.keys(patch).join(",")}`, (d) => updateStep(d, toolStep.step_id, patch));
+                },
+              });
+            })()}
+          </CadOperationPanel>
         ) : null}
-        {view === "split" ? (
-          <div className="flex h-full min-h-0">
-            <div className="relative min-w-0" style={{ flex: "11 1 0" }}>
-              {viewerBlock}
-            </div>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              className="flex shrink-0 items-center justify-center"
-              style={{ width: "8px", background: "var(--surface-1)", borderLeft: "1px solid rgba(255,255,255,0.12)" }}
-            >
-              <span aria-hidden="true" style={{ width: "2px", height: "36px", borderRadius: "2px", background: "var(--ink-dim)" }} />
-            </div>
-            <div className="min-w-0" style={{ flex: "9 1 0" }}>
-              {codeBlock}
-            </div>
-          </div>
+        {shell.menu && shell.menuModel ? (
+          <CadContextMenu
+            x={shell.menu.x}
+            y={shell.menu.y}
+            header={shell.menu.header}
+            model={shell.menuModel}
+            stateOf={shell.stateOf}
+            onRun={shell.run}
+            onClose={() => shell.setMenu(null)}
+          />
         ) : null}
       </div>
+      {stage === "design" ? (
+        <CadStatusBar
+          filter={shell.viewSettings.filter}
+          onFilter={(f) => {
+            shell.setFace(null);
+            shell.updateView({ filter: f });
+          }}
+          preset={shell.viewSettings.preset}
+          onPreset={(p) => shell.updateView({ preset: p })}
+          regen={regenStatus}
+          summary={sketchEd.session ? t("cad.shell.status.toolActive", { tool: sketchEd.session.name }) : toolInfo ? t("cad.shell.status.toolActive", { tool: toolInfo.name }) : null}
+          notice={shell.catalog.uiCommandsMissing && shell.catalog.status !== "missing" ? t("cad.shell.degraded.uiMissing") : cadRefs.lostSteps.length ? t("cad.refs.lostCount", { n: cadRefs.lostSteps.length }) : null}
+        />
+      ) : null}
 
       {/* Diálogos (§S2.7 / §S2.8): montados sólo al abrir para que arranquen con el borrador actual. */}
-      {exportOpen ? <ExportCadDialog open draftId={draftId} capabilities={backend.capabilities} onClose={() => setExportOpen(false)} /> : null}
+      {draw ? (
+        <SketchDrawDialog
+          open
+          initial={draw.initial}
+          onClose={() => setDraw(null)}
+          onCreate={onDrawCreate}
+          onApply={(contour) => {
+            const id = draw.stepId;
+            // Con curvas, una `polyline` pasa a `profile` (y al revés): se sustituye el paso entero, mismo id.
+            const ok = id && edit(null, (d) => {
+              const loc = findStep(d.tree, id);
+              if (!loc) return d;
+              const tree = structuredClone(d.tree);
+              const old = tree.bodies[loc.bodyIndex].steps[loc.index];
+              tree.bodies[loc.bodyIndex].steps[loc.index] = {
+                ...contourStepFields(contour), step_id: id, enabled: old.enabled ?? true,
+              } as typeof old;
+              return replaceTree(d, tree);
+            });
+            if (ok) setDraw(null);
+          }}
+        />
+      ) : null}
+      {exportOpen ? (
+        <ExportCadDialog
+          open={!dxfPicking}
+          draftId={draftId}
+          capabilities={backend.capabilities}
+          onClose={() => setExportOpen(false)}
+          dxfFaces={dxfFaces}
+          onPickDxfFaces={dxfPickable ? startDxfPick : undefined}
+          onClearDxfFaces={() => setDxfPick((p) => ({ ...p, faces: [] }))}
+        />
+      ) : null}
       {publishOpen ? (
         <PublishGeneratorDialog
           open

@@ -1,436 +1,442 @@
 "use client";
+// @pipeline-ui-gate
 
-import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { createContext, memo, useContext, type CSSProperties, type ElementType } from "react";
+import { Handle, Position, useStore as useFlowStore, type NodeProps } from "@xyflow/react";
 import {
-  Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart, Eye, Trash2,
-  Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary, PlayCircle,
-  Type, Book, AlignJustify, Download, Atom, Sigma, Waves, Compass, Cuboid,
+  AlignJustify, Atom, BarChart2, Binary, Book, BookOpen, Box, Brain, Circle, Layers, Table, Wind, CircleCheck, CircleDashed, CircleSlash, CircleX,
+  Code, Code2, Columns2, Compass, Cuboid, Database, Download, Eraser, Eye, EyeOff, FileText, Filter, Group, Hash, Hourglass, LineChart,
+  LoaderCircle, Network, Play, RefreshCw, Repeat, RotateCcw, Save, Scissors, Sigma, Square, Trash2, TriangleAlert, Type, Waves,
+  type LucideIcon,
 } from "lucide-react";
-import { NODE_META, IO_PORT_COLORS, contractFor, type NodeKind, type DatasetInfo, type IOPort } from "../nodeTypes";
-import type { NodeResult } from "@/lib/api";
 import { useNodeHalo } from "@/components/demo/NodeHalo";
+import { MaturityBadge } from "@/components/pipeline/MaturityBadge";
+import { STAGE_COLORS, STAGE_ICONS } from "@/components/pipeline/stages";
+import { labelStyle } from "@/components/phy/ui";
+import { useLocale, useT } from "@/lib/i18n";
+import type { Locale } from "@/lib/i18n";
+import type { NodeResult } from "@/lib/api";
+import { pickL10n, specOf } from "@/lib/pipeline/catalogText";
+import { nodeHasOutput, nodeViewLabel } from "@/lib/pipeline/nodeView";
+import type { CatalogResponse, Graph, L10n, Maturity, NodeSpec, NodeStatus, PortType, Progress, Stage } from "@/lib/pipeline/contracts";
+import { progressPercent, type NodeRunState } from "@/lib/pipeline/runReducer";
+import { chrome } from "@/lib/ui/chrome";
+import { usePipelineStore } from "@/stores/pipeline";
+import { IO_PORT_COLORS, type NodeKind, type DatasetInfo, type IOContract, type IOPortType } from "../nodeTypes";
 
-const ICON_MAP: Record<string, React.ElementType> = {
+/** Lucide names the catalogue may send. Anything else falls back to the icon of the node's stage. */
+const ICON_MAP: Record<string, ElementType> = {
   Database, Filter, Columns2, Eraser, BarChart2, Scissors, Brain, LineChart,
-  Code2, RefreshCw, Play, Save, Group, Network, Hash, Binary,
-  Type, Book, AlignJustify, Download, Atom, Sigma, Waves, Compass,
-  // cadGeometry (09-13): sin registrar, el icono caería al fallback Database (08-UI-SPEC).
+  Code2, Code, RefreshCw, Play, Save, Group, Network, Hash, Binary,
+  Type, Book, BookOpen, AlignJustify, Download, Atom, Sigma, Waves, Compass, Repeat, FileText,
+  // cadGeometry (09-13): sin registrar, el icono caería al de la etapa.
   Cuboid,
+  // Nodos de simulación (fase 32.6 del CFD).
+  Box, Wind, Layers, Table,
 };
 
 export interface PipelineNodeData extends Record<string, unknown> {
   kind: NodeKind;
   params: Record<string, unknown>;
   datasetInfo?: DatasetInfo | null;
+  /** Estado heredado del lienzo anterior; `runStatus` y el estado de corrida del store lo sustituyen. */
   status?: "idle" | "running" | "success" | "error";
   result?: NodeResult;
   agentAdded?: boolean;
-  /** D-56: true cuando un nodo aguas arriba cambió y este quedó desactualizado. */
+  /** D-56: true cuando un nodo aguas arriba cambió y este quedó desactualizado (alias heredado de `stale`). */
   dirty?: boolean;
   onPreview?: (nodeId: string) => void;
   onDelete?: (nodeId: string) => void;
+  /** Heredado: la tarjeta S3 ya no dibuja este botón (la ejecución parcial vive en la ficha y en la cabecera). */
   onRunFrom?: (nodeId: string) => void;
+  // ── S3 (11.5-15): todos opcionales, el lienzo antiguo no necesita rellenarlos ──
+  /** Nombre del nodo en el grafo; gana sobre el del catálogo. */
+  label?: string;
+  stage?: Stage;
+  maturity?: Maturity;
+  runStatus?: NodeStatus | "idle";
+  /** Id (o nombre) del nodo del que depende mientras está en espera. */
+  waitingOn?: string;
+  /** Id (o nombre) del nodo cuyo fallo lo dejó sin ejecutar. */
+  skippedBecause?: string;
+  progress?: Progress;
+  summary?: string | L10n;
+  durationMs?: number;
+  /** Mensaje corto (≤ 32 caracteres); el completo va en `errorMessage` y en el tooltip. */
+  errorShort?: string;
+  errorMessage?: string;
+  cached?: boolean;
+  stale?: boolean;
+  touchedByQuo?: boolean;
+  incompatibleTarget?: boolean;
+  /** Estado de corrida de este nodo cuando el adaptador ya lo trae; si no, se lee del store. */
+  run?: NodeRunState;
+}
+
+type StateName = "notRun" | "missing" | "queued" | "waiting" | "running" | "success" | "cached" | "error" | "skipped" | "stopped";
+type Tone = "muted" | "warn" | "info" | "ok" | "err";
+
+const NEUTRAL_BORDER = "rgba(255,255,255,0.10)";
+const WARNING_60 = "color-mix(in srgb, var(--warning) 60%, transparent)";
+const ERROR_60 = "color-mix(in srgb, var(--error) 60%, transparent)";
+export const SHORT_ERROR_MAX = 32;
+
+/** S3: la tarjeta enseña un mensaje corto (≤ 32 caracteres); el completo queda en el tooltip y en la corrida. */
+export function shortError(message: string): string {
+  const text = message.replace(/\s+/g, " ").trim();
+  return text.length <= SHORT_ERROR_MAX ? text : `${text.slice(0, SHORT_ERROR_MAX - 1).trimEnd()}…`;
+}
+
+export function formatDuration(ms: number, locale: Locale): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(ms / 1000)} s`;
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+const percentText = (pct: number, locale: Locale) => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(pct / 100);
+
+interface ResolvedPort { name: string; type: IOPortType; required: boolean; description: string }
+
+function resolvePorts(spec: NodeSpec | undefined, data: PipelineNodeData, locale: Locale): { inputs: ResolvedPort[]; outputs: ResolvedPort[] } {
+  // Sin ficha del catálogo no hay puertos que pintar: la tarjeta enseña el estado de carga.
+  if (!spec) return { inputs: [], outputs: [] };
+  // customPython declara sus puertos en params.io_contract: manda sobre los del catálogo.
+  const dynamic = data.kind === "customPython" ? (data.params?.io_contract as IOContract | undefined) : undefined;
+  if (dynamic && Array.isArray(dynamic.inputs) && Array.isArray(dynamic.outputs)) {
+    const map = (ports: IOContract["inputs"]): ResolvedPort[] =>
+      ports.map(p => ({ name: p.name, type: p.type, required: false, description: p.description ?? "" }));
+    return { inputs: map(dynamic.inputs), outputs: map(dynamic.outputs) };
+  }
+  const map = (ports: NodeSpec["inputs"]): ResolvedPort[] =>
+    ports.map(p => ({ name: p.name, type: p.type as PortType, required: p.required, description: pickL10n(p.description, locale) }));
+  return { inputs: map(spec.inputs), outputs: map(spec.outputs) };
+}
+
+const isEmptyValue = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+
+/** Campos obligatorios sin valor: misma regla que `validateGraph` (parámetro ausente o vacío). */
+function missingFields(spec: NodeSpec | undefined, params: Record<string, unknown> | undefined, locale: Locale): string[] {
+  if (!spec) return [];
+  return spec.params
+    .filter(p => p.required && isEmptyValue(Object.hasOwn(params ?? {}, p.name) ? (params as Record<string, unknown>)[p.name] : undefined))
+    .map(p => pickL10n(p.label, locale) || p.name);
+}
+
+const LEGACY_STATUS: Record<string, NodeStatus | "idle"> = { idle: "idle", running: "running", success: "success", error: "error" };
+
+/** Abre el contenido de un nodo de la corrida mostrada; lo pone el lienzo (edición, corrida o sólo lectura). */
+export const NodeViewContext = createContext<((nodeId: string) => void) | null>(null);
+
+export interface PipelineNodeViewProps {
+  id: string;
+  data: PipelineNodeData;
+  selected: boolean;
+  /** Ficha del catálogo; si falta se busca en `catalog` y, sin catálogo, la tarjeta enseña el estado de carga. */
+  spec?: NodeSpec;
+  catalog?: CatalogResponse | null;
+  /** Para resolver ids de `waitingOn` / `skippedBecause` a nombres. */
+  graph?: Graph | null;
+  run?: NodeRunState;
+  quoTouched?: boolean;
+  /** Entradas (por nombre de puerto) que ya tienen una conexión. */
+  connectedInputs?: ReadonlySet<string>;
+  halo?: boolean;
+  /** Pestaña «Ver …» sobre la tarjeta; sin ella la tarjeta no ofrece ver su contenido. */
+  onView?: () => void;
+  /** Hay una corrida en pantalla: un nodo sin salida enseña «Sin resultado» en vez de no enseñar nada. */
+  runShown?: boolean;
+}
+
+/** Ancho 220 (UI-SPEC S3: 200–240). */
+const CARD_WIDTH = 220;
+
+function PortHandle({ port, side, incompatible, label, hint }: {
+  port: ResolvedPort; side: "input" | "output"; incompatible: boolean; label: string; hint: string;
+}) {
+  const color = IO_PORT_COLORS[port.type] ?? IO_PORT_COLORS.Any;
+  const style: CSSProperties = {
+    width: 10, height: 10, background: color, border: "2px solid var(--surface-2)",
+    ...(side === "input" ? { left: -5 } : { right: -5 }),
+    ...(incompatible && side === "input" ? { boxShadow: `0 0 0 3px ${ERROR_60}` } : {}),
+  };
+  return (
+    <Handle id={port.name} type={side === "input" ? "target" : "source"} position={side === "input" ? Position.Left : Position.Right}
+      aria-label={label} title={hint} style={style} />
+  );
 }
 
 /**
- * Fila de handles tipados renderizada desde el contrato IO del kind (D-53).
- *
- * Generaliza la anatomía multi-handle existente: cada puerto declarado se
- * dibuja como un handle de 10px coloreado por `IO_PORT_COLORS`, con `id` =
- * nombre del puerto (se vuelve el targetHandle/sourceHandle del edge) y
- * `title` = "nombre: Tipo" (tooltip — el color NUNCA es la única señal de
- * tipo, hallazgo del checker: DomainModel ≈ TorchModel en color).
+ * Vista pura de la tarjeta (S3): recibe todo por props para que el arnés SSR pueda pintar cada estado
+ * (zustand en servidor lee el estado inicial, no el que se le inyecta). `PipelineNode` es el envoltorio con el store.
  */
-function PortHandles({
-  ports,
-  handleType,
-  position,
-}: {
-  ports: IOPort[];
-  handleType: "target" | "source";
-  position: Position;
-}) {
-  if (ports.length === 0) return null;
-  const edge = handleType === "target" ? { top: -5 } : { bottom: -5 };
-  // Puerto único: handle centrado clásico (misma geometría que la anatomía single previa).
-  if (ports.length === 1) {
-    const port = ports[0];
-    return (
-      <Handle
-        id={port.name}
-        type={handleType}
-        position={position}
-        title={`${port.name}: ${port.type}`}
-        style={{ background: IO_PORT_COLORS[port.type] ?? "#6c757d", border: "2px solid #181d23", width: 10, height: 10 }}
-      />
-    );
+export function PipelineNodeView({ id, data, selected, spec: specProp, catalog, graph, run: runProp, quoTouched = false, connectedInputs, halo = false, onView, runShown = false }: PipelineNodeViewProps) {
+  const { locale } = useLocale();
+  const t = useT();
+  const spec = specProp ?? specOf(catalog, data.kind);
+  const run = data.run ?? runProp;
+
+  const nameOfSpec = (s: NodeSpec | undefined, kind: string) => (s ? pickL10n(s.label, locale) : "") || kind;
+  const name = data.label?.trim() || nameOfSpec(spec, data.kind);
+  const nameOfRef = (ref: string) => {
+    const node = graph?.nodes.find(n => n.id === ref);
+    return node ? node.label?.trim() || nameOfSpec(specOf(catalog, node.kind), node.kind) : ref;
+  };
+
+  const stage: Stage | undefined = spec?.stage ?? data.stage;
+  const stageColor = stage ? STAGE_COLORS[stage] : STAGE_COLORS.advanced;
+  const Icon = (spec ? ICON_MAP[spec.icon] : undefined) ?? (stage ? STAGE_ICONS[stage] : STAGE_ICONS.advanced);
+  const maturity = spec?.maturity ?? data.maturity;
+
+  // ── estado efectivo ──
+  let runStatus: NodeStatus | "idle" = data.runStatus ?? run?.status ?? LEGACY_STATUS[data.status ?? "idle"] ?? "idle";
+  if (runStatus === "success" && (data.cached || run?.cachedFrom)) runStatus = "cached";
+  const stale = Boolean(data.stale ?? data.dirty);
+  const missing = runStatus === "idle" ? missingFields(spec, data.params, locale) : [];
+  const state: StateName = runStatus === "idle" ? (missing.length > 0 ? "missing" : "notRun") : runStatus === "queued" ? "queued" : runStatus;
+  const touched = Boolean(data.touchedByQuo || quoTouched || data.agentAdded);
+  const incompatible = Boolean(data.incompatibleTarget);
+
+  const progress = data.progress ?? run?.progress;
+  const pct = progressPercent(progress);
+  const durationMs = data.durationMs ?? run?.durationMs;
+  const summaryRaw = data.summary ?? run?.summary;
+  const legacyRows = data.result?.rows;
+  const summary = typeof summaryRaw === "string" ? summaryRaw
+    : summaryRaw ? pickL10n(summaryRaw, locale)
+    : legacyRows != null ? `${legacyRows.toLocaleString(locale)} × ${(data.result?.cols ?? 0).toLocaleString(locale)}` : "";
+  const fullError = data.errorMessage ?? (run?.error ? (locale === "es" ? run.error.message_es : run.error.message_en) || run.error.message_en || run.error.message_es : "") ?? "";
+  const errorText = data.errorShort ? shortError(data.errorShort) : fullError ? shortError(fullError) : data.result?.error ? shortError(String(data.result.error)) : "";
+  const errorTitle = fullError || (data.result?.error ? String(data.result.error) : data.errorShort ?? "");
+
+  // ── pie ──
+  let FooterIcon: LucideIcon = CircleDashed;
+  let iconName = "CircleDashed";
+  let text = t("pipeline.node.notRun");
+  let tone: Tone = "muted";
+  let title: string | undefined;
+  switch (state) {
+    case "missing":
+      FooterIcon = TriangleAlert; iconName = "TriangleAlert"; tone = "warn";
+      text = missing.length === 1 ? t("pipeline.node.missingOne", { field: missing[0] }) : t("pipeline.node.missingOther", { count: missing.length });
+      title = missing.join(", ");
+      break;
+    case "queued": FooterIcon = Circle; iconName = "Circle"; text = t("pipeline.node.queued"); break;
+    case "waiting":
+      FooterIcon = Hourglass; iconName = "Hourglass";
+      text = t("pipeline.node.waiting", { node: nameOfRef(data.waitingOn ?? run?.waitingOn ?? "") });
+      break;
+    case "running": {
+      FooterIcon = LoaderCircle; iconName = "LoaderCircle"; tone = "info";
+      const phase = progress?.phase ? pickL10n(progress.phase, locale) : "";
+      const unit = progress?.unit ? pickL10n(progress.unit, locale) : "";
+      text = pct === null ? t("pipeline.node.running")
+        : phase ? t("pipeline.node.phaseProgress", { phase, percent: percentText(pct, locale) })
+        : unit && progress ? t("pipeline.node.progress", { unit, current: progress.current, total: progress.total, percent: percentText(pct, locale) })
+        : t("pipeline.node.phaseProgress", { phase: t("pipeline.node.running"), percent: percentText(pct, locale) });
+      break;
+    }
+    case "success": FooterIcon = CircleCheck; iconName = "CircleCheck"; tone = "ok"; text = summary || t("pipeline.run.logOk"); break;
+    case "cached": FooterIcon = RotateCcw; iconName = "RotateCcw"; text = t("pipeline.node.cached"); break;
+    case "error":
+      FooterIcon = CircleX; iconName = "CircleX"; tone = "err";
+      text = errorText || t("pipeline.run.logError"); title = errorTitle || undefined;
+      break;
+    case "skipped":
+      FooterIcon = CircleSlash; iconName = "CircleSlash";
+      text = t("pipeline.node.skipped", { node: nameOfRef(data.skippedBecause ?? run?.skippedBecause ?? "") });
+      break;
+    case "stopped": FooterIcon = Square; iconName = "Square"; text = t("pipeline.node.stopped"); break;
+    default: break;
   }
-  // Fan-in/out: handles nombrados repartidos (misma geometría multi-handle previa).
+  const toneColor: Record<Tone, string> = { muted: "var(--ink-muted)", warn: "var(--warning)", info: "var(--electric-bright)", ok: chrome.pill.ok.text, err: chrome.pill.err.text };
+
+  // ── aspecto ──
+  const dashedWait = state === "waiting";
+  const border = incompatible ? `1px solid ${ERROR_60}`
+    : selected ? "1px solid var(--electric)"
+    : stale ? "1px dashed var(--warning)"
+    : state === "error" ? "1px solid var(--error)"
+    : state === "running" ? "1px solid var(--electric)"
+    : state === "success" ? `1px solid ${chrome.pill.ok.border}`
+    : state === "missing" ? `1px solid ${WARNING_60}`
+    : dashedWait ? "1px dashed rgba(255,255,255,0.16)"
+    : `1px solid ${NEUTRAL_BORDER}`;
+  const shadow = selected
+    ? "0 0 0 3px color-mix(in srgb, var(--electric) 22%, transparent), 0 12px 28px rgba(0,0,0,0.45)"
+    : "0 6px 18px rgba(0,0,0,0.35)";
+
+  const { inputs, outputs } = resolvePorts(spec, data, locale);
+  const rows = Math.max(inputs.length, outputs.length);
+  const portLabel = (type: IOPortType) => t(`pipeline.portTypes.${type}`);
+  const hasOnlyLegacyButtons = Boolean(data.onDelete || (data.onPreview && state === "success"));
+
+  const renderPort = (port: ResolvedPort | undefined, side: "input" | "output") => {
+    if (!port) return <span />;
+    const typeLabel = portLabel(port.type);
+    const unconnected = side === "input" && port.required && connectedInputs !== undefined && !connectedInputs.has(port.name);
+    const ariaLabel = t(side === "input" ? "pipeline.node.inputPort" : "pipeline.node.outputPort", { port: port.name, type: typeLabel });
+    const hint = [ariaLabel, port.description].filter(Boolean).join(" — ");
+    const requiredHint = unconnected ? t("pipeline.problems.requiredInput", { port: typeLabel }) : "";
+    const color = unconnected ? "var(--warning)" : port.type === "DataFrame" ? "var(--ink-muted)" : IO_PORT_COLORS[port.type] ?? IO_PORT_COLORS.Any;
+    return (
+      <span style={{ display: "flex", alignItems: "center", minWidth: 0, justifyContent: side === "input" ? "flex-start" : "flex-end", flex: "1 1 0" }}>
+        <PortHandle port={port} side={side} incompatible={incompatible} label={ariaLabel} hint={requiredHint ? `${hint} — ${requiredHint}` : hint} />
+        <span title={requiredHint || hint} style={{ color, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{typeLabel}</span>
+        {requiredHint && <span className="sr-only">{requiredHint}</span>}
+      </span>
+    );
+  };
+
+  const rootStyle: CSSProperties = {
+    position: "relative", width: CARD_WIDTH, minWidth: 200, maxWidth: 240, borderRadius: 12,
+    background: dashedWait ? "var(--surface-1)" : "var(--surface-2)",
+    border, boxShadow: shadow, transition: "box-shadow 0.2s ease",
+    ...(state === "skipped" ? { opacity: 0.55 } : {}),
+  };
+  const classes = [touched ? "quo-touched" : "", halo ? "node-halo" : ""].filter(Boolean).join(" ");
+  const chip: CSSProperties = { ...labelStyle, display: "inline-flex", alignItems: "center", gap: 4, borderRadius: 999, padding: "2px 8px" };
+  const viewable = nodeHasOutput(runStatus);
+  const viewTab: CSSProperties = {
+    height: 28, display: "inline-flex", alignItems: "center", gap: 6, padding: "0 12px", borderRadius: "8px 8px 0 0",
+    borderBottom: 0, fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
+  };
+
   return (
-    <div style={{ position: "absolute", ...edge, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 16 }}>
-      {ports.map((port) => (
-        <Handle
-          key={port.name}
-          id={port.name}
-          type={handleType}
-          position={position}
-          title={`${port.name}: ${port.type}`}
-          style={{ background: IO_PORT_COLORS[port.type] ?? "#6c757d", border: "2px solid #181d23", width: 10, height: 10, position: "relative", transform: "none", left: "unset" }}
-        />
+    <div
+      role="group"
+      aria-label={name}
+      aria-busy={state === "running" ? true : undefined}
+      className={classes || undefined}
+      data-node-id={id}
+      data-state={state}
+      data-incompatible={incompatible ? "true" : undefined}
+      style={rootStyle}
+    >
+      <style>{`
+        .quo-touched { outline: 2px solid var(--cyan); outline-offset: 2px; }
+        @media (prefers-reduced-motion: no-preference) {
+          .quo-touched { animation: quoNodePulse 1.2s ease-in-out 3; }
+          @keyframes quoNodePulse {
+            0%, 100% { box-shadow: 0 0 0 rgba(0,240,255,0); }
+            40% { box-shadow: 0 0 22px rgba(0,240,255,0.45), 0 0 40px rgba(0,240,255,0.15); }
+          }
+        }
+      `}</style>
+
+      {onView && (viewable || runShown) && (
+        <div data-node-view style={{ position: "absolute", left: 12, bottom: "100%", zIndex: 2 }}>
+          {viewable ? (
+            <button type="button" className="nodrag nopan hover:brightness-125 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--electric)]"
+              aria-label={t("pipeline.node.viewAria", { node: name })} title={t("pipeline.node.viewAria", { node: name })}
+              onClick={event => { event.stopPropagation(); onView(); }}
+              style={{ ...viewTab, border: `1px solid ${NEUTRAL_BORDER}`, background: "var(--surface-3)", color: "var(--electric-bright)", cursor: "pointer" }}>
+              <Eye size={14} aria-hidden="true" />
+              {t(`pipeline.node.${nodeViewLabel(data.kind)}`)}
+            </button>
+          ) : (
+            <button type="button" disabled title={t("pipeline.node.viewNoneHint")}
+              style={{ ...viewTab, border: "1px dashed rgba(255,255,255,0.16)", background: "transparent", color: "var(--ink-muted)" }}>
+              <EyeOff size={14} aria-hidden="true" />
+              {t("pipeline.node.viewNone")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {stale && (
+        <span title={t("pipeline.node.staleHint")} style={{ ...chip, position: "absolute", top: -10, right: 12, zIndex: 2, background: "var(--surface-0)", border: "1px solid var(--warning)", color: "var(--warning)" }}>
+          <RefreshCw size={12} aria-hidden="true" data-icon="RefreshCw" />
+          {t("pipeline.node.stale")}
+        </span>
+      )}
+
+      {/* Cabecera 44 px: tesela de etapa, nombre, insignias. */}
+      <div data-node-header style={{ height: 44, display: "flex", alignItems: "center", gap: 8, padding: "0 12px", borderBottom: `1px solid ${NEUTRAL_BORDER}` }}>
+        <span aria-hidden="true" style={{ width: 24, height: 24, flexShrink: 0, borderRadius: 6, display: "inline-flex", alignItems: "center", justifyContent: "center", background: `color-mix(in srgb, ${stageColor} 14%, transparent)`, color: stageColor }}>
+          <Icon size={14} />
+        </span>
+        {/* The name is the card's one focusable control: pressed means selected. The click bubbles to React Flow, which owns the selection. */}
+        <button type="button" aria-pressed={selected} title={name}
+          style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "left", background: "transparent", border: 0, padding: 0, cursor: "inherit", fontSize: 14, fontWeight: 600, color: dashedWait ? "var(--ink-muted)" : "var(--ink-primary)" }}>
+          {name}
+        </button>
+        {maturity && <MaturityBadge maturity={maturity} variant="compact" />}
+        {touched && (
+          <span title={t("pipeline.node.quoTagHint")} style={{ ...chip, background: "color-mix(in srgb, var(--cyan) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--cyan) 40%, transparent)", color: "var(--cyan)" }}>{t("pipeline.node.quoTag")}</span>
+        )}
+        {hasOnlyLegacyButtons && (
+          <span style={{ display: "inline-flex", gap: 4 }}>
+            {data.onPreview && state === "success" && (
+              <button type="button" aria-label={t("pipeline.run.viewResult", { node: name })} title={t("pipeline.run.viewResult", { node: name })}
+                onClick={event => { event.stopPropagation(); data.onPreview?.(id); }}
+                className="nodrag inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--surface-3)]">
+                <Eye size={14} aria-hidden="true" />
+              </button>
+            )}
+            {data.onDelete && (
+              <button type="button" aria-label={t("pipeline.node.delete")} title={t("pipeline.node.delete")}
+                onClick={event => { event.stopPropagation(); data.onDelete?.(id); }}
+                className="nodrag inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--surface-3)]">
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+
+      {/* Filas de puerto 24 px: entradas a la izquierda, salidas a la derecha, etiquetadas por tipo. */}
+      {!spec && (
+        <div role="status" data-port-row style={{ height: 24, display: "flex", alignItems: "center", padding: "0 14px", fontSize: 12, color: "var(--ink-muted)" }}>
+          {t("common.loading")}
+        </div>
+      )}
+      {Array.from({ length: rows }, (_, index) => (
+        <div key={index} data-port-row style={{ position: "relative", height: 24, display: "flex", alignItems: "center", gap: 8, padding: "0 14px" }}>
+          {renderPort(inputs[index], "input")}
+          {renderPort(outputs[index], "output")}
+        </div>
       ))}
+
+      {/* Pie de estado: icono 12 + texto, duración a la derecha. */}
+      <div data-node-footer style={{ padding: "8px 12px", borderTop: `1px solid ${NEUTRAL_BORDER}`, display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, color: toneColor[tone], minWidth: 0 }}>
+          <FooterIcon size={12} aria-hidden="true" data-icon={iconName} className={state === "running" ? "shrink-0 motion-safe:animate-spin" : "shrink-0"} />
+          <span title={title} style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text}</span>
+          {durationMs != null && formatDuration(durationMs, locale) && (
+            <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: 12, color: "var(--ink-muted)", flexShrink: 0 }}>{formatDuration(durationMs, locale)}</span>
+          )}
+        </div>
+        {state === "running" && pct !== null && (
+          <div role="progressbar" aria-label={text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+            style={{ height: 4, borderRadius: 999, background: NEUTRAL_BORDER, overflow: "hidden" }}>
+            <div style={{ width: `${pct}%`, height: "100%", background: "var(--electric)" }} />
+          </div>
+        )}
+      </div>
     </div>
   );
-}
-
-function StatusDot({ status }: { status?: PipelineNodeData["status"] }) {
-  if (!status || status === "idle") return null;
-  const styles: Record<string, string> = {
-    running: "bg-[#007bff] animate-pulse",
-    success: "bg-[#28a745]",
-    error:   "bg-[#dc3545]",
-  };
-  return (
-    <span
-      className={`absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full border-2 border-[#181d23] ${styles[status]}`}
-      style={status === "success" ? { boxShadow: "0 0 6px #28a74566" } : {}}
-    />
-  );
-}
-
-function ParamPreview({ kind, params, datasetInfo, status, result }: PipelineNodeData) {
-  // After success, show result summary
-  if (status === "success" && result) {
-    if (kind === "trainModel" && result.metrics) {
-      return (
-        <div className="text-[11px] space-y-0.5">
-          <div style={{ color: "#E83E8C" }} className="font-bold">
-            Accuracy: {(result.metrics.accuracy! * 100).toFixed(1)}%
-          </div>
-          <div className="text-white/40">F1: {result.metrics.f1?.toFixed(3)}</div>
-        </div>
-      );
-    }
-    if (kind === "trainNeuralNetwork" && result.metrics) {
-      if (result.metrics.task === "regression") {
-        return (
-          <div className="text-[11px] space-y-0.5">
-            <div style={{ color: "#22c55e" }} className="font-bold">R²: {result.metrics.r2?.toFixed(4)}</div>
-            <div className="text-white/40">RMSE: {result.metrics.rmse?.toFixed(4)} · Regression</div>
-          </div>
-        );
-      }
-      return (
-        <div className="text-[11px] space-y-0.5">
-          <div style={{ color: "#22c55e" }} className="font-bold">Acc: {(result.metrics.accuracy! * 100).toFixed(1)}%</div>
-          <div className="text-white/40">Classification</div>
-        </div>
-      );
-    }
-    if (kind === "inverseDesign" && result.chart) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ch = result.chart as any;
-      const errors = ch.per_target_errors as Record<string, { rel_error_pct: number }> | undefined;
-      const firstErr = errors ? Object.values(errors)[0] : null;
-      return (
-        <div className="text-[11px] space-y-0.5">
-          <div style={{ color: "#F39C12" }} className="font-bold">
-            {firstErr ? `Error: ${firstErr.rel_error_pct.toFixed(2)}%` : "Done"}
-          </div>
-          <div className="text-white/40">Steps: {ch.n_steps_taken} · {ch.all_starts?.length ?? 1} start(s)</div>
-        </div>
-      );
-    }
-    if (kind === "trainTestSplit" && result.train_rows != null) {
-      return (
-        <div className="text-[11px] text-white/50">
-          Train: {result.train_rows} · Test: {result.test_rows}
-        </div>
-      );
-    }
-    if (result.rows != null) {
-      return (
-        <div className="text-[11px] text-white/50">
-          {result.rows.toLocaleString()} rows · {result.cols} cols
-        </div>
-      );
-    }
-  }
-
-  if (status === "error" && result?.error) {
-    return (
-      <div className="text-[11px] text-red-400 truncate max-w-[160px]" title={result.error}>
-        ⚠ {result.error}
-      </div>
-    );
-  }
-
-  // Default param preview
-  switch (kind) {
-    case "dataSource":
-      if (!datasetInfo) {
-        return <span className="text-yellow-400/70 text-[11px]">No dataset loaded</span>;
-      }
-      return (
-        <div className="text-[11px] text-white/50 space-y-0.5">
-          <div className="truncate max-w-[160px]">{datasetInfo.filename}</div>
-          <div>{datasetInfo.rows.toLocaleString()} rows · {datasetInfo.col_count} cols</div>
-        </div>
-      );
-    case "filterRows": {
-      const { column, operator, value } = params as { column: string; operator: string; value: string };
-      return <div className="text-[11px] text-white/50">{column || "col"} {operator} {value || "…"}</div>;
-    }
-    case "dropColumns": {
-      const cols = (params.columns as string[]) ?? [];
-      return <div className="text-[11px] text-white/50">{cols.length === 0 ? "No columns selected" : `${cols.length} column(s)`}</div>;
-    }
-    case "handleMissing":
-      return <div className="text-[11px] text-white/50">Strategy: {String(params.strategy ?? "mean")}</div>;
-    case "standardScaler": {
-      const cols = (params.columns as string[]) ?? [];
-      return <div className="text-[11px] text-white/50">{cols.length === 0 ? "Auto (all numeric)" : `${cols.length} column(s)`}</div>;
-    }
-    case "trainTestSplit":
-      return <div className="text-[11px] text-white/50">Test ratio: {Number(params.ratio ?? 0.2) * 100}% · seed {String(params.seed ?? 42)}</div>;
-    case "trainModel":
-      return (
-        <div className="text-[11px] text-white/50">
-          <div>{String(params.algorithm ?? "logistic_regression").replace(/_/g, " ")}</div>
-          <div>Target: {String(params.target || "not set")}</div>
-        </div>
-      );
-    case "visualizeOutput":
-      return (
-        <div className="text-[11px] text-white/50">
-          {String(params.chart_type ?? "scatter")} · x: {String(params.x_col || "?")} y: {String(params.y_col || "?")}
-        </div>
-      );
-    case "tokenize":
-      return (
-        <div className="text-[11px] text-white/50">
-          {String(params.text_column || "no column")} · {String(params.method ?? "whitespace")}
-        </div>
-      );
-    case "buildVocab":
-      return (
-        <div className="text-[11px] text-white/50">
-          Vocab: {Number(params.vocab_size ?? 10000)} · min freq {Number(params.min_freq ?? 2)}
-        </div>
-      );
-    case "padSequences":
-      return (
-        <div className="text-[11px] text-white/50">
-          Max len {Number(params.max_length ?? 128)} · pad {String(params.padding ?? "post")}
-        </div>
-      );
-    case "loadEmbeddings":
-      return (
-        <div className="text-[11px] text-white/50 truncate max-w-[180px]" title={String(params.embedding_path ?? "")}>
-          dim {Number(params.dim ?? 100)} · {String(params.embedding_path || "no file")}
-        </div>
-      );
-    case "tfidfVectorizer":
-      return (
-        <div className="text-[11px] text-white/50">
-          {Number(params.max_features ?? 1000)} feats · n-gram {Number(params.ngram_range_min ?? 1)}-{Number(params.ngram_range_max ?? 1)}
-        </div>
-      );
-    // ── Física (D-55, plan 02-08) ──
-    case "domainModel": {
-      const ref = String(params.ref ?? "");
-      // Estado "no seleccionado" en tint --warning (patrón dataSource, UI-SPEC Screen 4).
-      if (!ref) {
-        return <span className="text-[11px]" style={{ color: "var(--warning)" }}>no seleccionado</span>;
-      }
-      return (
-        <div className="text-[11px] text-white/60" style={{ fontFamily: "var(--quasar-font-mono)" }} title={ref}>
-          {ref}
-        </div>
-      );
-    }
-    case "pinnResidual": {
-      const terms = (params.residual as { terms?: unknown[] } | undefined)?.terms;
-      const nTerms = Array.isArray(terms) ? terms.length : (params.residual ? 1 : 0);
-      const backend = String(params.backend ?? "core");
-      return (
-        <div className="text-[11px] text-white/50">
-          {nTerms} residual(es) · backend {backend}
-        </div>
-      );
-    }
-    case "neuralOperatorSurrogate":
-      return (
-        <div className="text-[11px] text-white/50">
-          {String(params.model_name ?? "FNO")} · {String(params.backend ?? "physicsnemo")}
-        </div>
-      );
-    default:
-      return null;
-  }
-}
-
-function borderStyle(meta: { color: string }, selected: boolean, status?: PipelineNodeData["status"], dirty?: boolean) {
-  // D-56: nodo desactualizado — borde dashed --warning (prioriza sobre el estado de éxito cacheado).
-  if (dirty) return { border: "1.5px dashed var(--warning)", boxShadow: "0 0 12px rgba(245,158,11,0.25)" };
-  if (status === "success") return { border: "1.5px solid #28a74588", boxShadow: "0 0 12px #28a74533" };
-  if (status === "error")   return { border: "1.5px solid #dc354588", boxShadow: "0 0 12px #dc354533" };
-  if (status === "running") return { border: `1.5px solid ${meta.color}`, boxShadow: `0 0 16px ${meta.color}55` };
-  if (selected)             return { border: `1.5px solid ${meta.color}`, boxShadow: `0 0 16px ${meta.color}55` };
-  return { border: "1.5px solid rgba(255,255,255,0.08)", boxShadow: "0 4px 16px rgba(0,0,0,0.4)" };
 }
 
 function PipelineNodeInner({ id, data, selected }: NodeProps) {
   const nodeData = data as PipelineNodeData;
-  const { kind, params, datasetInfo, status, result, agentAdded, dirty, onPreview, onDelete, onRunFrom } = nodeData;
-  const meta = NODE_META[kind];
-  const Icon = ICON_MAP[meta.iconName] ?? Database;
+  const catalog = usePipelineStore(s => s.catalog.data);
+  const run = usePipelineStore(s => s.run.nodes[id]);
+  const quoTouched = usePipelineStore(s => s.quoTurn?.nodeIds.includes(id) ?? false);
+  const graph = usePipelineStore(s => s.graph);
   const isHalo = useNodeHalo(id);
-  // Contrato efectivo (customPython dinámico vía params.io_contract; resto estático).
-  const contract = contractFor(kind, params);
-  const inputPorts = contract?.inputs ?? [];
-  const outputPorts = contract?.outputs ?? [];
-
+  const openView = useContext(NodeViewContext);
+  const runShown = usePipelineStore(s => s.run.runId !== undefined);
+  // Primitiva estable: las entradas con una arista, por nombre de puerto, para marcar las obligatorias sin conectar.
+  const connectedKey = useFlowStore(s => s.edges.filter(e => e.target === id).map(e => e.targetHandle ?? "").sort().join("\u0000"));
+  // Sólo se avisa de «sin conectar» cuando el grafo del store conoce este nodo; el lienzo antiguo lleva su propio estado.
+  const known = graph.nodes.some(n => n.id === id);
+  const connectedInputs = known ? new Set(connectedKey === "" ? [] : connectedKey.split("\u0000")) : undefined;
   return (
-    <div
-      className={`${agentAdded ? "agent-pulse-node" : ""} ${isHalo ? "node-halo" : ""}`}
-      style={{
-        ...borderStyle(meta, !!selected, status, dirty),
-        ...(isHalo ? { boxShadow: undefined } : {}),
-        borderRadius: 10,
-        background: "#222a35",
-        minWidth: 200,
-        transition: "all 0.2s ease",
-        position: "relative",
-      }}
-    >
-      <style>{`
-        @keyframes agentNodePulse {
-          0%, 100% { box-shadow: 0 0 0 rgba(0,240,255,0); }
-          40% { box-shadow: 0 0 22px rgba(0,240,255,0.45), 0 0 40px rgba(0,240,255,0.15); }
-        }
-        .agent-pulse-node {
-          animation: agentNodePulse 1.2s ease-in-out 3;
-        }
-      `}</style>
-      <StatusDot status={status} />
-
-      {/* D-56: chip de nodo desactualizado (stale) — RefreshCw + tooltip. */}
-      {dirty && (
-        <span
-          title="Desactualizado — un nodo aguas arriba cambió. Run re-ejecuta solo lo sucio."
-          style={{
-            position: "absolute", top: -9, left: -9, zIndex: 2,
-            display: "flex", alignItems: "center", gap: 3,
-            background: "var(--surface-0, #181d23)",
-            border: "1px solid var(--warning)",
-            color: "var(--warning)",
-            borderRadius: 6, padding: "1px 5px", fontSize: 9, fontWeight: 700,
-          }}
-        >
-          <RefreshCw size={9} />
-          Stale
-        </span>
-      )}
-
-      {/* Puertos de entrada tipados desde el contrato IO (D-53). */}
-      <PortHandles ports={inputPorts} handleType="target" position={Position.Top} />
-
-      {/* Header */}
-      <div
-        style={{
-          background: `linear-gradient(to right, ${meta.color}22, transparent)`,
-          borderBottom: "1px solid rgba(255,255,255,0.06)",
-          borderRadius: "8px 8px 0 0",
-          borderLeft: `3px solid ${meta.color}`,
-          padding: "7px 10px",
-          display: "flex",
-          alignItems: "center",
-          gap: 7,
-        }}
-      >
-        <Icon size={14} style={{ color: meta.color, flexShrink: 0 }} />
-        <span style={{ color: "#fff", fontSize: 12, fontWeight: 600, flex: 1 }}>{meta.label}</span>
-        <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: meta.color, opacity: 0.8 }}>
-          {meta.category}
-        </span>
-        {onRunFrom && (
-          <button
-            onClick={(e) => { e.stopPropagation(); onRunFrom(id); }}
-            title="Run from here"
-            style={{
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-              padding: "2px 3px",
-              display: "flex",
-              alignItems: "center",
-              color: "rgba(255,255,255,0.25)",
-              borderRadius: 4,
-              transition: "color 0.15s, background 0.15s",
-            }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "#007bff"; (e.currentTarget as HTMLButtonElement).style.background = "rgba(0,123,255,0.12)"; }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "rgba(255,255,255,0.25)"; (e.currentTarget as HTMLButtonElement).style.background = "transparent"; }}
-          >
-            <PlayCircle size={11} />
-          </button>
-        )}
-        {onDelete && (
-          <button
-            onClick={(e) => { e.stopPropagation(); onDelete(id); }}
-            title="Delete node"
-            style={{
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-              padding: "2px 3px",
-              display: "flex",
-              alignItems: "center",
-              color: "rgba(255,255,255,0.25)",
-              borderRadius: 4,
-              transition: "color 0.15s, background 0.15s",
-            }}
-            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "#dc3545"; (e.currentTarget as HTMLButtonElement).style.background = "rgba(220,53,69,0.12)"; }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = "rgba(255,255,255,0.25)"; (e.currentTarget as HTMLButtonElement).style.background = "transparent"; }}
-          >
-            <Trash2 size={11} />
-          </button>
-        )}
-      </div>
-
-      {/* Body */}
-      <div style={{ padding: "8px 12px 10px", display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 8 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <ParamPreview kind={kind} params={params} datasetInfo={datasetInfo} status={status} result={result} />
-        </div>
-        {status === "success" && result && onPreview && (
-          <button
-            onClick={(e) => { e.stopPropagation(); onPreview(id); }}
-            title="Preview data"
-            style={{
-              flexShrink: 0,
-              background: `${NODE_META[kind].color}22`,
-              border: `1px solid ${NODE_META[kind].color}55`,
-              borderRadius: 6,
-              padding: "3px 6px",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: 4,
-              color: NODE_META[kind].color,
-              fontSize: 10,
-              fontWeight: 600,
-            }}
-          >
-            <Eye size={11} />
-            View
-          </button>
-        )}
-      </div>
-
-      {/* Puertos de salida tipados desde el contrato IO (D-53). */}
-      <PortHandles ports={outputPorts} handleType="source" position={Position.Bottom} />
-    </div>
+    <PipelineNodeView id={id} data={nodeData} selected={Boolean(selected)} catalog={catalog} graph={graph} run={run}
+      quoTouched={quoTouched} connectedInputs={connectedInputs} halo={isHalo}
+      onView={openView ? () => openView(id) : undefined} runShown={runShown} />
   );
 }
 

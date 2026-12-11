@@ -2,6 +2,30 @@ import { Fragment, type ReactNode } from "react";
 import { DashboardRenderer } from "./DashboardRenderer";
 import { DEFAULT_RENDER_META, type ArticleDoc, type PMMark, type PMNode, type PublishedWidget } from "./types";
 import { WidgetCard } from "./WidgetCard";
+import { RenderLangContext, pickRender, useRenderLang, type RenderDict, type RenderLang } from "./lang";
+
+const ARTICLE_TEXT = {
+  es: {
+    empty: "Este artículo no tiene contenido.",
+    dashboardFallback: "Dashboard",
+    unavailable: "Dashboard no disponible",
+    openDashboard: "Abrir dashboard",
+    viewDashboard: "Ver dashboard",
+    yes: "sí",
+    no: "no",
+    items: (n: number) => `${n} elementos`,
+  },
+  en: {
+    empty: "This article has no content.",
+    dashboardFallback: "Dashboard",
+    unavailable: "Dashboard unavailable",
+    openDashboard: "Open dashboard",
+    viewDashboard: "View dashboard",
+    yes: "yes",
+    no: "no",
+    items: (n: number) => `${n} items`,
+  },
+};
 
 // ── Utilidades de seguridad ────────────────────────────────────────────────────
 /** Sólo http(s)/mailto (mismo criterio que `_safe_href` en publishing.py). */
@@ -125,21 +149,23 @@ function WidgetEmbedNode({ attrs }: { attrs: Record<string, unknown> }) {
 }
 
 function DashboardEmbedNode({ attrs, doc }: { attrs: Record<string, unknown>; doc: ArticleDoc }) {
+  const lang = useRenderLang();
+  const tx = pickRender(lang, ARTICLE_TEXT);
   const id = attrs.published_dashboard_id;
   const dashboard = id != null ? doc.embedded_dashboards?.[String(id)] : undefined;
   const username = str(attrs.username) ?? doc.author?.username;
   const slug = str(attrs.slug);
-  const title = str(attrs.title) ?? dashboard?.title ?? "Dashboard";
+  const title = str(attrs.title) ?? dashboard?.title ?? tx.dashboardFallback;
   if (!dashboard || !Array.isArray(dashboard.widgets)) {
     const href = username && slug ? `/u/${encodeURIComponent(username)}/d/${encodeURIComponent(slug)}` : null;
     return (
       <aside className="my-6 rounded-xl border border-dashed border-white/15 p-4 text-sm text-ink-dim">
-        Dashboard no disponible{title ? `: ${title}` : ""}.
+        {tx.unavailable}{title ? `: ${title}` : ""}.
         {href && (
           <>
             {" "}
             <a href={href} className="text-quasar-glow underline underline-offset-2">
-              Abrir dashboard
+              {tx.openDashboard}
             </a>
           </>
         )}
@@ -152,7 +178,7 @@ function DashboardEmbedNode({ attrs, doc }: { attrs: Record<string, unknown>; do
       <figcaption className="mb-3 flex items-center justify-between gap-2">
         <span className="truncate text-sm font-semibold text-ink-primary">{title}</span>
         <a href={href} className="shrink-0 text-xs text-quasar-glow underline underline-offset-2">
-          Ver dashboard
+          {tx.viewDashboard}
         </a>
       </figcaption>
       <DashboardRenderer doc={dashboard} compact />
@@ -160,29 +186,31 @@ function DashboardEmbedNode({ attrs, doc }: { attrs: Record<string, unknown>; do
   );
 }
 
-const KIND_LABEL: Record<string, string> = {
-  dataset: "Dataset",
-  pipeline: "Pipeline",
-  checkpoint: "Checkpoint",
-  designer: "Diseñador",
-  domain_model: "Modelo de dominio",
-  cad_generator: "Generador CAD",
-  design_workflow: "Flujo de diseño",
-  phy_run: "Corrida Phy",
+const KIND_LABEL: Record<string, RenderDict<string>> = {
+  dataset: { es: "Dataset", en: "Dataset" },
+  pipeline: { es: "Pipeline", en: "Pipeline" },
+  checkpoint: { es: "Checkpoint", en: "Checkpoint" },
+  designer: { es: "Diseñador", en: "Designer" },
+  domain_model: { es: "Modelo de dominio", en: "Domain model" },
+  cad_generator: { es: "Generador CAD", en: "CAD generator" },
+  design_workflow: { es: "Flujo de diseño", en: "Design workflow" },
+  phy_run: { es: "Corrida Phy", en: "Phy run" },
 };
 
 const MAX_META_ENTRIES = 6;
 
-function fmtMeta(v: unknown): string {
+function fmtMeta(v: unknown, lang: RenderLang): string {
+  const tx = pickRender(lang, ARTICLE_TEXT);
   if (v == null) return "—";
   if (typeof v === "number") return v.toLocaleString(undefined, { maximumFractionDigits: 4 });
   if (typeof v === "string") return v.length > 80 ? `${v.slice(0, 77)}…` : v;
-  if (typeof v === "boolean") return v ? "sí" : "no";
-  if (Array.isArray(v)) return `${v.length} elementos`;
+  if (typeof v === "boolean") return v ? tx.yes : tx.no;
+  if (Array.isArray(v)) return tx.items(v.length);
   return "…";
 }
 
 function ArtifactCardNode({ attrs }: { attrs: Record<string, unknown> }) {
+  const lang = useRenderLang();
   const kind = str(attrs.kind);
   const title = str(attrs.title);
   if (!kind || !title) return null;
@@ -195,7 +223,7 @@ function ArtifactCardNode({ attrs }: { attrs: Record<string, unknown> }) {
     <aside className="my-6 rounded-xl border border-quasar-primary/30 bg-quasar-primary/5 p-4">
       <div className="flex items-center gap-2">
         <span className="rounded-full border border-quasar-primary/40 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-quasar-glow">
-          {KIND_LABEL[kind] ?? kind}
+          {KIND_LABEL[kind]?.[lang] ?? kind}
         </span>
         <span className="truncate text-sm font-semibold text-ink-primary">{title}</span>
       </div>
@@ -205,7 +233,7 @@ function ArtifactCardNode({ attrs }: { attrs: Record<string, unknown> }) {
           {entries.map(([k, v]) => (
             <div key={k} className="min-w-0">
               <dt className="truncate text-ink-dim">{k}</dt>
-              <dd className="truncate text-ink-primary">{fmtMeta(v)}</dd>
+              <dd className="truncate text-ink-primary">{fmtMeta(v, lang)}</dd>
             </div>
           ))}
         </dl>
@@ -295,14 +323,22 @@ export function renderNode(node: PMNode, doc: ArticleDoc, depth = 0): ReactNode 
 }
 
 /** Artículo publicado: recorre `doc.content` con la whitelist de nodos/marcas. */
-export function ArticleRenderer({ doc }: { doc: ArticleDoc }) {
+export function ArticleRenderer({ doc, lang }: { doc: ArticleDoc; lang?: RenderLang }) {
+  const inherited = useRenderLang();
+  const L = lang ?? inherited;
   const content = isRecord(doc?.content) && doc.content.type === "doc" ? doc.content : null;
   if (!content) {
-    return <p className="text-sm text-ink-dim">Este artículo no tiene contenido.</p>;
+    return (
+      <RenderLangContext.Provider value={L}>
+        <p className="text-sm text-ink-dim">{pickRender(L, ARTICLE_TEXT).empty}</p>
+      </RenderLangContext.Provider>
+    );
   }
   return (
-    <article className="quasar-article max-w-none" data-article-slug={doc.slug}>
-      {renderNode(content, doc)}
-    </article>
+    <RenderLangContext.Provider value={L}>
+      <article className="quasar-article max-w-none" data-article-slug={doc.slug}>
+        {renderNode(content, doc)}
+      </article>
+    </RenderLangContext.Provider>
   );
 }

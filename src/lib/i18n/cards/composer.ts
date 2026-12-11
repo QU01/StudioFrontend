@@ -35,6 +35,12 @@ export const composerEn = {
     manualAria: "Type the model id manually",
     noMatch: "No model matches «{query}»",
     vision: "vision",
+    effortLabel: "Reasoning effort",
+    effortDefault: "Default",
+    effortHint: "Applies to QUO and to sub-agents unless QUO picks another level when delegating",
+    effortAria: "Reasoning effort: {level}",
+    effortFailed: "Could not change the reasoning effort. Retry",
+    effortLevels: { low: "Low", medium: "Medium", high: "High", xhigh: "Very high", max: "Max" },
   },
 } as const;
 
@@ -68,5 +74,11 @@ export const composerEs: Widen<typeof composerEn> = {
     manualAria: "Escribir el id del modelo manualmente",
     noMatch: "Ningún modelo coincide con «{query}»",
     vision: "visión",
+    effortLabel: "Esfuerzo de razonamiento",
+    effortDefault: "Por defecto",
+    effortHint: "Vale para QUO y para los subagentes, salvo que QUO elija otro nivel al delegar",
+    effortAria: "Esfuerzo de razonamiento: {level}",
+    effortFailed: "No se pudo cambiar el esfuerzo de razonamiento. Reintentar",
+    effortLevels: { low: "Bajo", medium: "Medio", high: "Alto", xhigh: "Muy alto", max: "Máximo" },
   },
 };

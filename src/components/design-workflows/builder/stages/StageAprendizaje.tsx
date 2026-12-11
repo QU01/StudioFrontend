@@ -55,15 +55,16 @@ export function StageAprendizaje({ learning, onChange, modelSpec }: StageAprendi
     onChange({ ...learning, fidelity: { ...fidelity, ...patch } });
   }
 
-  function setMode(mode: "fixed" | "staircase") {
+  function setMode(mode: FidelityPlan["mode"]) {
     if (mode === fidelity.mode) return;
-    if (mode === "staircase") {
+    if (mode === "staircase" || mode === "residual") {
       onChange({
         ...learning,
         fidelity: {
-          mode: "staircase",
+          mode,
           init_level: fidelity.init_level ?? firstCheap(modelSpec),
           verify_level: fidelity.verify_level ?? lastExpensive(modelSpec),
+          ...(mode === "residual" ? { expensive_evals: fidelity.expensive_evals ?? null } : {}),
         },
       });
     } else {
@@ -76,7 +77,7 @@ export function StageAprendizaje({ learning, onChange, modelSpec }: StageAprendi
     fidelity.mode === "fixed"
       ? fidelity.level ?? lastExpensive(modelSpec) ?? null
       : fidelity.init_level ?? null;
-  const verifyLevel = fidelity.mode === "staircase" ? fidelity.verify_level ?? null : null;
+  const verifyLevel = fidelity.mode !== "fixed" ? fidelity.verify_level ?? null : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -176,6 +177,7 @@ export function StageAprendizaje({ learning, onChange, modelSpec }: StageAprendi
           options={[
             { value: "fixed", label: "fixed" },
             { value: "staircase", label: "staircase" },
+            { value: "residual", label: "residual" },
           ]}
           onChange={setMode}
         />
@@ -277,6 +279,36 @@ export function StageAprendizaje({ learning, onChange, modelSpec }: StageAprendi
                 {t("designWorkflows.builder.aprendizaje.verifiesHint")}
               </span>
             </div>
+            {fidelity.mode === "residual" ? (
+              <>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span
+                    className="min-w-[96px]"
+                    style={{
+                      fontFamily: "var(--quasar-font-mono)",
+                      fontSize: "var(--text-xs)",
+                      color: "var(--ink-primary)",
+                    }}
+                  >
+                    expensive_evals
+                  </span>
+                  <NumberField
+                    value={fidelity.expensive_evals ?? null}
+                    min={2}
+                    step={1}
+                    onChange={(n) =>
+                      patchFidelity({ expensive_evals: n != null && n >= 2 ? Math.round(n) : null })
+                    }
+                  />
+                  <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-dim)" }}>
+                    {t("designWorkflows.sim.expensiveEvalsHint")}
+                  </span>
+                </div>
+                <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-muted)", lineHeight: 1.5 }}>
+                  {t("designWorkflows.sim.residualHint")}
+                </p>
+              </>
+            ) : null}
           </div>
         )}
 

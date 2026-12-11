@@ -185,6 +185,8 @@ export interface NodeResult {
     chart_type: string;
     traces: Record<string, unknown>[];
     layout: Record<string, unknown>;
+    /** visualizeOutput: parámetros normalizados con los que se dibujó (pipeline/viz.py). */
+    options?: Record<string, unknown>;
   };
   // Multi-output custom Python nodes: one entry per named DataFrame output
   outputs_meta?: Record<string, {
@@ -193,36 +195,6 @@ export interface NodeResult {
     columns: string[];
     preview: Record<string, unknown>[];
   }>;
-}
-
-export interface PipelineExecuteResponse {
-  success: boolean;
-  execution_order: string[];
-  results: Record<string, NodeResult>;
-  error?: string;
-}
-
-export interface PipelineGraph {
-  nodes: Array<{ id: string; kind: string; params: Record<string, unknown> }>;
-  edges: Array<{ source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }>;
-}
-
-export async function executePipeline(graph: PipelineGraph, signal?: AbortSignal, skipNodes?: string[]): Promise<PipelineExecuteResponse> {
-  const body: Record<string, unknown> = { ...graph };
-  if (skipNodes && skipNodes.length > 0) {
-    body.skip_nodes = skipNodes;
-  }
-  const res = await fetchWithAuth(`${API_BASE}/api/pipeline/execute`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Pipeline execution failed" }));
-    throw new Error(err.detail ?? "Pipeline execution failed");
-  }
-  return res.json();
 }
 
 export interface SystemInfo {
@@ -424,15 +396,29 @@ async function _downloadBlob(res: Response, fallbackName: string): Promise<void>
   URL.revokeObjectURL(url);
 }
 
-export async function exportPipelineModel(nodeId: string, format = "onnx"): Promise<void> {
+export async function exportPipelineModel(runId: string, nodeId: string, format = "onnx"): Promise<void> {
   const res = await fetchWithAuth(
-    `${API_BASE}/api/pipeline/export/${encodeURIComponent(nodeId)}?format=${encodeURIComponent(format)}`
+    `${API_BASE}/api/pipeline/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/export?format=${encodeURIComponent(format)}`
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Export failed" }));
     throw new Error(err.detail ?? "Export failed");
   }
   await _downloadBlob(res, `model.${format}`);
+}
+
+/** Fichero (STEP, STL…) de un nodo cadGeometry de una corrida guardada; el visor 3D lo pide autenticado. */
+export function pipelineNodeArtifactUrl(runId: string, nodeId: string, filename: string): string {
+  return `${API_BASE}/api/pipeline/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/artifacts/${encodeURIComponent(filename)}`;
+}
+
+export async function downloadPipelineNodeArtifact(runId: string, nodeId: string, filename: string): Promise<void> {
+  const res = await fetchWithAuth(pipelineNodeArtifactUrl(runId, nodeId, filename));
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Download failed" }));
+    throw new Error(err.detail ?? "Download failed");
+  }
+  await _downloadBlob(res, filename);
 }
 
 export async function exportNNModel(format = "torchscript"): Promise<void> {
@@ -862,7 +848,17 @@ export async function downloadSavedReport(filename: string): Promise<void> {
   window.URL.revokeObjectURL(url);
 }
 
-export async function exportPDFReport(title: string = "Quasar Studio Report", data?: any): Promise<void> {
+/** `run_id` elige la corrida persistida del informe; sin él el backend usa la última del documento activo. */
+export interface PDFReportOptions {
+  run_id?: string;
+  inverse_result?: unknown;
+  include_dataset?: boolean;
+  include_model?: boolean;
+  include_inverse?: boolean;
+  include_pinn?: boolean;
+}
+
+export async function exportPDFReport(title: string = "Quasar Studio Report", data?: PDFReportOptions): Promise<void> {
   const res = await fetchWithAuth(`${API_BASE}/api/reports/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

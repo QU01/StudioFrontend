@@ -26,6 +26,7 @@
 // Sin `window`/`document`: `readToken` cae al color nombrado y `fetchWithAuth` no redirige.
 
 import * as THREE from "three";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
 
 // ── Stubs (ANTES de importar los módulos del proyecto: imports dinámicos más abajo) ─────
 
@@ -143,7 +144,7 @@ const approx = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
 
 // ── Módulos del proyecto (tras los stubs) ────────────────────────────────────────────────
 
-const { emptyScene, fitCamera, loadMesh } = await import("@/components/cad/CadViewer");
+const { emptyScene, fitCamera, loadMesh, paintHighlight, faceOfTriangle } = await import("@/components/cad/CadViewer");
 const { fetchCadBlob, fetchCadBlobUrl } = await import("@/lib/cadGenerators");
 type SceneState = ReturnType<typeof emptyScene>;
 
@@ -336,6 +337,55 @@ const CENTER: [number, number, number] = [100, 0, 0];
   const [ok, u, reason] = await load(st, urlG);
   check("8 onDone(false, urlG, no_token)", ok === false && u === urlG && reason === "no_token", `ok=${ok} u=${u} reason=${reason}`);
   check("8 la malla anterior se conserva bajo el fallo", st.mesh !== null);
+}
+
+// ── 9 · Curved STL shading, sharp creases, and original picking/highlight offsets ────────
+{
+  setToken();
+  // Two gently joined facets plus a perpendicular wall at their shared origin.
+  const triangles = [
+    [[0, 0, 0], [10, 0, 0], [0, 10, 0]],
+    [[10, 0, 0], [0, 0, 0], [0, -10, 2]],
+    [[0, 0, 0], [0, 10, 0], [0, 0, 10]],
+  ];
+  // STL has no units. Even sub-millimeter models must not weld nearby vertices.
+  for (const scale of [0.0001, 1, 1000000]) {
+    const url = urlOf(`smooth-${scale}`);
+    const body = binaryStl(triangles.map((tri) => tri.map((p) => p.map((x) => x * scale))));
+    const source = new STLLoader().parse(body);
+    const state = makeScene();
+    routes.set(url, { status: 200, body });
+    const [ok] = await load(state, url);
+    check(`9 load ${scale}`, ok && state.mesh !== null);
+    const geometry = state.mesh!.geometry;
+    const position = geometry.getAttribute("position");
+    const normals = geometry.getAttribute("normal");
+    check(`9 unchanged topology ${scale}`, geometry.index === null && position.count === 9);
+    check(`9 unchanged triangle order/positions ${scale}`,
+      Array.from(position.array).every((x, i) => x === source.getAttribute("position").array[i]));
+    const n = (i: number) => new THREE.Vector3().fromBufferAttribute(normals, i);
+    check(`9 smooth shared STL vertices ${scale}`, n(0).distanceTo(n(4)) < 1e-6 && n(1).distanceTo(n(3)) < 1e-6);
+    const halfAngle = Math.atan(0.2) / 2;
+    check(`9 averaged curve normal ${scale}`, n(0).distanceTo(new THREE.Vector3(0, Math.sin(halfAngle), Math.cos(halfAngle))) < 1e-6);
+    check(`9 sharp wall stays sharp ${scale}`, [6, 7, 8].every((i) => n(i).distanceTo(new THREE.Vector3(1, 0, 0)) < 1e-6));
+    check(`9 boundary vertex stays flat ${scale}`, n(2).distanceTo(new THREE.Vector3(0, 0, 1)) < 1e-6);
+    check(`9 finite unit normals ${scale}`, Array.from({ length: normals.count }, (_, i) => n(i).length()).every((v) => Number.isFinite(v) && approx(v, 1, 1e-6)));
+    state.meshIndex = [
+      { face: 10, tri_start: 0, tri_end: 1 },
+      { face: 20, tri_start: 1, tri_end: 2 },
+      { face: 30, tri_start: 2, tri_end: 3 },
+    ];
+    paintHighlight(state, { faces: [20], edges: [] });
+    const colors = geometry.getAttribute("color");
+    const color = (i: number) => new THREE.Color().fromBufferAttribute(colors, i);
+    check(`9 highlight uses original face offsets ${scale}`, color(0).equals(color(6)) && !color(0).equals(color(3)));
+    const ray = new THREE.Raycaster(new THREE.Vector3(2 * scale, -2 * scale, 100 * scale), new THREE.Vector3(0, 0, -1));
+    const hit = ray.intersectObject(state.mesh!, false)[0];
+    check(`9 raycast keeps original triangle/face ${scale}`, hit?.faceIndex === 1 && faceOfTriangle(state.meshIndex, hit.faceIndex) === 20);
+    source.dispose();
+    geometry.dispose();
+    state.material!.dispose();
+  }
 }
 
 // ── Resultado ───────────────────────────────────────────────────────────────────────────

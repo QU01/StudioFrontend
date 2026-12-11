@@ -37,6 +37,7 @@ export const artifactsEn = {
     savedButton: "Saved",
     save: "Save",
     openInCanvas: "Open in canvas",
+    openFailed: "Could not open the pipeline on the canvas",
     codeChars: "code: {n} chars",
   },
   spec: {
@@ -87,6 +88,7 @@ export const artifactsEs: Widen<typeof artifactsEn> = {
     savedButton: "Guardado",
     save: "Guardar",
     openInCanvas: "Abrir en el canvas",
+    openFailed: "No se pudo abrir el pipeline en el lienzo",
     codeChars: "code: {n} car.",
   },
   spec: {

@@ -103,10 +103,15 @@ export function parsearSpecResult(tool: string, output: string): SpecResult | nu
     origin: comoTexto(datos.origin),
     verificationStatus: comoTexto(datos.verification_status),
     registro,
+    // `residual_pending` (2026-10-08): el residual no entra en la versión registrada pero se
+    // pasa por el gate físico y queda listo para sellar. `residual_removed` es el campo
+    // antiguo (sesiones anteriores): se sigue leyendo para no perder el aviso.
     residualRetirado:
-      datos.residual_removed && typeof datos.residual_removed === "object"
-        ? comoTexto((datos.residual_removed as Record<string, unknown>).reason)
-        : undefined,
+      datos.residual_pending && typeof datos.residual_pending === "object"
+        ? comoTexto((datos.residual_pending as Record<string, unknown>).message)
+        : datos.residual_removed && typeof datos.residual_removed === "object"
+          ? comoTexto((datos.residual_removed as Record<string, unknown>).reason)
+          : undefined,
     raw: datos,
   };
 }

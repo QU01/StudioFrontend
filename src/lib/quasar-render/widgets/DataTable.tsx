@@ -1,4 +1,10 @@
 import type { PublishedWidget } from "../types";
+import { useRenderT, type RenderDict } from "../lang";
+
+const TEXT: RenderDict<{ noData: string; more: (n: number) => string }> = {
+  es: { noData: "Sin datos", more: (n) => `… ${n} filas más` },
+  en: { noData: "No data", more: (n) => `… ${n} more rows` },
+};
 
 export const MAX_TABLE_ROWS = 500;
 
@@ -23,6 +29,7 @@ function isRecord(r: unknown): r is Record<string, unknown> {
  * ya recortó al publicar).
  */
 export function DataTable({ widget }: { widget: PublishedWidget }) {
+  const tx = useRenderT(TEXT);
   const value = widget.data_snapshot?.value;
   let rows: Array<Record<string, unknown>> = [];
   let columns: string[] | null = null;
@@ -33,7 +40,7 @@ export function DataTable({ widget }: { widget: PublishedWidget }) {
     if (Array.isArray(value.columns)) columns = value.columns.map(String);
   }
   if (rows.length === 0) {
-    return <div className="flex h-full items-center justify-center text-xs text-white/20">Sin datos</div>;
+    return <div className="flex h-full items-center justify-center text-xs text-white/20">{tx.noData}</div>;
   }
   const cols = columns ?? Object.keys(rows[0]);
   const shown = rows.slice(0, MAX_TABLE_ROWS);
@@ -66,7 +73,7 @@ export function DataTable({ widget }: { widget: PublishedWidget }) {
           ))}
         </tbody>
       </table>
-      {dropped > 0 && <div className="px-2 py-1 text-[10px] text-ink-dim">… {dropped} filas más</div>}
+      {dropped > 0 && <div className="px-2 py-1 text-[10px] text-ink-dim">{tx.more(dropped)}</div>}
     </div>
   );
 }

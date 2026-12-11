@@ -3,9 +3,9 @@
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Database, GitBranch, Brain, LayoutPanelTop, Atom, Fan, Workflow, Cuboid, PenLine,
+  Database, GitBranch, Brain, LayoutPanelTop, Atom, Fan, Workflow, Cuboid, PenLine, Network,
   Plus, Search, MoreHorizontal, Pencil, Trash2, ChevronDown,
-  ExternalLink, LogOut, Settings2, X,
+  ExternalLink, LogOut, Settings2, X, Folder, FolderPlus, FolderInput,
   type LucideIcon,
 } from "lucide-react";
 import { useT, type Translate } from "@/lib/i18n";
@@ -13,13 +13,21 @@ import { useAuth } from "@/components/auth/AuthContext";
 import { publicProfileUrl } from "@/lib/auth";
 import { initialsFor } from "@/components/profile/AvatarUpload";
 import {
+  convertSessionToProject,
+  createAgentProject,
   createAgentSession,
+  deleteAgentProject,
   deleteAgentSession,
+  hasActiveChatService,
+  renameAgentProject,
   renameAgentSession,
+  type AgentProject,
   type AgentSession,
 } from "@/lib/agent-api";
+import { filterGrouped, groupSessionsByProject } from "@/lib/agentProjects";
 import { useAgentStream } from "@/stores/agentStream";
 import { useAgentSessions } from "@/stores/agentSessions";
+import { useAgentProjects } from "@/stores/agentProjects";
 
 // ── Barra lateral ──────────────────────────────────────────────────────────────────
 // Estructura (2026-09-29): el Agente es la entrada de la app, así que ya no hay botones
@@ -48,6 +56,7 @@ interface SidebarProps {
 }
 
 const TOOLS: NavItem[] = [
+  { icon: Brain, label: "Prime Radiant", id: "prime-radiant" },
   { icon: Database,       label: "Data",              id: "data" },
   { icon: GitBranch,      label: "Pipeline",          id: "pipeline" },
   { icon: Brain,          label: "Neural Net",        id: "neural" },
@@ -55,6 +64,7 @@ const TOOLS: NavItem[] = [
   // Entrada unificada "Design": campañas + corridas + catálogo de artefactos.
   { icon: Workflow,       label: "Design",            id: "design-workflows", labelKey: "designWorkflows.nav.label" },
   { icon: Atom,           label: "Modelos de Dominio",id: "domain-models",    labelKey: "domainModels.nav.label" },
+  { icon: Network,        label: "Sistemas",          id: "systems",          labelKey: "systems.nav.label" },
   { icon: Fan,            label: "Phy Models",        id: "phy-models" },
   { icon: Cuboid,         label: "CAD",               id: "cad",              labelKey: "cad.nav.label" },
   { icon: PenLine,        label: "Blog",              id: "blog",             labelKey: "blog.nav.label" },
@@ -125,14 +135,27 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
   const setSessionId = useAgentStream((s) => s.setSessionId);
   const clear = useAgentStream((s) => s.clear);
   const sessions = useAgentSessions((s) => s.sessions);
-  const refresh = useAgentSessions((s) => s.refresh);
+  const refreshSessions = useAgentSessions((s) => s.refresh);
+  const projects = useAgentProjects((s) => s.projects);
+  const refreshProjects = useAgentProjects((s) => s.refresh);
+  // Chats y proyectos se refrescan juntos: el `project_id` de cada fila y los chats de cada
+  // proyecto tienen que verse coherentes (ADR 0018).
+  const refresh = useCallback(async () => {
+    await Promise.all([refreshSessions(), refreshProjects()]);
+  }, [refreshSessions, refreshProjects]);
 
   const [buscando, setBuscando] = useState(false);
   const [consulta, setConsulta] = useState("");
+  // Menú abierto y renombrado en curso: id del chat, o `p:<id>` para un proyecto.
   const [menuDe, setMenuDe] = useState<string | null>(null);
   const [renombrando, setRenombrando] = useState<string | null>(null);
   const [borrador, setBorrador] = useState("");
   const [porBorrar, setPorBorrar] = useState<AgentSession | null>(null);
+  const [proyectoPorBorrar, setProyectoPorBorrar] = useState<AgentProject | null>(null);
+  const [plegados, setPlegados] = useState<ReadonlySet<string>>(() => new Set());
+  const [creandoProyecto, setCreandoProyecto] = useState(false);
+  const [nombreProyecto, setNombreProyecto] = useState("");
+  const [aviso, setAviso] = useState<string | null>(null);
   const [toolsAbiertas, setToolsAbiertas] = useState(true);
   const buscarRef = useRef<HTMLInputElement>(null);
 
@@ -164,24 +187,67 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
   useEffect(() => {
     void refresh();
   }, [sessionId, refresh]);
+  // Y cada vez que el socket del agente (re)conecta: en un arranque en frío el backend puede
+  // tardar más que la espera de Electron, y la petición del montaje falla y degrada a [] —
+  // la barra se quedaba vacía hasta crear un chat. El socket conectado = backend arriba.
+  const connected = useAgentStream((s) => s.connected);
+  useEffect(() => {
+    if (connected) void refresh();
+  }, [connected, refresh]);
   useEffect(() => {
     const antes = streamingPrevio.current;
     streamingPrevio.current = isStreaming;
     if (antes && !isStreaming) void refresh();
   }, [isStreaming, refresh]);
 
-  const nuevoChat = useCallback(async () => {
+  const nuevoChat = useCallback(async (projectId?: string) => {
+    if (!(await hasActiveChatService())) {
+      onViewChange("ai-setup");
+      return;
+    }
     onViewChange("agente");
-    const creada = await createAgentSession();
+    const creada = await createAgentSession(projectId);
     if (!creada) return; // el backend no respondió: no se finge un chat que no existe
     clear();
     setSessionId(creada.id);
     void refresh();
   }, [onViewChange, clear, setSessionId, refresh]);
 
+  const crearProyecto = useCallback(async () => {
+    const nombre = nombreProyecto.trim();
+    setCreandoProyecto(false);
+    setNombreProyecto("");
+    if (!nombre) return;
+    if (await createAgentProject(nombre)) void refresh();
+    else setAviso(t("shell.sidebar.projectCreateFailed"));
+  }, [nombreProyecto, refresh, t]);
+
+  const convertir = useCallback(
+    async (s: AgentSession) => {
+      setMenuDe(null);
+      const { error } = await convertSessionToProject(s.id);
+      if (error) setAviso(t("shell.sidebar.convertFailed", { error }));
+      await refresh();
+    },
+    [refresh, t],
+  );
+
+  const alternarProyecto = useCallback((id: string) => {
+    setPlegados((prev) => {
+      const sig = new Set(prev);
+      if (sig.has(id)) sig.delete(id);
+      else sig.add(id);
+      return sig;
+    });
+  }, []);
+
   const abrirChat = useCallback(
     async (id: string) => {
       setMenuDe(null);
+      if (!(await hasActiveChatService())) {
+        onViewChange("ai-setup");
+        return;
+      }
       onViewChange("agente");
       if (id !== sessionId) await switchSession(id);
     },
@@ -235,10 +301,20 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
       const titulo = borrador.trim();
       setRenombrando(null);
       if (!titulo) return;
-      if (await renameAgentSession(id, titulo)) void refresh();
+      const ok = id.startsWith("p:")
+        ? await renameAgentProject(id.slice(2), titulo)
+        : await renameAgentSession(id, titulo);
+      if (ok) void refresh();
     },
     [borrador, refresh],
   );
+
+  const eliminarProyecto = useCallback(async () => {
+    const objetivo = proyectoPorBorrar;
+    if (!objetivo) return;
+    setProyectoPorBorrar(null);
+    if (await deleteAgentProject(objetivo.id)) void refresh();
+  }, [proyectoPorBorrar, refresh]);
 
   const eliminar = useCallback(async () => {
     const objetivo = porBorrar;
@@ -259,18 +335,256 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
     void refresh();
   }, [porBorrar, sessionId, sessions, refresh, switchSession, clear, setSessionId]);
 
+  // ADR 0018: los chats de un proyecto van bajo su proyecto; los sueltos, por fecha como
+  // siempre. La búsqueda filtra en los dos sitios.
+  const agrupados = useMemo(
+    () => groupSessionsByProject(sessions ?? [], projects ?? []),
+    [sessions, projects],
+  );
+  const filtrados = useMemo(
+    () => filterGrouped(agrupados, consulta, t("shell.sidebar.defaultTitle")),
+    [agrupados, consulta, t],
+  );
+  const chatsDeProyecto = useMemo(
+    () => new Map(agrupados.projects.map((g) => [g.project.id, g.sessions.length])),
+    [agrupados],
+  );
+
   const grupos = useMemo(() => {
-    const q = consulta.trim().toLowerCase();
-    const porDefecto = t("shell.sidebar.defaultTitle");
-    const lista = (sessions ?? []).filter((s) => !q || (s.title || porDefecto).toLowerCase().includes(q));
     const orden: Grupo[] = ["today", "thisWeek", "older"];
     const mapa = new Map<Grupo, AgentSession[]>();
-    for (const s of lista) {
+    for (const s of filtrados.loose) {
       const g = grupoDe(s.last_update_time || 0);
       mapa.set(g, [...(mapa.get(g) ?? []), s]);
     }
     return orden.filter((g) => mapa.has(g)).map((g) => ({ nombre: g, items: mapa.get(g)! }));
-  }, [sessions, consulta, t]);
+  }, [filtrados]);
+
+  const estiloRenombrado: React.CSSProperties = {
+    height: 34,
+    background: "var(--surface-3)",
+    border: "1px solid var(--electric)",
+    outline: "none",
+    color: "var(--ink-primary)",
+    fontFamily: "var(--quasar-font-sans)",
+    fontSize: "13.5px",
+  };
+
+  /** Fila de un chat (suelto o dentro de un proyecto, con sangría). */
+  const filaChat = (s: AgentSession, sangria = 0) => {
+    const activo = s.id === sessionId && activeView === "agente";
+    const titulo = s.title || t("shell.sidebar.defaultTitle");
+    if (renombrando === s.id) {
+      return (
+        <input
+          key={s.id}
+          autoFocus
+          value={borrador}
+          onChange={(e) => setBorrador(e.target.value)}
+          onBlur={() => void confirmarRenombrado(s.id)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void confirmarRenombrado(s.id);
+            if (e.key === "Escape") setRenombrando(null);
+          }}
+          aria-label={t("shell.sidebar.renameAria", { title: titulo })}
+          className="rounded my-0.5 px-3"
+          style={{ ...estiloRenombrado, marginLeft: sangria }}
+        />
+      );
+    }
+    const turnoEnCurso = s.id === sessionId && isStreaming;
+    return (
+      <div key={s.id} className="relative" data-chat-menu={menuDe === s.id ? "" : undefined}>
+        <div
+          className="sb-item relative flex items-center gap-2 rounded my-0.5"
+          data-active={activo ? "true" : "false"}
+          style={{ height: 34, paddingRight: 4, marginLeft: sangria }}
+        >
+          {activo && <AccentBar />}
+          <button
+            type="button"
+            onClick={() => void abrirChat(s.id)}
+            title={titulo}
+            className="hitl-focusable"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              height: "100%",
+              padding: "0 0 0 12px",
+              background: "transparent",
+              border: "none",
+              color: "inherit",
+              fontFamily: "var(--quasar-font-sans)",
+              fontSize: "13.5px",
+              fontWeight: "inherit",
+              textAlign: "left",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              letterSpacing: "0.01em",
+            }}
+          >
+            {titulo}
+          </button>
+          {turnoEnCurso && (
+            <span
+              title={t("shell.sidebar.runningTurn")}
+              className="animate-status-pulse"
+              style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--electric)", boxShadow: "var(--glow-electric)", flexShrink: 0 }}
+            />
+          )}
+          <span
+            className="sb-time"
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)", flexShrink: 0, paddingRight: 6 }}
+          >
+            {s.last_update_time ? haceCuanto(s.last_update_time, t) : ""}
+          </span>
+          <MoreButton
+            label={t("shell.sidebar.chatOptions", { title: titulo })}
+            open={menuDe === s.id}
+            onClick={() => setMenuDe((v) => (v === s.id ? null : s.id))}
+          />
+        </div>
+        {menuDe === s.id && (
+          <div
+            role="menu"
+            data-chat-menu=""
+            className="absolute right-0 z-50 w-[200px] animate-fade-in-up"
+            style={{ ...MENU, top: 38 }}
+          >
+            <MenuItem
+              icon={<Pencil size={13} />}
+              label={t("shell.sidebar.rename")}
+              onClick={() => {
+                setMenuDe(null);
+                setBorrador(s.title || "");
+                setRenombrando(s.id);
+              }}
+            />
+            {!s.project_id && (
+              <MenuItem
+                icon={<FolderInput size={13} />}
+                label={t("shell.sidebar.convertToProject")}
+                disabled={turnoEnCurso}
+                title={turnoEnCurso ? t("shell.sidebar.runningTurn") : undefined}
+                onClick={() => void convertir(s)}
+              />
+            )}
+            <div style={{ borderBottom: "1px solid rgba(255,255,255,0.08)", margin: "4px 0" }} />
+            <MenuItem
+              icon={<Trash2 size={13} />}
+              label={t("shell.sidebar.delete")}
+              danger
+              onClick={() => {
+                setMenuDe(null);
+                setPorBorrar(s);
+              }}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  /** Cabecera de un proyecto: plegar, chat nuevo dentro y menú (renombrar, borrar). */
+  const filaProyecto = (p: AgentProject, abierto: boolean) => {
+    const clave = `p:${p.id}`;
+    if (renombrando === clave) {
+      return (
+        <input
+          autoFocus
+          value={borrador}
+          onChange={(e) => setBorrador(e.target.value)}
+          onBlur={() => void confirmarRenombrado(clave)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void confirmarRenombrado(clave);
+            if (e.key === "Escape") setRenombrando(null);
+          }}
+          aria-label={t("shell.sidebar.projectRenameAria", { name: p.name })}
+          className="rounded my-0.5 px-3"
+          style={estiloRenombrado}
+        />
+      );
+    }
+    const conChats = (chatsDeProyecto.get(p.id) ?? 0) > 0;
+    return (
+      <div className="relative" data-chat-menu={menuDe === clave ? "" : undefined}>
+        <div className="sb-item relative flex items-center gap-1 rounded my-0.5" style={{ height: 32, paddingRight: 4 }}>
+          <button
+            type="button"
+            onClick={() => alternarProyecto(p.id)}
+            aria-expanded={abierto}
+            title={p.name}
+            className="hitl-focusable flex items-center gap-2"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              height: "100%",
+              padding: "0 0 0 8px",
+              background: "transparent",
+              border: "none",
+              color: "var(--ink-muted)",
+              fontFamily: "var(--quasar-font-sans)",
+              fontSize: "13px",
+              fontWeight: 600,
+              textAlign: "left",
+              cursor: "pointer",
+            }}
+          >
+            <ChevronDown size={11} style={{ flexShrink: 0, transform: abierto ? undefined : "rotate(-90deg)", transition: "transform 0.15s ease" }} />
+            <Folder size={14} style={{ flexShrink: 0, color: "var(--ink-dim)" }} />
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</span>
+          </button>
+          <button
+            type="button"
+            className="sb-more hitl-focusable"
+            aria-label={t("shell.sidebar.newChatInProject", { name: p.name })}
+            title={t("shell.sidebar.newChatInProject", { name: p.name })}
+            onClick={() => void nuevoChat(p.id)}
+            style={MORE_BUTTON}
+          >
+            <Plus size={15} />
+          </button>
+          <MoreButton
+            label={t("shell.sidebar.projectOptions", { name: p.name })}
+            open={menuDe === clave}
+            onClick={() => setMenuDe((v) => (v === clave ? null : clave))}
+          />
+        </div>
+        {menuDe === clave && (
+          <div
+            role="menu"
+            data-chat-menu=""
+            className="absolute right-0 z-50 w-[200px] animate-fade-in-up"
+            style={{ ...MENU, top: 36 }}
+          >
+            <MenuItem
+              icon={<Pencil size={13} />}
+              label={t("shell.sidebar.rename")}
+              onClick={() => {
+                setMenuDe(null);
+                setBorrador(p.name);
+                setRenombrando(clave);
+              }}
+            />
+            <div style={{ borderBottom: "1px solid rgba(255,255,255,0.08)", margin: "4px 0" }} />
+            <MenuItem
+              icon={<Trash2 size={13} />}
+              label={t("shell.sidebar.deleteProject")}
+              danger
+              disabled={conChats}
+              title={conChats ? t("shell.sidebar.deleteProjectDisabled") : undefined}
+              onClick={() => {
+                setMenuDe(null);
+                setProyectoPorBorrar(p);
+              }}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -389,9 +703,81 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
             {t("shell.sidebar.chats")}
           </div>
           <div className="px-2.5" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}>
+            {aviso && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded my-1 px-3 py-2"
+                style={{ fontSize: 12, lineHeight: 1.45, color: "var(--error)", background: "color-mix(in oklch, var(--error) 10%, transparent)" }}
+              >
+                <span style={{ flex: 1 }}>{aviso}</span>
+                <button
+                  type="button"
+                  aria-label={t("shell.sidebar.dismiss")}
+                  onClick={() => setAviso(null)}
+                  className="hitl-focusable"
+                  style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", padding: 0, display: "flex" }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {/* ── Proyectos (ADR 0018) ── */}
+            <div className="flex items-center justify-between px-3 pt-1 pb-1">
+              <span style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: "var(--ink-dim)", letterSpacing: "0.04em" }}>
+                {t("shell.sidebar.projects")}
+              </span>
+              <button
+                type="button"
+                aria-label={t("shell.sidebar.newProject")}
+                title={t("shell.sidebar.newProject")}
+                onClick={() => setCreandoProyecto(true)}
+                className="hitl-focusable"
+                style={MORE_BUTTON}
+              >
+                <FolderPlus size={14} />
+              </button>
+            </div>
+            {creandoProyecto && (
+              <input
+                autoFocus
+                value={nombreProyecto}
+                placeholder={t("shell.sidebar.newProjectPlaceholder")}
+                onChange={(e) => setNombreProyecto(e.target.value)}
+                onBlur={() => void crearProyecto()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void crearProyecto();
+                  if (e.key === "Escape") {
+                    setCreandoProyecto(false);
+                    setNombreProyecto("");
+                  }
+                }}
+                aria-label={t("shell.sidebar.newProjectAria")}
+                className="rounded my-0.5 px-3 w-full"
+                style={estiloRenombrado}
+              />
+            )}
+            {filtrados.projects.map((g) => {
+              // Con búsqueda activa los proyectos coincidentes se muestran abiertos.
+              const abierto = consulta.trim() !== "" || !plegados.has(g.project.id);
+              return (
+                <div key={g.project.id} className="flex flex-col">
+                  {filaProyecto(g.project, abierto)}
+                  {abierto &&
+                    (g.sessions.length === 0 ? (
+                      <div className="py-1" style={{ paddingLeft: 34, fontSize: 12, color: "var(--ink-dim)" }}>
+                        {t("shell.sidebar.projectEmpty")}
+                      </div>
+                    ) : (
+                      g.sessions.map((s) => filaChat(s, 14))
+                    ))}
+                </div>
+              );
+            })}
+
             {sessions === null ? (
               <div className="px-3 py-2" style={{ fontSize: 12, color: "var(--ink-dim)" }}>{t("shell.sidebar.loading")}</div>
-            ) : grupos.length === 0 ? (
+            ) : grupos.length === 0 && filtrados.projects.length === 0 ? (
               <div className="px-3 py-2" style={{ fontSize: 12, lineHeight: 1.5, color: "var(--ink-dim)" }}>
                 {consulta ? t("shell.sidebar.noMatch") : t("shell.sidebar.empty")}
               </div>
@@ -404,139 +790,7 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
                   >
                     {t(`shell.sidebar.${g.nombre}`)}
                   </div>
-                  {g.items.map((s) => {
-                    const activo = s.id === sessionId && activeView === "agente";
-                    const titulo = s.title || t("shell.sidebar.defaultTitle");
-                    if (renombrando === s.id) {
-                      return (
-                        <input
-                          key={s.id}
-                          autoFocus
-                          value={borrador}
-                          onChange={(e) => setBorrador(e.target.value)}
-                          onBlur={() => void confirmarRenombrado(s.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void confirmarRenombrado(s.id);
-                            if (e.key === "Escape") setRenombrando(null);
-                          }}
-                          aria-label={t("shell.sidebar.renameAria", { title: titulo })}
-                          className="rounded my-0.5 px-3"
-                          style={{
-                            height: 34,
-                            background: "var(--surface-3)",
-                            border: "1px solid var(--electric)",
-                            outline: "none",
-                            color: "var(--ink-primary)",
-                            fontFamily: "var(--quasar-font-sans)",
-                            fontSize: "13.5px",
-                          }}
-                        />
-                      );
-                    }
-                    return (
-                      <div key={s.id} className="relative" data-chat-menu={menuDe === s.id ? "" : undefined}>
-                        <div
-                          className="sb-item relative flex items-center gap-2 rounded my-0.5"
-                          data-active={activo ? "true" : "false"}
-                          style={{ height: 34, paddingRight: 4 }}
-                        >
-                          {activo && <AccentBar />}
-                          <button
-                            type="button"
-                            onClick={() => void abrirChat(s.id)}
-                            title={titulo}
-                            className="hitl-focusable"
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              height: "100%",
-                              padding: "0 0 0 12px",
-                              background: "transparent",
-                              border: "none",
-                              color: "inherit",
-                              fontFamily: "var(--quasar-font-sans)",
-                              fontSize: "13.5px",
-                              fontWeight: "inherit",
-                              textAlign: "left",
-                              cursor: "pointer",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              letterSpacing: "0.01em",
-                            }}
-                          >
-                            {titulo}
-                          </button>
-                          {s.id === sessionId && isStreaming && (
-                            <span
-                              title={t("shell.sidebar.runningTurn")}
-                              className="animate-status-pulse"
-                              style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--electric)", boxShadow: "var(--glow-electric)", flexShrink: 0 }}
-                            />
-                          )}
-                          <span
-                            className="sb-time"
-                            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", color: "var(--ink-dim)", flexShrink: 0, paddingRight: 6 }}
-                          >
-                            {s.last_update_time ? haceCuanto(s.last_update_time, t) : ""}
-                          </span>
-                          <button
-                            type="button"
-                            className="sb-more hitl-focusable"
-                            aria-label={t("shell.sidebar.chatOptions", { title: titulo })}
-                            aria-haspopup="menu"
-                            aria-expanded={menuDe === s.id}
-                            data-chat-menu=""
-                            onClick={() => setMenuDe((v) => (v === s.id ? null : s.id))}
-                            style={{
-                              width: 24,
-                              height: 24,
-                              flexShrink: 0,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              borderRadius: "var(--radius-sm)",
-                              border: "none",
-                              background: menuDe === s.id ? "var(--surface-2)" : "transparent",
-                              color: "var(--ink-muted)",
-                              cursor: "pointer",
-                              padding: 0,
-                            }}
-                          >
-                            <MoreHorizontal size={16} />
-                          </button>
-                        </div>
-                        {menuDe === s.id && (
-                          <div
-                            role="menu"
-                            data-chat-menu=""
-                            className="absolute right-0 z-50 w-[185px] animate-fade-in-up"
-                            style={{ ...MENU, top: 38 }}
-                          >
-                            <MenuItem
-                              icon={<Pencil size={13} />}
-                              label={t("shell.sidebar.rename")}
-                              onClick={() => {
-                                setMenuDe(null);
-                                setBorrador(s.title || "");
-                                setRenombrando(s.id);
-                              }}
-                            />
-                            <div style={{ borderBottom: "1px solid rgba(255,255,255,0.08)", margin: "4px 0" }} />
-                            <MenuItem
-                              icon={<Trash2 size={13} />}
-                              label={t("shell.sidebar.delete")}
-                              danger
-                              onClick={() => {
-                                setMenuDe(null);
-                                setPorBorrar(s);
-                              }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {g.items.map((s) => filaChat(s))}
                 </div>
               ))
             )}
@@ -582,14 +836,57 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
 
       {/* ── Confirmación de borrado ── */}
       {porBorrar && (
+        <ConfirmDialog
+          label={t("shell.sidebar.deleteDialog")}
+          message={t(
+            porBorrar.project_id ? "shell.sidebar.deleteConfirmProjectChat" : "shell.sidebar.deleteConfirm",
+            { title: porBorrar.title || t("shell.sidebar.defaultTitle") },
+          )}
+          confirmLabel={t("shell.sidebar.delete")}
+          cancelLabel={t("shell.sidebar.cancel")}
+          onCancel={() => setPorBorrar(null)}
+          onConfirm={() => void eliminar()}
+        />
+      )}
+      {proyectoPorBorrar && (
+        <ConfirmDialog
+          label={t("shell.sidebar.deleteProjectDialog")}
+          message={t("shell.sidebar.deleteProjectConfirm", { name: proyectoPorBorrar.name })}
+          confirmLabel={t("shell.sidebar.delete")}
+          cancelLabel={t("shell.sidebar.cancel")}
+          onCancel={() => setProyectoPorBorrar(null)}
+          onConfirm={() => void eliminarProyecto()}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Diálogo modal de confirmación de borrado (chats y proyectos). */
+function ConfirmDialog({
+  label,
+  message,
+  confirmLabel,
+  cancelLabel,
+  onCancel,
+  onConfirm,
+}: {
+  label: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={t("shell.sidebar.deleteDialog")}
+          aria-label={label}
           className="fixed inset-0 flex items-center justify-center"
           style={{ zIndex: 100, background: "rgba(5,8,12,0.6)" }}
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setPorBorrar(null);
+            if (e.target === e.currentTarget) onCancel();
           }}
         >
           <div
@@ -604,13 +901,13 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
             }}
           >
             <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: "var(--ink-muted)" }}>
-              {t("shell.sidebar.deleteConfirm", { title: porBorrar.title || t("shell.sidebar.defaultTitle") })}
+              {message}
             </p>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 autoFocus
-                onClick={() => setPorBorrar(null)}
+                onClick={onCancel}
                 className="hitl-focusable"
                 style={{
                   height: 36,
@@ -624,11 +921,11 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
                   cursor: "pointer",
                 }}
               >
-                {t("shell.sidebar.cancel")}
+                {cancelLabel}
               </button>
               <button
                 type="button"
-                onClick={() => void eliminar()}
+                onClick={onConfirm}
                 className="hitl-focusable"
                 style={{
                   height: 36,
@@ -643,13 +940,45 @@ export function Sidebar({ activeView, onViewChange, isOpen, onToggle }: SidebarP
                   cursor: "pointer",
                 }}
               >
-                {t("shell.sidebar.delete")}
+                {confirmLabel}
               </button>
             </div>
           </div>
         </div>
-      )}
-    </div>
+  );
+}
+
+/** Estilo del botón cuadrado de 24 px de las filas (opciones, chat nuevo en proyecto). */
+const MORE_BUTTON: React.CSSProperties = {
+  width: 24,
+  height: 24,
+  flexShrink: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: "var(--radius-sm)",
+  border: "none",
+  background: "transparent",
+  color: "var(--ink-muted)",
+  cursor: "pointer",
+  padding: 0,
+};
+
+/** Botón «…» que abre el menú de una fila. */
+function MoreButton({ label, open, onClick }: { label: string; open: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="sb-more hitl-focusable"
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      data-chat-menu=""
+      onClick={onClick}
+      style={{ ...MORE_BUTTON, background: open ? "var(--surface-2)" : "transparent" }}
+    >
+      <MoreHorizontal size={16} />
+    </button>
   );
 }
 
@@ -698,20 +1027,34 @@ function MenuItem({
   label,
   onClick,
   danger = false,
+  disabled = false,
+  title,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
   danger?: boolean;
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       role="menuitem"
       onClick={onClick}
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
+      title={title}
       data-danger={danger ? "true" : undefined}
       className="sb-menu-item hitl-focusable w-full text-left px-4 py-2 flex items-center gap-2"
-      style={{ fontFamily: "var(--quasar-font-sans)", fontSize: "13px", background: "none", border: "none", cursor: "pointer" }}
+      style={{
+        fontFamily: "var(--quasar-font-sans)",
+        fontSize: "13px",
+        background: "none",
+        border: "none",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.45 : 1,
+      }}
     >
       {icon} {label}
     </button>

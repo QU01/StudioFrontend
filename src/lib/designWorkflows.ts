@@ -27,10 +27,13 @@ export type { ValidationError, DesignRunProgress } from "./designers";
 
 /** Plan de fidelidad del aprendizaje: fija o escalera init→verify. */
 export interface FidelityPlan {
-  mode: "fixed" | "staircase";
+  /** ``residual`` (fase 31 del CFD): barato explora, caro donde aporta más, residuo AR1. */
+  mode: "fixed" | "staircase" | "residual";
   level?: string | null;
   init_level?: string | null;
   verify_level?: string | null;
+  /** residual: evaluaciones caras reservadas (vacío = el motor decide). */
+  expensive_evals?: number | null;
 }
 
 /** Config del surrogate (familia/ensemble/backend) + plan de fidelidad. */
@@ -103,6 +106,8 @@ export interface ParetoSpec {
 export interface WorkflowBudget {
   n_evals: number;
   wall_clock_s?: number | null;
+  /** Fase 30 del CFD: tope en horas de solver de los niveles CFD/FEM. */
+  solver_hours?: number | null;
 }
 
 /** Spec completo de una Campaña de Diseño (espejo del backend, versión "1.0"). */

@@ -8,6 +8,7 @@ import {
   type SandboxTheme,
 } from "../sandbox/protocol";
 import { customJsConfigOf, paramValuesWithDefaults, type ParamSpec, type PublishedWidget } from "../types";
+import { useRenderT } from "../lang";
 
 /** Ruta del documento sandbox (segunda entrada de Vite en el website). */
 export const DEFAULT_SANDBOX_URL = "/sandbox.html";
@@ -56,6 +57,10 @@ export function CustomJsFrame({
   /** Si es true, la altura del frame sigue al contenido (mensaje `height`). */
   fitContent?: boolean;
 }) {
+  const tx = useRenderT({
+    es: { noCode: "Sin código.", loading: "Cargando widget…", error: "Error del widget" },
+    en: { noCode: "No code.", loading: "Loading widget…", error: "Widget error" },
+  });
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -142,7 +147,7 @@ export function CustomJsFrame({
   }, []);
 
   if (!cfg.code.trim()) {
-    return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-white/20">Sin código.</div>;
+    return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-white/20">{tx.noCode}</div>;
   }
 
   return (
@@ -167,12 +172,12 @@ export function CustomJsFrame({
         />
         {!ready && !error && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-ink-dim animate-pulse">
-            Cargando widget…
+            {tx.loading}
           </div>
         )}
         {error && (
           <div className="absolute inset-x-0 bottom-0 max-h-[50%] overflow-auto border-t border-red-400/30 bg-quasar-deepest/90 px-2 py-1 font-mono text-[10px] text-red-300">
-            Error del widget: {error}
+            {tx.error}: {error}
           </div>
         )}
       </div>

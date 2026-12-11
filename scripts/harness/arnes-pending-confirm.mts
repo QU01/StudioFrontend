@@ -16,7 +16,7 @@
 //      por tramo con el reloj inyectado.
 //   4. `HitlCard` `expired`: «Expired without an answer» + detalle, sin «Rejected» y con otro
 //      color que `denied`; `legacy`: «Confirmation from an earlier session», ningún botón.
-//      `approved` en modo `pending`: «Approved — the result reaches QUO in its next turn.».
+//      `approved` en modo `pending`: «Approved — QUO continues with the result once it finishes.».
 //   5. `offline` ⇒ botones de la tarjeta viva `disabled` + aviso; la tarjeta no se colapsa.
 //   6. Sin `aria-live` en la cuenta atrás; cero hex en los estilos del marco.
 //
@@ -268,7 +268,7 @@ const collapsed = (status: "expired" | "legacy" | "rejected" | "approved", mode?
   const apPending = collapsed("approved", "pending");
   check(
     "4 approved pending",
-    apPending.replace(/<[^>]+>/g, "").includes("Approved — the result reaches QUO in its next turn."),
+    apPending.replace(/<[^>]+>/g, "").includes("Approved — QUO continues with the result once it finishes."),
     excerpt(apPending),
   );
   const ap = collapsed("approved", "foreground");

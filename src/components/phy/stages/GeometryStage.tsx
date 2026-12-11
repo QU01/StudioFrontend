@@ -4,14 +4,14 @@
 // Geometría, genérica para los diez modelos. Cuatro estados EXCLUYENTES y
 // siempre explícitos:
 //   - `not_supported`  → `Notice info` con la causa, sin CTA (Phy-HL);
-//   - `missing_dll` / `missing_sdk` → CTA deshabilitado + `Notice warn` con la
-//     causa exacta y el comando de build en bloque mono SELECCIONABLE (se
-//     copia a mano, jamás se ejecuta desde aquí — la etapa se declara, no se
-//     repara, D-130);
+//   - `missing_cad` → CTA deshabilitado + `Notice warn` con la causa exacta y el
+//     comando de instalación de CadQuery en bloque mono SELECCIONABLE (se copia a
+//     mano, jamás se ejecuta desde aquí — la etapa se declara, no se repara, D-130);
 //   - requiere veredicto (D-98) → CTA deshabilitado con el tooltip verbatim del
 //     05-UI-SPEC; el enforcement duro es el 409 del servidor;
-//   - disponible → `voxel [mm]` + CTA electric `Generar geometría` + la cadena
-//     `θ verificado → contrato … → {backend} (PicoGK) vía Quasar-Bridge`.
+//   - disponible → `tolerancia [mm]` + CTA electric `Generar geometría` + la cadena
+//     `θ verificado → contrato … → {generador} (CAD de Studio)`. El generador es B-rep:
+//     entrega STL y STEP por pieza, y se puede abrir como borrador en la vista CAD.
 // `FidelityBadge` (05, D-102) recuerda que la geometría es una aproximación
 // imprimible que DESVÍA del óptimo verificado: badge `--warning`, nunca
 // `--success`. Sin reintento automático (D-103): un fallo se declara con código y
@@ -31,10 +31,13 @@ import {
   generatePhyGeometry,
   getPhyGeometry,
   listPhyGeometry,
+  openPhyGeometryDraft,
 } from "@/lib/phyModels";
+import { openInCad } from "@/stores/cadNavigation";
 import { FidelityBadge } from "../../geometry/FidelityBadge";
 import { Badge, Notice, PanelHeader, inputStyle, labelStyle, monoStyle } from "../ui";
 import { ArtifactLink, BUTTON_CLASS, HAIRLINE, fmtBytes, fmtDuration } from "./common";
+import { CfdMeshPanel } from "./CfdMeshPanel";
 
 // Visor STL client-only con import dinámico ssr:false (Next 16): el MISMO visor
 // que usan Phy-CC y Phy-RP (sin cambios, D-134).
@@ -44,9 +47,10 @@ const StlViewer = dynamic(() => import("@/components/geometry/StlViewer"), {
 
 const POLL_INTERVAL_MS = 2000;
 const BIG_STL_BYTES = 50 * 1024 * 1024;
-/** Cotas del router genérico (08-08): 0.05 < voxel ≤ 5 mm; el tope fino lo aplica cada DLL. */
-const VOXEL_MIN_MM = 0.05;
-const VOXEL_MAX_MM = 5;
+/** Cotas del router genérico: tolerancia lineal de teselado del STL. */
+const TOL_MIN_MM = 0.005;
+const TOL_MAX_MM = 5;
+const TOL_DEFAULT_MM = 0.1;
 
 export type GeometryStageStatus = "idle" | "running" | "ok" | "error" | "unavailable";
 
@@ -78,21 +82,25 @@ export function GeometryStage({
   onStatus,
 }: GeometryStageProps) {
   const geometry = schema.geometry ?? null;
-  const [voxel, setVoxel] = useState(() =>
-    String(geometry?.voxel_mm_default ?? 0.8),
+  const [tolerance, setTolerance] = useState(() =>
+    String(geometry?.tolerance_mm_default ?? TOL_DEFAULT_MM),
   );
+  const [openingDraft, setOpeningDraft] = useState(false);
   const [invocation, setInvocation] = useState<PhyGeometryInvocation | null>(null);
-  // 409 tardío: el estado DLL/SDK ausente que devolvió el POST manda sobre el schema.
+  // 409 tardío: el estado sin CadQuery que devolvió el POST manda sobre el schema.
   const [unavailable, setUnavailable] = useState<PhyGeometryStatus | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [partOverride, setPartOverride] = useState<string | null>(null);
 
   const status: PhyGeometryStatus | null = unavailable ?? geometry;
   const state = status?.state ?? "available";
   const notSupported = state === "not_supported";
-  const missing = state === "missing_dll" || state === "missing_sdk";
+  const missing = state === "missing_cad";
   const isGenerating = invocation?.status === "running";
+  const invocationId = invocation?.invocation_id;
+  const invocationStatus = invocation?.status;
 
   // Invocaciones previas de la corrida (disco = verdad): la más reciente. Así
   // reabrir una corrida restaura su geometría (D-136).
@@ -111,21 +119,37 @@ export function GeometryStage({
 
   // Cronómetro + polling mientras genera.
   useEffect(() => {
-    if (!active || !invocation || invocation.status !== "running") return;
-    const invId = invocation.invocation_id;
+    if (!active || !invocationId || invocationStatus !== "running") return;
+    const invId = invocationId;
     let cancelled = false;
+    let failures = 0;
     const timer = setInterval(() => setElapsed((e) => e + 1), 1000);
-    const poll = setInterval(async () => {
+    let poll: ReturnType<typeof setTimeout>;
+    const check = async () => {
       const snap = await getPhyGeometry(modelId, runId, invId);
-      if (cancelled || !snap) return;
-      if (snap.status !== "running") setInvocation(snap);
-    }, POLL_INTERVAL_MS);
+      if (cancelled) return;
+      if (!snap) {
+        failures += 1;
+        if (failures >= 3) setPollError("No se puede comprobar el estado de la geometría. Verifica la conexión con el backend.");
+      } else {
+        failures = 0;
+        setPollError(null);
+        setInvocation(snap);
+        if (typeof snap.created_at === "string") {
+          const started = Date.parse(snap.created_at);
+          if (Number.isFinite(started)) setElapsed(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+        }
+        if (snap.status !== "running") return;
+      }
+      poll = setTimeout(check, POLL_INTERVAL_MS);
+    };
+    void check();
     return () => {
       cancelled = true;
       clearInterval(timer);
-      clearInterval(poll);
+      clearTimeout(poll);
     };
-  }, [active, invocation, modelId, runId]);
+  }, [active, invocationId, invocationStatus, modelId, runId]);
 
   // Estado agregado para el riel.
   useEffect(() => {
@@ -175,21 +199,21 @@ export function GeometryStage({
   const viewerUrl = viewer && !isGenerating ? viewer.url : null;
   const viewerFile = viewer ? viewer.file : null;
 
-  const voxelMm = parseFloat(voxel);
-  const voxelError =
-    !Number.isFinite(voxelMm) || voxelMm <= VOXEL_MIN_MM || voxelMm > VOXEL_MAX_MM
-      ? `fuera de rango: ${VOXEL_MIN_MM}–${VOXEL_MAX_MM} mm`
+  const toleranceMm = parseFloat(tolerance);
+  const toleranceError =
+    !Number.isFinite(toleranceMm) || toleranceMm < TOL_MIN_MM || toleranceMm > TOL_MAX_MM
+      ? `fuera de rango: ${TOL_MIN_MM}–${TOL_MAX_MM} mm`
       : null;
 
   const handleGenerate = useCallback(async () => {
     setGenError(null);
     setElapsed(0);
     setPartOverride(null);
-    if (voxelError) {
-      setGenError(`El voxel está ${voxelError}.`);
+    if (toleranceError) {
+      setGenError(`La tolerancia está ${toleranceError}.`);
       return;
     }
-    const outcome = await generatePhyGeometry(modelId, runId, voxelMm);
+    const outcome = await generatePhyGeometry(modelId, runId, toleranceMm);
     if (outcome === null) {
       setGenError("No se pudo contactar el backend. Verifica que esté activo.");
       return;
@@ -202,8 +226,18 @@ export function GeometryStage({
       setGenError(outcome.errors.map((e) => `${e.campo}: ${e.mensaje}`).join(" · "));
       return;
     }
-    setInvocation({ invocation_id: outcome.invocation_id, status: "running", voxel_mm: voxelMm });
-  }, [modelId, runId, voxelMm, voxelError]);
+    setInvocation({ invocation_id: outcome.invocation_id, status: "running", voxel_mm: 0, tolerance_mm: toleranceMm });
+  }, [modelId, runId, toleranceMm, toleranceError]);
+
+  // Abre el generador con el contrato de esta corrida como borrador en la vista CAD.
+  const handleOpenInCad = useCallback(async () => {
+    setGenError(null);
+    setOpeningDraft(true);
+    const draftId = await openPhyGeometryDraft(modelId, runId);
+    setOpeningDraft(false);
+    if (draftId) openInCad({ kind: "draft", draftId });
+    else setGenError("No se pudo abrir la geometría en el CAD de Studio.");
+  }, [modelId, runId]);
 
   // ── Cabecera común a los cuatro estados ────────────────────────────────────
   const backendName = invocation?.backend ?? null;
@@ -226,7 +260,14 @@ export function GeometryStage({
       <Badge tone="warn">candidato preliminar</Badge>
       {!notSupported ? (
         <FidelityBadge
-          voxelMm={invocation?.voxel_mm ?? (Number.isFinite(voxelMm) ? voxelMm : undefined)}
+          voxelMm={0}
+          tessellationMm={
+            typeof invocation?.tolerance_mm === "number"
+              ? invocation.tolerance_mm
+              : Number.isFinite(toleranceMm)
+                ? toleranceMm
+                : undefined
+          }
           dfmCount={dfmCount}
         />
       ) : null}
@@ -247,8 +288,9 @@ export function GeometryStage({
         {header}
         <Notice tone="info">
           {status?.reason ??
-            `${modelName} no genera geometría: su fuente no incluye capa de voxels. Las demás etapas funcionan completas.`}
+            `${modelName} no genera geometría. Las demás etapas funcionan completas.`}
         </Notice>
+        <CfdMeshPanel modelId={modelId} runId={runId} verdictOk={verdictOk} active={active} />
       </>
     );
   }
@@ -266,7 +308,7 @@ export function GeometryStage({
     <>
       {header}
 
-      {/* Estado 2: DLL / SDK ausente — se declara con causa y comando de build. */}
+      {/* Estado 2: sin CadQuery — se declara con causa y comando de instalación. */}
       {missing ? (
         <Notice tone="warn">
           {status?.reason ?? `${modelName} no puede generar geometría en esta máquina.`}
@@ -291,7 +333,14 @@ export function GeometryStage({
         </Notice>
       ) : null}
 
-      {architecture ? (
+      {architecture?.startsWith("printable-") ? (
+        <Notice tone="info">
+          Geometría imprimible <code style={monoStyle}>{architecture}</code>: una sola pieza
+          construida con PicoGK. El θ del optimizador no la redimensiona; la refrigeración que
+          se indica es la de esta pieza en el punto de la corrida. Validación funcional y
+          liberación de fabricación pendientes.
+        </Notice>
+      ) : architecture ? (
         <Notice tone="info">
           Geometría fija aprobada <code style={monoStyle}>{architecture}</code>: el θ del
           optimizador no la redimensiona y sus resultados térmicos no la validan. Validación
@@ -319,26 +368,26 @@ export function GeometryStage({
         </Notice>
       ) : null}
 
-      {/* Estados 1 y 4: CTA (deshabilitado sin veredicto o sin DLL). */}
+      {/* Estados 1 y 4: CTA (deshabilitado sin veredicto o sin CadQuery). */}
       <div className="flex items-end gap-3 flex-wrap">
         <div className="flex flex-col gap-1.5" style={{ width: "160px" }}>
-          <label htmlFor={`phy-voxel-${runId}`} style={labelStyle}>
-            voxel [mm]
+          <label htmlFor={`phy-tolerance-${runId}`} style={labelStyle}>
+            tolerancia [mm]
           </label>
           <input
-            id={`phy-voxel-${runId}`}
+            id={`phy-tolerance-${runId}`}
             type="number"
             step="0.05"
-            min={VOXEL_MIN_MM}
-            max={VOXEL_MAX_MM}
-            value={voxel}
+            min={TOL_MIN_MM}
+            max={TOL_MAX_MM}
+            value={tolerance}
             disabled={missing}
-            onChange={(e) => setVoxel(e.target.value)}
-            aria-invalid={Boolean(voxelError)}
-            style={{ ...inputStyle, borderColor: voxelError ? "var(--error)" : undefined }}
+            onChange={(e) => setTolerance(e.target.value)}
+            aria-invalid={Boolean(toleranceError)}
+            style={{ ...inputStyle, borderColor: toleranceError ? "var(--error)" : undefined }}
           />
-          <span style={{ ...monoStyle, fontSize: "11px", color: voxelError ? "var(--error)" : "var(--ink-dim)" }}>
-            {voxelError ?? `${VOXEL_MIN_MM} – ${VOXEL_MAX_MM} mm`}
+          <span style={{ ...monoStyle, fontSize: "11px", color: toleranceError ? "var(--error)" : "var(--ink-dim)" }}>
+            {toleranceError ?? `${TOL_MIN_MM} – ${TOL_MAX_MM} mm`}
           </span>
         </div>
         <button
@@ -360,9 +409,25 @@ export function GeometryStage({
         >
           {isGenerating ? "Generando…" : "Generar geometría"}
         </button>
+        <button
+          type="button"
+          onClick={handleOpenInCad}
+          disabled={ctaDisabled || openingDraft}
+          title="Abre el generador con el contrato de esta corrida como borrador en la vista CAD"
+          className={`${BUTTON_CLASS} px-4 py-2.5 text-[13px]`}
+          style={{
+            fontFamily: "var(--quasar-font-mono)",
+            color: ctaDisabled ? "var(--ink-dim)" : "var(--ink-primary)",
+            background: "var(--surface-0)",
+            border: "1px solid rgba(255,255,255,0.10)",
+            cursor: ctaDisabled || openingDraft ? "not-allowed" : "pointer",
+          }}
+        >
+          {openingDraft ? "Abriendo…" : "Abrir en CAD"}
+        </button>
         <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
-          θ verificado → contrato {contract ?? "del modelo"} → {backendName ?? "generador"}{" "}
-          (PicoGK) vía Quasar-Bridge
+          θ verificado → contrato {contract ?? "del modelo"} → {backendName ?? geometry?.generator ?? "generador"}{" "}
+          (CAD de Studio)
         </span>
       </div>
       {!verdictOk && !missing ? (
@@ -373,12 +438,18 @@ export function GeometryStage({
       ) : null}
 
       {genError ? <Notice tone="err">{genError}</Notice> : null}
+      {pollError && isGenerating ? <Notice tone="warn">{pollError}</Notice> : null}
 
       {isGenerating ? (
         <div className="flex flex-col gap-3 py-2">
           <span style={{ ...monoStyle, fontSize: "14px", color: "var(--electric)" }}>
-            Generando geometría… ({elapsed} s)
+            {pollError ? "Estado de generación sin confirmar" : "Generando geometría…"} ({elapsed} s)
           </span>
+          {Array.isArray(invocation?.progress_log) && invocation.progress_log.length ? (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap" style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}>
+              {invocation.progress_log.map(String).join("\n")}
+            </pre>
+          ) : null}
           <div
             className="h-1.5 w-full overflow-hidden rounded-full"
             style={{ background: "var(--surface-3)" }}
@@ -394,7 +465,9 @@ export function GeometryStage({
       {/* Fallo: código + mensaje, sin reintento automático (D-103). */}
       {invocation?.status === "error" ? (
         <Notice tone="err">
-          {invocation.error?.code === "timeout"
+          {invocation.error?.code === "interrupted"
+            ? invocation.error.message
+            : invocation.error?.code === "timeout"
             ? `El generador excedió el tiempo límite (${
                 typeof invocation.duration_s === "number"
                   ? fmtDuration(invocation.duration_s)
@@ -408,6 +481,13 @@ export function GeometryStage({
 
       {invocation?.status === "ok" ? (
         <div className="flex flex-col gap-6">
+          {Array.isArray(invocation.notes) && invocation.notes.length ? (
+            <Notice tone="warn">
+              {(invocation.notes as unknown[]).map((n, i) => (
+                <div key={i}>{String(n)}</div>
+              ))}
+            </Notice>
+          ) : null}
           {stlParts.length > 1 ? (
             <div className="flex items-center gap-2 flex-wrap">
               <span style={labelStyle}>pieza</span>
@@ -444,7 +524,7 @@ export function GeometryStage({
           (stlParts.find((p) => p.path === selectedPart)?.size_bytes ?? 0) > BIG_STL_BYTES ? (
             <Notice tone="warn">
               Esta pieza supera los 50 MB: cargarla en el visor puede tardar y consumir memoria.
-              Subir el voxel en la generación produce mallas más ligeras.
+              Subir la tolerancia en la generación produce mallas más ligeras.
             </Notice>
           ) : null}
 
@@ -469,6 +549,13 @@ export function GeometryStage({
               Cargando el STL en el visor…
             </div>
           )}
+
+          {invocation.artifacts_removed ? (
+            <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
+              {invocation.artifacts_removed} archivos de esta generación se eliminaron del disco. Genera la geometría de
+              nuevo si los necesitas.
+            </span>
+          ) : null}
 
           {(invocation.artifacts ?? []).length ? (
             <div className="flex flex-col gap-2">
@@ -502,10 +589,10 @@ export function GeometryStage({
                       ) : null}
                       {a.mesh && a.mesh.printable && a.mesh.degenerate > 0 ? (
                         <span
-                          title="Triángulos degenerados de marching cubes: no rompen la impresión, pero bajan con un voxel más fino"
+                          title="Triángulos degenerados del teselado: no rompen la impresión, pero bajan con una tolerancia más fina"
                           style={{ ...monoStyle, fontSize: "11px", color: "var(--ink-dim)" }}
                         >
-                          {a.mesh.degenerate} degenerados (voxel grueso)
+                          {a.mesh.degenerate} degenerados
                         </span>
                       ) : null}
                     </div>
@@ -532,7 +619,8 @@ export function GeometryStage({
           ) : null}
           {typeof invocation.duration_s === "number" ? (
             <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>
-              generado en {Math.round(invocation.duration_s)} s · voxel {invocation.voxel_mm} mm
+              generado en {Math.round(invocation.duration_s)} s
+              {typeof invocation.tolerance_mm === "number" ? ` · tolerancia ${invocation.tolerance_mm} mm` : ""}
               {invocation.part_name ? ` · ${invocation.part_name}` : ""}
             </span>
           ) : null}
@@ -544,6 +632,9 @@ export function GeometryStage({
           Sin geometría generada todavía para esta corrida.
         </span>
       ) : null}
+
+      {/* Capa 5d: malla CFD con ANSYS TurboGrid (sólo si el modelo la declara). */}
+      <CfdMeshPanel modelId={modelId} runId={runId} verdictOk={verdictOk} active={active} />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import type { PublishedWidget } from "../types";
+import { useRenderT, type RenderDict } from "../lang";
 import { ComparisonEmpty } from "./ComparisonEmpty";
 import {
   EMPTY_COMPARISON,
@@ -13,16 +14,33 @@ import {
   toColumns,
 } from "./comparison";
 
+const TEXT: RenderDict<{ noQois: string; dontKnow: string; nd: string; footer: string }> = {
+  es: {
+    noQois: "Las corridas del snapshot no declaran QoIs.",
+    dontKnow: "No sé",
+    nd: " · σ n/d",
+    footer: "Valor del candidato recomendado ± 2σ calibrada. * = σ cruda (pre-Fase-3), no garantía.",
+  },
+  en: {
+    noQois: "The snapshot runs declare no QoIs.",
+    dontKnow: "Don't know",
+    nd: " · σ n/a",
+    footer: "Recommended candidate value ± 2σ calibrated. * = raw σ (pre-Phase 3), not a guarantee.",
+  },
+};
+
 /** Tabla comparativa de QoIs con bandas σ — filas = QoIs, columnas = runs (D-105). */
 export function QoiComparisonTable({ widget }: { widget: PublishedWidget }) {
+  const tx = useRenderT(TEXT);
+  const emptyMsg = useRenderT(EMPTY_COMPARISON);
   const config = widget.config ?? {};
   const cols = toColumns(snapshotRuns(widget.data_snapshot, config));
-  if (cols.length < 2) return <ComparisonEmpty message={EMPTY_COMPARISON} />;
+  if (cols.length < 2) return <ComparisonEmpty message={emptyMsg} />;
 
   const requested = Array.isArray(config.qois) ? (config.qois as unknown[]).map(String) : [];
   const allQois = allQoisOf(cols);
   const qois = requested.length > 0 ? requested.filter((q) => allQois.includes(q)) : allQois;
-  if (qois.length === 0) return <ComparisonEmpty message="Las corridas del snapshot no declaran QoIs." />;
+  if (qois.length === 0) return <ComparisonEmpty message={tx.noQois} />;
 
   return (
     <div className="h-full w-full overflow-auto">
@@ -45,7 +63,7 @@ export function QoiComparisonTable({ widget }: { widget: PublishedWidget }) {
                 if (!c.candidate) {
                   return (
                     <td key={c.id} className={`${TD_CLASS} text-right text-amber-400`}>
-                      No sé
+                      {tx.dontKnow}
                     </td>
                   );
                 }
@@ -61,7 +79,7 @@ export function QoiComparisonTable({ widget }: { widget: PublishedWidget }) {
                         {s.calibrated ? "" : "*"}
                       </span>
                     ) : (
-                      <span className="text-ink-dim"> · σ n/d</span>
+                      <span className="text-ink-dim">{tx.nd}</span>
                     )}
                   </td>
                 );
@@ -71,7 +89,7 @@ export function QoiComparisonTable({ widget }: { widget: PublishedWidget }) {
         </tbody>
       </table>
       <div className="px-2 py-1 text-[9px] text-ink-dim">
-        Valor del candidato recomendado ± 2σ calibrada. * = σ cruda (pre-Fase-3), no garantía.
+        {tx.footer}
       </div>
     </div>
   );

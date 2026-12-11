@@ -14,6 +14,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { DesignRunResult } from "@/lib/designers";
 import { useT } from "@/lib/i18n";
+import { SimulationLevelsCard, readSimulation } from "./SimulationLevelsCard";
 
 // ── Tipos LOCALES de los extras F1/F2 del result ──────────────────────────────
 
@@ -46,8 +47,10 @@ export interface FidelityScheduleReport {
 }
 
 export interface SigmaCalSource {
-  source: "staircase_pairs" | "calibration_ref" | "none";
+  source: "staircase_pairs" | "simulation_pairs" | "calibration_ref" | "none";
   n_pairs?: number;
+  /** Nivel CFD/FEM de los pares (simulation_pairs, fase 30). */
+  level?: string;
   /** Peldaño usado por QoI (staircase_pairs) — se pinta mono. */
   stages?: Record<string, unknown>;
   ref?: string;
@@ -132,10 +135,11 @@ export function readCampaignExtras(result: DesignRunResult): CampaignResultExtra
   const scs = asRecord(raw.sigma_cal_source);
   if (scs) {
     const src = asString(scs.source);
-    if (src === "staircase_pairs" || src === "calibration_ref" || src === "none") {
+    if (src === "staircase_pairs" || src === "simulation_pairs" || src === "calibration_ref" || src === "none") {
       sigmaCalSource = {
         source: src,
         n_pairs: asNumber(scs.n_pairs) ?? undefined,
+        level: asString(scs.level) ?? undefined,
         stages: asRecord(scs.stages) ?? undefined,
         ref: asString(scs.ref) ?? undefined,
         stage: asString(scs.stage) ?? asNumber(scs.stage) ?? undefined,
@@ -266,10 +270,12 @@ function SigmaCalCard({ source }: { source: SigmaCalSource }) {
   const t = useT();
   return (
     <Card eyebrow={t("designWorkflows.run.cards.sigmaEyebrow")}>
-      {source.source === "staircase_pairs" ? (
+      {source.source === "staircase_pairs" || source.source === "simulation_pairs" ? (
         <>
           <Body>
-            {t("designWorkflows.run.cards.sigmaStaircase", { n: source.n_pairs ?? 0 })}
+            {source.source === "simulation_pairs"
+              ? t("designWorkflows.sim.sigmaSimulation", { n: source.n_pairs ?? 0, level: source.level ?? "—" })
+              : t("designWorkflows.run.cards.sigmaStaircase", { n: source.n_pairs ?? 0 })}
           </Body>
           {source.stages && Object.keys(source.stages).length > 0 ? (
             <div className="flex flex-wrap gap-x-5 gap-y-1">
@@ -415,6 +421,7 @@ interface CampaignResultCardsProps {
 
 export function CampaignResultCards({ result }: CampaignResultCardsProps) {
   const extras = readCampaignExtras(result);
+  const simulation = readSimulation(result);
   const showConvergence =
     extras.converged != null ||
     extras.convergenceReason != null ||
@@ -432,6 +439,7 @@ export function CampaignResultCards({ result }: CampaignResultCardsProps) {
         />
       )}
       {extras.scheduleReport && <ScheduleReportCard report={extras.scheduleReport} />}
+      {simulation && <SimulationLevelsCard report={simulation} />}
       {extras.sigmaCalSource && <SigmaCalCard source={extras.sigmaCalSource} />}
       {extras.dataSources.length > 0 && <DataSourcesCard rows={extras.dataSources} />}
       {extras.surrogateArtifact && (

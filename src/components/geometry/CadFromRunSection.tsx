@@ -28,6 +28,7 @@ import {
   getGeometryStatus,
   listGeometryBackends,
   listGeometryInvocations,
+  retentionReasonText,
 } from "@/lib/geometry";
 import type {
   CadBinding,
@@ -896,7 +897,7 @@ function GeneratedState({
       {isRetained ? (
         <Notice tone="err">
           {t("cad.fromRun.retainedBody", {
-            list: retainedList.length > 0 ? retainedList.join(", ") : (invocation.reason ?? "—"),
+            list: retainedList.length > 0 ? retainedList.join(", ") : (retentionReasonText(invocation.reason) ?? "—"),
           })}
         </Notice>
       ) : null}

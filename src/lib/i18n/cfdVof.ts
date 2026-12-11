@@ -1,0 +1,61 @@
+// Fragmento del diccionario: dos fases inmiscibles con VOF isotermo (fase 24).
+// Se mezcla en `cfdEn` / `cfdEs` (`cfd.ts`) → claves `cad.cfd.vof.*`. `cfdVofEs` debe tener
+// EXACTAMENTE la forma de `cfdVofEn` (lo exige `Widen`).
+
+import type { Widen } from "./en";
+
+export const cfdVofEn = {
+  enable: "Enable two immiscible phases",
+  setupHint: "Isothermal VOF, initial velocity from the freestream, BDF1 physical time. All coordinates are in metres.",
+  phase1: "Phase 1 (α = 1)", phase2: "Phase 2 (α = 0)", water: "Water", air: "Air",
+  gravity: "Gravity", referencePoint: "Pressure reference point", sigma: "Surface tension σ",
+  background: "Background α", initialRegion: "Initial region", shape: "Shape", regionAlpha: "Region α",
+  shape_box: "Box", shape_half_space: "Half-space", shape_sphere: "Sphere", shape_cylinder: "Cylinder",
+  coord_min: "Minimum", coord_max: "Maximum", coord_point: "Point", coord_normal: "Outward normal",
+  coord_center: "Center", coord_axis: "Axis", radius: "Radius",
+  addRegion: "Add initial region", removeRegion: "Remove region", physicalTime: "Physical time · BDF1",
+  endTime: "End time", dt: "Time step Δt", innerOrders: "Inner residual orders",
+  innerIterations: "Inner iteration limit", saveEvery: "Save every N steps", boundaryAlpha: "Phase-1 volume fraction α",
+  formInvalid: "Check the VOF regions, distinct phases and positive physical-time values. Use velocity, AUSM or Rusanov, Euler or laminar; no rotation or periodicity.",
+  boundaryInvalid: "{zone}: VOF requires an isothermal wall, symmetry, velocity inlet with α, or pressure outlet; α must be in [0, 1].",
+  title: "Two phases (VOF)",
+  model: "Isothermal homogeneous mixture of {p1} (α = 1) and {p2} at {T} K, diffuse-interface VOF with interface compression C_α {c}, BDF1.",
+  phase: "Phase",
+  massInitial: "Initial mass [kg]",
+  massFinal: "Final mass [kg]",
+  outflow: "∫ outflow dt [kg]",
+  imbalance: "Imbalance",
+  alpha: "α stayed in [{min}, {max}] over the whole run.",
+  interface: "Interface: isosurface α = {level} (field volume_fraction) · {cells} band cells (0.01 < α < 0.99) · diffuse area ∫|∇α| dV = {area} m².",
+  speed: "Maximum speed {max} m/s (final {final} m/s). In a case at rest this is the spurious velocity.",
+  capillary: "Capillary time-step limit √(ρ̄Δx³/(2πσ)) = {dt} s.",
+  scale: "Reference velocity {u} m/s.",
+} as const;
+
+export const cfdVofEs: Widen<typeof cfdVofEn> = {
+  enable: "Activar dos fases inmiscibles",
+  setupHint: "VOF isotermo, velocidad inicial de la corriente libre y tiempo físico BDF1. Todas las coordenadas se dan en metros.",
+  phase1: "Fase 1 (α = 1)", phase2: "Fase 2 (α = 0)", water: "Agua", air: "Aire",
+  gravity: "Gravedad", referencePoint: "Punto de presión de referencia", sigma: "Tensión superficial σ",
+  background: "α de fondo", initialRegion: "Región inicial", shape: "Forma", regionAlpha: "α de la región",
+  shape_box: "Caja", shape_half_space: "Semiespacio", shape_sphere: "Esfera", shape_cylinder: "Cilindro",
+  coord_min: "Mínimo", coord_max: "Máximo", coord_point: "Punto", coord_normal: "Normal hacia fuera",
+  coord_center: "Centro", coord_axis: "Eje", radius: "Radio",
+  addRegion: "Añadir región inicial", removeRegion: "Quitar región", physicalTime: "Tiempo físico · BDF1",
+  endTime: "Tiempo final", dt: "Paso de tiempo Δt", innerOrders: "Órdenes del residuo interno",
+  innerIterations: "Límite de iteraciones internas", saveEvery: "Guardar cada N pasos", boundaryAlpha: "Fracción de volumen de fase 1 α",
+  formInvalid: "Revisa las regiones VOF, las dos fases distintas y los valores positivos de tiempo físico. Usa velocidad, AUSM o Rusanov, Euler o laminar; sin rotación ni periodicidad.",
+  boundaryInvalid: "{zone}: VOF requiere pared isoterma, simetría, entrada de velocidad con α o salida de presión; α debe estar en [0, 1].",
+  title: "Dos fases (VOF)",
+  model: "Mezcla homogénea isoterma de {p1} (α = 1) y {p2} a {T} K, VOF de interfaz difusa con compresión C_α {c}, BDF1.",
+  phase: "Fase",
+  massInitial: "Masa inicial [kg]",
+  massFinal: "Masa final [kg]",
+  outflow: "∫ caudal saliente dt [kg]",
+  imbalance: "Desequilibrio",
+  alpha: "α se mantuvo en [{min}, {max}] durante toda la corrida.",
+  interface: "Interfaz: isosuperficie α = {level} (campo volume_fraction) · {cells} celdas de la banda (0,01 < α < 0,99) · área difusa ∫|∇α| dV = {area} m².",
+  speed: "Velocidad máxima {max} m/s (final {final} m/s). En un caso en reposo es la velocidad espuria.",
+  capillary: "Límite capilar del paso √(ρ̄Δx³/(2πσ)) = {dt} s.",
+  scale: "Velocidad de referencia {u} m/s.",
+};

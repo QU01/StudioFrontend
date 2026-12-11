@@ -22,6 +22,7 @@ import type {
   OpTree,
   OpTreeBody,
 } from "./cadGenerators";
+import { defaultSweepPath, sweepSummary } from "./cadSweep";
 
 /** Profundidad máxima del historial de sesión (undo). */
 export const MAX_HISTORY = 200;
@@ -178,6 +179,8 @@ export function defaultStepFor(
   op: string,
   tree?: OpTree,
   bodyName?: string,
+  /** Paso tras el que se insertará (null/omitido = al final del cuerpo). */
+  afterStepId?: string | null,
 ): CadStep {
   const step: CadStep = { op, step_id: tree ? nextStepId(tree, op) : `${op}1`, enabled: true };
   const fallbackMm = opXCad(schema, op)?.category === "modify" ? 1 : 10;
@@ -217,6 +220,18 @@ export function defaultStepFor(
           [10, 10],
         ];
         break;
+      case "point":
+        step[f.name] = [0, 0];
+        break;
+      case "segments":
+        // Contorno de partida (desde [0, 0]): tres rectas y un lado en arco; se retoca en «Editar dibujo».
+        step[f.name] = [
+          { kind: "line", to: [10, 0] },
+          { kind: "arc", through: [12, 5], to: [10, 10] },
+          { kind: "line", to: [0, 10] },
+          { kind: "line", to: [0, 0] },
+        ];
+        break;
       case "body_ref": {
         // El último cuerpo distinto del destino: normalmente la herramienta recién añadida.
         const others = (tree?.bodies ?? []).filter((b) => b.name !== bodyName);
@@ -226,6 +241,15 @@ export function defaultStepFor(
       default:
         step[f.name] = "";
     }
+  }
+  if (op === "sweep" && step.path_points === undefined && step.path_sketch === undefined) {
+    // La trayectoria es una de tres y ninguna es obligatoria sola: el último boceto abierto ANTES del
+    // punto de inserción (lo que acaba de dibujar el usuario) o, si no hay, un camino por puntos.
+    const body = tree?.bodies.find((b) => b.name === bodyName) ?? tree?.bodies[tree.bodies.length - 1];
+    const steps = body?.steps ?? [];
+    const at = afterStepId ? steps.findIndex((s) => s.step_id === afterStepId) : -1;
+    const before = at >= 0 ? steps.slice(0, at + 1) : steps;
+    Object.assign(step, defaultSweepPath(before.filter((s) => s.enabled !== false)));
   }
   return step;
 }
@@ -706,6 +730,11 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
       return `n ${fmtNum(s.n_sides)} · Ø ${qty(schema, s, "diameter")}`;
     case "polyline":
       return `${Array.isArray(s.points) ? s.points.length : 0} pts`;
+    case "profile": {
+      const segs = Array.isArray(s.segments) ? (s.segments as Array<{ kind?: string }>) : [];
+      const icon: Record<string, string> = { line: "—", arc: "◠", tangent_arc: "⌒", spline: "∿" };
+      return segs.length ? `${segs.length} · ${segs.map((g) => icon[g.kind ?? ""] ?? "?").join("")}`.slice(0, 40) : "";
+    }
     case "slot":
       return `${qty(schema, s, "length")} × Ø ${qty(schema, s, "diameter")}`;
     case "extrude": {
@@ -736,12 +765,11 @@ export function stepSummary(schema: CadSchemaResponse | null | undefined, step: 
     case "mirror":
       return String(s.plane ?? "XY");
     // Slice final (09-17, D-158): sweep · loft · spline · thread.
-    case "sweep": {
-      const parts = [`${String(s.path_plane ?? "XZ")} · ${Array.isArray(s.path_points) ? s.path_points.length : 0} pts`];
-      if (s.is_frenet === true) parts.push("frenet");
-      return parts.join(" · ");
-    }
+    case "sweep":
+      // Por puntos «XZ · 3 pts», por boceto «→ path», por hélice «helix 5 × 30 mm · r 10 mm · XY».
+      return sweepSummary(s);
     case "loft": {
+      if (s.profile_kind === "sketches") return s.ruled === true ? "sketches · ruled" : "sketches";
       const parts = [`${s.offset !== undefined && Number(s.offset) > 0 ? "+" : ""}${qty(schema, s, "offset")}`];
       if (s.profile_kind === "circle") parts.push(`Ø ${fmtNum(Number(s.radius ?? 0) * 2)} ${unitOf(schema, s.op, "radius") || "mm"}`);
       else if (s.profile_kind === "polygon") parts.push(`n ${fmtNum(s.n_sides)} · Ø ${qty(schema, s, "diameter")}`);
@@ -797,5 +825,29 @@ export function stepsSummary(doc: CadDocument, schema: CadSchemaResponse | null 
 
 /** Cuerpo del autoguardado (`saveCadDraft(id, toPatch(doc), rev)`): copia del árbol. */
 export function toPatch(doc: CadDocument): { optree: OpTree } {
-  return { optree: clone(doc.tree) };
+  return { optree: withRequiredVersion(clone(doc.tree)) };
+}
+
+const V11_STEP_FIELDS = ["refs", "face_ref", "points_refs", "axis_ref", "solid_ref", "label"] as const;
+
+/**
+ * CV-4 · Versión MÍNIMA que expresa el árbol (CV-0-ESQUEMA-OPTREE-1.1 §1): `1.1` si usa un paso
+ * `script` o `sketch` o un campo de 1.1 (referencias, plano sobre cara o con nombre, sólido objetivo).
+ */
+export function requiredVersion(tree: OpTree): "1.0" | "1.1" {
+  for (const b of tree.bodies)
+    for (const s of b.steps) {
+      if (s.op === "script" || s.op === "sketch") return "1.1";
+      for (const k of V11_STEP_FIELDS) if (s[k] !== undefined && s[k] !== null) return "1.1";
+    }
+  return "1.0";
+}
+
+/**
+ * El árbol tal como sale del cliente: si declara `1.0` y usa piezas de 1.1 se sube a `1.1` (el
+ * backend rechaza lo contrario con `requiere_optree_1_1`). Un árbol sin piezas nuevas no se toca; el
+ * backend vuelve a escribir la versión mínima al guardar, así que un 1.0 sigue byte a byte.
+ */
+export function withRequiredVersion(tree: OpTree): OpTree {
+  return tree.optree_schema_version === "1.0" && requiredVersion(tree) === "1.1" ? { ...tree, optree_schema_version: "1.1" } : tree;
 }

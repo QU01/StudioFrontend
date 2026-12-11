@@ -20,6 +20,8 @@
 //     también lleva el diff ÍNTEGRO calculado en el backend (`+ añadida` / `~ modificada`
 //     `antes → después` / `− eliminada`): su botón «Aceptar cambios» converge con el backend
 //     y nadie aprueba sin ver qué cambia (D-115, ADR 0004 §2).
+//   · `mesh_cfd` / `mesh_fem` / `fem_solve` (costosas): qué se malla o se resuelve, con qué
+//     materiales, apoyos y cargas, ANTES de gastar cómputo.
 //   · `kind` desconocido o payload ilegible ⇒ aviso: la dirección segura del fallo es la que
 //     produce MÁS lectura, nunca un hueco que parezca «no hay nada que revisar».
 //
@@ -32,17 +34,22 @@
 import type { ReactNode } from "react";
 import { useT, type Translate } from "@/lib/i18n";
 import { openInCad } from "@/stores/cadNavigation";
+import { CfdNativeHitlContent } from "./CfdNativeHitlContent";
 import { CommandDiff } from "./CommandDiff";
 
 /** Tools `cad_*` con diálogo propio (09-11 `_SELF_CONFIRMING_TOOLS`; 09-19 añade `cad_optree_edit`). */
-export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit"]);
+export const CAD_HITL_TOOLS = new Set(["cad_generator_create", "cad_script_propose", "cad_generator_run", "cad_from_run", "cad_optree_edit", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve", "cfd_native_solve"]);
 
-const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run"]);
+const COSTLY_TOOLS = new Set(["cad_generator_run", "cad_from_run", "mesh_cfd", "mesh_fem", "fem_solve", "cfd_solve", "cfd_native_solve"]);
 
 /** Etiqueta del botón de aprobación por tool (UI-SPEC §S6 / Copywriting «CTA — diálogos HITL»). */
 export function cadHitlApproveLabel(tool: string, t: Translate): string {
   if (tool === "cad_script_propose") return t("cad.hitl.saveScript");
   if (tool === "cad_optree_edit") return t("cad.diff.accept");
+  if (tool === "mesh_cfd" || tool === "mesh_fem") return t("cad.mesh.hitl.confirm");
+  if (tool === "fem_solve") return t("cad.solve.hitl.confirm");
+  if (tool === "cfd_native_solve") return t("cad.cfd.hitl.confirm");
+  if (tool === "cfd_solve") return t("cad.fluent.hitl.confirm");
   if (COSTLY_TOOLS.has(tool)) return t("cad.hitl.confirmGenerate");
   return t("cad.hitl.approve");
 }
@@ -351,6 +358,179 @@ function OpTreeEditContent({ p, t }: { p: Record<string, unknown>; t: Translate 
   );
 }
 
+// ── `mesh_cfd`: qué se va a mallar, cómo y en qué formatos (antes de gastar cómputo) ──
+
+function MeshContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const sm = asRecord(p.summary) ?? {};
+  const infl = asRecord(sm.inflation);
+  const outputs = Array.isArray(sm.outputs) ? sm.outputs.filter((o): o is string => typeof o === "string") : [];
+  const selections = Array.isArray(sm.named_selections) ? sm.named_selections.filter((o): o is string => typeof o === "string") : [];
+  const rows: [string, string][] = [
+    [t("cad.mesh.hitl.geometry"), asString(sm.geometry, "—")],
+    [t("cad.mesh.hitl.domain"), asString(sm.mode, "—") === "internal" ? t("cad.mesh.setup.internal") : t("cad.mesh.setup.external")],
+    [
+      t("cad.mesh.hitl.inflation"),
+      infl
+        ? t("cad.mesh.hitl.inflationLine", {
+            n: String(infl.layers ?? "—"),
+            g: String(infl.growth_rate ?? "—"),
+            first: String(infl.first_layer ?? "—"),
+          })
+        : t("cad.mesh.setup.off"),
+    ],
+    [t("cad.mesh.hitl.selections"), selections.length ? selections.join(", ") : t("cad.mesh.hitl.autoSelections")],
+    [t("cad.hitl.outputs"), outputs.map((o) => t(`cad.mesh.format.${o}`)).join(", ") || "—"],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <Body>{t("cad.mesh.hitl.body")}</Body>
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 3 }}>
+        {rows.map(([k, v]) => (
+          <span key={k} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", wordBreak: "break-all" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{k}: </span>
+            {v}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── `mesh_fem`: sólido, elemento, grupos y formatos (antes de gastar cómputo) ──
+
+function FemMeshContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const sm = asRecord(p.summary) ?? {};
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((o): o is string => typeof o === "string") : []);
+  const faceGroups = strings(sm.face_groups);
+  const bodyGroups = strings(sm.body_groups);
+  const rows: [string, string][] = [
+    [t("cad.mesh.hitl.geometry"), asString(sm.geometry, "—")],
+    [t("cad.mesh.fem.element"), asString(sm.element, "—")],
+    [t("cad.mesh.fem.bodies"), sm.conformal === false ? t("cad.mesh.fem.separate") : t("cad.mesh.fem.conformal")],
+    [t("cad.mesh.fem.faceGroups"), faceGroups.length ? faceGroups.join(", ") : "—"],
+    [t("cad.mesh.fem.bodyGroupsShort"), bodyGroups.length ? bodyGroups.join(", ") : t("cad.mesh.hitl.autoSelections")],
+    [t("cad.hitl.outputs"), `${strings(sm.outputs).map((o) => t(`cad.mesh.format.${o}`)).join(", ") || "—"} (${asString(sm.output_units, "m")})`],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <Body>{t("cad.mesh.fem.hitlBody")}</Body>
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 3 }}>
+        {rows.map(([k, v]) => (
+          <span key={k} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", wordBreak: "break-all" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{k}: </span>
+            {v}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── `fem_solve`: malla, análisis, materiales, apoyos y cargas (antes de resolver) ──
+
+function FemSolveContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const sm = asRecord(p.summary) ?? {};
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((o): o is string => typeof o === "string") : []);
+  const materials = Array.isArray(sm.materials)
+    ? sm.materials.map(asRecord).filter((r): r is Record<string, unknown> => r !== null)
+    : [];
+  const supports = strings(sm.supports);
+  const loads = strings(sm.loads);
+  const elements = asNumber(sm.elements);
+  const units = asString(sm.mesh_units);
+  const gravity = Array.isArray(sm.gravity) ? sm.gravity.map(asNumber) : null;
+  const rpm = asNumber(sm.rotation_rpm);
+  const warning = asString(sm.warning);
+  const rows: [string, string][] = [
+    [t("cad.solve.hitl.mesh"), `${asString(sm.mesh, "—")}${elements !== null ? ` · ${t("cad.solve.hitl.elements", { n: elements })}` : ""}${units ? ` · ${units}` : ""}`],
+    [t("cad.solve.hitl.analysis"), asString(sm.analysis) === "static" ? t("cad.solve.type_static") : asString(sm.analysis, "—")],
+    [t("cad.solve.hitl.solver"), asString(sm.solver, "auto")],
+  ];
+  if (gravity && gravity.every((g) => g !== null)) rows.push([t("cad.solve.hitl.gravity"), `[${gravity.join(", ")}] m/s²`]);
+  if (rpm !== null) rows.push([t("cad.solve.hitl.rotation"), `${rpm} rpm`]);
+  const list = (label: string, items: string[], empty: string) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <MonoLabel text={label} />
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 2 }}>
+        {items.length === 0 ? (
+          <span style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-dim)" }}>{empty}</span>
+        ) : (
+          items.map((it, i) => (
+            <span key={i} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+              {it}
+            </span>
+          ))
+        )}
+      </div>
+    </div>
+  );
+  const materialLines = materials.map((m) => {
+    // `*` (o sin cuerpos) = todos los cuerpos que no tengan otro material (contrato fem-solve/1.0).
+    const bodies = strings(m.bodies).map((b) => (b === "*" ? t("cad.solve.hitl.allBodies") : b));
+    return `${bodies.length ? bodies.join(", ") : t("cad.solve.hitl.allBodies")} → ${asString(m.material, "—")}`;
+  });
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <Body>{t("cad.solve.hitl.body")}</Body>
+      {warning ? <WarningNotice text={t("cad.solve.hitl.warning", { warning })} /> : null}
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 3 }}>
+        {rows.map(([k, v]) => (
+          <span key={k} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", wordBreak: "break-all" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{k}: </span>
+            {v}
+          </span>
+        ))}
+      </div>
+      {list(t("cad.solve.hitl.materials"), materialLines, "—")}
+      {list(t("cad.solve.hitl.supports"), supports, "—")}
+      {asString(sm.analysis) === "static" ? list(t("cad.solve.hitl.loads"), loads, t("cad.solve.hitl.noLoads")) : null}
+    </div>
+  );
+}
+
+// ── `cfd_solve`: malla, versión de Fluent, modelo, fluido y contornos (antes de arrancar Fluent) ──
+
+function CfdSolveContent({ p, t }: { p: Record<string, unknown>; t: Translate }) {
+  const sm = asRecord(p.summary) ?? {};
+  const cells = asNumber(sm.mesh_cells);
+  const mach = asNumber(sm.mach);
+  const dir = Array.isArray(sm.direction) ? sm.direction.map(asNumber).filter((v): v is number => v !== null) : [];
+  const zones = Array.isArray(sm.zones)
+    ? sm.zones.map(asRecord).filter((r): r is Record<string, unknown> => r !== null).map((z) => `${asString(z.name, "—")} (${asString(z.type, "—")})`)
+    : [];
+  const warnings = Array.isArray(sm.warnings) ? sm.warnings.filter((w): w is string => typeof w === "string") : [];
+  const model = asString(sm.model, "—");
+  const rows: [string, string][] = [
+    [t("cad.fluent.hitl.mesh"), `${asString(sm.mesh_run_id, "—")}${cells !== null ? ` · ${t("cad.fluent.hitl.cells", { n: cells })}` : ""} · ${asString(sm.mode, "—")}`],
+    [t("cad.fluent.hitl.version"), `Fluent ${asString(sm.fluent_version, "—")}${sm.student === true ? " Student" : ""}`],
+    [t("cad.fluent.model"), ["k-omega-sst", "k-epsilon-realizable", "laminar"].includes(model) ? t(`cad.fluent.model_${model}`) : model],
+    [t("cad.fluent.hitl.fluid"), asString(sm.fluid, "—")],
+    [t("cad.fluent.velocity"), `${asNumber(sm.velocity) ?? "—"}${mach !== null ? ` · Mach ${mach}` : ""}${dir.length === 3 ? ` · [${dir.join(", ")}]` : ""}`],
+    [t("cad.fluent.farfield"), asString(sm.farfield, "—")],
+    [t("cad.fluent.hitl.run"), t("cad.fluent.hitl.runValue", { it: asNumber(sm.iterations) ?? "—", np: asNumber(sm.processors) ?? "—" })],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <Body>{t("cad.fluent.hitl.body")}</Body>
+      {warnings.map((w) => <WarningNotice key={w} text={w} />)}
+      <div style={{ padding: "8px 12px", borderRadius: "var(--radius-sm)", background: "var(--surface-3)", display: "flex", flexDirection: "column", gap: 3 }}>
+        {rows.map(([k, v]) => (
+          <span key={k} style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)", wordBreak: "break-all" }}>
+            <span style={{ color: "var(--ink-dim)" }}>{k}: </span>
+            {v}
+          </span>
+        ))}
+      </div>
+      {zones.length ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <MonoLabel text={t("cad.fluent.hitl.zones")} />
+          <span style={{ fontFamily: MONO, fontSize: "12px", color: "var(--ink-primary)" }}>{zones.join(" · ")}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export interface CadHitlContentProps {
   tool: string;
   payload: unknown;
@@ -366,6 +546,11 @@ export function CadHitlContent({ tool, payload }: CadHitlContentProps): ReactNod
   if (kind === "script") return <ScriptContent p={p} t={t} />;
   if (kind === "cad_run" || kind === "cad_from_run") return <CostContent kind={kind} p={p} t={t} />;
   if (kind === "optree_edit") return <OpTreeEditContent p={p} t={t} />;
+  if (kind === "mesh_cfd") return <MeshContent p={p} t={t} />;
+  if (kind === "mesh_fem") return <FemMeshContent p={p} t={t} />;
+  if (kind === "fem_solve") return <FemSolveContent p={p} t={t} />;
+  if (kind === "cfd_native_solve") return <CfdNativeHitlContent payload={p} />;
+  if (kind === "cfd_solve") return <CfdSolveContent p={p} t={t} />;
   return <WarningNotice text={t("cad.hitl.unknownPayload", { kind })} />;
 }
 

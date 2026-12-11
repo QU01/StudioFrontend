@@ -155,7 +155,11 @@ export function Navbar({
           }}
         />
 
-        <div className="w-full h-full flex items-center justify-between pr-4">
+        {/* Hueco a la derecha para los botones de ventana de Windows (0 en navegador). */}
+        <div
+          className="w-full h-full flex items-center justify-between"
+          style={{ paddingRight: "calc(16px + var(--titlebar-controls-w))" }}
+        >
 
           {/* ── Left ── */}
           <div className="flex items-center h-full">

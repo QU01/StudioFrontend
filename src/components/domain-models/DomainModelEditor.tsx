@@ -26,7 +26,7 @@
 // Un modelo nuevo publica como siempre, sin diálogo. 409/422 cierran el diálogo y usan los paneles
 // de conflicto y validación de siempre.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -52,6 +52,7 @@ import { FidelityLadderForm } from "./FidelityLadderForm";
 import { type ResidualSpecEditable } from "./HooksCodePanel";
 import { HooksCodeLauncher } from "./HooksCodeLauncher";
 import { PublishReviewDialog } from "./PublishReviewDialog";
+import { STAGE_COLORS } from "@/components/pipeline/stages";
 
 /** ¿El modelo tiene alguna versión publicada (no retirada)? Decide si `Publicar` pasa por revisión. */
 async function modelHasPublishedVersion(name: string): Promise<boolean> {
@@ -73,12 +74,18 @@ type EditorState = "pristine" | "dirty" | "validating" | "invalid" | "saved";
 
 // ── Section colapsable ligera (shadcn collapsible no está instalado; token-clean) ──
 function Section({
+  id,
+  tone,
   title,
   eyebrow,
   defaultOpen = true,
   readOnly = false,
   children,
 }: {
+  /** Ancla de la franja de secciones. */
+  id?: string;
+  /** Color de etapa del punto junto al título (el mismo que en la franja). */
+  tone?: string;
   title: string;
   eyebrow?: string;
   defaultOpen?: boolean;
@@ -89,7 +96,8 @@ function Section({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div
-      className="rounded-xl overflow-hidden"
+      id={id}
+      className="rounded-[14px] overflow-hidden scroll-mt-4"
       style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
     >
       <button
@@ -103,6 +111,9 @@ function Section({
         ) : (
           <ChevronRight size={15} style={{ color: "var(--ink-dim)" }} />
         )}
+        {tone ? (
+          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: tone }} />
+        ) : null}
         <span
           className="text-[length:var(--text-lg)] font-semibold"
           style={{ fontFamily: "var(--quasar-font-sans)", color: "var(--ink-primary)" }}
@@ -151,15 +162,57 @@ const monoInputStyle: React.CSSProperties = {
   fontFamily: "var(--quasar-font-mono)",
 };
 
+/** Orden y color de las secciones del spec (colores de etapa de Pipelines, UI-SPEC R-6). */
+const SPEC_SECTIONS = [
+  { id: "core", tone: STAGE_COLORS.model },
+  { id: "theta", tone: STAGE_COLORS.data },
+  { id: "qois", tone: STAGE_COLORS.results },
+  { id: "constraints", tone: STAGE_COLORS.physics },
+  { id: "envelope", tone: STAGE_COLORS.data },
+  { id: "ladder", tone: STAGE_COLORS.model },
+  { id: "ml", tone: STAGE_COLORS.prepare },
+  { id: "hooks", tone: STAGE_COLORS.advanced },
+] as const;
+type SpecSectionId = (typeof SPEC_SECTIONS)[number]["id"];
+const toneOf = (id: SpecSectionId) => SPEC_SECTIONS.find((s) => s.id === id)?.tone;
+
+const DEFAULT_ML: MLDefaults = { surrogate_family: "deep_ensemble", ensemble_k: 5, backend: "core" };
+
 function residualToEditable(spec: DomainModelSpec): ResidualSpecEditable {
-  const rs = spec.residual_spec as { terms?: unknown[] } | null | undefined;
+  const rs = spec.residual_spec as { terms?: unknown[]; origin?: unknown; data_loss?: unknown } | null | undefined;
   const terms = Array.isArray(rs?.terms) ? (rs!.terms as ResidualSpecEditable["terms"]) : [];
-  return { terms };
+  return {
+    terms,
+    origin: typeof rs?.origin === "string" ? rs.origin : undefined,
+    data_loss: typeof rs?.data_loss === "string" ? rs.data_loss : undefined,
+  };
 }
 
+/** Lleva los términos del editor a la forma de `ResidualSpec` del backend: cada término con
+ *  `name` y EXACTAMENTE uno de `template` (plantilla real) o `fn_src` (código). Conserva
+ *  `origin` para que un residual de QUO pase el gate físico al publicar; el estado de
+ *  verificación NO se envía (lo decide el servidor). */
 function editableToResidual(ed: ResidualSpecEditable): Record<string, unknown> | null {
-  if (ed.terms.length === 0) return null;
-  return { terms: ed.terms };
+  const terms = ed.terms
+    .map((term, i) => {
+      const tpl = (term.template ?? "").trim();
+      const code = (term.fn_src ?? "").trim();
+      const useTemplate = tpl !== "" && tpl !== "custom";
+      if (!useTemplate && code === "") return null;
+      return {
+        name: (term.name ?? "").trim() || `termino_${i + 1}`,
+        weight: term.weight,
+        kind: term.kind,
+        ...(useTemplate ? { template: tpl } : { fn_src: term.fn_src }),
+      };
+    })
+    .filter((t): t is NonNullable<typeof t> => t !== null);
+  if (terms.length === 0) return null;
+  return {
+    terms,
+    ...(ed.data_loss ? { data_loss: ed.data_loss } : {}),
+    ...(ed.origin ? { origin: ed.origin } : {}),
+  };
 }
 
 export function DomainModelEditor({
@@ -173,6 +226,8 @@ export function DomainModelEditor({
     residualToEditable(initialSpec),
   );
   const [version, setVersion] = useState(initialVersion);
+  // Prefijo de las anclas de sección (la franja salta a `${anchor}-${id}`).
+  const anchor = useId();
   const [state, setState] = useState<EditorState>("pristine");
   const [errors, setErrors] = useState<ValidationError[]>([]);
   const [conflict, setConflict] = useState<DomainModelFailure | null>(null);
@@ -314,11 +369,14 @@ export function DomainModelEditor({
 
   const validating = state === "validating";
 
+  // Specs antiguos del registro pueden no traer ml_defaults: se editan sobre los del esqueleto.
+  const ml: MLDefaults = spec.ml_defaults ?? DEFAULT_ML;
+
   return (
     <div className="flex flex-col gap-6">
       {/* Barra superior: estado + semver + Guardar (único primary eléctrico) */}
       <div
-        className="flex items-center gap-3 flex-wrap rounded-xl px-4 py-3"
+        className="flex items-center gap-3 flex-wrap rounded-[14px] px-4 py-3"
         style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
       >
         <div className="flex items-center gap-2">
@@ -386,6 +444,27 @@ export function DomainModelEditor({
           </button>
         </div>
       </div>
+
+      {/* Franja de secciones (patrón Pipelines): un punto de color por sección y salto directo. */}
+      <nav aria-label={t("domainModels.layout.sectionsLabel")} className="flex flex-wrap items-center gap-1.5">
+        {SPEC_SECTIONS.map((section, i) => (
+          <span key={section.id} className="contents">
+            {i > 0 ? <span aria-hidden="true" className="h-px w-3 bg-[#2E3846]" /> : null}
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById(`${anchor}-${section.id}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+              className="inline-flex h-9 items-center gap-2 rounded-[10px] border border-[var(--border)] px-3 text-[13px] text-[var(--ink-muted)] hover:bg-[var(--surface-3)] hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--electric)]"
+            >
+              <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: section.tone }} />
+              {t(`domainModels.layout.sections.${section.id}`)}
+            </button>
+          </span>
+        ))}
+      </nav>
 
       {/* Generación con QUO: el borrador llega INERTE y sólo carga estado del
           editor. La versión la elige el usuario y el guardado sigue siendo el
@@ -462,6 +541,8 @@ export function DomainModelEditor({
         <div className="flex flex-col gap-4">
           {/* Dominio + descripción */}
           <Section
+            id={`${anchor}-core`}
+            tone={toneOf("core")}
             title={t("domainModels.editor.sections.core.title")}
             eyebrow={t("domainModels.editor.sections.core.eyebrow")}
           >
@@ -506,6 +587,8 @@ export function DomainModelEditor({
 
           {/* θ */}
           <Section
+            id={`${anchor}-theta`}
+            tone={toneOf("theta")}
             title={t("domainModels.editor.sections.theta.title")}
             eyebrow={t("domainModels.editor.sections.theta.eyebrow")}
             readOnly={phyDerived}
@@ -591,7 +674,12 @@ export function DomainModelEditor({
           </Section>
 
           {/* QoIs */}
-          <Section title={t("domainModels.editor.sections.qois.title")} readOnly={phyDerived}>
+          <Section
+            id={`${anchor}-qois`}
+            tone={toneOf("qois")}
+            title={t("domainModels.editor.sections.qois.title")}
+            readOnly={phyDerived}
+          >
             <SectionHelp>{t("domainModels.editor.sections.qois.help")}</SectionHelp>
             <div
               className="flex items-center gap-2 text-[length:var(--text-xs)] uppercase"
@@ -658,6 +746,8 @@ export function DomainModelEditor({
 
           {/* Restricciones graduadas */}
           <Section
+            id={`${anchor}-constraints`}
+            tone={toneOf("constraints")}
             title={t("domainModels.editor.sections.constraints.title")}
             eyebrow={t("domainModels.editor.sections.constraints.eyebrow")}
             readOnly={phyDerived}
@@ -693,6 +783,8 @@ export function DomainModelEditor({
 
           {/* Envelope (read-only derivado de los bounds de θ) */}
           <Section
+            id={`${anchor}-envelope`}
+            tone={toneOf("envelope")}
             title={t("domainModels.editor.sections.envelope.title")}
             eyebrow={t("domainModels.editor.sections.envelope.eyebrow")}
             defaultOpen={false}
@@ -716,6 +808,8 @@ export function DomainModelEditor({
 
           {/* Escalera de fidelidad */}
           <Section
+            id={`${anchor}-ladder`}
+            tone={toneOf("ladder")}
             title={t("domainModels.editor.sections.ladder.title")}
             eyebrow={t("domainModels.editor.sections.ladder.eyebrow")}
             readOnly={phyDerived}
@@ -729,6 +823,8 @@ export function DomainModelEditor({
 
           {/* Configuración ML — defaults del Modelo de Dominio (D-50) */}
           <Section
+            id={`${anchor}-ml`}
+            tone={toneOf("ml")}
             title={t("domainModels.editor.sections.ml.title")}
             eyebrow={t("domainModels.editor.sections.ml.eyebrow")}
           >
@@ -746,11 +842,11 @@ export function DomainModelEditor({
                   surrogate_family
                 </label>
                 <select
-                  value={spec.ml_defaults.surrogate_family}
+                  value={ml.surrogate_family}
                   onChange={(e) =>
                     patchSpec({
                       ml_defaults: {
-                        ...spec.ml_defaults,
+                        ...ml,
                         surrogate_family: e.target.value as MLDefaults["surrogate_family"],
                       },
                     })
@@ -776,11 +872,11 @@ export function DomainModelEditor({
                 <input
                   type="number"
                   min={1}
-                  value={spec.ml_defaults.ensemble_k}
+                  value={ml.ensemble_k}
                   onChange={(e) =>
                     patchSpec({
                       ml_defaults: {
-                        ...spec.ml_defaults,
+                        ...ml,
                         ensemble_k: Number(e.target.value),
                       },
                     })
@@ -801,11 +897,11 @@ export function DomainModelEditor({
                   backend
                 </label>
                 <select
-                  value={spec.ml_defaults.backend}
+                  value={ml.backend}
                   onChange={(e) =>
                     patchSpec({
                       ml_defaults: {
-                        ...spec.ml_defaults,
+                        ...ml,
                         backend: e.target.value as MLDefaults["backend"],
                       },
                     })
@@ -822,7 +918,7 @@ export function DomainModelEditor({
         </div>
 
         {/* ── Columna derecha: hooks Python (resumen + editor en modal) ── */}
-        <div className="xl:sticky xl:top-4">
+        <div id={`${anchor}-hooks`} className="scroll-mt-4 xl:sticky xl:top-4">
           <HooksCodeLauncher
             forwardSrc={spec.forward_src}
             onForwardChange={(src) => patchSpec({ forward_src: src })}

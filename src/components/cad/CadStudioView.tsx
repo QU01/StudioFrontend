@@ -18,6 +18,12 @@
 //   · from_node ⇒ análogo con `origin.kind = "from_node"` («nodo {id} (exploratorio)»).
 // La resolución es asíncrona: el estado React se escribe sólo tras cada `await` (nunca en
 // el cuerpo de un efecto). Todo copy por `t` bajo `cad.studio.*` (D-162).
+//
+// Mallar y simular un borrador son etapas del propio editor («Diseño · Mallado · Simulación»,
+// `MeshStudio` embebido): `mesh_new` con `draftId` abre el editor en Mallado. La tercera vista
+// `mesh` (`MeshStudio` suelto) queda para lo que no nace de un borrador: `mesh` abre una corrida
+// (pestaña «Mallado» o la que lanzó QUO con `mesh_cfd`/`mesh_fem`) y `mesh_new` con
+// `geometryPath` malla una geometría del workspace. «Volver» regresa al inicio.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CadDraft, CadParamSpec, CreateCadDraftBody } from "@/lib/cadGenerators";
@@ -32,14 +38,23 @@ import { useCadNavigation, type CadOpenTarget } from "@/stores/cadNavigation";
 import { Notice, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { useCadBackend } from "./BackendStatusBadge";
-import { CadEditor, type CadEditorOpenedFrom } from "./CadEditor";
+import { CadEditor, type CadEditorOpenedFrom, type CadEditorStage } from "./CadEditor";
 import { CadHome, type CadHomeTab } from "./CadHome";
+import { TurboWorkspace } from "./cfd/TurboWorkspace";
+import { CfxWorkspace } from "./cfd/CfxWorkspace";
+import { MeshStudio, type MeshStudioTarget } from "./mesh/MeshStudio";
 
 export interface CadStudioViewProps {
   active: boolean;
 }
 
-type View = "home" | "editor";
+type View = "home" | "editor" | "mesh" | "turbo";
+
+interface MeshState {
+  target: MeshStudioTarget;
+  /** Remonta `MeshStudio` en cada apertura (cada destino arranca con su propio formulario). */
+  key: number;
+}
 
 /** De dónde nace el borrador abierto — decide el `Notice info` de la cabecera del editor. */
 type OpenedFrom = CadEditorOpenedFrom | null;
@@ -47,6 +62,7 @@ type OpenedFrom = CadEditorOpenedFrom | null;
 interface EditorState {
   draft: CadDraft;
   openedFrom: OpenedFrom;
+  stage: CadEditorStage;
 }
 
 /** Sobrescribe los `default` de la spec con los valores del candidato (θ resuelto). */
@@ -77,6 +93,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   const [homeTab, setHomeTab] = useState<CadHomeTab | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [turbo, setTurbo] = useState<{caseId?: string; runId?: string; engine?: "multall" | "cfx"; cfxSourceId?: string; cfxRunId?: string}>({});
+  const [mesh, setMesh] = useState<MeshState | null>(null);
   /** Apertura en curso (`pendingOpen` o «Nuevo diseño») y su error, si lo hubo. */
   const [opening, setOpening] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -84,8 +102,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   });
   const openSeq = useRef(0);
 
-  const openEditor = useCallback((draft: CadDraft, openedFrom: OpenedFrom) => {
-    setEditor({ draft, openedFrom });
+  const openEditor = useCallback((draft: CadDraft, openedFrom: OpenedFrom, stage: CadEditorStage = "design") => {
+    setEditor({ draft, openedFrom, stage });
     setView("editor");
     setOpening({ busy: false, error: null });
     setRefreshKey((k) => k + 1);
@@ -96,8 +114,16 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     async (target: CadOpenTarget) => {
       const seq = ++openSeq.current;
       const stale = () => seq !== openSeq.current;
+      if (target.kind === "cfd_turbo") { setTurbo(target); setView("turbo"); setOpening({busy: false, error: null}); return; }
       if (target.kind === "home") {
         setView("home");
+        setOpening({ busy: false, error: null });
+        return;
+      }
+      if (target.kind === "mesh" || (target.kind === "mesh_new" && !target.draftId)) {
+        setMesh((m) => ({ target, key: (m?.key ?? 0) + 1 }));
+        setHomeTab("meshes");
+        setView("mesh");
         setOpening({ busy: false, error: null });
         return;
       }
@@ -107,11 +133,12 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         setOpening({ busy: false, error: message });
       };
       try {
-        if (target.kind === "draft") {
-          const draft = await getCadDraft(target.draftId);
+        if (target.kind === "draft" || target.kind === "mesh_new") {
+          const id = target.draftId ?? "";
+          const draft = await getCadDraft(id);
           if (stale()) return;
-          if (!draft) return fail(t("cad.studio.draftNotFound", { id: target.draftId }));
-          return openEditor(draft, null);
+          if (!draft) return fail(t("cad.studio.draftNotFound", { id }));
+          return openEditor(draft, null, target.kind === "mesh_new" ? "mesh" : "design");
         }
         if (target.kind === "generator") {
           const out = await openGeneratorAsDraft(target.ref);
@@ -202,6 +229,20 @@ export function CadStudioView({ active }: CadStudioViewProps) {
     setRefreshKey((k) => k + 1);
   }, []);
 
+  if (view === "turbo" && turbo.engine === "cfx") return <CfxWorkspace key={`cfx:${turbo.cfxSourceId}:${turbo.cfxRunId}`} onBack={backHome} initialSource={turbo.cfxSourceId} initialRun={turbo.cfxRunId} />;
+  if (view === "turbo") return <TurboWorkspace key={`${turbo.caseId}:${turbo.runId}`} part={null} onBack={backHome} initialCase={turbo.caseId} initialRun={turbo.runId} />;
+
+  if (view === "mesh" && mesh) {
+    return (
+      <MeshStudio
+        key={mesh.key}
+        active={active}
+        target={mesh.target}
+        onBack={backHome}
+      />
+    );
+  }
+
   if (view === "editor" && editor) {
     return (
       <CadEditor
@@ -212,6 +253,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         backend={backend}
         openedFrom={editor.openedFrom}
         onBack={backHome}
+        initialStage={editor.stage}
       />
     );
   }
@@ -237,6 +279,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
         onOpenDraft={(draftId) => void openTarget({ kind: "draft", draftId })}
         onNewDraft={() => void newDraft()}
         onOpenGenerator={(ref) => void openTarget({ kind: "generator", ref })}
+        onOpenMeshRun={(runId) => void openTarget({ kind: "mesh", runId })}
+        onNewMesh={(geometryPath) => void openTarget({ kind: "mesh_new", geometryPath })}
         refreshKey={refreshKey}
       />
     </div>

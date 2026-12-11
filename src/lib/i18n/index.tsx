@@ -4,8 +4,8 @@
 //
 // D-21: the app is a static export (`output: "export"`) with no router, so the
 // locale cannot live in a route segment and cannot be resolved by middleware.
-// It lives in React context, is persisted in `localStorage`, and defaults to
-// English.
+// It lives in React context and is persisted in `localStorage`. The app defaults
+// to Spanish; standalone providers keep English for existing callers.
 
 import {
   createContext,
@@ -21,6 +21,8 @@ import { en } from "./en";
 import { es } from "./es";
 
 export type Locale = "en" | "es";
+
+export const APP_DEFAULT_LOCALE: Locale = "es";
 
 export const LOCALES: Locale[] = ["en", "es"];
 
@@ -82,24 +84,31 @@ export function translate(
 
 /**
  * The locale the user chose, read from `localStorage` (the same key `LocaleProvider`
- * persists). Outside the browser, or with storage blocked, it is the default `en`.
+ * persists). Without a saved choice the browser uses the app default; Node
+ * callers keep English. Blocked storage also falls back to the app default.
  */
 export function readStoredLocale(): Locale {
   try {
     if (typeof window === "undefined") return "en";
     const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    return isLocale(stored) ? stored : "en";
+    return isLocale(stored) ? stored : APP_DEFAULT_LOCALE;
   } catch {
-    return "en";
+    return APP_DEFAULT_LOCALE;
   }
 }
 
-export function LocaleProvider({ children }: { children: ReactNode }) {
+export function LocaleProvider({
+  children,
+  defaultLocale = "en",
+}: {
+  children: ReactNode;
+  defaultLocale?: Locale;
+}) {
   // The initial render MUST be the static default. Reading `localStorage`
   // during render would desynchronise the prerendered HTML from the first
   // client render (this is the same reason `NeuralNetView` is loaded with
   // `ssr: false` in `page.tsx`).
-  const [locale, setLocaleState] = useState<Locale>("en");
+  const [locale, setLocaleState] = useState<Locale>(defaultLocale);
 
   useEffect(() => {
     let alive = true;
@@ -120,13 +129,13 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
         setLocaleState(stored);
         document.documentElement.lang = stored;
       } else {
-        document.documentElement.lang = "en";
+        document.documentElement.lang = defaultLocale;
       }
     });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [defaultLocale]);
 
   const setLocale = useCallback((next: Locale) => {
     if (!isLocale(next)) return;

@@ -15,12 +15,14 @@
 //   · Copy por `t` bajo `cad.export.*` (D-162). Kit `components/phy/ui` (sin primitivas nuevas).
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { Download, FileBox } from "lucide-react";
+import { Download, FileBox, MousePointerClick } from "lucide-react";
 import type { CadEstimate, CadRunStatus } from "@/lib/cadGenerators";
 import { cadArtifactFilename, cadRunArtifactUrl, exportCadDraft, getCadEstimate, getCadRun } from "@/lib/cadGenerators";
+import { retentionReasonText } from "@/lib/geometry";
 import { Badge, Notice, ProgressBar, SectionTitle, inputStyle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { CadDownloadButton } from "./CadArtifactDownload";
+import type { CadMeshIndexEntry } from "./CadViewer";
 
 export interface ExportCadDialogProps {
   open: boolean;
@@ -28,8 +30,14 @@ export interface ExportCadDialogProps {
   /** `capabilities` del manifest del worker (minúsculas): decide DXF/SVG. */
   capabilities: string[];
   onClose: () => void;
+  /** Caras planas elegidas en el visor para el DXF (entradas del `mesh_index.json` del preview). */
+  dxfFaces?: CadMeshIndexEntry[];
+  /** Cierra el diálogo (sin desmontarlo) y abre la selección de caras en el visor; `undefined` ⇒ no hay preview que pinchar. */
+  onPickDxfFaces?: () => void;
+  onClearDxfFaces?: () => void;
 }
 
+const NO_FACES: CadMeshIndexEntry[] = [];
 const POLL_MS = 2000;
 const DEFAULT_TOLERANCE = "0.01";
 const MIN_TOLERANCE = 0.005;
@@ -78,10 +86,12 @@ function fmtSize(bytes: number | null | undefined): string | null {
 
 type Phase = { kind: "idle" } | { kind: "running"; invocationId: string; startedAt: number } | { kind: "done"; run: CadRunStatus } | { kind: "lost"; invocationId: string };
 
-export function ExportCadDialog({ open, draftId, capabilities, onClose }: ExportCadDialogProps) {
+export function ExportCadDialog({ open, draftId, capabilities, onClose, dxfFaces = NO_FACES, onPickDxfFaces, onClearDxfFaces }: ExportCadDialogProps) {
   const t = useT();
   const declared = new Set(capabilities.map((c) => c.toLowerCase()));
-  const [optional, setOptional] = useState<Record<OptionalFormat, boolean>>({ dxf: false, svg: false });
+  const [optional, setOptional] = useState<Record<OptionalFormat, boolean>>({ dxf: dxfFaces.length > 0, svg: false });
+  // El DXF es la sección del workplane salvo que se elijan caras (el diálogo sigue montado mientras se eligen).
+  const [dxfMode, setDxfMode] = useState<"section" | "faces">(dxfFaces.length > 0 ? "faces" : "section");
   const [toleranceRaw, setToleranceRaw] = useState(DEFAULT_TOLERANCE);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -91,6 +101,8 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
   const outputsKey = outputs.join(",");
   const tolerance = Number(toleranceRaw);
   const toleranceOk = Number.isFinite(tolerance) && tolerance >= MIN_TOLERANCE;
+  const dxfByFaces = outputs.includes("dxf") && dxfMode === "faces";
+  const dxfFacesOk = !dxfByFaces || dxfFaces.length > 0;
 
   // Estimación previa (D-107): se recalcula al abrir y al cambiar los formatos; nunca setState síncrono.
   const [estimated, setEstimated] = useState<{ key: string; est: CadEstimate | null } | null>(null);
@@ -146,9 +158,10 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
   if (!open) return null;
 
   const confirm = () => {
-    if (!toleranceOk) return;
+    if (!toleranceOk || !dxfFacesOk) return;
     setLaunchError(null);
-    void exportCadDraft(draftId, { outputs, tolerance_mm: tolerance }).then((out) => {
+    const dxf_faces = dxfByFaces ? dxfFaces.map((f) => ({ face: f.face, center: f.center, area: f.area })) : null;
+    void exportCadDraft(draftId, { outputs, tolerance_mm: tolerance, dxf_faces }).then((out) => {
       if ("ok" in out) {
         setElapsedS(0);
         setPhase({ kind: "running", invocationId: out.invocation_id, startedAt: Date.now() });
@@ -165,6 +178,11 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
   const artifacts = run?.artifacts ?? [];
   const runError = run?.error && typeof run.error === "object" ? run.error : null;
   const stderr = runError && typeof runError.stderr_tail === "string" && runError.stderr_tail ? runError.stderr_tail : null;
+  // Un formato que falla en el worker no tumba los demás: su motivo viaja en `cad.export_errors`.
+  const exportErrorsRaw = run?.cad?.export_errors;
+  const exportErrors = Array.isArray(exportErrorsRaw)
+    ? (exportErrorsRaw as { kind?: string; code?: string; message?: string }[]).filter((e) => e.kind !== "preview")
+    : [];
 
   return (
     <div
@@ -213,6 +231,49 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
               })}
             </fieldset>
 
+            {outputs.includes("dxf") ? (
+              <fieldset className="flex flex-col gap-2" style={{ border: "none", margin: 0, padding: 0 }}>
+                <legend style={labelStyle}>{t("cad.export.dxfContent")}</legend>
+                <label className="flex items-center gap-3" style={checkboxLabel}>
+                  <input type="radio" name="cad-export-dxf" checked={dxfMode === "section"} onChange={() => setDxfMode("section")} />
+                  <span>{t("cad.export.dxfSection")}</span>
+                </label>
+                <label className="flex items-center gap-3" style={checkboxLabel}>
+                  <input type="radio" name="cad-export-dxf" checked={dxfMode === "faces"} onChange={() => setDxfMode("faces")} />
+                  <span>{t("cad.export.dxfFaces", { n: dxfFaces.length })}</span>
+                </label>
+                {dxfMode === "faces" ? (
+                  <div className="flex flex-col gap-2" style={{ paddingLeft: "28px" }}>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={onPickDxfFaces}
+                        disabled={!onPickDxfFaces}
+                        title={onPickDxfFaces ? undefined : t("cad.export.dxfPickUnavailable")}
+                        className={ghostButtonClass}
+                        style={ghostButtonStyle}
+                      >
+                        <MousePointerClick size={14} aria-hidden="true" />
+                        {t("cad.export.dxfPick")}
+                      </button>
+                      {dxfFaces.length > 0 && onClearDxfFaces ? (
+                        <button type="button" onClick={onClearDxfFaces} className={ghostButtonClass} style={ghostButtonStyle}>
+                          {t("cad.export.dxfClear")}
+                        </button>
+                      ) : null}
+                    </div>
+                    {!onPickDxfFaces ? (
+                      <span style={{ ...monoStyle, fontSize: "12px", color: "var(--warning)" }}>{t("cad.export.dxfPickUnavailable")}</span>
+                    ) : dxfFaces.length === 0 ? (
+                      <span style={{ ...monoStyle, fontSize: "12px", color: "var(--error)" }}>{t("cad.export.dxfNoFaces")}</span>
+                    ) : (
+                      <span style={{ ...labelStyle, textTransform: "none", letterSpacing: 0 }}>{t("cad.export.dxfFacesNote")}</span>
+                    )}
+                  </div>
+                ) : null}
+              </fieldset>
+            ) : null}
+
             <div className="flex flex-col gap-1">
               <label htmlFor="cad-export-tolerance" style={labelStyle}>
                 {t("cad.export.tolerance")}
@@ -250,7 +311,7 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
               <button type="button" onClick={onClose} className={ghostButtonClass} style={ghostButtonStyle}>
                 {t("cad.common.cancel")}
               </button>
-              <button type="button" onClick={confirm} disabled={!toleranceOk} className={`${ghostButtonClass} px-4`} style={ctaStyle}>
+              <button type="button" onClick={confirm} disabled={!toleranceOk || !dxfFacesOk} className={`${ghostButtonClass} px-4`} style={ctaStyle}>
                 {t("cad.export.cta")}
               </button>
             </div>
@@ -293,7 +354,7 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
               <span style={{ ...monoStyle, fontSize: "12px", color: "var(--ink-dim)" }}>{t("cad.export.invocation", { id: run.invocation_id })}</span>
             </div>
 
-            {run.retained && run.reason ? <Notice tone="err">{t("cad.export.retainedBody", { reason: run.reason })}</Notice> : null}
+            {run.retained && retentionReasonText(run.reason) ? <Notice tone="err">{t("cad.export.retainedBody", { reason: retentionReasonText(run.reason) ?? "" })}</Notice> : null}
             {run.status === "error" && runError ? (
               <Notice tone="err">
                 {t("cad.export.failed", { code: runError.code ?? "error", message: runError.message ?? "" })}
@@ -306,6 +367,15 @@ export function ExportCadDialog({ open, draftId, capabilities, onClose }: Export
                     </pre>
                   </>
                 ) : null}
+              </Notice>
+            ) : null}
+
+            {exportErrors.length > 0 ? (
+              <Notice tone="err">
+                <span style={labelStyle}>{t("cad.export.formatErrors")}</span>
+                {exportErrors.map((e, i) => (
+                  <span key={i}>{`\n${(e.kind ?? "?").toUpperCase()} · ${e.code ?? "error"} — ${e.message ?? ""}`}</span>
+                ))}
               </Notice>
             ) : null}
 

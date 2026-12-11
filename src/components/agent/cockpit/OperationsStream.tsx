@@ -7,14 +7,15 @@ import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
 // La MISMA lista de estados terminales que usa el reductor del store: con la
 // condición copiada a mano aquí, un estado nuevo del backend dejaría la entrada
 // "en curso" para siempre en el stream y terminada en el mini-panel.
-import { TERMINAL_RUN_STATUSES, useAgentStream } from "@/stores/agentStream";
+import { TERMINAL_RUN_STATUSES, toolOutcome, useAgentStream } from "@/stores/agentStream";
 import { AgentMarkdown } from "../AgentMarkdown";
 import { VisualizationArtifact, parseVisualizationSpec } from "../VisualizationArtifact";
-import { PipelineArtifact, parseAgentPipelineGraph } from "../PipelineArtifact";
+import { PipelineArtifact, parsePipelineArtifact } from "../PipelineArtifact";
 import { AttachmentTypeIcon } from "../AttachmentBar";
 import { PlanConfirmCard } from "./PlanConfirmCard";
 import { VerdictCard } from "./VerdictCard";
 import { HitlCard } from "./HitlCard";
+import { PIPELINE_SAVE_TOOL, PipelineSaveConflictNotice } from "./PipelineSaveHitlContent";
 import { PendingConfirmCard } from "./PendingConfirmCard";
 import { TaskCard } from "./TaskCard";
 import { TaskNotice } from "./TaskNotice";
@@ -26,6 +27,11 @@ import { SpecArtifact, parsearSpecResult } from "./SpecArtifact";
 import { DashboardArtifact, parseDashboardArtifact } from "../DashboardArtifact";
 import { parsearResultado } from "./StructuredValue";
 import { AgentTag, Diamond, agentMeta, isUserAgent } from "../agentMeta";
+import { MeshRunChip, meshRunIdFrom } from "@/components/cad/mesh/MeshRunChip";
+import { CfdNativeRunChip, nativeRunIdFrom } from "@/components/cad/cfd/CfdNativeRunChip";
+import { humanizeToolName, isFlatInput, summarizeToolInput, toolVisual } from "./toolVisuals";
+import { CadPreviewArtifact, StepRunArtifact, parseCadPreview, parseStepRun } from "./ToolArtifacts";
+import { shortTaskId } from "@/lib/agentTasks";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string, t: Translate): string {
@@ -91,12 +97,16 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
   // Volcarlo en el <pre> del resultado enseñaba kilobytes de base64 en vez del gráfico:
   // el artefacto de esa tool ES la figura, así que se pinta como figura.
   const vizSpec = parseVisualizationSpec(entry.output);
-  // El pipeline que arma `run_pipeline_graph` sólo vivía en el JSON de los args, plegado
-  // bajo "Args": se ejecutaba y no quedaba nada que mirar ni que guardar. Se pinta como
-  // artefacto, con su cadena de nodos y la decisión de guardarlo.
-  const pipelineGraph =
-    entry.tool === "run_pipeline_graph" && entry.status === "done"
-      ? parseAgentPipelineGraph(entry.input)
+  // El pipeline que QUO crea o abre se pinta como artefacto a partir del RESULTADO de la tool con
+  // éxito de dominio (su doc_id), nunca de sus argumentos ni del estado «done» del transporte.
+  const pipelineArtifact =
+    entry.status === "done"
+      ? parsePipelineArtifact(
+          entry.tool,
+          entry.input,
+          entry.output,
+          entry.outcome ?? toolOutcome(entry.tool, entry.output, false),
+        )
       : null;
   // `compile_spec`/`propose_domain_model` devuelven el spec candidato INERTE que el humano
   // tiene que leer antes de confirmar nada. Volcado en el <pre> era una línea de miles de
@@ -106,6 +116,18 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
   // dashboard INERTE — se pinta con vista previa viva y el botón que lo aplica (el humano
   // decide, como con el pipeline).
   const dashboardArtifact = entry.status === "done" ? parseDashboardArtifact(entry.tool, entry.output) : null;
+  // Mallado CFD: la corrida que lanzó o consultó QUO, con su estado real y «Abrir en CAD».
+  const nativeRunId = entry.status === "done" ? nativeRunIdFrom(entry.tool, entry.output) : null;
+  const meshRunId = entry.status === "done" ? meshRunIdFrom(entry.tool, entry.output) : null;
+  // CAD: la miniatura del preview (con visor 3D a demanda) y el STEP de una corrida en un visor
+  // Three.js dentro del chat — el resultado se VE, no se lee en JSON.
+  const cadPreview = entry.status === "done" ? parseCadPreview(entry.tool, entry.output) : null;
+  const stepRun = entry.status === "done" ? parseStepRun(entry.tool, entry.output) : null;
+  const visual = toolVisual(entry.tool);
+  const etiqueta = humanizeToolName(entry.tool);
+  const resumen = summarizeToolInput(entry.tool, entry.input);
+  const fallida = entry.status === "error" || entry.outcome === "failed" || entry.outcome === "rejected";
+  const IconoFamilia = visual.Icon;
   // El resto de resultados estructurados (JSON) se indentan en el panel de auditoría en
   // vez de salir en una sola línea.
   const resultadoJson = entry.output ? parsearResultado(entry.output) : null;
@@ -119,8 +141,8 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
     <PlugZap size={13} style={{ color: "var(--warning)" }} />
   ) : entry.status === "running" ? (
     <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
-  ) : entry.status === "error" ? (
-    <XCircle size={13} style={{ color: "var(--error)" }} />
+  ) : fallida ? (
+    <XCircle size={13} style={{ color: entry.outcome === "rejected" ? "var(--warning)" : "var(--error)" }} />
   ) : (
     <CheckCircle size={13} style={{ color: "var(--success)" }} />
   );
@@ -159,23 +181,61 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
         }}
       >
         {dot}
-        <AgentLabel agent={entry.agent} />
-        {/* Nombre de tool: mono 12 electric. Estaba en 13px — fuera del contrato
-            tipográfico (12/14/16/20 + la excepción de 11 en metadatos mono), y el
-            UI-SPEC §Typography mapea los ids/tools a Label 12. E2. */}
+        {/* Familia de la tool: icono en pastilla teñida con su color (CAD, CFD, FEM, red…). */}
         <span
+          aria-hidden="true"
           style={{
-            fontFamily: "var(--quasar-font-mono)",
-            fontSize: "11.5px",
-            color: "var(--ink-primary)",
-            background: "#1A222C",
-            padding: "1px 6px",
-            borderRadius: 5,
+            width: 22,
+            height: 22,
+            flexShrink: 0,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 6,
+            background: `color-mix(in oklch, ${visual.color} 16%, transparent)`,
+            border: `1px solid color-mix(in oklch, ${visual.color} 30%, transparent)`,
+          }}
+        >
+          <IconoFamilia size={13} strokeWidth={2} style={{ color: visual.color }} />
+        </span>
+        {/* Nombre legible + id técnico (mono, atenuado: es lo que se audita). */}
+        <span
+          title={entry.tool}
+          style={{
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: "13px",
+            fontWeight: 500,
+            color: fallida ? "var(--ink-muted)" : "var(--ink-primary)",
             whiteSpace: "nowrap",
           }}
         >
-          {entry.tool}
+          {etiqueta}
         </span>
+        {resumen && (
+          <span
+            title={resumen}
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "11.5px",
+              color: "var(--ink-dim)",
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {resumen}
+          </span>
+        )}
+        <AgentLabel agent={entry.agent} />
+        {entry.taskId && (
+          <span
+            title={entry.taskId}
+            style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "10.5px", color: "var(--ink-dim)", whiteSpace: "nowrap" }}
+          >
+            ↳ {shortTaskId(entry.taskId)}
+          </span>
+        )}
         {/* S9.3 (11-34 · D-203): el MODELO sólo vio el preview de esta salida; la de aquí es la
             íntegra. Nada más cambia en la fila, y el payload de una tarjeta de confirmación
             nunca se recorta (D-115). */}
@@ -217,22 +277,50 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
               <div style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.12em", color: "var(--ink-dim)", marginBottom: 4 }}>
                 {t("cards.stream.argsLabel")}
               </div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: "8px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  background: "var(--surface-3)",
-                  fontFamily: "var(--quasar-font-mono)",
-                  fontSize: "12px",
-                  color: "var(--ink-muted)",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  overflowX: "auto",
-                }}
-              >
-                {formatearJson(entry.input)}
-              </pre>
+              {isFlatInput(entry.input) ? (
+                // Argumentos planos: tabla clave/valor, más fácil de auditar que un JSON.
+                <dl
+                  style={{
+                    margin: 0,
+                    padding: "8px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--surface-3)",
+                    display: "grid",
+                    gridTemplateColumns: "max-content 1fr",
+                    columnGap: 14,
+                    rowGap: 4,
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                  }}
+                >
+                  {Object.entries(entry.input).map(([k, v]) => (
+                    <div key={k} style={{ display: "contents" }}>
+                      <dt style={{ color: "var(--ink-dim)" }}>{k}</dt>
+                      <dd style={{ margin: 0, color: "var(--ink-muted)", wordBreak: "break-word" }}>
+                        {v === null ? "null" : String(v)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: "8px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--surface-3)",
+                    fontFamily: "var(--quasar-font-mono)",
+                    fontSize: "12px",
+                    color: "var(--ink-muted)",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowX: "auto",
+                    maxHeight: 360,
+                  }}
+                >
+                  {formatearJson(entry.input)}
+                </pre>
+              )}
             </div>
           )}
           {entry.output && (
@@ -268,9 +356,17 @@ export function ToolEntry({ entry }: { entry: Extract<StreamEntry, { kind: "tool
       {/* Gráfico, pipeline y spec van FUERA del colapsable: son el resultado que el
           ingeniero pidió ver, no un detalle de auditoría que haya que desplegar. */}
       {vizSpec && <VisualizationArtifact spec={vizSpec} />}
-      {pipelineGraph && <PipelineArtifact graph={pipelineGraph} />}
+      {pipelineArtifact && <PipelineArtifact {...pipelineArtifact} />}
+      {/* Guardado de QUO aprobado pero ganado por otra versión: se dice, no se guardó nada (D-221). */}
+      {entry.tool === PIPELINE_SAVE_TOOL && entry.status === "done" ? (
+        <PipelineSaveConflictNotice output={entry.output} />
+      ) : null}
       {specResult && <SpecArtifact result={specResult} />}
       {dashboardArtifact && <DashboardArtifact data={dashboardArtifact} />}
+      {meshRunId && <MeshRunChip runId={meshRunId} />}
+      {nativeRunId && <CfdNativeRunChip runId={nativeRunId} />}
+      {cadPreview && <CadPreviewArtifact data={cadPreview} />}
+      {stepRun && <StepRunArtifact refRun={stepRun} />}
     </div>
   );
 }
@@ -496,6 +592,26 @@ function comoTexto(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
+const FASES: Record<string, string> = {
+  init: "designWorkflows.run.phases.init",
+  lhs: "designWorkflows.run.phases.lhs",
+  gate: "designWorkflows.run.phases.gate",
+  remediation: "designWorkflows.run.phases.remediation",
+  round: "designWorkflows.run.phases.round",
+  verification: "designWorkflows.run.phases.verification",
+  staircase_verify: "designWorkflows.run.phases.staircaseVerify",
+  sim_verification: "designWorkflows.sim.phaseSimVerification",
+  residual_ladder: "designWorkflows.sim.phaseResidual",
+};
+
+/** Texto de la fase de una corrida (los mismos del monitor de campañas); el id si no se conoce. */
+function faseLegible(t: ReturnType<typeof useT>, progress: Record<string, unknown>): string | null {
+  const fase = comoTexto(progress.phase);
+  if (!fase) return null;
+  const clave = FASES[fase];
+  return clave ? t(clave, { round: comoNumero(progress.round) ?? 0 }) : fase;
+}
+
 // Copy en el diccionario (`cards.stream.*`).
 // Ojo: "Corrida detenida" NO lleva `run {id}` — la tabla del UI-SPEC es así.
 
@@ -523,7 +639,14 @@ function colorDeCorrida(status: string): string {
 function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_progress" }> }) {
   const t = useT();
   const terminal = TERMINAL_RUN_STATUSES.has(entry.status);
-  const fase = comoTexto(entry.progress.phase);
+  // El ``message`` de la fase (p. ej. «FEM: punto 2/4 (done)») dice más que su id interno; sin él,
+  // el texto de la fase del monitor de campañas, y sólo si no se conoce, el id tal cual.
+  const fase = comoTexto(entry.progress.message) ?? faseLegible(t, entry.progress);
+  // Fase 30 del CFD: lote CFD/FEM del nivel caro, punto a punto.
+  const sim =
+    typeof entry.progress.sim === "object" && entry.progress.sim !== null
+      ? (entry.progress.sim as Record<string, unknown>)
+      : null;
   const hechas = comoNumero(entry.progress.evals_done);
   const total = comoNumero(entry.progress.n_evals);
   const color = colorDeCorrida(entry.status);
@@ -622,6 +745,37 @@ function RunProgressEntry({ entry }: { entry: Extract<StreamEntry, { kind: "run_
         </div>
       )}
 
+      {!terminal && sim && (
+        <div
+          data-testid="run-progress-sim"
+          style={{ display: "flex", flexDirection: "column", gap: 2, fontFamily: "var(--quasar-font-mono)", fontSize: "12px" }}
+        >
+          {comoNumero(sim.point_total) ? (
+            <span style={{ color: "var(--ink-primary)" }}>
+              {t("cards.stream.simPoint", {
+                level: comoTexto(sim.level) ?? "—",
+                done: comoNumero(sim.point_done) ?? 0,
+                total: comoNumero(sim.point_total) ?? 0,
+              })}
+            </span>
+          ) : null}
+          <span style={{ color: "var(--ink-dim)" }}>
+            {comoNumero(sim.cap_h) !== null
+              ? t("cards.stream.simTotalsCap", {
+                  data: comoNumero(sim.with_data) ?? 0,
+                  nodata: comoNumero(sim.no_data) ?? 0,
+                  hours: (comoNumero(sim.spent_h) ?? 0).toFixed(3),
+                  cap: comoNumero(sim.cap_h) ?? 0,
+                })
+              : t("cards.stream.simTotals", {
+                  data: comoNumero(sim.with_data) ?? 0,
+                  nodata: comoNumero(sim.no_data) ?? 0,
+                  hours: (comoNumero(sim.spent_h) ?? 0).toFixed(3),
+                })}
+          </span>
+        </div>
+      )}
+
       {/* Barra de progreso: track --surface-3, alto 4px (excepción declarada en la
           §Spacing) y radius completamente redondeado.
           OJO: el token de radius "full" que el UI-SPEC §9 pide por su nombre NO EXISTE
@@ -716,6 +870,49 @@ function ErrorEntry({ entry }: { entry: Extract<StreamEntry, { kind: "error" }> 
         // "propondrá cómo continuar" — ante un error duro de proveedor el agente está mudo.
         <>{t("cards.stream.agentError", { message: entry.message })}</>
       )}
+    </div>
+  );
+}
+
+// ── «Pensando…» al pie del stream ───────────────────────────────────────────────
+// Entre una tool y la siguiente el modelo puede tardar decenas de segundos sin emitir
+// nada, y el stream parecía parado. Mientras dure el turno se pinta el agente activo
+// con su diamante latiendo y tres puntos. No es una entrada: no entra en `entries`.
+function ThinkingIndicator({ agent }: { agent: string }) {
+  const t = useT();
+  const meta = agentMeta(agent, t);
+  return (
+    <div
+      role="status"
+      className="animate-fade-in-up"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        fontFamily: "var(--quasar-font-sans)",
+        fontSize: "12.5px",
+        color: "#7A8797",
+        padding: "2px 0 4px",
+      }}
+    >
+      <Diamond color={meta.color} size={8} pulse />
+      <span style={{ color: meta.ink, fontWeight: 500 }}>{meta.label}</span>
+      {t("cards.stream.thinking")}
+      <span aria-hidden="true" style={{ display: "inline-flex", gap: 3, marginLeft: 1 }}>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            className="animate-quo-dot"
+            style={{
+              width: 4,
+              height: 4,
+              borderRadius: "50%",
+              background: meta.ink,
+              animationDelay: `${i * 0.15}s`,
+            }}
+          />
+        ))}
+      </span>
     </div>
   );
 }
@@ -858,6 +1055,9 @@ export function OperationsStream({
   // sin conexión los botones se deshabilitan y la tarjeta sigue abierta (C-15).
   const confirmations = useAgentStream((s) => s.confirmations);
   const online = useAgentStream((s) => s.connected);
+  const isStreaming = useAgentStream((s) => s.isStreaming);
+  const activeAgent = useAgentStream((s) => s.activeAgent);
+  const agentePensando = activeAgent && !isUserAgent(activeAgent) ? activeAgent : "quo";
 
   // Las no coincidentes se OCULTAN, no se atenúan: la lente es limpia (UI-SPEC §2).
   const visibles = filtroAgente
@@ -1051,6 +1251,7 @@ export function OperationsStream({
               {renderEntry(entry)}
             </div>
           ))}
+          {isStreaming && <ThinkingIndicator agent={agentePensando} />}
         </div>
       )}
     </div>

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Lock, User, ArrowRight, Loader2, Mail, Ticket, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
+import { PasswordVisibilityToggle } from "@/components/auth/PasswordVisibilityToggle";
 
 // Errores por campo tal como los devuelve DRF: {campo: ["mensaje", ...]}.
 type FieldErrors = Partial<Record<"username" | "email" | "password" | "invite_code", string>>;
@@ -20,6 +21,9 @@ interface PendingState {
 
 const INPUT_CLASS =
   "w-full bg-[#0d1117]/80 text-white border rounded-xl py-3.5 pl-11 pr-4 outline-none focus:bg-[#0d1117] focus:shadow-[0_0_15px_rgba(0,240,255,0.1)] transition-all placeholder:text-white/20";
+
+// La contraseña deja hueco a la derecha para el botón de mostrar/ocultar.
+const PASSWORD_INPUT_CLASS = INPUT_CLASS.replace("pr-4", "pr-12");
 
 function inputBorder(hasError: boolean): string {
   return hasError
@@ -39,6 +43,7 @@ export default function RegisterPage() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -258,8 +263,8 @@ export default function RegisterPage() {
                       <Lock className="h-5 w-5 text-white/30 group-focus-within:text-[#00f0ff] transition-colors" />
                     </div>
                     <input
-                      className={`${INPUT_CLASS} ${inputBorder(!!fieldErrors.password)}`}
-                      type="password"
+                      className={`${PASSWORD_INPUT_CLASS} ${inputBorder(!!fieldErrors.password)}`}
+                      type={showPassword ? "text" : "password"}
                       placeholder="Contraseña"
                       autoComplete="new-password"
                       value={password}
@@ -267,6 +272,7 @@ export default function RegisterPage() {
                       aria-invalid={!!fieldErrors.password}
                       required
                     />
+                    <PasswordVisibilityToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />
                   </div>
                   {fieldErrors.password && <p className="text-red-400 text-xs mt-1.5 pl-1">{fieldErrors.password}</p>}
                 </div>

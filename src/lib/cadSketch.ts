@@ -22,6 +22,8 @@
 
 import type { CadStep, CadWorkplane, OpTree } from "@/lib/cadGenerators";
 import type { StepSummary } from "@/lib/cadDocument";
+import { contourClosed, contourFromStep, sampleContour } from "@/lib/cadDraw";
+import { contourPolygon, type SketchContourOut } from "@/lib/cadSketchModel";
 
 export type Vec3 = [number, number, number];
 
@@ -32,6 +34,11 @@ export interface SketchWire {
   points: Vec3[];
   closed: boolean;
   emphasis: "selected" | "sketch";
+  /**
+   * CV-4: perfil cerrado sombreado de un paso `sketch` (contornos en (u, v) y su plano). Va en el
+   * primer wire del paso; los interiores de un exterior son agujeros (anidación par/impar).
+   */
+  fill?: { frame: PlaneFrame; loops: Array<Array<[number, number]>> };
 }
 
 /** Marco de un plano de trabajo (espejo de `CadWorkplane`, sin `step_id`). */
@@ -164,6 +171,13 @@ export function sketchProfile(step: CadStep): { points: Array<[number, number]>;
       const s = Math.sin(ang);
       return { points: local.map(([u, v]) => [u * c - v * s, u * s + v * c]), closed: true };
     }
+    case "profile": {
+      const c = contourFromStep(step as unknown as Record<string, unknown>);
+      const pts = c ? sampleContour(c) : null;
+      if (!c || !pts || pts.length < 2) return null;
+      const closed = contourClosed(c);
+      return { points: closed ? pts.slice(0, -1) : pts, closed };
+    }
     case "polyline":
     case "spline": {
       const raw = step.points;
@@ -179,6 +193,10 @@ export function sketchProfile(step: CadStep): { points: Array<[number, number]>;
       return null;
   }
 }
+
+/** Operaciones que consumen el boceto anterior (lo convierten en sólido). */
+// CV-5: el taladro consume un boceto de puntos y el nervio uno de contornos abiertos.
+const CONSUMERS: ReadonlySet<string> = new Set(["extrude", "revolve", "loft", "sweep", "hole", "rib"]);
 
 /** Estados geométricos que significan «este cuerpo ya tiene (o tuvo) un sólido». */
 const VOLUME_STATES: ReadonlySet<string> = new Set(["ok", "empty", "noop", "invalid"]);
@@ -211,6 +229,37 @@ export function sketchWires({ tree, rows, workplanes, stepStatus, selectedStepId
       if (step.enabled === false) continue;
       if (step.op === "workplane") {
         frame = frames.get(step.step_id) ?? nominalFrame(step);
+        continue;
+      }
+      if (step.op === "sketch") {
+        // CV-4: varios contornos; se pinta mientras no lo consuma una operación (o si está elegido).
+        const selected = step.step_id === selectedStepId;
+        const idx = body.steps.indexOf(step);
+        const consumed = body.steps.slice(idx + 1).some((s) => s.enabled !== false && CONSUMERS.has(s.op));
+        if (hasVolume && consumed && !selected) continue;
+        const contours = (Array.isArray(step.contours) ? step.contours : []) as SketchContourOut[];
+        const f = frame ?? nominalFrame({ step_id: "", op: "workplane" });
+        const closedOnes = contours.filter((c) => c.closed !== false);
+        const loops = closedOnes.map((c) => { try { return contourPolygon(c); } catch { return []; } }).filter((l) => l.length >= 3);
+        // CV-5: contornos abiertos (nervio, trayectoria de un barrido): polilínea sin cerrar y sin
+        // relleno, con los arcos y las splines muestreados como en los cerrados.
+        for (const c of contours) {
+          if (c.closed !== false || c.kind !== "path") continue;
+          let chain: Array<[number, number]>;
+          try { chain = contourPolygon(c) as Array<[number, number]>; } catch { chain = [c.start, ...c.segments.map((sg) => sg.to)]; }
+          out.push({ stepId: step.step_id, body: body.name, points: chain.map(([u, v]) => toWorld(f, u, v)), closed: false,
+            emphasis: selected ? "selected" : "sketch" });
+        }
+        loops.forEach((loop, i) => {
+          out.push({
+            stepId: step.step_id,
+            body: body.name,
+            points: loop.map(([u, v]) => toWorld(f, u, v)),
+            closed: true,
+            emphasis: selected ? "selected" : "sketch",
+            ...(i === 0 ? { fill: { frame: f, loops: loops.map((l) => l.map(([u, v]) => [u, v] as [number, number])) } } : {}),
+          });
+        });
         continue;
       }
       const row = rowById.get(step.step_id);

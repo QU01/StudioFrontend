@@ -99,6 +99,49 @@ export interface TaskLogPage {
 /** Ajustes del chat que guarda el backend en `.quasar/settings.json` (D-210). */
 export interface SessionAgentSettings {
   auto_resume_on_task_done: boolean;
+  /** Modo auto EXPERIMENTAL: QUO encadena turnos sin aprobaciones durante `auto_mode_hours`. */
+  auto_mode: boolean;
+  auto_mode_hours: number;
+  /** El backend lo permite (kill switch `QUASAR_AUTO_MODE`) y su tope de horas. */
+  auto_mode_available: boolean;
+  auto_mode_max_hours: number;
+  auto_mode_status: AutoModeStatus | null;
+}
+
+/** Estado del objetivo en curso del modo auto (`GET …/settings` y evento `auto_mode_state`). */
+export interface AutoModeStatus {
+  enabled: boolean;
+  active: boolean;
+  hours: number;
+  remaining_s: number | null;
+  turns: number;
+  approvals?: number;
+  finished: string | null;
+}
+
+/** Aviso global de que el modo auto de un chat cambió (interruptores y franja se sincronizan). */
+export const AUTO_MODE_SETTING_EVENT = "quasar:auto-mode-setting";
+
+export function notifyAutoModeSetting(sessionId: string, on: boolean): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(AUTO_MODE_SETTING_EVENT, { detail: { sessionId, on } }));
+}
+
+/** Lo que se puede enviar en un PUT: sólo los campos que cambian. */
+export type SessionAgentSettingsPatch = Partial<
+  Pick<SessionAgentSettings, "auto_resume_on_task_done" | "auto_mode" | "auto_mode_hours">
+>;
+
+function _settingsFrom(data: Partial<SessionAgentSettings> | null | undefined): SessionAgentSettings {
+  const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
+  return {
+    auto_resume_on_task_done: data?.auto_resume_on_task_done === true,
+    auto_mode: data?.auto_mode === true,
+    auto_mode_hours: num(data?.auto_mode_hours, 4),
+    auto_mode_available: data?.auto_mode_available === true,
+    auto_mode_max_hours: num(data?.auto_mode_max_hours, 72),
+    auto_mode_status: data?.auto_mode_status ?? null,
+  };
 }
 
 /** Estados en los que la tarea ya no avanza sola (los del backend, `TERMINAL_STATUSES`). */
@@ -201,9 +244,47 @@ export function applyTaskUpdate<E extends { kind: string }>(
 }
 
 /**
+ * ¿Cita esta salida de tool la tarea? La tool que la lanza (`delegate_task`, `iterate`, la
+ * reanudación por QUO…) devuelve `{"task_id": …}`, y el historial reproyectado conserva esa
+ * salida: es lo único que ata la tarjeta a su sitio, porque el replay no trae horas.
+ */
+export function outputCitesTask(output: unknown, taskId: string): boolean {
+  return typeof output === "string" && taskId.length > 0 && output.includes(taskId);
+}
+
+/** Tarea de la que desciende (reanudación o ciclo de una iteración): su tarjeta es el ancla de reserva. */
+function predecessorOf(snapshot: TaskSnapshot): string | null {
+  return snapshot.resume_from ?? snapshot.parent_id ?? null;
+}
+
+/**
+ * Índice de la entrada tras la que va la tarjeta de `snapshot`: la PRIMERA tool cuya salida cita
+ * su `task_id` (las lecturas posteriores —`get_task_result`, `list_tasks`— también lo citan, pero
+ * siempre después de la que la lanzó) o, si no la hay (reanudada desde la tarjeta, sin tool), la
+ * tarjeta de la tarea de la que desciende. -1 sin ancla.
+ */
+function anchorIndex(entries: readonly { kind: string }[], snapshot: TaskSnapshot): number {
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i] as { kind: string; output?: unknown };
+    if (e.kind === "tool" && outputCitesTask(e.output, snapshot.task_id)) return i;
+  }
+  const previa = predecessorOf(snapshot);
+  if (previa) {
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i] as unknown as Partial<TaskStreamEntry>;
+      if (e.kind === "task" && e.taskId === previa) return i;
+    }
+  }
+  return -1;
+}
+
+/**
  * Reconstrucción al reabrir un chat (D-184): siembra las tarjetas desde el registro del
  * backend, no desde el replay del WS. Se ordenan por `created_at` y se descartan las de otra
- * sesión (defensa en profundidad: la ruta ya filtra por sesión).
+ * sesión (defensa en profundidad: la ruta ya filtra por sesión). Cada tarjeta NUEVA va en su
+ * sitio cronológico —justo tras la tool que la lanzó, detrás de las tarjetas ya ancladas ahí—
+ * y no apilada al final del hilo; sin ancla, al final como antes. Las que ya existen no se
+ * mueven (en vivo `applyTaskUpdate` sigue añadiendo al final, donde está el usuario).
  */
 export function seedTasks<E extends { kind: string }>(
   entries: readonly E[],
@@ -215,12 +296,57 @@ export function seedTasks<E extends { kind: string }>(
     .filter((s) => isTaskSnapshot(s) && s.session_id === sessionId)
     .slice()
     .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
-  let acc: { entries: (E | TaskStreamEntry)[]; tasks: Record<string, TaskSnapshot> } = {
-    entries: [...entries],
-    tasks: { ...tasks },
-  };
-  for (const s of ordenadas) acc = applyTaskUpdate(acc.entries, acc.tasks, s);
-  return acc;
+  const nextEntries: (E | TaskStreamEntry)[] = [...entries];
+  const nextTasks: Record<string, TaskSnapshot> = { ...tasks };
+  for (const s of ordenadas) {
+    nextTasks[s.task_id] = s;
+    const existe = nextEntries.some(
+      (e) => e.kind === "task" && (e as TaskStreamEntry).taskId === s.task_id,
+    );
+    if (existe) continue;
+    const entry: TaskStreamEntry = {
+      kind: "task",
+      id: `task-${s.task_id}`,
+      taskId: s.task_id,
+      ts: tsOf(s),
+    };
+    const ancla = anchorIndex(nextEntries, s);
+    if (ancla < 0) {
+      nextEntries.push(entry);
+      continue;
+    }
+    let at = ancla + 1;
+    while (at < nextEntries.length && nextEntries[at].kind === "task") at++;
+    nextEntries.splice(at, 0, entry);
+  }
+  return { entries: nextEntries, tasks: nextTasks };
+}
+
+/**
+ * Drawer del chat (D-184): reparte las tarjetas entre los mensajes con la MISMA regla que
+ * `seedTasks` —tras el mensaje cuya tool cita la tarea, o junto a la tarea de la que
+ * desciende—. Clave = id del mensaje tras el que va; `null` = al final del hilo (sin ancla,
+ * o la tool aún corriendo en vivo). Cada lista, por `created_at`.
+ */
+export function placeTasksAfterMessages(
+  messages: readonly { id: string; toolCalls?: readonly { output: string }[] }[],
+  tasks: readonly TaskSnapshot[],
+): Map<string | null, TaskSnapshot[]> {
+  const ordenadas = [...tasks].sort((a, b) =>
+    a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0,
+  );
+  const anclaDe = new Map<string, string | null>();
+  const out = new Map<string | null, TaskSnapshot[]>();
+  for (const t of ordenadas) {
+    const msg = messages.find((m) => m.toolCalls?.some((tc) => outputCitesTask(tc.output, t.task_id)));
+    const previa = predecessorOf(t);
+    const ancla = msg ? msg.id : previa && anclaDe.has(previa) ? anclaDe.get(previa)! : null;
+    anclaDe.set(t.task_id, ancla);
+    const lista = out.get(ancla);
+    if (lista) lista.push(t);
+    else out.set(ancla, [t]);
+  }
+  return out;
 }
 
 // ── Cliente REST (`/api/agent/sessions/{sid}/tasks…`, `/settings`) ──────────────────────
@@ -309,8 +435,7 @@ export async function getSessionSettings(sessionId: string): Promise<SessionAgen
   try {
     const res = await fetchWithAuth(`${base(sessionId)}/settings`);
     if (!res.ok) return null;
-    const data = (await res.json()) as Partial<SessionAgentSettings>;
-    return { auto_resume_on_task_done: data?.auto_resume_on_task_done === true };
+    return _settingsFrom((await res.json()) as Partial<SessionAgentSettings>);
   } catch {
     return null;
   }
@@ -319,7 +444,7 @@ export async function getSessionSettings(sessionId: string): Promise<SessionAgen
 /** PUT …/settings — persiste los ajustes del chat. */
 export async function putSessionSettings(
   sessionId: string,
-  patch: SessionAgentSettings,
+  patch: SessionAgentSettingsPatch,
 ): Promise<SessionAgentSettings | { error: string }> {
   try {
     const res = await fetchWithAuth(`${base(sessionId)}/settings`, {
@@ -328,8 +453,7 @@ export async function putSessionSettings(
       body: JSON.stringify(patch),
     });
     if (!res.ok) return { error: await _detail(res, `HTTP ${res.status}`) };
-    const data = (await res.json()) as Partial<SessionAgentSettings>;
-    return { auto_resume_on_task_done: data?.auto_resume_on_task_done === true };
+    return _settingsFrom((await res.json()) as Partial<SessionAgentSettings>);
   } catch {
     return { error: "No connection with the backend" };
   }

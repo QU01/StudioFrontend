@@ -1,16 +1,33 @@
 "use client";
 
-import { useState, useRef, useCallback, useEffect } from "react";
+// @pipeline-ui-gate
+
+import { useState, useRef, useCallback, useEffect, useId } from "react";
 import dynamic from "next/dynamic";
 import { X, Play, Square, ChevronDown, ChevronRight, Plus, Trash2, RefreshCw } from "lucide-react";
 import { IO_PORT_COLORS, type IOContract, type IOPort, type IOPortType } from "./nodeTypes";
+import { pipelineWsUrl } from "@/lib/pipeline/ws";
+import type { PipelineApi } from "@/lib/pipeline/api";
+import { pipelineStore } from "@/stores/pipeline";
+import { useT } from "@/lib/i18n";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-const WS_BASE = API_BASE.replace(/^http/, "ws");
+/** Nodos con un modelo guardado en la última corrida del documento; sus ids son los `model_refs` que acepta el nodo. */
+export async function loadRunModelNodes(api: Pick<PipelineApi, "listRuns">, docId: string): Promise<string[]> {
+  const runs = await api.listRuns(docId);
+  const latest = runs.reduce<(typeof runs)[number] | undefined>((best, run) => (!best || run.run_number > best.run_number ? run : best), undefined);
+  return (latest?.nodes ?? [])
+    .filter(node => node.status === "success" && Object.values(node.refs ?? {}).some(ref => ref.kind === "model"))
+    .map(node => node.node_id);
+}
 
 const PORT_TYPES: IOPortType[] = ["DataFrame", "NumpyArray", "TorchModel", "Dict", "Scalar", "Any"];
+
+// Campos del panel lateral: fondo y borde de los tokens del sistema, foco en el acento del pipeline.
+const FIELD =
+  "bg-[var(--surface-3)] border border-white/10 rounded px-2 py-1 text-[12px] focus:outline-none focus:border-[var(--electric)]";
+const SECTION_LABEL = "text-[12px] text-[var(--ink-dim)] uppercase tracking-widest font-semibold";
 
 interface LogEntry {
   id: number;
@@ -36,6 +53,8 @@ export function CustomPythonEditorModal({
   onSave,
   onClose,
 }: Props) {
+  const t = useT();
+  const titleId = useId();
   const [code, setCode] = useState(initialCode);
   const [contract, setContract] = useState<IOContract>(initialContract);
   const [timeoutSecs, setTimeoutSecs] = useState(initialTimeout);
@@ -44,7 +63,7 @@ export function CustomPythonEditorModal({
   const [contractOpen, setContractOpen] = useState(true);
   // For TorchModel inputs: user can specify upstream node ID to pull the model from
   const [modelRefs, setModelRefs] = useState<Record<string, string>>({});
-  const [cachedModelIds, setCachedModelIds] = useState<string[]>([]);
+  const [runModelIds, setRunModelIds] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -61,17 +80,11 @@ export function CustomPythonEditorModal({
     };
   }, []);
 
-  const fetchCachedModels = useCallback(async () => {
+  const fetchRunModels = useCallback(async () => {
     setLoadingModels(true);
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("quasar_access_token") ?? "" : "";
-      const res = await fetch(`${API_BASE}/api/pipeline/cached-models`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (res.ok) {
-        const data = await res.json() as { node_ids: string[] };
-        setCachedModelIds(data.node_ids ?? []);
-      }
+      const { api, doc } = pipelineStore();
+      setRunModelIds(doc ? await loadRunModelNodes(api, doc.doc_id) : []);
     } catch {
       // ignore
     } finally {
@@ -82,7 +95,7 @@ export function CustomPythonEditorModal({
   // Fetch on open
   useEffect(() => {
     const hasTorchInput = contract.inputs.some((p) => p.type === "TorchModel");
-    if (hasTorchInput) fetchCachedModels();
+    if (hasTorchInput) fetchRunModels();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -95,11 +108,11 @@ export function CustomPythonEditorModal({
     setLogs([]);
     setIsRunning(true);
 
-    const ws = new WebSocket(`${WS_BASE}/api/pipeline/run-node/ws`);
+    const ws = new WebSocket(pipelineWsUrl("/api/pipeline/run-node/ws"));
     wsRef.current = ws;
 
     ws.onopen = () => {
-      addLog({ type: "info", text: `▶ Starting… (timeout: ${timeoutSecs}s)` });
+      addLog({ type: "info", text: t("pipeline.modals.customPython.log.starting", { seconds: timeoutSecs }) });
       ws.send(
         JSON.stringify({
           code,
@@ -120,15 +133,23 @@ export function CustomPythonEditorModal({
         } else if (msg.type === "done") {
           if (msg.success) {
             const keys = (msg.output_keys as string[] | null) ?? [];
-            addLog({ type: "info", text: `✓ Done${keys.length ? ` — outputs: [${keys.join(", ")}]` : ""}` });
+            addLog({
+              type: "info",
+              text: keys.length
+                ? t("pipeline.modals.customPython.log.doneOutputs", { keys: keys.join(", ") })
+                : t("pipeline.modals.customPython.log.done"),
+            });
             if (msg.metrics) {
               addLog({
                 type: "info",
-                text: `Metrics: ${JSON.stringify(msg.metrics, null, 0)}`,
+                text: t("pipeline.modals.customPython.log.metrics", { metrics: JSON.stringify(msg.metrics, null, 0) }),
               });
             }
           } else {
-            addLog({ type: "error", text: `✗ Failed: ${msg.error ?? "unknown error"}` });
+            addLog({
+              type: "error",
+              text: t("pipeline.modals.customPython.log.failed", { error: msg.error ?? t("pipeline.modals.customPython.log.unknownError") }),
+            });
           }
           setIsRunning(false);
           wsRef.current = null;
@@ -139,24 +160,24 @@ export function CustomPythonEditorModal({
     };
 
     ws.onerror = () => {
-      addLog({ type: "error", text: "WebSocket error — is the backend running on :8000?" });
+      addLog({ type: "error", text: t("pipeline.modals.customPython.log.wsError") });
       setIsRunning(false);
     };
 
     ws.onclose = () => {
       setIsRunning((r) => {
-        if (r) addLog({ type: "info", text: "Connection closed." });
+        if (r) addLog({ type: "info", text: t("pipeline.modals.customPython.log.closed") });
         return false;
       });
     };
-  }, [code, timeoutSecs, modelRefs, isRunning, addLog]);
+  }, [code, timeoutSecs, modelRefs, isRunning, addLog, t]);
 
   const stopRun = useCallback(() => {
     wsRef.current?.close();
     wsRef.current = null;
-    addLog({ type: "info", text: "⏹ Stopped by user." });
+    addLog({ type: "info", text: t("pipeline.modals.customPython.log.stopped") });
     setIsRunning(false);
-  }, [addLog]);
+  }, [addLog, t]);
 
   const updatePort = (side: "inputs" | "outputs", idx: number, field: keyof IOPort, value: string) => {
     const ports = [...contract[side]];
@@ -190,29 +211,37 @@ export function CustomPythonEditorModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [isRunning, onClose]);
 
+  const modelRefChange = (portName: string, value: string) => setModelRefs((r) => ({ ...r, [portName]: value }));
+
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 backdrop-blur-sm">
-      <div className="flex flex-col w-[96vw] h-[93vh] bg-[#0f1318] border border-white/10 rounded-xl shadow-2xl overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="flex flex-col w-[96vw] h-[93vh] bg-[var(--surface-1)] border border-white/10 rounded-xl shadow-2xl overflow-hidden"
+      >
 
         {/* ── Header ── */}
-        <div className="flex items-center justify-between px-5 py-3 bg-[#141922] border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between px-5 py-3 bg-[var(--surface-2)] border-b border-white/10 shrink-0">
           <div className="flex items-center gap-3">
-            <span className="w-2 h-2 rounded-full bg-[#a855f7] shrink-0" />
-            <span className="text-white/80 text-[13px] font-semibold">Custom Python Editor</span>
-            <span className="text-white/30 text-[12px]">— {nodeLabel}</span>
+            <span className="w-2 h-2 rounded-full bg-[var(--electric)] shrink-0" aria-hidden="true" />
+            <span id={titleId} className="text-[var(--ink-primary)] text-[14px] font-semibold">{t("pipeline.modals.customPython.title")}</span>
+            <span className="text-[var(--ink-dim)] text-[12px]">— {nodeLabel}</span>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={handleSave}
-              className="px-3 py-1.5 rounded-md text-[12px] font-semibold text-white border border-[#007bff]/50 hover:bg-[#007bff]/20 transition-colors"
+              className="px-3 py-2 rounded-md text-[12px] font-semibold text-[var(--ink-primary)] border border-[var(--electric)]/50 hover:bg-[var(--electric)]/20 transition-colors"
             >
-              Save & Close
+              {t("pipeline.modals.customPython.saveAndClose")}
             </button>
             <button
               onClick={onClose}
-              className="text-white/30 hover:text-white/70 transition-colors p-1 rounded"
+              aria-label={t("pipeline.modals.customPython.close")}
+              className="text-[var(--ink-dim)] hover:text-[var(--ink-primary)] transition-colors p-1 rounded"
             >
-              <X size={15} />
+              <X size={16} />
             </button>
           </div>
         </div>
@@ -230,7 +259,7 @@ export function CustomPythonEditorModal({
               onChange={(val) => setCode(val ?? "")}
               options={{
                 minimap: { enabled: true },
-                fontSize: 13,
+                fontSize: 14,
                 lineNumbers: "on",
                 scrollBeyondLastLine: false,
                 tabSize: 4,
@@ -245,94 +274,98 @@ export function CustomPythonEditorModal({
           </div>
 
           {/* Right: Config + Logs */}
-          <div className="w-[330px] shrink-0 flex flex-col bg-[#0d1117] overflow-hidden">
+          <div className="w-[330px] shrink-0 flex flex-col bg-[var(--surface-0)] overflow-hidden">
 
             {/* IO Contract */}
             <div className="border-b border-white/10">
               <button
-                className="flex items-center gap-2 w-full px-4 py-2.5 text-[10px] uppercase tracking-widest text-white/40 hover:text-white/60 font-bold transition-colors"
+                className="flex items-center gap-2 w-full px-4 py-3 text-[12px] uppercase tracking-widest text-[var(--ink-dim)] hover:text-[var(--ink-muted)] font-semibold transition-colors"
                 onClick={() => setContractOpen((o) => !o)}
+                aria-expanded={contractOpen}
               >
-                {contractOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                IO Contract
+                {contractOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {t("pipeline.modals.customPython.ioContract")}
               </button>
 
               {contractOpen && (
                 <div className="px-4 pb-4 space-y-4">
                   {(["inputs", "outputs"] as const).map((side) => (
                     <div key={side}>
-                      <div className="text-[9px] text-white/25 uppercase tracking-widest mb-1.5 font-bold">
-                        {side}
+                      <div className={`${SECTION_LABEL} mb-2`}>
+                        {t(`pipeline.modals.customPython.${side}`)}
                       </div>
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         {contract[side].map((port, idx) => (
                           <div key={idx} className="space-y-1">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-2">
                               <span
+                                aria-hidden="true"
                                 style={{
-                                  width: 7,
-                                  height: 7,
+                                  width: 8,
+                                  height: 8,
                                   borderRadius: "50%",
-                                  background: IO_PORT_COLORS[port.type] ?? "#6c757d",
+                                  background: IO_PORT_COLORS[port.type] ?? "var(--ink-dim)",
                                   flexShrink: 0,
                                   display: "inline-block",
                                 }}
                               />
                               <input
-                                className="flex-1 min-w-0 bg-[#1a2030] border border-white/10 rounded px-2 py-0.5 text-[11px] text-white/80 focus:outline-none focus:border-[#a855f7]"
+                                className={`flex-1 min-w-0 ${FIELD} text-[var(--ink-primary)]`}
                                 value={port.name}
                                 onChange={(e) => updatePort(side, idx, "name", e.target.value)}
-                                placeholder="name"
+                                placeholder={t("pipeline.modals.customPython.portNamePlaceholder")}
+                                aria-label={t("pipeline.modals.customPython.portName")}
                               />
                               <select
-                                className="bg-[#1a2030] border border-white/10 rounded px-1 py-0.5 text-[10px] text-white/60 focus:outline-none focus:border-[#a855f7]"
+                                className={`${FIELD} text-[var(--ink-muted)]`}
                                 value={port.type}
                                 onChange={(e) => updatePort(side, idx, "type", e.target.value)}
+                                aria-label={t("pipeline.modals.customPython.portType")}
                               >
-                                {PORT_TYPES.map((t) => (
-                                  <option key={t} value={t}>{t}</option>
+                                {PORT_TYPES.map((type) => (
+                                  <option key={type} value={type}>{type}</option>
                                 ))}
                               </select>
                               <button
                                 onClick={() => removePort(side, idx)}
-                                className="text-white/20 hover:text-red-400 shrink-0 transition-colors"
+                                aria-label={t("pipeline.modals.customPython.removePort")}
+                                className="text-[var(--ink-dim)] hover:text-[var(--error)] shrink-0 transition-colors"
                               >
-                                <Trash2 size={11} />
+                                <Trash2 size={12} />
                               </button>
                             </div>
-                            {/* TorchModel input: dropdown of cached model node IDs */}
+                            {/* TorchModel input: dropdown of model node IDs from the latest run */}
                             {side === "inputs" && port.type === "TorchModel" && (
                               <div className="flex items-center gap-1 pl-4">
-                                <span className="text-[9px] text-white/25 shrink-0">model src</span>
-                                {cachedModelIds.length > 0 ? (
+                                <span className="text-[12px] text-[var(--ink-dim)] shrink-0">{t("pipeline.modals.customPython.modelSource")}</span>
+                                {runModelIds.length > 0 ? (
                                   <select
-                                    className="flex-1 min-w-0 bg-[#1a2030] border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-white/70 focus:outline-none focus:border-[#a855f7] font-mono"
+                                    className={`flex-1 min-w-0 ${FIELD} text-[var(--ink-muted)] font-mono`}
                                     value={modelRefs[port.name] ?? ""}
-                                    onChange={(e) =>
-                                      setModelRefs((r) => ({ ...r, [port.name]: e.target.value }))
-                                    }
+                                    onChange={(e) => modelRefChange(port.name, e.target.value)}
+                                    aria-label={t("pipeline.modals.customPython.modelSource")}
                                   >
-                                    <option value="">— pick node —</option>
-                                    {cachedModelIds.map((id) => (
+                                    <option value="">{t("pipeline.modals.customPython.pickNode")}</option>
+                                    {runModelIds.map((id) => (
                                       <option key={id} value={id}>{id}</option>
                                     ))}
                                   </select>
                                 ) : (
                                   <input
-                                    className="flex-1 min-w-0 bg-[#1a2030] border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-white/60 focus:outline-none focus:border-[#a855f7] font-mono"
-                                    placeholder="run pipeline first"
+                                    className={`flex-1 min-w-0 ${FIELD} text-[var(--ink-muted)] font-mono`}
+                                    placeholder={t("pipeline.modals.customPython.runFirst")}
+                                    aria-label={t("pipeline.modals.customPython.modelSource")}
                                     value={modelRefs[port.name] ?? ""}
-                                    onChange={(e) =>
-                                      setModelRefs((r) => ({ ...r, [port.name]: e.target.value }))
-                                    }
+                                    onChange={(e) => modelRefChange(port.name, e.target.value)}
                                   />
                                 )}
                                 <button
-                                  onClick={fetchCachedModels}
-                                  title="Refresh available models"
-                                  className="text-white/20 hover:text-[#a855f7] transition-colors shrink-0"
+                                  onClick={fetchRunModels}
+                                  title={t("pipeline.modals.customPython.refreshModels")}
+                                  aria-label={t("pipeline.modals.customPython.refreshModels")}
+                                  className="text-[var(--ink-dim)] hover:text-[var(--electric)] transition-colors shrink-0"
                                 >
-                                  <RefreshCw size={10} className={loadingModels ? "animate-spin" : ""} />
+                                  <RefreshCw size={12} className={loadingModels ? "animate-spin" : ""} />
                                 </button>
                               </div>
                             )}
@@ -340,9 +373,9 @@ export function CustomPythonEditorModal({
                         ))}
                         <button
                           onClick={() => addPort(side)}
-                          className="text-[10px] text-[#a855f7] hover:text-[#c084fc] flex items-center gap-1 mt-1 transition-colors"
+                          className="text-[12px] text-[var(--electric)] hover:text-[var(--electric-bright)] flex items-center gap-1 mt-1 transition-colors"
                         >
-                          <Plus size={10} /> Add {side === "inputs" ? "input" : "output"}
+                          <Plus size={12} /> {t(side === "inputs" ? "pipeline.modals.customPython.addInput" : "pipeline.modals.customPython.addOutput")}
                         </button>
                       </div>
                     </div>
@@ -352,60 +385,61 @@ export function CustomPythonEditorModal({
             </div>
 
             {/* Timeout */}
-            <div className="flex items-center gap-3 px-4 py-2.5 border-b border-white/10 shrink-0">
-              <span className="text-[10px] text-white/30 uppercase tracking-widest font-bold shrink-0">
-                Timeout (s)
-              </span>
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-white/10 shrink-0">
+              <label htmlFor={`${titleId}-timeout`} className={`${SECTION_LABEL} shrink-0`}>
+                {t("pipeline.modals.customPython.timeout")}
+              </label>
               <input
+                id={`${titleId}-timeout`}
                 type="number"
                 min={5}
                 max={600}
                 value={timeoutSecs}
                 onChange={(e) => setTimeoutSecs(Number(e.target.value))}
-                className="w-20 bg-[#1a2030] border border-white/10 rounded px-2 py-1 text-[12px] text-white/80 focus:outline-none focus:border-[#a855f7]"
+                className={`w-20 ${FIELD} text-[var(--ink-primary)]`}
               />
             </div>
 
             {/* Run / Stop */}
-            <div className="flex items-center gap-2 px-4 py-2.5 border-b border-white/10 shrink-0">
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10 shrink-0">
               {isRunning ? (
                 <button
                   onClick={stopRun}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-[12px] font-semibold text-white transition-all hover:opacity-90"
-                  style={{ background: "#c0392b", boxShadow: "0 0 10px rgba(192,57,43,0.5)" }}
+                  className="flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-[12px] font-semibold text-[var(--ink-primary)] transition-all hover:opacity-90"
+                  style={{ background: "var(--error)" }}
                 >
-                  <Square size={12} /> Stop
+                  <Square size={12} /> {t("pipeline.modals.customPython.stop")}
                 </button>
               ) : (
                 <button
                   onClick={runCode}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-[12px] font-semibold text-white transition-all hover:opacity-90"
-                  style={{ background: "#a855f7", boxShadow: "0 0 10px rgba(168,85,247,0.4)" }}
+                  className="flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-[12px] font-semibold text-[var(--surface-0)] transition-all hover:opacity-90"
+                  style={{ background: "var(--electric)" }}
                 >
-                  <Play size={12} /> Test Run
+                  <Play size={12} /> {t("pipeline.modals.customPython.testRun")}
                 </button>
               )}
             </div>
 
             {/* Log panel */}
             <div className="flex items-center justify-between px-4 py-2 border-b border-white/5 shrink-0">
-              <span className="text-[9px] text-white/25 uppercase tracking-widest font-bold">
-                Execution Log
+              <span className={SECTION_LABEL}>
+                {t("pipeline.modals.customPython.executionLog")}
               </span>
               {logs.length > 0 && (
                 <button
                   onClick={() => setLogs([])}
-                  className="text-[9px] text-white/20 hover:text-white/40 transition-colors"
+                  className="text-[12px] text-[var(--ink-dim)] hover:text-[var(--ink-muted)] transition-colors"
                 >
-                  Clear
+                  {t("pipeline.modals.customPython.clear")}
                 </button>
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-px font-mono text-[11px] leading-[1.6]">
+            <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-px font-mono text-[12px] leading-[1.6]" role="log" aria-live="polite">
               {logs.length === 0 ? (
-                <p className="text-white/15 text-center pt-8 text-[11px]">
-                  No output yet — click Test Run
+                <p className="text-[var(--ink-dim)] text-center pt-8 text-[12px]">
+                  {t("pipeline.modals.customPython.noOutput")}
                 </p>
               ) : (
                 logs.map((log) => (
@@ -413,12 +447,12 @@ export function CustomPythonEditorModal({
                     key={log.id}
                     className={`whitespace-pre-wrap break-words ${
                       log.type === "error"
-                        ? "text-red-400"
+                        ? "text-[var(--error)]"
                         : log.type === "info"
-                        ? "text-[#a855f7]"
+                        ? "text-[var(--electric)]"
                         : log.stream === "stderr"
-                        ? "text-yellow-400/80"
-                        : "text-white/70"
+                        ? "text-[var(--warning)]"
+                        : "text-[var(--ink-muted)]"
                     }`}
                   >
                     {log.text}

@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+import { LocaleProvider } from "../../src/lib/i18n/index";
+import { chrome } from "../../src/lib/ui/chrome";
+import { ModuleHeader } from "../../src/components/shell/ModuleHeader";
+import { ModuleTabs } from "../../src/components/shell/ModuleTabs";
+import { StatusPill } from "../../src/components/shell/StatusPill";
+import { Segmented } from "../../src/components/shell/Segmented";
+import { QuoMark } from "../../src/components/agent/QuoMark";
+
+const h = React.createElement;
+const render = (child: React.ReactNode) => renderToStaticMarkup(h(LocaleProvider, { children: child }));
+const header = render(h(ModuleHeader, { title: "Pipelines", subtitle: "Draft" }));
+for (const token of ["gap-x-7", "py-3.5", "text-[15px]", "font-bold", "tracking-[0.14em]"]) assert.ok(header.includes(token), token);
+assert.match(header, /<svg[^>]*aria-hidden="true"/);
+assert.ok(header.includes(chrome.header));
+assert.ok(render(h(ModuleHeader, { title: "<script>", subtitle: "&" })).includes("&lt;script&gt;"));
+const tabs = render(h(ModuleTabs, { ariaLabel: "Views", tabs: ["home", "canvas", "runs", "versions"].map(id => ({ id, label: id, ...(id === "runs" ? { count: 14 } : {}) })), active: "canvas", onChange: () => {} }));
+assert.match(tabs, /role="tablist"/);
+assert.equal((tabs.match(/role="tab"/g) ?? []).length, 4);
+assert.equal((tabs.match(/aria-selected="true"/g) ?? []).length, 1);
+assert.match(tabs, /class="[^"]*font-mono[^"]*">14<\/span>/);
+const pill = render(h(StatusPill, { tone: "err", ariaLive: "polite", dot: true, children: "Failed" }));
+for (const value of Object.values(chrome.pill.err)) assert.ok(pill.includes(value));
+assert.match(pill, /role="status"/);
+assert.match(pill, /aria-live="polite"/);
+assert.match(render(h(StatusPill, { tone: "neutral", dashed: true, as: "button", children: "Demo" })), /<button[^>]*border-dashed/);
+const options = [{ id: "a", label: "A" }, { id: "b", label: "B" }];
+const pressed = render(h(Segmented, { ariaLabel: "Mode", options, value: "a", onChange: () => {}, size: 32, mode: "pressed" }));
+assert.match(pressed, /role="group"/);
+assert.equal((pressed.match(/aria-pressed="true"/g) ?? []).length, 1);
+assert.match(render(h(Segmented, { ariaLabel: "Mode", options, value: "b", onChange: () => {}, size: 36, mode: "tabs" })), /role="tablist"/);
+
+// Evaluate only the existing private, pure mark so the CAD module stays untouched.
+const cadSource = readFileSync(new URL("../../src/components/cad/QuoSuggestionsPanel.tsx", import.meta.url), "utf8");
+const markSource = cadSource.match(/function QuoMark\([\s\S]*?\n}\n/)?.[0];
+assert.ok(markSource, "CAD QuoMark source exists");
+const markJs = ts.transpileModule(markSource, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 } }).outputText;
+const CadQuoMark = new Function("React", `${markJs}; return QuoMark;`)(React);
+for (const size of [16, 26, 32]) assert.equal(render(h(QuoMark, { size })), render(h(CadQuoMark, { size })));
+assert.match(render(h(QuoMark, { color: "var(--electric)" })), /color:var\(--electric\)/);
+console.log("pipeline-shell: OK");

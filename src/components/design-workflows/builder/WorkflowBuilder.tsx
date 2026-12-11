@@ -23,7 +23,15 @@ import {
   type DomainModelSpec,
 } from "@/lib/domainModels";
 import type { ValidationError } from "@/lib/designers";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
+import {
+  CAMPAIGN_STAGE_TONES,
+  budgetLabel,
+  fidelityLabel,
+  objectivesLabel,
+  stageDigest,
+  strategyLabel,
+} from "../campaignDigest";
 import { ValidationPanel } from "@/components/designers/ValidationPanel";
 import { StageRail, type StageItem, type StageState } from "./StageRail";
 import { Eyebrow, cardStyle, inputStyle, outlineButtonStyle } from "./bits/controls";
@@ -72,6 +80,7 @@ export function WorkflowBuilder({
   tourStage,
 }: WorkflowBuilderProps) {
   const t = useT();
+  const { locale } = useLocale();
   const [name, setName] = useState(initial?.name ?? "");
   const [version, setVersion] = useState(initial?.version ?? "1.0.0");
   const [spec, setSpec] = useState<DesignWorkflowSpec>(
@@ -325,6 +334,8 @@ export function WorkflowBuilder({
     [stageErrors],
   );
 
+  const digest = useMemo(() => stageDigest(t, spec, locale), [t, spec, locale]);
+
   const stages = useMemo<StageItem[]>(
     () =>
       STAGE_ORDER.map(({ id, labelKey }) => {
@@ -334,9 +345,9 @@ export function WorkflowBuilder({
         } else {
           state = stageErrors[id].length > 0 ? "warn" : "done";
         }
-        return { id, label: t(labelKey), state };
+        return { id, label: t(labelKey), state, tone: CAMPAIGN_STAGE_TONES[id], summary: digest[id] };
       }),
-    [stageErrors, modelSpec, loadingSpec, spec.domain_model_ref, t],
+    [stageErrors, modelSpec, loadingSpec, spec.domain_model_ref, t, digest],
   );
 
   const canPublish =
@@ -382,7 +393,7 @@ export function WorkflowBuilder({
   const activeLabel = activeIndex >= 0 ? t(STAGE_ORDER[activeIndex].labelKey) : "";
 
   return (
-    <div className="flex items-start gap-6">
+    <div className="flex flex-wrap items-start gap-5">
       {/* Zona 1 · Stepper lateral */}
       <StageRail
         stages={stages}
@@ -391,17 +402,20 @@ export function WorkflowBuilder({
       />
 
       {/* Zona 2 · Panel central de etapa */}
-      <div className="flex-1 min-w-0 max-w-[720px] flex flex-col gap-4">
-        <h2
-          className="text-[length:var(--text-xl)]"
-          style={{
-            fontFamily: "var(--quasar-font-sans)",
-            fontWeight: 600,
-            color: "var(--ink-primary)",
-          }}
-        >
-          {activeLabel}
-        </h2>
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-dim)]">
+            {t("designWorkflows.builder.rail.step", { n: activeIndex + 1 })}
+          </p>
+          <h2 className="mt-1 flex items-center gap-2.5 text-xl font-semibold text-[var(--ink-primary)]">
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ background: CAMPAIGN_STAGE_TONES[displayedStage] }}
+            />
+            {activeLabel}
+          </h2>
+        </div>
 
         {displayedStage === "modelo" && (
           <div data-tour="dw-stage-modelo">
@@ -490,9 +504,9 @@ export function WorkflowBuilder({
       </div>
 
       {/* Zona 3 · Rail derecho persistente */}
-      <aside data-tour="dw-rail" className="w-[300px] flex-shrink-0 flex flex-col gap-4">
+      <aside data-tour="dw-rail" className="flex min-w-0 flex-[1_1_290px] flex-col gap-4">
         {/* Publicación: nombre + versión */}
-        <div className="rounded-lg p-5 flex flex-col gap-4" style={cardStyle}>
+        <div className="rounded-[14px] p-5 flex flex-col gap-4" style={cardStyle}>
           <Eyebrow>{t("designWorkflows.builder.publication.eyebrow")}</Eyebrow>
           <div className="flex flex-col gap-1.5">
             <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
@@ -531,7 +545,7 @@ export function WorkflowBuilder({
         </div>
 
         {/* Resumen vivo */}
-        <div className="rounded-lg p-5 flex flex-col gap-3" style={cardStyle}>
+        <div className="rounded-[14px] p-5 flex flex-col gap-3" style={cardStyle}>
           <Eyebrow>{t("designWorkflows.builder.summary.eyebrow")}</Eyebrow>
           <SummaryRow
             label={t("designWorkflows.builder.summary.anchorModel")}
@@ -542,21 +556,20 @@ export function WorkflowBuilder({
             value={String(spec.datos.fuentes.length)}
           />
           <SummaryRow
-            label={t("designWorkflows.builder.summary.budget")}
-            value={
-              spec.presupuesto.wall_clock_s != null && spec.presupuesto.wall_clock_s > 0
-                ? t("designWorkflows.builder.summary.budgetEvalsTime", {
-                    n: spec.presupuesto.n_evals,
-                    min: Math.round(spec.presupuesto.wall_clock_s / 60),
-                  })
-                : t("designWorkflows.builder.summary.budgetEvals", {
-                    n: spec.presupuesto.n_evals,
-                  })
-            }
+            label={t("designWorkflows.layout.summaryFidelity")}
+            value={fidelityLabel(t, spec)}
           />
           <SummaryRow
             label={t("designWorkflows.builder.summary.strategy")}
-            value={spec.mejora.strategy}
+            value={`${strategyLabel(t, spec.mejora.strategy)} · ${spec.mejora.n_starts}`}
+          />
+          <SummaryRow
+            label={t("designWorkflows.layout.summaryObjectives")}
+            value={objectivesLabel(spec)}
+          />
+          <SummaryRow
+            label={t("designWorkflows.builder.summary.budget")}
+            value={budgetLabel(t, spec, locale)}
           />
           <SummaryRow
             label={t("designWorkflows.builder.summary.seed")}

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { CadBinding } from "@/lib/cadGenerators";
+import type { ViewDoc } from "@/lib/cfdView";
 
 // cadNavigation (09-12, 09-UI-SPEC §Design System / D-161) — puente de navegación
 // entre las superficies que piden "Abrir en CAD" (detalle de una corrida, nodo del
@@ -39,7 +40,19 @@ export type CadOpenTarget =
       nodeId: string;
       generatorRef?: string;
       params?: Record<string, number>;
-    };
+    }
+  /** Abrir una corrida de mallado CFD (la lance la UI o QUO con `mesh_cfd`). */
+  /**
+   * CFD de turbomaquinaria: MULTALL (caso/corrida) o ANSYS CFX sobre una malla TurboGrid de un
+   * modelo Phy (`cfxSourceId` = `phy--<modelo>--<corrida>`) o una simulación CFX ya lanzada.
+   */
+  | { kind: "cfd_turbo"; caseId?: string; runId?: string; engine?: "multall" | "cfx"; cfxSourceId?: string; cfxRunId?: string }
+  | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent"; solveViewId?: string; solveViewSnapshot?: ViewDoc; solveAnalysisId?: string }
+  /**
+   * Mallado nuevo: desde un borrador abierto (se exporta su STEP antes de mallar) o desde una
+   * geometría ya presente en el workspace (subida o artefacto de una corrida CAD).
+   */
+  | { kind: "mesh_new"; draftId?: string; draftName?: string; geometryPath?: string };
 
 interface CadNavigationState {
   /** Destino que la vista CAD debe abrir al activarse (null si no hay salto pendiente). */

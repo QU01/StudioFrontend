@@ -4,13 +4,9 @@
  * to agent tool calls without a shared state library.
  */
 
-// ── Payload types ─────────────────────────────────────────────────────────────
+import { usePipelineStore } from "@/stores/pipeline";
 
-export interface AgentAddPipelineNode {
-  kind: string;
-  params: Record<string, unknown>;
-  connectToLast?: boolean;
-}
+// ── Payload types ─────────────────────────────────────────────────────────────
 
 export interface AgentNNDesign {
   layers: Array<{ kind: string; params: Record<string, unknown> }>;
@@ -72,10 +68,6 @@ export function onAgentEvent<T>(
 
 // ── Typed dispatchers (called from AgentChatDrawer on tool_end) ───────────────
 
-export function agentAddPipelineNode(detail: AgentAddPipelineNode): void {
-  dispatchAgentEvent("pipeline:addNode", detail);
-}
-
 export function agentExecutePipeline(): void {
   dispatchAgentEvent("pipeline:execute", {});
 }
@@ -90,6 +82,11 @@ export function agentDataLoaded(detail: AgentDataLoaded): void {
 
 export function agentSwitchView(view: string): void {
   dispatchAgentEvent("switchView", { view });
+}
+
+/** Opens the side chat drawer without leaving the current view. */
+export function agentOpenChat(): void {
+  dispatchAgentEvent("openChat", {});
 }
 
 export function agentNNTrainComplete(detail: AgentNNTrainComplete): void {
@@ -112,8 +109,28 @@ export function loadPipeline(detail: LoadPipelineEvent): void {
   dispatchAgentEvent("pipeline:load", detail);
 }
 
+/**
+ * Abre en el lienzo un documento del grafo compartido (D-220): PipelineView atiende la solicitud
+ * del store, así que el documento abierto es el MISMO que editan el usuario y QUO, no una copia.
+ */
+export function openPipelineDocument(docId: string): void {
+  usePipelineStore.getState().requestOpen("canvas", docId);
+  agentSwitchView("pipeline");
+}
+
 export function loadArchitecture(detail: LoadArchitectureEvent): void {
   dispatchAgentEvent("architecture:load", detail);
+}
+
+/** QUO guardó una revisión nueva de un borrador CAD (`cad_script_edit` aprobado, o nombres y
+ *  materiales de sus sólidos con `cad_solids_update`). */
+export interface AgentCadDraftChanged {
+  draftId: string;
+  rev: number | null;
+}
+
+export function agentCadDraftChanged(detail: AgentCadDraftChanged): void {
+  dispatchAgentEvent("cad:draftChanged", detail);
 }
 
 // ── Dashboard Builder (260913-dqw, DW-5) ─────────────────────────────────────

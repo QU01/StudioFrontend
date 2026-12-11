@@ -19,6 +19,7 @@ const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false 
 // El residual_spec es opaco para el backend (lo valida el residual_engine del plan
 // 03). Aquí editamos una lista de términos: template | fn_src, weight, kind.
 export interface ResidualTerm {
+  name?: string;
   template?: string;
   fn_src?: string;
   weight: number;
@@ -27,9 +28,22 @@ export interface ResidualTerm {
 
 export interface ResidualSpecEditable {
   terms: ResidualTerm[];
+  /** Procedencia del residual cargado (p. ej. `"agent"` si lo redactó QUO). Se conserva al
+   *  publicar: el backend pasa el gate físico a los de origen agente y los sella. */
+  origin?: string;
+  data_loss?: string;
 }
 
-const KNOWN_RESIDUAL_TEMPLATES = ["", "poisson", "advection_diffusion", "heat", "custom"];
+// Plantillas first-party que EXISTEN en `residual_engine.RESIDUAL_TEMPLATES`. "" y "custom"
+// significan escribir el `fn_src` a mano. (Antes se ofrecían poisson/heat/advection_diffusion,
+// que el backend no tiene: elegirlas rompía el entrenamiento.)
+const KNOWN_RESIDUAL_TEMPLATES = [
+  "",
+  "custom",
+  "turbomachinery_compressor.energy_balance",
+  "turbomachinery_compressor.pressure_ratio",
+  "turbomachinery_compressor.euler_torque",
+];
 
 interface HooksCodePanelProps {
   forwardSrc: string;
@@ -72,17 +86,24 @@ export function HooksCodePanel({
   const [tab, setTab] = useState<Tab>("forward");
 
   function updateTerm(idx: number, patch: Partial<ResidualTerm>) {
+    // `...residual` conserva `origin`/`data_loss`: perderlos convertía un residual de QUO
+    // en uno "humano" que se publicaba sin pasar el gate físico.
     onResidualChange({
+      ...residual,
       // `term` (no `t`) — `t` es el traductor en este scope.
       terms: residual.terms.map((term, i) => (i === idx ? { ...term, ...patch } : term)),
     });
   }
   function removeTerm(idx: number) {
-    onResidualChange({ terms: residual.terms.filter((_, i) => i !== idx) });
+    onResidualChange({ ...residual, terms: residual.terms.filter((_, i) => i !== idx) });
   }
   function addTerm() {
     onResidualChange({
-      terms: [...residual.terms, { template: "", fn_src: "", weight: 1, kind: "soft" }],
+      ...residual,
+      terms: [
+        ...residual.terms,
+        { name: `termino_${residual.terms.length + 1}`, template: "", fn_src: "", weight: 1, kind: "soft" },
+      ],
     });
   }
 
@@ -253,6 +274,15 @@ export function HooksCodePanel({
                 style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}
               >
                 <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={term.name ?? ""}
+                    onChange={(e) => updateTerm(idx, { name: e.target.value })}
+                    className="w-40 rounded px-2 py-1 text-[length:var(--text-xs)] focus:outline-none"
+                    style={inputStyle}
+                    aria-label={t("domainModels.hooks.termNameLabel")}
+                    placeholder={t("domainModels.hooks.termNameLabel")}
+                  />
                   <select
                     value={term.template ?? ""}
                     onChange={(e) => updateTerm(idx, { template: e.target.value })}

@@ -8,6 +8,7 @@ import { customJsConfigOf, designRunOf, resolveNested } from "./types";
 import { CustomJsWidget } from "./customjs/CustomJsWidget";
 import type { DesignRunResult, ParetoCandidate } from "@/lib/designers";
 import { DJANGO_API_BASE, fetchWithAuth } from "@/lib/auth";
+import { DemoRunBadge } from "@/components/pipeline/run/DemoRunBadge";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
@@ -412,7 +413,32 @@ function MarkdownWidget({ config }: { config: Record<string, unknown> }) {
   );
 }
 
+/**
+ * D-227(b)/S13: el payload de una corrida persistida trae `con_nodos_demo` y `demo_nodes` (11.5-35).
+ * Devuelve los nodos Demo, o null si el payload no viene de una corrida con nodos Demo.
+ */
+export function demoNodesOf(payload: unknown): string[] | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { con_nodos_demo, demo_nodes } = payload as { con_nodos_demo?: unknown; demo_nodes?: unknown };
+  if (con_nodos_demo !== true) return null;
+  return Array.isArray(demo_nodes) ? demo_nodes.filter((n): n is string => typeof n === "string") : [];
+}
+
+/** La marca nunca bloquea ni tapa el widget (D-228): flota en la esquina de la cabecera del contenido. */
 export function WidgetRenderer({ widget, value }: { widget: Widget; value: unknown }) {
+  const demoNodes = demoNodesOf(value);
+  if (!demoNodes) return <WidgetBody widget={widget} value={value} />;
+  return (
+    <div className="relative h-full">
+      <div className="absolute left-1.5 top-1.5 z-10">
+        <DemoRunBadge nodes={demoNodes} />
+      </div>
+      <WidgetBody widget={widget} value={value} />
+    </div>
+  );
+}
+
+function WidgetBody({ widget, value }: { widget: Widget; value: unknown }) {
   const resolved = widget.binding.field_path
     ? resolveNested(value, widget.binding.field_path)
     : value;

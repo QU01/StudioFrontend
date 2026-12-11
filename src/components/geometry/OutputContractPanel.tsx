@@ -10,7 +10,7 @@
 // check + label textual siempre. Copys EXACTOS del Copywriting Contract. Cero hex (RQ-G-5).
 // Texto React escapado — nunca dangerouslySetInnerHTML (T-05-14).
 
-import type { GeometryInvocation, GeometryArtifact, FidelityBlock } from "@/lib/geometry";
+import { retentionReasonText, type GeometryInvocation, type GeometryArtifact, type FidelityBlock } from "@/lib/geometry";
 
 interface OutputContractPanelProps {
   invocation: GeometryInvocation;
@@ -88,11 +88,10 @@ export function OutputContractPanel({ invocation }: OutputContractPanelProps) {
   // Lista de lo no entregado para el copy de retención (razón estructurada o partes faltantes).
   const missingLabels = parts.filter((p) => !p.present).map((p) => p.label);
   const retainedList =
-    invocation.reason && String(invocation.reason).trim().length > 0
-      ? String(invocation.reason)
-      : missingLabels.length > 0
+    retentionReasonText(invocation.reason) ??
+    (missingLabels.length > 0
         ? missingLabels.join(", ")
-        : "una parte del contrato";
+        : "una parte del contrato");
 
   return (
     <div

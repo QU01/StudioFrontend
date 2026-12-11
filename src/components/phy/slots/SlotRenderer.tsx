@@ -9,15 +9,21 @@
 //   field_select   → FieldSelectSlot    (stage "result": el contenedor decide dónde va)
 //   note           → NoteSlot
 //   sibling_run    → SiblingRunSlot     (historial unificado S3 como selector; sólo {model_id, run_id})
+//   world_explorer → WorldExplorer      (stage "explorer": globo 3D, grafo de la corrida y preguntas; World4, F10)
 //   (otro)         → Notice info honesto: nunca pantalla en blanco ni `undefined`.
 
-import type { PhyDesignVar, PhySchema, PhySlot } from "@/lib/phyModels";
+import dynamic from "next/dynamic";
+
+import type { PhyDesignVar, PhyRunSnapshot, PhySchema, PhySlot } from "@/lib/phyModels";
 import { Notice } from "../ui";
 import { ChoiceFamilySlot, familyChoices } from "./ChoiceFamilySlot";
 import { FieldSelectSlot } from "./FieldSelectSlot";
 import { FixedVarsSlot } from "./FixedVarsSlot";
 import { NoteSlot } from "./NoteSlot";
 import { SiblingRunSlot, type SiblingRunValue } from "./SiblingRunSlot";
+
+// three.js y @xyflow sólo en el cliente y sólo para el modelo que declara el slot.
+const WorldExplorer = dynamic(() => import("@/components/world4/WorldExplorer"), { ssr: false });
 
 /** Todo lo que un slot puede leer o mutar del estado de `PhyGenericView`. */
 export interface SlotContext {
@@ -41,6 +47,8 @@ export interface SlotContext {
   setSiblingRun: (next: SiblingRunValue | null) => void;
   /** Nombres de modelo del índice (`id → nombre`) para el copy de los slots. */
   modelNames: Record<string, string>;
+  /** Corrida abierta en la vista (la del explorador por defecto); null antes de lanzar. */
+  run?: PhyRunSnapshot | null;
 }
 
 /** Clave estable de un slot dentro del schema (título + kind; sin ids de modelo). */
@@ -90,6 +98,8 @@ export function SlotRenderer({
     }
     case "note":
       return <NoteSlot slot={slot} />;
+    case "world_explorer":
+      return <WorldExplorer slot={slot} modelId={ctx.modelId} run={ctx.run ?? null} />;
     case "sibling_run":
       return (
         <SiblingRunSlot

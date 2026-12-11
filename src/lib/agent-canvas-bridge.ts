@@ -1,16 +1,20 @@
 import {
-  agentAddPipelineNode,
   agentDesignNN,
   agentDataLoaded,
   agentSwitchView,
   agentNNTrainComplete,
   agentModelEvaluation,
+  agentCadDraftChanged,
 } from "@/lib/agent-events";
+import { openInCad } from "@/stores/cadNavigation";
 
-// `run_pipeline_graph` NO despacha nada a los canvases a propósito: el grafo que el
-// agente construye se pinta como artefacto en el stream (PipelineArtifact) y es el
-// ingeniero quien decide abrirlo o guardarlo. Volcarlo al canvas por su cuenta lo
-// habría autoguardado en la biblioteca sin preguntar.
+// Los nodos de pipeline NO se crean aquí (D-219): las tools de QUO aplican sus cambios sobre el
+// documento compartido en el backend y el lienzo los recibe por el canal de documentos. Este
+// puente tampoco despacha `run_pipeline_graph`: su grafo se pinta como artefacto en el stream
+// y es el ingeniero quien decide abrirlo.
+//
+// El llamador (agentStream) sólo invoca el puente con tools de resultado «success»: una tool
+// fallida o rechazada no llega hasta aquí.
 
 // ── Puente tool_end → canvases ──────────────────────────────────────────────────
 // Movido VERBATIM desde AgentView.tsx (04-x) al extraer el WS único a
@@ -26,7 +30,12 @@ export function dispatchCanvasEvent(
   output: string,
 ): void {
   try {
-    if (tool === "load_dataset") {
+    if (tool === "turbo_open_in_ui") {
+      const result = JSON.parse(output);
+      if (result.panel === "cfd_turbo") {
+        openInCad({kind: "cfd_turbo", caseId: result.case_id || undefined, runId: result.run_id || undefined});
+      }
+    } else if (tool === "load_dataset") {
       // Parse "Rows: N, Columns: M" from output
       const rowsMatch = output.match(/Rows:\s*(\d+)/);
       const colsMatch = output.match(/Columns:\s*(\d+)/);
@@ -35,35 +44,6 @@ export function dispatchCanvasEvent(
         filename: nameMatch?.[1] ?? "dataset",
         rows: parseInt(rowsMatch?.[1] ?? "0"),
         columns: parseInt(colsMatch?.[1] ?? "0"),
-      });
-    } else if (tool === "apply_transformation") {
-      const kind = (input.kind as string) ?? "";
-      let params: Record<string, unknown> = {};
-      try {
-        params =
-          typeof input.params === "string"
-            ? JSON.parse(input.params)
-            : ((input.params as Record<string, unknown>) ?? {});
-      } catch {
-        /* keep empty */
-      }
-      if (kind) {
-        agentAddPipelineNode({ kind, params, connectToLast: true });
-      }
-    } else if (tool === "train_ml_model") {
-      agentAddPipelineNode({
-        kind: "trainModel",
-        params: {
-          algorithm: input.algorithm ?? "logistic_regression",
-          target: input.target ?? "",
-          features: input.features
-            ? String(input.features)
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [],
-        },
-        connectToLast: true,
       });
     } else if (tool === "design_neural_network") {
       let layers: Array<{ kind: string; params: Record<string, unknown> }> = [];
@@ -91,6 +71,20 @@ export function dispatchCanvasEvent(
         valLoss: valLossMatch ? parseFloat(valLossMatch[1]) : undefined,
         valAccuracy: valAccMatch ? parseFloat(valAccMatch[1]) : undefined,
       });
+    } else if (tool === "cad_solids_update") {
+      // QUO nombró sólidos o les asignó materiales: el editor abierto recarga el borrador
+      // (sin regenerar la geometría: el script no cambia).
+      const result = JSON.parse(output);
+      if (result.applied === true && typeof result.draft_id === "string") {
+        agentCadDraftChanged({ draftId: result.draft_id, rev: typeof result.rev === "number" ? result.rev : null });
+      }
+    } else if (tool === "cad_script_edit") {
+      // El script aprobado ya está guardado en disco: el editor CAD abierto sobre ese borrador
+      // se recarga (las propuestas de árbol tienen su propio sondeo; las de script no).
+      const result = JSON.parse(output);
+      if (result.applied === true && typeof result.draft_id === "string") {
+        agentCadDraftChanged({ draftId: result.draft_id, rev: typeof result.rev === "number" ? result.rev : null });
+      }
     } else if (tool === "get_model_evaluation") {
       agentModelEvaluation({ metrics: { raw: output } });
     } else if (tool === "propose_design_workflow" || tool === "launch_design_workflow") {

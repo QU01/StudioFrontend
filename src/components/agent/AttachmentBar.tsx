@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { FileText, Image as ImageIcon, Loader2, Paperclip, Table2, X } from "lucide-react";
 import {
   ATTACHMENT_MAX_MB,
@@ -121,6 +121,72 @@ export function AttachmentTypeIcon({ mime, color }: { mime: string; color: strin
   if (mime.startsWith("image/")) return <ImageIcon {...props} />;
   if (mime === "text/csv") return <Table2 {...props} />;
   return <FileText {...props} />;
+}
+
+/** Extensión por MIME de imagen para nombrar lo pegado desde el portapapeles. */
+const EXT_DE_IMAGEN: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
+function sello(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/**
+ * Ficheros de un pegado. Las imágenes del portapapeles (capturas) traen nombres genéricos
+ * (`image.png`) o ninguno: se renombran `pegado-<fecha>-<n>.<ext>` para que no colisionen.
+ * Exportado para los tests.
+ */
+export function ficherosDelPortapapeles(dt: DataTransfer | null): File[] {
+  if (!dt) return [];
+  const crudos: File[] = [];
+  if (dt.files && dt.files.length > 0) {
+    crudos.push(...Array.from(dt.files));
+  } else if (dt.items) {
+    for (const item of Array.from(dt.items)) {
+      if (item.kind !== "file") continue;
+      const f = item.getAsFile();
+      if (f) crudos.push(f);
+    }
+  }
+  const base = sello();
+  return crudos.map((f, i) => {
+    const generico = !f.name || /^image\.(png|jpe?g|webp)$/i.test(f.name);
+    if (!generico) return f;
+    const ext = EXT_DE_IMAGEN[f.type] ?? (f.name.split(".").pop() || "png");
+    const sufijo = crudos.length > 1 ? `-${i + 1}` : "";
+    return new File([f], `pegado-${base}${sufijo}.${ext}`, { type: f.type, lastModified: f.lastModified });
+  });
+}
+
+/** Miniatura de una imagen adjunta (object URL local, liberada al desmontar). */
+function Miniatura({ file }: { file: File }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    let vivo = true;
+    // Fuera del cuerpo del efecto (react-hooks/set-state-in-effect).
+    queueMicrotask(() => {
+      if (vivo) setUrl(u);
+    });
+    return () => {
+      vivo = false;
+      URL.revokeObjectURL(u);
+    };
+  }, [file]);
+  if (!url) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- object URL local, sin optimizador
+    <img
+      src={url}
+      alt=""
+      style={{ width: 22, height: 22, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
+    />
+  );
 }
 
 const MONO_11: CSSProperties = {
@@ -265,6 +331,18 @@ export function AttachmentBar({ children, style, above }: AttachmentBarProps) {
     aceptar(Array.from(e.dataTransfer.files));
   };
 
+  // ── Pegar (Ctrl+V) ficheros e imágenes ──────────────────────────────────────
+  // Una captura de pantalla llega del portapapeles como `image.png` (o sin nombre): todas se
+  // llamarían igual y el workspace las pisaría o el backend las rechazaría por duplicadas, así
+  // que se renombran con la hora. Sólo se intercepta el pegado si TRAE ficheros: pegar texto
+  // sigue yendo al textarea como siempre.
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const ficheros = ficherosDelPortapapeles(e.clipboardData);
+    if (ficheros.length === 0) return;
+    e.preventDefault();
+    aceptar(ficheros);
+  };
+
   const copyAdjuntar = t("cards.composer.attachments.attach");
   const copyVisionDesconocida = t("cards.composer.attachments.visionUnknown");
   const copyReintentar = t("cards.composer.attachments.retry");
@@ -295,6 +373,7 @@ export function AttachmentBar({ children, style, above }: AttachmentBarProps) {
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
+      onPaste={onPaste}
       style={{
         ...style,
         ...(arrastrando ? { border: `1px solid ${BORDE_DRAG}` } : {}),
@@ -328,6 +407,8 @@ export function AttachmentBar({ children, style, above }: AttachmentBarProps) {
                     className="animate-spin"
                     style={{ color: "var(--electric)", flexShrink: 0 }}
                   />
+                ) : a.mime.startsWith("image/") && !fallo ? (
+                  <Miniatura file={a.file} />
                 ) : (
                   <AttachmentTypeIcon mime={a.mime} color={fallo ? "var(--error)" : "var(--ink-muted)"} />
                 )}

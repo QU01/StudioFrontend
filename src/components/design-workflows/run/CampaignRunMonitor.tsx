@@ -8,9 +8,10 @@
 // por ronda (✓/✗ con texto, nunca solo color). Stop con confirmación inline de
 // una línea — parada LIMPIA, jamás copy de kill.
 //
-// Modo terminal: done|stopped → cards F2 (CampaignResultCards) ARRIBA y debajo
-// el DesignRunDetail de Diseñadores REUTILIZADO tal cual; failed → card de
-// error con el mensaje + Volver.
+// Modo terminal: done|stopped → cabecera de la corrida con cifras (RunHero, patrón
+// Prime Radiant) y el DesignRunDetail de Diseñadores REUTILIZADO en `layout="split"`:
+// frente, candidatos y geometría al centro; cards F2 (CampaignResultCards), presupuesto
+// y procedencia en la columna lateral. failed → card de error con el mensaje + Volver.
 //
 // Patrón de progreso del proyecto: POLLING (no WS) — setTimeout recursivo de
 // 1500 ms con `let cancelled = false` + clearTimeout en el cleanup (patrón
@@ -19,17 +20,22 @@
 // cero trabajo escondido.
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2, Play, Square } from "lucide-react";
 import {
   getDesignRun,
+  resumeDesignRun,
   stopDesignRun,
   type DesignRunProgress,
   type DesignRunSnapshot,
 } from "@/lib/designers";
-import { useT, type Translate } from "@/lib/i18n";
+import { useLocale, useT, type Translate } from "@/lib/i18n";
+import { chrome } from "@/lib/ui/chrome";
+import { StatusPill } from "@/components/shell/StatusPill";
 import { DesignRunDetail } from "@/components/designers/DesignRunDetail";
 import { HvSparkline, type HvPoint } from "./HvSparkline";
 import { CampaignResultCards } from "./CampaignResultCards";
+import { RunHero, type RunHeroStat } from "./RunHero";
+import { CAMPAIGN_STAGE_TONES, strategyLabel } from "../campaignDigest";
 
 interface CampaignRunMonitorProps {
   runId: string;
@@ -41,6 +47,11 @@ interface CampaignRunMonitorProps {
 }
 
 const POLL_MS = 1500;
+
+const PRIMARY =
+  "inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]";
+const GHOST =
+  "inline-flex h-10 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-3)] px-3.5 text-sm font-semibold text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--electric)] disabled:opacity-60";
 
 // Mapea la fase del backend al copy del monitor (F1/F2).
 function phaseLabel(t: Translate, phase: string, round: number): string {
@@ -59,6 +70,10 @@ function phaseLabel(t: Translate, phase: string, round: number): string {
       return t("designWorkflows.run.phases.verification");
     case "staircase_verify":
       return t("designWorkflows.run.phases.staircaseVerify");
+    case "sim_verification":
+      return t("designWorkflows.sim.phaseSimVerification");
+    case "residual_ladder":
+      return t("designWorkflows.sim.phaseResidual", { round });
     default:
       return t("designWorkflows.run.phases.fallback");
   }
@@ -86,10 +101,15 @@ export function CampaignRunMonitor({
   onBack,
 }: CampaignRunMonitorProps) {
   const t = useT();
+  const { locale } = useLocale();
   const [snap, setSnap] = useState<DesignRunSnapshot | null>(null);
   const [hvSeries, setHvSeries] = useState<HvPoint[]>([]);
   const [confirmStop, setConfirmStop] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // Fase 30: reanudar una corrida CFD/FEM interrumpida (el polling se reabre con `pollKey`).
+  const [resuming, setResuming] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [pollKey, setPollKey] = useState(0);
 
   // Polling — setTimeout recursivo con cancelación (patrón RunProgressPanel).
   // Sin `active` no hay trabajo oculto; el estado terminal corta el ciclo.
@@ -111,7 +131,12 @@ export function CampaignRunMonitor({
             prev.some((p) => p.round === point.round) ? prev : [...prev, point],
           );
         }
-        if (s.status === "done" || s.status === "stopped" || s.status === "failed") {
+        if (
+          s.status === "done" ||
+          s.status === "stopped" ||
+          s.status === "failed" ||
+          s.status === "interrupted"
+        ) {
           return; // estado terminal: detener el polling.
         }
       }
@@ -124,7 +149,20 @@ export function CampaignRunMonitor({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [runId, active]);
+  }, [runId, active, pollKey]);
+
+  const handleResume = useCallback(async () => {
+    setResuming(true);
+    setResumeError(null);
+    const err = await resumeDesignRun(runId);
+    setResuming(false);
+    if (err) {
+      setResumeError(err);
+      return;
+    }
+    setSnap(null);
+    setPollKey((k) => k + 1); // vuelve a sondear la corrida reanudada
+  }, [runId]);
 
   const handleStop = useCallback(async () => {
     setStopping(true);
@@ -140,59 +178,143 @@ export function CampaignRunMonitor({
   const nEvals = progress?.n_evals ?? 0;
   const pct = nEvals > 0 ? Math.min(100, Math.round((evalsDone / nEvals) * 100)) : 0;
   const result = snap?.result;
+  const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+
+  const backButton = (
+    <button type="button" onClick={onBack} className={GHOST}>
+      <ArrowLeft size={14} aria-hidden="true" />
+      {t("designWorkflows.layout.run.back")}
+    </button>
+  );
+
+  // ── Fase 30: corrida CFD/FEM interrumpida (o fallida con checkpoint) → Reanudar ──
+  if (status === "interrupted" || (status === "failed" && snap?.resumable)) {
+    const solverS = typeof progress?.solver_s === "number" ? progress.solver_s : 0;
+    return (
+      <div className="flex flex-col gap-4">
+        <RunHero
+          runId={runId}
+          workflowRef={workflowRef}
+          status={status === "failed" ? "failed" : "interrupted"}
+          title={
+            status === "failed"
+              ? t("designWorkflows.run.failedEyebrow")
+              : t("designWorkflows.sim.interruptedEyebrow")
+          }
+          actions={backButton}
+        />
+        <section
+          className={chrome.card + " flex flex-col gap-2.5 p-5"}
+          style={{ borderColor: "rgba(245,158,11,0.35)" }}
+          data-testid="design-run-interrupted"
+        >
+          <p className="text-[13px] leading-normal text-[var(--ink-muted)]">
+            {status === "failed" && snap?.error ? snap.error : t("designWorkflows.sim.interruptedBody")}
+          </p>
+          <p className="font-mono text-xs">
+            {t("designWorkflows.sim.interruptedProgress", {
+              round: progress?.round ?? 0,
+              done: evalsDone,
+              total: nEvals,
+              hours: (solverS / 3600).toFixed(2),
+            })}
+          </p>
+          {resumeError ? (
+            <p className="text-[13px] text-[var(--error)]">
+              {t("designWorkflows.sim.resumeFailed", { reason: resumeError })}
+            </p>
+          ) : null}
+          <div>
+            <button
+              type="button"
+              onClick={() => void handleResume()}
+              disabled={resuming}
+              className={PRIMARY + " disabled:opacity-60"}
+              style={{ background: "var(--electric)", color: "var(--surface-0)" }}
+            >
+              {resuming ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+              {resuming ? t("designWorkflows.sim.resuming") : t("designWorkflows.sim.resume")}
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   // ── Modo terminal: failed → card de error + Volver ──────────────────────────
   if (status === "failed") {
     return (
       <div className="flex flex-col gap-4">
-        <div
-          className="rounded-lg p-4 flex flex-col gap-2"
-          style={{ background: "var(--surface-2)", border: "1px solid rgba(239,68,68,0.35)" }}
-        >
-          <span
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "11px",
-              textTransform: "uppercase",
-              letterSpacing: "0.15em",
-              color: "var(--error)",
-            }}
-          >
-            {t("designWorkflows.run.failedEyebrow")}
-          </span>
-          <p style={{ fontSize: "13px", color: "var(--ink-muted)", lineHeight: 1.5 }}>
-            {snap?.error ?? t("designWorkflows.run.failedUnknown")}
-          </p>
-        </div>
-        <button
-          onClick={onBack}
-          className="inline-flex items-center gap-2 self-start px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
-          style={{
-            background: "transparent",
-            color: "var(--ink-primary)",
-            border: "1px solid var(--surface-3)",
-          }}
-        >
-          <ArrowLeft size={14} />
-          {t("common.back")}
-        </button>
+        <RunHero
+          runId={runId}
+          workflowRef={workflowRef}
+          status="failed"
+          title={t("designWorkflows.run.failedEyebrow")}
+          actions={backButton}
+        />
+        <p className={chrome.card + " p-5 text-[13px] leading-normal text-[var(--ink-muted)]"} style={{ borderColor: "rgba(239,68,68,0.35)" }}>
+          {snap?.error ?? t("designWorkflows.run.failedUnknown")}
+        </p>
       </div>
     );
   }
 
-  // ── Modo terminal: done|stopped con result → cards F2 + DesignRunDetail ─────
+  // ── Modo terminal: done|stopped con result → cabecera con cifras + detalle dividido ──
   if ((status === "done" || status === "stopped") && result) {
+    const front = result.pareto_front.length;
+    const recommended = result.recommended ?? null;
+    const budget = result.budget_consumed;
+    const stats: RunHeroStat[] = [
+      { value: num.format(front), label: t("designWorkflows.layout.run.statFront"), tone: CAMPAIGN_STAGE_TONES.pareto },
+      {
+        value: recommended != null ? `#${recommended + 1}` : t("designWorkflows.layout.run.recommendedNone"),
+        label: t("designWorkflows.layout.run.statRecommended"),
+        tone: CAMPAIGN_STAGE_TONES.modelo,
+      },
+      {
+        value: num.format(budget?.n_evals ?? 0),
+        label: t("designWorkflows.layout.run.statEvals"),
+        tone: CAMPAIGN_STAGE_TONES.datos,
+      },
+      {
+        value: budget?.wall_clock_s != null ? num.format(budget.wall_clock_s / 60) : "—",
+        label: t("designWorkflows.layout.run.statTime"),
+        tone: CAMPAIGN_STAGE_TONES.aceptacion,
+      },
+      {
+        value: strategyLabel(t, result.strategy),
+        label: t("designWorkflows.layout.run.statStrategy"),
+        tone: CAMPAIGN_STAGE_TONES.mejora,
+      },
+    ];
     return (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
+        <RunHero
+          runId={runId}
+          workflowRef={workflowRef}
+          status={status}
+          title={
+            front === 1
+              ? t("designWorkflows.layout.run.frontOne")
+              : t("designWorkflows.layout.run.frontOther", { count: front })
+          }
+          stats={stats}
+          actions={backButton}
+        />
         {/* 08-33/08-34: snapshot rehidratado desde el bundle tras un reinicio — se
             declara (disco = verdad), no se finge dataset ni progreso vivo. */}
         {snap?.rehydrated_from === "bundle" ? (
-          <p style={{ fontSize: "13px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
+          <p className="text-[13px] leading-normal text-[var(--ink-dim)]">
             {t("designWorkflows.run.rehydratedFromBundle")}
           </p>
         ) : null}
-        <CampaignResultCards result={result} />
-        <DesignRunDetail result={result} config={undefined} onBack={onBack} />
+        <DesignRunDetail
+          result={result}
+          config={undefined}
+          onBack={onBack}
+          layout="split"
+          aside={<CampaignResultCards result={result} />}
+        />
       </div>
     );
   }
@@ -201,21 +323,14 @@ export function CampaignRunMonitor({
   if (status === "done" || status === "stopped") {
     return (
       <div className="flex flex-col gap-4">
-        <p style={{ fontSize: "13px", color: "var(--ink-dim)", lineHeight: 1.5 }}>
-          {t("designWorkflows.run.doneNoResult")}
-        </p>
-        <button
-          onClick={onBack}
-          className="inline-flex items-center gap-2 self-start px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
-          style={{
-            background: "transparent",
-            color: "var(--ink-primary)",
-            border: "1px solid var(--surface-3)",
-          }}
-        >
-          <ArrowLeft size={14} />
-          {t("common.back")}
-        </button>
+        <RunHero
+          runId={runId}
+          workflowRef={workflowRef}
+          status={status}
+          title={workflowRef ?? t("designWorkflows.run.fallbackTitle")}
+          actions={backButton}
+        />
+        <p className="text-[13px] leading-normal text-[var(--ink-dim)]">{t("designWorkflows.run.doneNoResult")}</p>
       </div>
     );
   }
@@ -223,127 +338,74 @@ export function CampaignRunMonitor({
   // ── Modo vivo (running) ─────────────────────────────────────────────────────
   return (
     <div className="flex flex-col gap-5" data-tour="dw-monitor">
-      {/* Header: workflowRef + run_id truncado + Volver + Parar. */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3 flex-wrap">
-          <h2
-            style={{
-              fontFamily: "var(--quasar-font-sans)",
-              fontSize: "18px",
-              fontWeight: 600,
-              color: "var(--ink-primary)",
-            }}
-          >
-            {workflowRef ?? t("designWorkflows.run.fallbackTitle")}
-          </h2>
-          <span
-            title={runId}
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "12px",
-              color: "var(--ink-dim)",
-            }}
-          >
-            {runId.slice(0, 12)}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onBack}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all"
-            style={{
-              background: "transparent",
-              color: "var(--ink-primary)",
-              border: "1px solid var(--surface-3)",
-            }}
-          >
-            <ArrowLeft size={14} />
-            {t("common.back")}
-          </button>
-          {!confirmStop && (
-            <button
-              onClick={() => setConfirmStop(true)}
-              className="px-4 py-2 rounded-lg text-[13px] font-semibold transition-all"
-              style={{
-                background: "transparent",
-                color: "var(--error)",
-                border: "1px solid rgba(239,68,68,0.45)",
-              }}
-            >
-              {t("designWorkflows.run.stop")}
-            </button>
-          )}
-        </div>
-      </div>
+      <RunHero
+        runId={runId}
+        workflowRef={workflowRef}
+        status="running"
+        title={workflowRef ?? t("designWorkflows.layout.run.liveTitle")}
+        stats={[
+          {
+            value: `${num.format(evalsDone)} / ${num.format(nEvals)}`,
+            label: t("designWorkflows.layout.run.statEvals"),
+            tone: CAMPAIGN_STAGE_TONES.datos,
+          },
+          { value: `${pct} %`, label: t("designWorkflows.layout.run.progressTitle"), tone: CAMPAIGN_STAGE_TONES.pareto },
+        ]}
+        actions={
+          <>
+            {backButton}
+            {!confirmStop && (
+              <button
+                type="button"
+                onClick={() => setConfirmStop(true)}
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-[rgba(239,68,68,0.45)] px-3.5 text-sm font-semibold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-[var(--electric)]"
+              >
+                <Square size={12} aria-hidden="true" />
+                {t("designWorkflows.run.stop")}
+              </button>
+            )}
+          </>
+        }
+      />
 
       {/* Confirmación inline de una línea — parada LIMPIA. */}
       {confirmStop && (
         <div
-          className="rounded-lg px-4 py-3 flex items-center justify-between gap-3 flex-wrap"
-          style={{ background: "var(--surface-2)", border: "1px solid rgba(239,68,68,0.35)" }}
+          className={chrome.card + " flex flex-wrap items-center justify-between gap-3 px-4 py-3"}
+          style={{ borderColor: "rgba(239,68,68,0.35)" }}
         >
-          <span style={{ fontSize: "13px", color: "var(--ink-muted)" }}>
-            {t("designWorkflows.run.stopConfirmBody")}
-          </span>
+          <span className="text-[13px] text-[var(--ink-muted)]">{t("designWorkflows.run.stopConfirmBody")}</span>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setConfirmStop(false)}
-              className="px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all"
-              style={{
-                background: "transparent",
-                color: "var(--ink-muted)",
-                border: "1px solid var(--surface-3)",
-              }}
-            >
+            <button type="button" onClick={() => setConfirmStop(false)} className={GHOST}>
               {t("designWorkflows.run.keepRunning")}
             </button>
             <button
+              type="button"
               onClick={handleStop}
               disabled={stopping}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] font-semibold transition-all disabled:opacity-60"
+              className={PRIMARY + " disabled:opacity-60"}
               style={{ background: "var(--error)", color: "var(--surface-0)" }}
             >
-              {stopping ? <Loader2 size={13} className="animate-spin" /> : null}
+              {stopping ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : null}
               {t("designWorkflows.run.confirmStop")}
             </button>
           </div>
         </div>
       )}
 
-      {/* Barra de progreso + fase actual. */}
-      <div
-        className="rounded-lg p-4 flex flex-col gap-3"
-        style={{ background: "var(--surface-2)", border: "1px solid rgba(255,255,255,0.06)" }}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <span
-            className="inline-flex items-center gap-2"
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "11px",
-              textTransform: "uppercase",
-              letterSpacing: "0.15em",
-              color: "var(--ink-dim)",
-            }}
-          >
-            <Loader2 size={13} className="animate-spin" style={{ color: "var(--electric)" }} />
+      {/* Barra de progreso + fase actual + hipervolumen por ronda. */}
+      <section className={chrome.card + " flex flex-col gap-3.5 px-5 py-[18px]"}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Loader2 size={14} className="animate-spin" style={{ color: "var(--electric)" }} aria-hidden="true" />
             {phaseLabel(t, progress?.phase ?? "init", progress?.round ?? 0)}
-          </span>
-          <span
-            style={{
-              fontFamily: "var(--quasar-font-mono)",
-              fontSize: "12px",
-              color: "var(--ink-muted)",
-            }}
-          >
+          </h3>
+          <span className="font-mono text-xs text-[var(--ink-muted)]">
             {t("designWorkflows.run.progress", { done: evalsDone, total: nEvals, pct })}
           </span>
         </div>
-        <div className="h-2 w-full rounded-full overflow-hidden" style={{ background: "var(--surface-3)" }}>
-          <div
-            className="h-full rounded-full transition-all"
-            style={{ width: `${pct}%`, background: "var(--electric)" }}
-          />
+        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-3)]">
+          <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: "var(--electric)" }} />
         </div>
 
         {/* Serie de hipervolumen (o n_front con ≥3 objetivos) por ronda. */}
@@ -351,46 +413,22 @@ export function CampaignRunMonitor({
 
         {/* Chips de gate por ronda — símbolo + texto, nunca solo color. */}
         {hvSeries.some((p) => p.gate_passed != null) && (
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex flex-wrap items-center gap-2">
             {hvSeries
               .filter((p) => p.gate_passed != null)
               .map((p) => (
-                <span
-                  key={p.round}
-                  className="inline-flex items-center rounded-full px-3 py-1"
-                  style={
-                    p.gate_passed
-                      ? {
-                          fontFamily: "var(--quasar-font-mono)",
-                          fontSize: "12px",
-                          color: "var(--success)",
-                          background: "rgba(34,197,94,0.12)",
-                          border: "1px solid rgba(34,197,94,0.35)",
-                        }
-                      : {
-                          fontFamily: "var(--quasar-font-mono)",
-                          fontSize: "12px",
-                          color: "var(--warning)",
-                          background: "rgba(245,158,11,0.12)",
-                          border: "1px solid rgba(245,158,11,0.35)",
-                        }
-                  }
-                >
+                <StatusPill key={p.round} tone={p.gate_passed ? "ok" : "warn"}>
                   {p.gate_passed
                     ? t("designWorkflows.run.gatePassed", { round: p.round })
                     : t("designWorkflows.run.gateFailed", { round: p.round })}
-                </span>
+                </StatusPill>
               ))}
           </div>
         )}
-      </div>
 
-      {/* Conectando (aún sin snapshot). */}
-      {!snap && (
-        <p style={{ fontSize: "13px", color: "var(--ink-dim)" }}>
-          {t("designWorkflows.run.connecting")}
-        </p>
-      )}
+        {/* Conectando (aún sin snapshot). */}
+        {!snap && <p className="text-[13px] text-[var(--ink-dim)]">{t("designWorkflows.run.connecting")}</p>}
+      </section>
     </div>
   );
 }

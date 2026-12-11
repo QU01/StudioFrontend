@@ -77,7 +77,10 @@ export function allQoisOf(cols: RunColumn[]): string[] {
   return [...set];
 }
 
-export const EMPTY_COMPARISON = "Este widget necesita al menos dos corridas de diseño en el snapshot.";
+export const EMPTY_COMPARISON = {
+  es: "Este widget necesita al menos dos corridas de diseño en el snapshot.",
+  en: "This widget needs at least two design runs in the snapshot.",
+};
 
 export const TABLE_CLASS = "w-full border-collapse font-mono text-[11px] tabular-nums";
 export const TH_CLASS = "whitespace-nowrap border-b border-white/10 bg-quasar-surface px-2 py-1 font-semibold";

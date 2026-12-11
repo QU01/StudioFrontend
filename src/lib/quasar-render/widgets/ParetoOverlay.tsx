@@ -4,9 +4,11 @@ import type { PublishedWidget } from "../types";
 import { ComparisonEmpty } from "./ComparisonEmpty";
 import { EMPTY_COMPARISON, allQoisOf, numOf, snapshotRuns, toColumns } from "./comparison";
 import { PlotlyHost } from "./PlotlyHost";
+import { useRenderT } from "../lang";
 
 /** Overlay de frentes de Pareto — una traza scatter por run (D-105). */
 export function ParetoOverlay({ widget }: { widget: PublishedWidget }) {
+  const emptyMsg = useRenderT(EMPTY_COMPARISON);
   const config = widget.config ?? {};
   const snapshot = widget.data_snapshot;
 
@@ -41,6 +43,6 @@ export function ParetoOverlay({ widget }: { widget: PublishedWidget }) {
     return { cols, traces, layout };
   }, [snapshot, config]);
 
-  if (cols.length < 2) return <ComparisonEmpty message={EMPTY_COMPARISON} />;
+  if (cols.length < 2) return <ComparisonEmpty message={emptyMsg} />;
   return <PlotlyHost data={traces} layout={layout} />;
 }

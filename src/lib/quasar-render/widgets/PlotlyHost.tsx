@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadPlotly, type PlotlyModule } from "../plotly";
+import { useRenderT } from "../lang";
 
 /**
  * Contenedor que pinta trazas Plotly con `Plotly.react` sobre un div propio.
@@ -15,6 +16,10 @@ export function PlotlyHost({
   layout: Record<string, unknown>;
   config?: Record<string, unknown>;
 }) {
+  const tx = useRenderT({
+    es: { failed: "No se pudo cargar el gráfico", loading: "Cargando gráfico…" },
+    en: { failed: "Could not load the chart", loading: "Loading chart…" },
+  });
   const ref = useRef<HTMLDivElement | null>(null);
   const [plotly, setPlotly] = useState<PlotlyModule | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +93,7 @@ export function PlotlyHost({
   if (error) {
     return (
       <div className="flex h-full items-center justify-center px-4 text-center text-xs text-red-300">
-        No se pudo cargar el gráfico: {error}
+        {tx.failed}: {error}
       </div>
     );
   }
@@ -96,7 +101,7 @@ export function PlotlyHost({
     <div className="relative h-full w-full">
       {!plotly && (
         <div className="absolute inset-0 flex items-center justify-center text-[11px] text-ink-dim animate-pulse">
-          Cargando gráfico…
+          {tx.loading}
         </div>
       )}
       <div ref={ref} className="h-full w-full" />

@@ -57,6 +57,21 @@ const TD: CSSProperties = {
 };
 
 /**
+ * Secciones del diff que la ruta del impacto no admite (`seccion_invalida`): `relations` y las de la fase 26 quedan
+ * fuera de `relations.SECCIONES_ELEMENTO`, y los ítems de `hook_contracts` no tienen `id`. Su fila no ofrece
+ * «Impacto», que nunca podría cargar.
+ */
+const NO_IMPACT_SECTIONS: ReadonlySet<string> = new Set([
+  "relations",
+  "hook_contracts",
+  "delivery_items",
+  "incidents",
+  "maintenance_tasks",
+  "disposal_tasks",
+  "supplier_specs",
+]);
+
+/**
  * Origen que declara la spec, espejo de `management.origin_ref` y `variants._origen_de`: UNA entrada en `variants`
  * con un `baseline_ref` `nombre@versión` legible y de OTRO sistema (uno del mismo nombre es una revisión). `null` si
  * no hay origen autodeclarado.
@@ -211,7 +226,9 @@ function DiffTable({
                 <td style={{ ...TD, fontFamily: MONO, fontSize: 12 }}>{r.campo === null ? "—" : valueWithUnit(t, r.antes, r.unidad)}</td>
                 <td style={{ ...TD, fontFamily: MONO, fontSize: 12 }}>{r.campo === null ? "—" : valueWithUnit(t, r.despues, r.unidad)}</td>
                 <td style={TD}>
-                  {first ? (
+                  {first && NO_IMPACT_SECTIONS.has(r.seccion) ? (
+                    <span style={HINT}>{t("systems.variants.diff.noImpact")}</span>
+                  ) : first ? (
                     <SysButton
                       variant={impactKey === key ? "primary" : "secondary"}
                       size="compact"

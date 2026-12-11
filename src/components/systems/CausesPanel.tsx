@@ -21,11 +21,14 @@
 //   `REGLAS_DISPENSABLES_G2` del servidor; aquí se excluyen también aunque llegase un `aviso`).
 // - Esc cierra el panel y el espacio de trabajo devuelve el foco al gate.
 // - Reglas y mensajes del servidor como nodos de texto (T-17-34).
+// - 25-22 (D-510): `rid_bloqueante_abierto` muestra el id del hallazgo, el criterio afectado y la acción de cierre
+//   (`ridCausesForGate`) y enlaza con «Abrir en Seguimiento» (`onOpenRid`); nunca ofrece dispensa ni evidencia, porque
+//   el RID sólo se cierra con su acto humano (D-511).
 
 import { useEffect, useEffectEvent, useId, useMemo, type CSSProperties } from "react";
 import { Circle, CircleCheck, CircleX, LoaderCircle, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
-import { causeTargets, gateDisplay, isSpec20, ruleCopyKey } from "@/lib/systemsModel";
+import { causeTargets, gateDisplay, isSpec20, ridCausesForGate, ruleCopyKey } from "@/lib/systemsModel";
 import type { SystemSpecJson, Verdict } from "@/lib/systemsTypes";
 import { isWaivableCause, type WaivableCause } from "./VcrmPanel";
 import { FOCUS_RING, StatusGlyph, SysButton, TONES } from "./ui";
@@ -60,6 +63,7 @@ export function CausesPanel({
   onRecordValidationForNeed,
   canRecordValidation = false,
   onOpenArchitecture,
+  onOpenRid,
 }: {
   /** Id del gate abierto (G1–G6). */
   gate: string;
@@ -93,12 +97,15 @@ export function CausesPanel({
   canRecordValidation?: boolean;
   /** «Abrir en Arquitectura» (fase 21): la función o el componente que nombra la causa, si existe. */
   onOpenArchitecture?: (target: ArchitectureCauseTarget) => void;
+  /** «Abrir en Seguimiento» (25-22): el RID bloqueante que nombra la causa `rid_bloqueante_abierto`. */
+  onOpenRid?: (ridId: string) => void;
 }) {
   const t = useT();
   const uid = useId();
   const g = verdict?.gates?.find((x) => x.gate === gate) ?? null;
   const display = g ? gateDisplay(g) : null;
   const blocked = display === "bloqueado";
+  const ridCauses = ridCausesForGate(verdict, gate);
 
   const ctx = useMemo(
     () => ({
@@ -311,11 +318,22 @@ export function CausesPanel({
                 open: () => onViewValidation("need", unvalidatedNeed),
               });
             }
+            // 25-22 (D-510): el RID que bloquea, con su criterio y su acción de cierre, y el enlace a Seguimiento.
+            const rid =
+              cause.regla === "rid_bloqueante_abierto"
+                ? (ridCauses.find((r) => cause.campo === `review_items[${r.id}]`) ?? null)
+                : null;
+            if (rid && onOpenRid) {
+              links.push({ key: "rid", label: t("systems.tracking.gate.open"), open: () => onOpenRid(rid.id) });
+            }
             const ruleKey = ruleCopyKey(cause.regla);
             const recordId = reqTarget ?? verificationId ?? null;
-            const canRecord = unvalidatedNeed === null && recordId !== null && canRecordFor(recordId);
+            const canRecord = rid === null && unvalidatedNeed === null && recordId !== null && canRecordFor(recordId);
             const waivable =
-              unvalidatedNeed === null && !NON_WAIVABLE_ARCH_RULES.has(cause.regla) && isWaivableCause(g.gate, cause)
+              rid === null &&
+              unvalidatedNeed === null &&
+              !NON_WAIVABLE_ARCH_RULES.has(cause.regla) &&
+              isWaivableCause(g.gate, cause)
                 ? cause
                 : null;
             const recordValidation = unvalidatedNeed !== null && onRecordValidationForNeed ? unvalidatedNeed : null;
@@ -341,6 +359,30 @@ export function CausesPanel({
                 <span style={{ fontSize: 14, lineHeight: 1.5, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>
                   {cause.mensaje}
                 </span>
+                {rid ? (
+                  <dl
+                    style={{
+                      margin: 0,
+                      display: "grid",
+                      gridTemplateColumns: "max-content 1fr",
+                      columnGap: 8,
+                      rowGap: 2,
+                      fontSize: 12,
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <dt style={{ fontWeight: 600, color: "var(--ink-muted)" }}>{t("systems.tracking.rids.title")}</dt>
+                    <dd style={{ margin: 0, fontFamily: MONO, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>{rid.id}</dd>
+                    <dt style={{ fontWeight: 600, color: "var(--ink-muted)" }}>{t("systems.tracking.rids.criterion")}</dt>
+                    <dd style={{ margin: 0, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>
+                      {rid.criterio ?? t("systems.common.none")}
+                    </dd>
+                    <dt style={{ fontWeight: 600, color: "var(--ink-muted)" }}>{t("systems.tracking.rids.action")}</dt>
+                    <dd style={{ margin: 0, color: "var(--ink-primary)", overflowWrap: "anywhere" }}>
+                      {rid.accion ?? t("systems.common.none")}
+                    </dd>
+                  </dl>
+                ) : null}
                 {links.length > 0 ? (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
                     {links.map((link) => (

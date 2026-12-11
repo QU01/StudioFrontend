@@ -31,7 +31,9 @@
 // - Fase 25 (SYS-64): una 2.0 suma la pestaña «Gestión técnica» tras «Trazabilidad» (`ManagementView`: solicitudes
 //   y órdenes de cambio con su tramitación humana). 1.0 y 1.1 no cambian. Desde 25-18 la pestaña recibe
 //   `onEditOrderDraft` (abre la autoría sobre el borrador de una orden) y `managementFocus` (orden o registro
-//   que se abre al llegar desde la autoría).
+//   que se abre al llegar desde la autoría). Desde 25-22, «Abrir en Seguimiento» de un RID (rail de gates y
+//   panel de causas) abre la pestaña en «Seguimiento» con el RID resaltado, y registrar algo allí reevalúa el
+//   veredicto.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -234,6 +236,8 @@ export function WorkspaceView({
   const [missionFocus, setMissionFocus] = useState<MissionFocus | null>(null);
   const [validationFocus, setValidationFocus] = useState<ValidationFocus | null>(null);
   const [archFocus, setArchFocus] = useState<ArchitectureFocus | null>(null);
+  // 25-22 (D-510): «Abrir en Seguimiento» desde el rail o el panel de causas, con el RID que bloquea.
+  const [trackingRequest, setTrackingRequest] = useState<{ ridId: string; nonce: number } | null>(null);
   const [validationTarget, setValidationTarget] = useState<ValidationTarget | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<RevokeTarget | null>(null);
   // Registros humanos (D-345): se remontan en cada apertura para empezar limpios.
@@ -438,6 +442,14 @@ export function WorkspaceView({
     setMissionFocus(null);
     setValidationFocus(null);
     setArchFocus(null);
+    setTrackingRequest(null);
+  };
+  /** «Abrir en Seguimiento» (25-22): Gestión técnica en el segmento «Seguimiento» con el RID resaltado. */
+  const onOpenRid = (ridId: string) => {
+    clearRequests();
+    nonceRef.current += 1;
+    setTrackingRequest({ ridId, nonce: nonceRef.current });
+    onTabChange("management");
   };
   /** «Abrir requisito»: Requisitos con el nodo del requisito seleccionado y su fila resaltada. */
   const onOpenRequirement = (reqId: string) => {
@@ -906,6 +918,7 @@ export function WorkspaceView({
         onSign={openSign}
         onDownloadReport={() => void onDownloadReport()}
         downloadingReport={downloadingReport}
+        onOpenRid={is20 ? onOpenRid : undefined}
       />
 
       <div
@@ -1058,11 +1071,14 @@ export function WorkspaceView({
             <TraceabilityPanel name={name} version={version} spec={spec} />
           ) : currentTab === "management" && is20 ? (
             <ManagementView
+              // El foco sólo cuenta al montar: cada «Abrir en Seguimiento» remonta con su RID (25-22).
+              key={!managementFocus && trackingRequest ? `tracking-${trackingRequest.nonce}` : "management"}
               name={name}
               version={version}
               spec={spec}
               onEditOrderDraft={onEditOrderDraft}
-              focus={managementFocus}
+              focus={managementFocus ?? (trackingRequest ? { kind: "tracking", ridId: trackingRequest.ridId } : null)}
+              onTrackingChanged={retryVerdict}
             />
           ) : currentTab === "interfaces" && is20 ? (
             // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo
@@ -1187,6 +1203,7 @@ export function WorkspaceView({
                         canRecordValidation: verdict?.campana != null,
                         onOpenArchitecture: (target: ArchitectureCauseTarget) =>
                           target ? openArchitecture(target.kind, target.id) : openArchitecture(null),
+                        onOpenRid,
                       }
                     : {})}
                 />

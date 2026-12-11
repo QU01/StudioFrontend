@@ -15,17 +15,22 @@
 //   aprobación vigente, el chip «Aprobada por {firmante} · {fecha}» con los datos del servidor.
 // - Ningún estado se inventa (T-17-18): cargando → «Evaluando…»; error → «—» y aviso con
 //   «Reintentar».
+// - 25-22 (D-510): un gate bloqueado por un hallazgo bloqueante abierto (`rid_bloqueante_abierto`) añade una línea
+//   compacta por RID (`ridCausesForGate`: id, criterio afectado y acción de cierre) con «Abrir en Seguimiento»
+//   (`onOpenRid`). `hallazgos_ilegibles` da un aviso de fallo cerrado. Textos del servidor como nodos de texto.
 
 import { useId, useMemo, type CSSProperties } from "react";
-import { Circle, CircleCheck, CircleX, Download, LoaderCircle } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, CircleX, Download, LoaderCircle } from "lucide-react";
 import { useLocale, useT } from "@/lib/i18n";
 import {
   campaignOption,
   campaignStateKind,
   gateDisplay,
+  ridCausesForGate,
   signAvailability,
   type CampaignOption,
   type CampaignStateKind,
+  type RidCause,
 } from "@/lib/systemsModel";
 import type { CampaignStatus, DiscardedCampaign, Gate, Verdict, VerdictCampaign } from "@/lib/systemsTypes";
 import { useAuth } from "@/components/auth/AuthContext";
@@ -124,6 +129,7 @@ export function GateRail({
   onSign,
   onDownloadReport,
   downloadingReport = false,
+  onOpenRid,
 }: {
   verdictState: VerdictState;
   campaigns: CampaignStatus[] | null;
@@ -140,6 +146,8 @@ export function GateRail({
   /** «Descargar PDF» (D-304): el informe de la versión con la campaña evaluada. */
   onDownloadReport?: () => void;
   downloadingReport?: boolean;
+  /** «Abrir en Seguimiento» de un RID que bloquea un gate (25-22, D-510). */
+  onOpenRid?: (ridId: string) => void;
 }) {
   const t = useT();
   const { locale } = useLocale();
@@ -188,6 +196,13 @@ export function GateRail({
     !explicit.some((e) => e.option.id === evaluatedCampaignId);
 
   const views = gateViews(t, verdictState);
+
+  // D-510: RID bloqueantes abiertos por gate, y si el registro de hallazgos no se pudo leer (fallo cerrado).
+  const readyVerdict = verdictState.status === "ready" ? verdictState.verdict : null;
+  const ridLines: { gate: string; rid: RidCause }[] = readyVerdict
+    ? GATE_IDS.flatMap((gate) => ridCausesForGate(readyVerdict, gate).map((rid) => ({ gate, rid })))
+    : [];
+  const findingsUnreadable = (readyVerdict?.gates ?? []).some((g) => (g.causas ?? []).some((c) => c.regla === "hallazgos_ilegibles"));
 
   // «Firmar baseline» (D-347): habilitado, deshabilitado con su motivo visible o, con la versión
   // aprobada, sustituido por el chip con la identidad y la fecha que devuelve el servidor.
@@ -350,6 +365,60 @@ export function GateRail({
         >
           {t("systems.gates.report")}
         </SysButton>
+      ) : null}
+
+      {findingsUnreadable ? (
+        <p role="alert" style={{ flexBasis: "100%", margin: 0, fontSize: 12, lineHeight: 1.4, color: TONES.error.text }}>
+          {t("systems.tracking.gate.unreadable")}
+        </p>
+      ) : null}
+      {ridLines.length > 0 ? (
+        <ul
+          aria-label={t("systems.tracking.gate.label")}
+          style={{ flexBasis: "100%", listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}
+        >
+          {ridLines.map(({ gate, rid }) => (
+            <li
+              key={`${gate}-${rid.id}`}
+              style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 12, lineHeight: 1.4 }}
+            >
+              <StatusGlyph tone="error" icon={CircleAlert} size={14} />
+              <span style={{ fontFamily: MONO, fontWeight: 600, color: "var(--ink-primary)" }}>
+                {t("systems.tracking.gate.line", { gate, id: rid.id })}
+              </span>
+              {rid.criterio ? (
+                <span style={{ color: "var(--ink-muted)", overflowWrap: "anywhere" }}>
+                  {t("systems.tracking.gate.criterion", { criterion: rid.criterio })}
+                </span>
+              ) : null}
+              {rid.accion ? (
+                <span style={{ color: "var(--ink-muted)", overflowWrap: "anywhere" }}>
+                  {t("systems.tracking.gate.action", { action: rid.accion })}
+                </span>
+              ) : null}
+              {onOpenRid ? (
+                <button
+                  type="button"
+                  aria-label={t("systems.tracking.gate.openAria", { id: rid.id })}
+                  onClick={() => onOpenRid(rid.id)}
+                  className={`hover:underline ${FOCUS_RING}`}
+                  style={{
+                    padding: 0,
+                    border: "none",
+                    background: "transparent",
+                    color: "var(--sys-link)",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    lineHeight: 1.4,
+                    cursor: "pointer",
+                  }}
+                >
+                  {t("systems.tracking.gate.open")}
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
       ) : null}
     </div>
   );

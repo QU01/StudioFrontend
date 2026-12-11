@@ -3108,6 +3108,16 @@ export const systemsEn = {
       backToRecorded: "Back to the recorded comparison",
       inferFailed: "The inferred comparison could not be loaded.",
     },
+    // Causa del RID en el rail de gates y en el panel de causas.
+    gate: {
+      label: "Open blocking findings",
+      line: "{gate} · {id}",
+      criterion: "criterion: {criterion}",
+      action: "closing action: {action}",
+      open: "Open in Tracking",
+      openAria: "Open finding {id} in Tracking",
+      unreadable: "The review findings record could not be read: every gate stays closed until it is readable again.",
+    },
   },
   trend: {
     acerca: "Approaches the target",
@@ -6220,6 +6230,16 @@ export const systemsEs: Widen<typeof systemsEn> = {
       inferredNone: "No hay una versión anterior por número con la que comparar.",
       backToRecorded: "Volver a la comparación registrada",
       inferFailed: "No se pudo cargar la comparación inferida.",
+    },
+    // Causa del RID en el rail de gates y en el panel de causas.
+    gate: {
+      label: "Hallazgos bloqueantes abiertos",
+      line: "{gate} · {id}",
+      criterion: "criterio: {criterion}",
+      action: "acción de cierre: {action}",
+      open: "Abrir en Seguimiento",
+      openAria: "Abrir el hallazgo {id} en Seguimiento",
+      unreadable: "El registro de hallazgos de revisión no se pudo leer: todos los gates siguen cerrados hasta que vuelva a leerse.",
     },
   },
   trend: {

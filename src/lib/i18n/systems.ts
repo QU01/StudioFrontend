@@ -432,6 +432,45 @@ export const systemsEn = {
     migrated:
       "v{v} uses schema 1.0 and opens here in 1.1, the one new versions are published with. Nothing was made up: needs, verification cases and decisions start empty, and the published version does not change.",
     migrateFailed: "Could not convert v{v} to schema 1.1: {message}",
+    // Fase 25 (D-506..D-509): tabla de alternativas de una decisión y sustitución.
+    decisions: {
+      tableTitle: "Alternatives and criteria",
+      tableIntro:
+        "Compare the alternatives criterion by criterion. Each datum says whether it was measured, estimated or is unknown: a missing datum counts as unknown.",
+      only20: "The alternatives table is only published in 2.0 baselines: this version will not save it.",
+      criteria: "Criteria",
+      criterion: "criterion",
+      criteriaItems: "criteria",
+      criterionIdPh: "C1",
+      weight: "Weight",
+      unit: "Unit",
+      alternatives: "Alternatives",
+      alternative: "alternative",
+      alternativesItems: "alternatives",
+      alternativeIdPh: "A1",
+      affected: "Affected elements",
+      noAffected: "No affected elements",
+      data: "Data by criterion",
+      datum: "datum",
+      dataItems: "data",
+      datumCriterion: "Criterion",
+      value: "Value",
+      valueUnknown: "An unknown datum has no value.",
+      kind: "Kind",
+      note: "Note",
+      noCriteriaYet: "Declare criteria first to give data for them.",
+      chosen: "Chosen alternative",
+      noChosen: "Not chosen yet",
+      deciding: "Deciding criterion",
+      noDeciding: "None",
+      pending: "Why it is decided without a datum",
+      pendingHint:
+        "An agreed decision with an unknown or missing datum needs this justification to be published.",
+      supersedes: "Supersedes",
+      noSupersedes: "Supersedes no decision",
+      supersedesHint:
+        "A decision that replaces another must state in its rationale what evidence motivated the change.",
+    },
     agreedHint:
       "Only a person agrees on needs, requirements, measures of effectiveness, scenarios and decisions: what you publish as agreed stays in the baseline under your name.",
     migrated20:
@@ -3093,6 +3132,45 @@ export const systemsEs: Widen<typeof systemsEn> = {
     migrated:
       "v{v} usa el esquema 1.0 y aquí se abre en 1.1, con el que se publican las versiones nuevas. No se ha inventado nada: las necesidades, los casos de verificación y las decisiones empiezan vacíos, y la versión publicada no cambia.",
     migrateFailed: "No se pudo convertir v{v} al esquema 1.1: {message}",
+    // Fase 25 (D-506..D-509): tabla de alternativas de una decisión y sustitución.
+    decisions: {
+      tableTitle: "Alternativas y criterios",
+      tableIntro:
+        "Compara las alternativas criterio a criterio. Cada dato dice si se midió, se estimó o es desconocido: un dato que falta cuenta como desconocido.",
+      only20: "La tabla de alternativas sólo se publica en baselines 2.0: esta versión no la guardará.",
+      criteria: "Criterios",
+      criterion: "criterio",
+      criteriaItems: "criterios",
+      criterionIdPh: "C1",
+      weight: "Peso",
+      unit: "Unidad",
+      alternatives: "Alternativas",
+      alternative: "alternativa",
+      alternativesItems: "alternativas",
+      alternativeIdPh: "A1",
+      affected: "Elementos afectados",
+      noAffected: "Sin elementos afectados",
+      data: "Datos por criterio",
+      datum: "dato",
+      dataItems: "datos",
+      datumCriterion: "Criterio",
+      value: "Valor",
+      valueUnknown: "Un dato desconocido no lleva valor.",
+      kind: "Tipo",
+      note: "Nota",
+      noCriteriaYet: "Declara antes los criterios para dar datos de ellos.",
+      chosen: "Alternativa elegida",
+      noChosen: "Sin elegir todavía",
+      deciding: "Criterio determinante",
+      noDeciding: "Ninguno",
+      pending: "Por qué se decide sin un dato",
+      pendingHint:
+        "Una decisión acordada con un dato desconocido o que falta necesita esta justificación para publicarse.",
+      supersedes: "Sustituye a",
+      noSupersedes: "No sustituye a ninguna decisión",
+      supersedesHint:
+        "Una decisión que sustituye a otra debe explicar en su justificación qué evidencia motivó el cambio.",
+    },
     agreedHint:
       "Sólo una persona acuerda necesidades, requisitos, medidas de efectividad, escenarios y decisiones: lo que publiques como acordado queda en la baseline a tu nombre.",
     migrated20:

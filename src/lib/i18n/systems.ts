@@ -2684,6 +2684,16 @@ export const systemsEn = {
       fileRequest: "Open Technical management to file a change request",
       openManagement: "Open Technical management",
     },
+    // 25-19 (D-501): rebase a tres vías del borrador de la orden tras una reevaluación dentro de alcance.
+    rebase: {
+      title: "Rebase the order draft",
+      hint: "The order was re-evaluated on {v} and stays inside its scope. If its draft was written on the previous base, rebase it on {v}: compatible changes are applied automatically and you decide each discrepancy.",
+      prepare: "Rebase the order draft",
+      upToDate: "The draft is already on the current base: there is nothing to rebase (rebase_innecesario).",
+      proposalTitle: "Rebase from {from} to {to}",
+      apply: "Rebase the draft",
+      done: "Draft rebased on {base}. A new contrast is needed: contrast the order again before publishing.",
+    },
     errors: {
       title: "The server did not accept the action",
       unknown: "Unexpected answer from the server.",
@@ -5511,6 +5521,16 @@ export const systemsEs: Widen<typeof systemsEn> = {
       backToOrder: "Volver a la orden {id}",
       fileRequest: "Abrir Gestión técnica para registrar una solicitud de cambio",
       openManagement: "Abrir Gestión técnica",
+    },
+    // 25-19 (D-501): rebase a tres vías del borrador de la orden tras una reevaluación dentro de alcance.
+    rebase: {
+      title: "Rebasar el borrador de la orden",
+      hint: "La orden se reevaluó sobre {v} y sigue dentro de su alcance. Si su borrador se escribió sobre la base anterior, rebásalo sobre {v}: los cambios compatibles se aplican solos y tú decides cada discrepancia.",
+      prepare: "Rebasar el borrador de la orden",
+      upToDate: "El borrador ya está sobre la base vigente: no hay nada que rebasar (rebase_innecesario).",
+      proposalTitle: "Rebasar de {from} a {to}",
+      apply: "Rebasar el borrador",
+      done: "Borrador rebasado sobre {base}. Hace falta un contraste nuevo: vuelve a contrastar la orden antes de publicar.",
     },
     errors: {
       title: "El servidor no aceptó la acción",

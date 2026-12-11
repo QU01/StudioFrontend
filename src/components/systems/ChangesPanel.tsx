@@ -23,6 +23,10 @@
 // - T-25-1703: la confirmación del contraste envía los dos hashes de la vista previa; el servidor los recalcula
 //   (`contraste_obsoleto`).
 // - T-25-1704: ningún formulario tiene campo de autor; el servidor lo toma del JWT.
+// - 25-19 (D-501): tras una reevaluación dentro de alcance (`base_reevaluada` en una orden aprobada o contrastada),
+//   «Rebasar el borrador de la orden» pide la propuesta (`rebaseProposal`), la resuelve con `ThreeWayResolution` y
+//   la aplica (`applyRebase`) con el `rev` del carril (`getEcoDraft`); después recuerda que hay que contrastar otra
+//   vez. T-25-1901/T-25-1902: aplicar sólo sin discrepancias abiertas y con el `proposal_sha256` que se vio.
 
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -30,6 +34,7 @@ import { Circle, CircleAlert, CircleCheck, CircleDot, CircleX, PenLine, Plus, Re
 import { useT, type Translate } from "@/lib/i18n";
 import {
   SystemsApiError,
+  applyRebase,
   approveChangeOrder,
   closeFollowUp,
   confirmContrast,
@@ -37,7 +42,9 @@ import {
   evaluateChange,
   fileChangeRequest,
   getChange,
+  getEcoDraft,
   listChanges,
+  rebaseProposal,
   reevaluateChange,
   rejectChange,
   returnChange,
@@ -51,12 +58,15 @@ import type {
   ChangeSummary,
   ChangesListResponse,
   ContrastPreview,
+  EcoRebaseProposal,
   Finding,
   ImpactLabel,
+  Merge3Resolution,
   SystemSpecJson,
 } from "@/lib/systemsTypes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { ThreeWayResolution } from "./ThreeWayResolution";
 import { traceSectionLabel } from "./TraceGraphCanvas";
 import { FOCUS_RING, StatusChip, SysButton, SysCard, TONES } from "./ui";
 
@@ -737,7 +747,9 @@ type Outcome =
   | { kind: "upToDate" }
   | { kind: "inScope"; base: string }
   | { kind: "newImpact"; base: string; nuevos: ChangeElementRef[] }
-  | { kind: "exceeded"; elementos: ChangeElementRef[] };
+  | { kind: "exceeded"; elementos: ChangeElementRef[] }
+  /** 25-19 (D-501): borrador rebasado; hace falta un contraste nuevo. */
+  | { kind: "rebased"; base: string };
 
 /** Elementos `(seccion, id)` leídos a la defensiva de un dato del servidor (p. ej. `elementos` de un 409). */
 function readRefs(v: unknown): ChangeElementRef[] {
@@ -755,6 +767,7 @@ function OutcomeBand({ outcome }: { outcome: Outcome }) {
   const t = useT();
   if (outcome.kind === "upToDate") return <Band tone="info">{t("systems.changes.reevaluate.upToDate")}</Band>;
   if (outcome.kind === "inScope") return <Band tone="info">{t("systems.changes.reevaluate.inScope", { base: outcome.base })}</Band>;
+  if (outcome.kind === "rebased") return <Band>{t("systems.changes.rebase.done", { base: outcome.base })}</Band>;
   if (outcome.kind === "newImpact") {
     return (
       <Band>
@@ -1125,6 +1138,119 @@ function ReevaluateAction({
           {t("systems.changes.reevaluate.action")}
         </SysButton>
       </span>
+    </div>
+  );
+}
+
+// ── Rebase del borrador de la orden (D-501) ──────────────────────────────────
+
+type RebaseState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "upToDate" }
+  | { status: "error"; findings: Finding[] }
+  | { status: "ready"; data: EcoRebaseProposal };
+
+function RebaseAction({
+  name,
+  crId,
+  effectiveVersion,
+  onRebased,
+}: {
+  name: string;
+  crId: string;
+  /** Base efectiva de la orden tras la reevaluación. */
+  effectiveVersion: string;
+  /** Rebase guardado sobre `base`: el detalle recuerda el contraste nuevo y recarga. */
+  onRebased: (base: string) => void;
+}) {
+  const t = useT();
+  const [state, setState] = useState<RebaseState>({ status: "idle" });
+  const [applying, setApplying] = useState(false);
+  const [serverError, setServerError] = useState<Finding[] | null>(null);
+
+  const prepare = async () => {
+    setState({ status: "loading" });
+    setServerError(null);
+    try {
+      const res = await rebaseProposal(name, crId);
+      if ("ok" in res) setState({ status: "ready", data: res.entry });
+      else if ("conflict" in res && res.conflict.regla === "rebase_innecesario") setState({ status: "upToDate" });
+      else setState({ status: "error", findings: "validationErrors" in res ? res.validationErrors : [res.conflict] });
+    } catch (err) {
+      // 404 `borrador_inexistente` o `solicitud_inexistente`: el cliente lo lanza.
+      setState({ status: "error", findings: [findingFromError(err)] });
+    }
+  };
+
+  const apply = async (resoluciones: Merge3Resolution[]) => {
+    if (state.status !== "ready") return;
+    setApplying(true);
+    setServerError(null);
+    try {
+      // El `rev` del carril de la orden: si el borrador cambió desde la propuesta, el servidor la recalcula y
+      // responde `propuesta_obsoleta`.
+      const draft = await getEcoDraft(name, crId);
+      if (!draft) {
+        setServerError([{ campo: "draft", regla: "borrador_inexistente", mensaje: "" }]);
+        return;
+      }
+      const res = await applyRebase(name, crId, {
+        proposal_sha256: state.data.propuesta.proposal_sha256,
+        resoluciones,
+        expected_rev: draft.rev,
+      });
+      if ("ok" in res) {
+        setState({ status: "idle" });
+        onRebased(res.entry.base_version || state.data.base_nueva);
+      } else if ("conflict" in res && res.conflict.regla === "rebase_innecesario") {
+        setState({ status: "upToDate" });
+      } else {
+        setServerError("validationErrors" in res ? res.validationErrors : [res.conflict]);
+      }
+    } catch (err) {
+      setServerError([findingFromError(err)]);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <h4 style={H4}>{t("systems.changes.rebase.title")}</h4>
+      <p style={HINT}>{t("systems.changes.rebase.hint", { v: effectiveVersion })}</p>
+      {state.status === "upToDate" ? <Band tone="info">{t("systems.changes.rebase.upToDate")}</Band> : null}
+      {state.status === "error" ? <ErrorList findings={state.findings} /> : null}
+      {state.status === "ready" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 12, border: "1px solid var(--surface-3)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-primary)" }}>
+              {t("systems.changes.rebase.proposalTitle", { from: state.data.base_version, to: state.data.base_nueva })}
+            </span>
+            <span style={{ marginLeft: "auto" }}>
+              <SysButton variant="ghost" size="compact" disabled={applying} onClick={() => setState({ status: "idle" })}>
+                {t("systems.common.cancel")}
+              </SysButton>
+            </span>
+          </div>
+          <ThreeWayResolution
+            key={state.data.propuesta.proposal_sha256}
+            proposal={state.data.propuesta}
+            context="rebase"
+            onApply={(r) => void apply(r)}
+            busy={applying}
+            serverError={serverError}
+            onRebuild={() => void prepare()}
+            applyLabel={t("systems.changes.rebase.apply")}
+          />
+        </div>
+      ) : (
+        <span>
+          <SysButton variant="secondary" size="compact" icon={RefreshCw} loading={state.status === "loading"} onClick={() => void prepare()}>
+            {t("systems.changes.rebase.prepare")}
+          </SysButton>
+        </span>
+      )}
     </div>
   );
 }
@@ -1602,6 +1728,8 @@ function ChangeDetail({
   const [load, setLoad] = useState<DetailLoad>({ status: "loading" });
   const [tick, setTick] = useState(0);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  // El rebase guarda el borrador sin escribir en el registro: remonta el contraste para olvidar su vista previa.
+  const [draftTick, setDraftTick] = useState(0);
 
   // El «loading» lo ponen el montaje (`key` por solicitud) y «Reintentar»; tras un acto se recarga sin vaciar.
   useEffect(() => {
@@ -1782,8 +1910,22 @@ function ChangeDetail({
                 </span>
               </div>
             ) : null}
-            <ContrastStep key={formKey} name={name} summary={s} onDone={done} onDoneWith={doneWith} />
+            <ContrastStep key={`${formKey}\u0000${draftTick}`} name={name} summary={s} onDone={done} onDoneWith={doneWith} />
             <ReevaluateAction key={`re\u0000${formKey}`} name={name} crId={s.cr_id} onOutcome={setOutcome} onDoneWith={doneWith} />
+            {s.base_reevaluada && effective ? (
+              // D-501: tras una reevaluación dentro de alcance la orden sigue aprobada sobre otra base; su borrador
+              // se rebasa aquí (`rebase_innecesario` si ya está sobre ella).
+              <RebaseAction
+                key={`rb\u0000${formKey}\u0000${draftTick}`}
+                name={name}
+                crId={s.cr_id}
+                effectiveVersion={effective.version}
+                onRebased={(base) => {
+                  setDraftTick((n) => n + 1);
+                  doneWith({ kind: "rebased", base });
+                }}
+              />
+            ) : null}
             <MotiveAction key={`ret\u0000${formKey}`} kind="return" name={name} crId={s.cr_id} onDone={done} />
           </>
         ) : null}

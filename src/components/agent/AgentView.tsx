@@ -23,6 +23,7 @@ import { TaskCard } from "@/components/agent/cockpit/TaskCard";
 import { TaskNotice } from "@/components/agent/cockpit/TaskNotice";
 import { RequestDocsCard } from "@/components/agent/cockpit/RequestDocsCard";
 import { TasksPendingStrip } from "@/components/agent/cockpit/TasksPendingSection";
+import { AutoModeBanner } from "@/components/agent/cockpit/AutoModeControls";
 import { goToCard, type CardTarget } from "@/lib/attention";
 import { placeTasksAfterMessages, type TaskSnapshot } from "@/lib/agentTasks";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
@@ -445,6 +446,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         sessionId={sessionId}
         onGo={irATarjeta}
       />
+
+      {/* Modo auto experimental: franja mientras QUO trabaja solo (con «Detener»). */}
+      <AutoModeBanner sessionId={sessionId} />
 
       {/* Settings overlay — proveedor/modelo/clave (D-24) */}
       {showSettings && (

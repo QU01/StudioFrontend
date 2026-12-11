@@ -340,7 +340,10 @@ export interface AgentEvent {
     // ── Documentos pedidos al usuario (11-30/11-39, aditivo) ───────────────────
     | "documents_update" // {session_id, request} ← solicitud completa de request_documents_from_user
     // ── Eventos de un sub-agente en segundo plano (ADR 0008, aditivo) ──────────
-    | "task_event"; // {session_id, task_id, agent, event} ← texto/tools del sub-agente desacoplado
+    | "task_event" // {session_id, task_id, agent, event} ← texto/tools del sub-agente desacoplado
+    // ── Modo auto EXPERIMENTAL (2026-12-11, aditivos) ──────────────────────────
+    | "tool_auto_approved" // {tool, id, hint, agent, task_id} ← confirmación aprobada sola por el modo auto
+    | "auto_mode_state"; // {session_id, state, reason?, hours?, remaining_s?, turns?} ← objetivo del modo auto
   content?: string;
   tool?: string;
   input?: Record<string, unknown>;
@@ -354,7 +357,12 @@ export interface AgentEvent {
   agent?: string; // emisor, de event.author — presente en text_chunk/tool_start/tool_end
   from?: string; // agent_transfer: agente que cede la conversación
   to?: string; // agent_transfer: agente receptor
-  state?: "idle" | "running" | "blocked"; // agent_state: estado derivado del agente
+  state?: "idle" | "running" | "blocked" | "finished"; // agent_state · auto_mode_state (running|finished)
+  // auto_mode_state: por qué terminó el objetivo (done|deadline|idle|cancelled|disabled) y su horizonte.
+  reason?: string;
+  hours?: number;
+  remaining_s?: number;
+  turns?: number;
   // session_mode: modo de sesión (D-92) · tool_confirmation (11-13): `foreground` bloquea el
   // turno, `pending` no (D-187). El reductor lo estrecha según `type`.
   mode?: "production" | "research" | "foreground" | "pending";

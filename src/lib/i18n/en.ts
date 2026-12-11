@@ -2921,6 +2921,24 @@ export const en = {
       autoResume: "Resume QUO automatically when a task finishes",
       autoResumeHelp:
         "Off: you get a notice and QUO sees the result with your next message. On: QUO opens a turn by itself, which uses context.",
+      autoMode: "Auto mode (experimental)",
+      autoModeShort: "Auto",
+      autoModeComposerTitle:
+        "Auto mode (experimental): QUO works on its own for the chat's horizon (4 h by default, set it in Tasks and pending items), chains turns and approves without asking. It starts with the next message.",
+      autoModeHelp:
+        "QUO works on its own for the horizon you set: it chains turns and approves, without asking, the actions it normally asks you to confirm (runs, meshes, CAD, edits). It stops when QUO marks the goal as done, the horizon ends, several turns go by with no work, or you cancel the turn. It uses context and provider usage.",
+      autoModeHours: "Horizon (hours, max. {max})",
+      autoModeUnavailable: "Auto mode is disabled on this backend (QUASAR_AUTO_MODE=0).",
+      autoModeBanner: "Auto mode · working on its own",
+      autoModeRemaining: "{h} h left",
+      autoModeTurns: "turn {n}",
+      autoModeStop: "Stop",
+      autoModeFinished: "Auto mode: goal closed ({reason})",
+      autoModeReason_done: "QUO marked it as done",
+      autoModeReason_deadline: "the horizon ended",
+      autoModeReason_idle: "several turns without progress",
+      autoModeReason_cancelled: "turn cancelled",
+      autoModeReason_disabled: "mode turned off",
       drawerStrip: "pending: {n} · running: {m}",
       drawerGo: "Go",
       // 11-25: the two halves of `summary`/`drawerStrip`, so the pending half can carry

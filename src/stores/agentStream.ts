@@ -15,6 +15,8 @@ import {
   applyTaskUpdate,
   isTaskSnapshot,
   listSessionTasks,
+  notifyAutoModeSetting,
+  putSessionSettings,
   seedTasks,
   TERMINAL_TASK_STATUSES,
   type TaskSnapshot,
@@ -261,6 +263,18 @@ export interface PendingAttachment {
  * bloquea la cola de mensajes. Las de modo `pending` viven en el mapa `confirmations` y en sus
  * entradas del stream, y no bloquean nada. `expired`: el registro la venció sin respuesta.
  */
+/** Último estado del objetivo del modo auto experimental (`auto_mode_state`). */
+export interface AutoModeLive {
+  sessionId: string;
+  state: "running" | "finished";
+  reason: string | null;
+  hours: number | null;
+  remainingS: number | null;
+  turns: number | null;
+  /** epoch ms en que llegó (para descontar el tiempo restante en la UI). */
+  at: number;
+}
+
 export interface PendingConfirmation {
   id: string;
   tool: string;
@@ -357,6 +371,13 @@ export interface AgentStreamState {
   /** Veredictos por run_id — gating de recommend_candidate (D-79). */
   verdicts: Record<string, AgentVerdict>;
   sessionMode: "production" | "research";
+  /** Modo auto experimental: último `auto_mode_state` recibido (con su chat). */
+  autoMode: AutoModeLive | null;
+  /**
+   * Interruptor «Auto» del compositor en un chat que aún no existe: se guarda como ajuste del
+   * chat al crearlo, ANTES de enviar el primer mensaje (`crearChatDelEnvio`).
+   */
+  autoModeDraft: boolean;
   isStreaming: boolean;
 
   // ── Acciones ──────────────────────────────────────────────────────────────────
@@ -372,6 +393,8 @@ export interface AgentStreamState {
   /** D-167: corta el turno en curso del chat activo. */
   cancelTurn: () => void;
   setSessionId: (id: string | null) => void;
+  /** Interruptor «Auto» de un chat nuevo (ver `autoModeDraft`). */
+  setAutoModeDraft: (on: boolean) => void;
   /**
    * Garantiza un chat REAL (D-163): devuelve el activo o crea uno en el backend (uuid de
    * ADK — el cliente nunca inventa ids, T-05.1-13). `null` si el backend no responde.
@@ -422,6 +445,8 @@ const INITIAL = {
   activeAgent: null as string | null,
   verdicts: {} as Record<string, AgentVerdict>,
   sessionMode: "production" as const,
+  autoMode: null as AutoModeLive | null,
+  autoModeDraft: false,
   isStreaming: false,
 };
 
@@ -608,6 +633,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
           : s.pendingConfirmation,
     }));
   },
+
+  setAutoModeDraft: (on) => set({ autoModeDraft: on }),
 
   // Cambiar de sesión NO reconecta el WS: mismo socket, distinto session_id.
   setSessionId: (id) => {
@@ -849,6 +876,22 @@ async function crearChatDelEnvio(
   generation: string,
 ): Promise<string | null> {
   const sessionId = await get().ensureSession();
+  // Modo auto experimental pedido antes de que el chat existiera: se guarda ya, antes del envío,
+  // para que el primer mensaje abra el objetivo. Un fallo se avisa y el mensaje sale igual.
+  if (sessionId && get().autoModeDraft) {
+    set({ autoModeDraft: false });
+    const r = await putSessionSettings(sessionId, { auto_mode: true });
+    if ("error" in r) {
+      set((s) => ({
+        entries: [
+          ...s.entries,
+          { kind: "error", id: nanoid(), message: `Modo auto: ${r.error}`, ts: Date.now() },
+        ],
+      }));
+    } else {
+      notifyAutoModeSetting(sessionId, true);
+    }
+  }
   // Con la cuenta cambiada no es un fallo del backend: lo explica el aviso de cancelación.
   if (!sessionId && getAuthGeneration() === generation) {
     set((s) => ({
@@ -1490,7 +1533,8 @@ function reduce(
     }
 
     case "agent_state": {
-      if (event.agent && event.state) {
+      // `finished` sólo lo usa `auto_mode_state`: aquí no es un estado de agente.
+      if (event.agent && event.state && event.state !== "finished") {
         const mapped: AgentDisplayState = event.state === "blocked" ? "blocked" : event.state;
         set((s) => ({ agentStates: { ...s.agentStates, [event.agent as string]: mapped } }));
       }
@@ -1506,6 +1550,24 @@ function reduce(
           entries: [...s.entries, { kind: "verdict", id: nanoid(), verdict: v, ts: Date.now() }],
         }));
       }
+      break;
+    }
+
+    case "auto_mode_state": {
+      // Modo auto experimental: estado del objetivo del chat (banner del chat). En replay no.
+      if (replay || !event.session_id) break;
+      if (event.state !== "running" && event.state !== "finished") break;
+      set({
+        autoMode: {
+          sessionId: event.session_id,
+          state: event.state,
+          reason: event.reason ?? null,
+          hours: typeof event.hours === "number" ? event.hours : null,
+          remainingS: typeof event.remaining_s === "number" ? event.remaining_s : null,
+          turns: typeof event.turns === "number" ? event.turns : null,
+          at: Date.now(),
+        },
+      });
       break;
     }
 

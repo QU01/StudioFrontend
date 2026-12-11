@@ -22,6 +22,7 @@ import { ProviderIndicator } from "./ProviderIndicator";
 import { AttachmentBar } from "./AttachmentBar";
 import { AgentHome } from "./AgentHome";
 import { WorkspacePanel } from "./WorkspacePanel";
+import { AutoModeSwitch } from "./cockpit/AutoModeControls";
 import { agentMeta, Diamond } from "./agentMeta";
 
 // ── Vista Agente (rediseño 2026-09-29, estilo ZCode/Codex) ─────────────────────────
@@ -303,6 +304,7 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
       textareaRef={textareaRef}
       isStreaming={isStreaming}
       isResearch={isResearch}
+      sessionId={sessionId}
       disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
       subiendo={subiendoAdjuntos}
       cede={confirmacionPendiente}
@@ -794,6 +796,8 @@ interface ComposerProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   isStreaming: boolean;
   isResearch: boolean;
+  /** Chat activo (null en uno nuevo): el interruptor «Auto» guarda ahí el modo auto. */
+  sessionId: string | null;
   disabled: boolean;
   subiendo: boolean;
   cede: boolean;
@@ -811,6 +815,7 @@ function Composer({
   textareaRef,
   isStreaming,
   isResearch,
+  sessionId,
   disabled,
   subiendo,
   cede,
@@ -908,6 +913,8 @@ function Composer({
         {t("shell.agentView.mode")}
         <span style={{ color: isResearch ? "var(--warning)" : C.ink }}>{isResearch ? "research" : "prod"}</span>
       </span>
+      {/* Modo auto experimental: QUO encadena turnos sin pedir aprobaciones. */}
+      <AutoModeSwitch sessionId={sessionId} />
       <span style={{ flex: 1 }} />
       <ProviderIndicator variant="composer" />
       {/* D-167: con el turno en curso, el mismo hueco es DETENER (neutro). */}

@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { CircleAlert, CircleX, Dot, MapPin } from "lucide-react";
 
 import { useT } from "@/lib/i18n";
-import { REVIEW_STEP, type FormStep } from "@/lib/systemsForm";
+import { MANAGEMENT_STEP, REVIEW_STEP, type FormStep } from "@/lib/systemsForm";
 import { FOCUS_RING, StatusChip } from "./ui";
 
 export interface AuthoringStep {
@@ -22,8 +22,8 @@ export interface AuthoringStep {
 }
 
 /**
- * Los 14 pasos de la autoría 2.0 (§S2′ de 20-UI-SPEC; la arquitectura en el 7 desde la fase 21 y la
- * trazabilidad en el 13 desde la fase 24).
+ * Los 15 pasos de la autoría 2.0 (§S2′ de 20-UI-SPEC; la arquitectura en el 7 desde la fase 21, la
+ * trazabilidad en el 13 desde la fase 24 y la gestión en el 14 desde la fase 25, 25-20).
  */
 const STEP_LABEL: Record<FormStep, string> = {
   1: "systems.form.steps.tree",
@@ -39,6 +39,7 @@ const STEP_LABEL: Record<FormStep, string> = {
   11: "systems.form.steps.validations",
   12: "systems.form.steps.decisions",
   13: "systems.form.steps.traceability",
+  [MANAGEMENT_STEP]: "systems.form.steps.management",
   [REVIEW_STEP]: "systems.form.steps.review",
 };
 

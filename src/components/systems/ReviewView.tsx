@@ -107,6 +107,10 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   // 2.0, fase 24
   relations: "systems.sections.relations",
   hook_contracts: "systems.sections.hook_contracts",
+  // 2.0, fase 25 (25-20): paso «Gestión»
+  work_packages: "systems.sections.work_packages",
+  measures: "systems.sections.measures",
+  variants: "systems.sections.variants",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };

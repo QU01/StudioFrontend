@@ -64,6 +64,20 @@
 // y el servidor la juzga (A14). El borrador pasa a `schema: 7` (`draftV6toV7` saca las dos secciones de
 // `specExtras`); las secciones de las fases 25–26 (`variants`, `lifecycle`…) siguen viajando en
 // `specExtras`.
+//
+// Gestión técnica (fase 25, 25-20; SYS-65..SYS-67, D-506..D-509, D-512, D-513, D-517): un paso propio,
+// «Gestión» (14), antes de la revisión, que pasa al 15. Edita los paquetes de trabajo (`work_packages`,
+// D-512: nombre, responsable, entrega, nodos del árbol y padre opcional; el `estado` NO se edita, viaja en
+// la fila original y lo gobierna el registro humano), las medidas MoE/KPP/TPM (`measures`, D-513) y el
+// origen de una variante (`variants`, D-517: una sola entrada con el `baseline_ref` «nombre@versión» de
+// otro sistema; sin origen la baseline no es una variante). Una decisión 2.0 gana sus criterios con unidad
+// y peso, sus alternativas con datos por criterio (valor, unidad, tipo medido/estimado/desconocido, nota) y
+// elementos afectados, la elegida, el criterio determinante, el dato pendiente y la decisión sustituida
+// (D-506..D-509; el editor es de 25-21). Las claves de quasar.6 vacías (`entrega`, `sustituye`,
+// `criterio_determinante`, `dato_pendiente`, `datos`, `ref_ids` de una alternativa) nunca salen, tampoco en
+// una fila nueva, para que la ida y vuelta dé los mismos bytes canónicos. El borrador pasa a `schema: 8`
+// (`draftV7toV8` saca las tres secciones de `specExtras`); `review_items` y `change_requests` siguen
+// viajando en `specExtras` tal cual.
 
 import type {
   DecisionJson,
@@ -83,16 +97,22 @@ import type {
 
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
-/** Paso de la revisión: el último (14 en 2.0 desde la fase 24; 13 desde la fase 21; 12 en §S2′). */
-export const REVIEW_STEP = 14 as const;
+/**
+ * Paso de la revisión: el último (15 en 2.0 desde la fase 25; 14 desde la fase 24; 13 desde la fase 21;
+ * 12 en §S2′).
+ */
+export const REVIEW_STEP = 15 as const;
 
 /** Paso «Trazabilidad» (fase 24): relaciones tipadas explícitas y contratos de los hooks. */
 export const TRACEABILITY_STEP = 13 as const;
 
+/** Paso «Gestión» (fase 25, 25-20; D-512, D-513, D-517): paquetes de trabajo, medidas y origen de variante. */
+export const MANAGEMENT_STEP = 14 as const;
+
 /** Pasos de la vista 1.1 (fase 19); sólo se conserva el tipo. */
 export type FormStep11 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
-export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 export type FormSection11 =
   | "general"
   | "tree"
@@ -123,7 +143,11 @@ export type FormSection20 =
   | "mode_transitions"
   // Fase 24: relaciones tipadas explícitas y contratos de los hooks (paso 13, «Trazabilidad»).
   | "relations"
-  | "hook_contracts";
+  | "hook_contracts"
+  // Fase 25: paquetes de trabajo, medidas y origen de variante (paso 14, «Gestión»).
+  | "work_packages"
+  | "measures"
+  | "variants";
 
 export type FormStep = FormStep20;
 export type FormSection = FormSection20;
@@ -156,6 +180,9 @@ export const SECTION_STEP: Record<FormSection, FormStep> = {
   decisions: 12,
   relations: 13,
   hook_contracts: 13,
+  work_packages: 14,
+  measures: 14,
+  variants: 14,
 };
 
 export interface FormRow<T> {
@@ -350,7 +377,113 @@ export interface DecisionValues {
   /** `AAAA-MM-DD` o `""`. */
   fecha: string;
   ref_ids: string[];
+  // 2.0 (fases 20 y 25, quasar.6; D-506..D-509). Sólo se escriben en un formulario 2.0.
+  /** Criterios con unidad y peso (D-506). */
+  criterios: DecisionCriterionRow[];
+  /** Alternativas con sus datos por criterio y los elementos a los que afectan (D-507, D-508). */
+  alternativas: DecisionAlternativeRow[];
+  /** Id de la alternativa elegida; `""` sin elegir. */
+  elegida: string;
+  /** Criterio que decidió (`criterio_determinante`); `""` no sale. */
+  criterioDeterminante: string;
+  /** Por qué se decide sin un dato que falta (`dato_pendiente`, D-507); `""` no sale. */
+  datoPendiente: string;
+  /** Decisión a la que ésta sustituye (`sustituye`, D-509); `""` no sale. */
+  sustituye: string;
 }
+
+/** Criterio de una decisión (`DecisionCriterion`). `peso` es texto de control: número o vacío. */
+export interface DecisionCriterionValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  peso: string;
+  /** `""` sale como `null` sólo si el original lo traía; si no, no aparece. */
+  unidad: string;
+}
+
+/**
+ * Dato de una alternativa para un criterio (`DecisionDatum`, D-507). `valor` es texto de control; con
+ * `tipo` `desconocido` puede quedar vacío. La procedencia (`source`) viaja en la fila original.
+ */
+export interface DecisionDatumValues {
+  criterio_id: string;
+  valor: string;
+  unidad: string;
+  /** `medido`, `estimado` o `desconocido`. */
+  tipo: string;
+  nota: string;
+}
+
+/**
+ * Alternativa de una decisión (`DecisionAlternative`). `valoraciones` (la forma heredada de quasar.5) y
+ * `source` no se editan: viajan en la fila original.
+ */
+export interface DecisionAlternativeValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  datos: DecisionDatumRow[];
+  /** Elementos del spec a los que afecta (`ref_ids`, D-508). */
+  refIds: string[];
+}
+
+export type DecisionCriterionRow = FormRow<DecisionCriterionValues>;
+export type DecisionDatumRow = FormRow<DecisionDatumValues>;
+export type DecisionAlternativeRow = FormRow<DecisionAlternativeValues>;
+
+/**
+ * Paquete de trabajo (`WorkPackage`, D-512). El `estado` no está: no se edita en el formulario (lo
+ * gobierna el registro de eventos humano, 25-12/25-13) y viaja intacto en la fila original.
+ */
+export interface WorkPackageValues {
+  id: string;
+  nombre: string;
+  /** `""` sale como `null` sólo si el original lo traía. */
+  owner: string;
+  /** Lo que el paquete entrega (quasar.6); `""` no sale. Un paquete activo sin entrega no se publica. */
+  entrega: string;
+  /** Nodos del árbol de producto que cubre (varios). */
+  node_ids: string[];
+  /** Paquete padre; `""` = raíz. */
+  parent_id: string;
+  descripcion: string;
+}
+
+/** Medida que se sigue entre baselines (`SystemMeasure`, D-513): MoE, KPP o TPM. */
+export interface MeasureValues {
+  id: string;
+  nombre: string;
+  /** `moe`, `kpp` o `tpm`. */
+  clase: string;
+  qoi: string;
+  /** `>=`, `<=` o `==`; `""` sin operador. */
+  op: string;
+  unidad: string;
+  umbral: string;
+  objetivo: string;
+  /** MoE (clase `moe`) o requisito/MoE (`kpp`, `tpm`) al que se refiere. */
+  ref_id: string;
+  descripcion: string;
+}
+
+/**
+ * Entrada de `variants` (`SystemVariant`, D-517). La autoría declara UN origen: `baseline_ref`
+ * «nombre@versión» de otro sistema. `base_variant_id`, `parametros`, `cambios` y `estado` no se editan:
+ * viajan en la fila original. Un spec con varias entradas o sin `baseline_ref` se conserva tal cual y lo
+ * juzga el servidor (`variante_origen_multiple`, `variante_origen_invalido`).
+ */
+export interface VariantOriginValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  /** «nombre@versión»; `""` = sin origen. */
+  baseline_ref: string;
+}
+
+export type WorkPackageRow = FormRow<WorkPackageValues>;
+export type MeasureRow = FormRow<MeasureValues>;
+export type VariantOriginRow = FormRow<VariantOriginValues>;
 
 /** Misión (2.0): un bloque único. Todo vacío = sin misión (se publica sin ella y G1 avisa). */
 export interface MissionValues {
@@ -580,6 +713,13 @@ export interface SystemForm {
   relations: FormRow<RelationValues>[];
   /** Contratos de los hooks (`hook_contracts`). */
   hookContracts: FormRow<HookContractValues>[];
+  // 2.0, fase 25
+  /** Paquetes de trabajo (`work_packages`, D-512). */
+  work_packages: WorkPackageRow[];
+  /** Medidas MoE/KPP/TPM (`measures`, D-513). */
+  measures: MeasureRow[];
+  /** Entradas de `variants`: el origen de la variante (D-517), cero o una en un spec válido. */
+  variants: VariantOriginRow[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -726,7 +866,21 @@ const EDITED_SPEC = [
   "mode_transitions",
   "relations",
   "hook_contracts",
+  "work_packages",
+  "measures",
+  "variants",
 ] as const;
+// Fase 25: `estado` de un paquete NO se edita (T-25-2002); `base_variant_id`, `parametros`, `cambios` y
+// `estado` de una variante, tampoco.
+const EDITED_WORK_PACKAGE = ["id", "nombre", "owner", "entrega", "node_ids", "parent_id", "descripcion"] as const;
+const EDITED_MEASURE = ["id", "nombre", "clase", "qoi", "op", "unidad", "umbral", "objetivo", "ref_id", "descripcion"] as const;
+const EDITED_VARIANT = ["id", "nombre", "descripcion", "baseline_ref"] as const;
+const EDITED_CRITERION = ["id", "nombre", "descripcion", "peso", "unidad"] as const;
+const EDITED_DATUM = ["criterio_id", "valor", "unidad", "tipo", "nota"] as const;
+/** Clases de una medida (`SystemMeasure.clase`). */
+export const MEASURE_CLASSES: readonly string[] = ["moe", "kpp", "tpm"];
+/** Tipos de un dato de una alternativa (`DecisionDatum.tipo`, D-507). */
+export const DATUM_KINDS: readonly string[] = ["medido", "estimado", "desconocido"];
 const EDITED_RELATION = ["id", "tipo", "source_id", "target_id", "source_section", "target_section", "rationale"] as const;
 const EDITED_HOOK_CONTRACT = ["hook", "inputs", "outputs", "descripcion"] as const;
 const EDITED_HOOK_SIGNAL = ["tipo", "ref", "node_id", "unidad", "descripcion"] as const;
@@ -789,7 +943,38 @@ const EXTERNAL_KINDS: readonly string[] = ["cots", "black_box", "external_actor"
 /** Clave de la única fila de la misión. */
 export const MISSION_ROW = "main";
 const EDITED_VERIFICATION = ["id", "requirement_ids", "metodo", "descripcion", "estado", "owner"] as const;
-const EDITED_DECISION = ["id", "titulo", "texto", "rationale", "estado", "fecha", "ref_ids"] as const;
+const EDITED_DECISION = [
+  "id",
+  "titulo",
+  "texto",
+  "rationale",
+  "estado",
+  "fecha",
+  "ref_ids",
+  // 2.0 (D-506..D-509)
+  "criterios",
+  "alternativas",
+  "elegida",
+  "criterio_determinante",
+  "dato_pendiente",
+  "sustituye",
+] as const;
+/** Campo del spec de una decisión → campo de `DecisionValues` (los de quasar.6 van en camelCase). */
+const DECISION_FIELD: Record<string, keyof DecisionValues> = {
+  id: "id",
+  titulo: "titulo",
+  texto: "texto",
+  rationale: "rationale",
+  estado: "estado",
+  fecha: "fecha",
+  ref_ids: "ref_ids",
+  criterios: "criterios",
+  alternativas: "alternativas",
+  elegida: "elegida",
+  criterio_determinante: "criterioDeterminante",
+  dato_pendiente: "datoPendiente",
+  sustituye: "sustituye",
+};
 const EDITED_TREE = ["id", "nombre", "nivel", "parent_id", "trl", "component"] as const;
 const EDITED_LEAF = ["kind", "ref", "model_id"] as const;
 const EDITED_REQ = [
@@ -1224,6 +1409,43 @@ export function nextRelationId(rows: readonly FormRow<{ id: string }>[]): string
   return nextPrefixedId("REL", rows.map((r) => r.values.id));
 }
 
+/** Id libre para un paquete de trabajo nuevo (`WP-NNN`). */
+export function nextWorkPackageId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("WP", rows.map((r) => r.values.id));
+}
+
+/** Id libre para una medida nueva (`MED-NNN`). */
+export function nextMeasureId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("MED", rows.map((r) => r.values.id));
+}
+
+/** Id libre para la entrada de origen de una variante (`VAR-NNN`). */
+export function nextVariantId(rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId("VAR", rows.map((r) => r.values.id));
+}
+
+/**
+ * Partes de un `baseline_ref` «nombre@versión» (D-517) para los dos controles del origen. Sin una única
+ * `@`, todo el texto va al nombre y la versión queda vacía: el control no inventa la separación.
+ */
+export function splitBaselineRef(ref: string): { name: string; version: string } {
+  const parts = ref.split("@");
+  if (parts.length !== 2) return { name: ref, version: "" };
+  return { name: parts[0], version: parts[1] };
+}
+
+/** `baseline_ref` de los dos controles del origen: `""` si los dos están vacíos (sin origen). */
+export function joinBaselineRef(name: string, version: string): string {
+  if (name.trim() === "" && version.trim() === "") return "";
+  return `${name.trim()}@${version.trim()}`;
+}
+
+/** ¿Es un `baseline_ref` legible («nombre@versión» con una sola `@` y las dos partes)? Gemela de forma de `parse_baseline_ref`. */
+export function isBaselineRef(ref: string): boolean {
+  const parts = ref.split("@");
+  return parts.length === 2 && parts[0].trim() !== "" && parts[1].trim() !== "";
+}
+
 /**
  * `pagina` o `tabla` de una fuente: entero no negativo o `null`. Sólo dígitos (tras recortar espacios);
  * cualquier otra cosa («Tabla 2», «1.5», «-1») es `null`, nunca un texto (`ParamSource.pagina: int | None`).
@@ -1255,7 +1477,57 @@ export function blankVerificationValues(): VerificationValues {
 }
 
 export function blankDecisionValues(): DecisionValues {
-  return { id: "", titulo: "", texto: "", rationale: "", estado: "propuesta", fecha: "", ref_ids: [] };
+  return {
+    id: "",
+    titulo: "",
+    texto: "",
+    rationale: "",
+    estado: "propuesta",
+    fecha: "",
+    ref_ids: [],
+    criterios: [],
+    alternativas: [],
+    elegida: "",
+    criterioDeterminante: "",
+    datoPendiente: "",
+    sustituye: "",
+  };
+}
+
+export function blankDecisionCriterionValues(): DecisionCriterionValues {
+  return { id: "", nombre: "", descripcion: "", peso: "", unidad: "" };
+}
+
+/** Dato nuevo: `desconocido` hasta que se diga otra cosa (no se inventa un valor). */
+export function blankDecisionDatumValues(): DecisionDatumValues {
+  return { criterio_id: "", valor: "", unidad: "", tipo: "desconocido", nota: "" };
+}
+
+export function blankDecisionAlternativeValues(): DecisionAlternativeValues {
+  return { id: "", nombre: "", descripcion: "", datos: [], refIds: [] };
+}
+
+export function blankWorkPackageValues(): WorkPackageValues {
+  return { id: "", nombre: "", owner: "", entrega: "", node_ids: [], parent_id: "", descripcion: "" };
+}
+
+export function blankMeasureValues(): MeasureValues {
+  return {
+    id: "",
+    nombre: "",
+    clase: "",
+    qoi: "",
+    op: "",
+    unidad: "",
+    umbral: "",
+    objetivo: "",
+    ref_id: "",
+    descripcion: "",
+  };
+}
+
+export function blankVariantOriginValues(): VariantOriginValues {
+  return { id: "", nombre: "", descripcion: "", baseline_ref: "" };
 }
 
 export function blankMissionValues(): MissionValues {
@@ -1354,6 +1626,9 @@ export function emptyForm(): SystemForm {
     mode_transitions: [],
     relations: [],
     hookContracts: [],
+    work_packages: [],
+    measures: [],
+    variants: [],
     specExtras: {},
     specKeys: [],
   };
@@ -1507,7 +1782,12 @@ function verificationValues(o: Obj): VerificationValues {
   };
 }
 
-function decisionValues(o: Obj): DecisionValues {
+/**
+ * Valores de una decisión. `prefix` es la clave de su fila: las subfilas (`{prefix}c{j}` para un criterio,
+ * `{prefix}a{j}` para una alternativa y `{prefix}a{j}x{k}` para un dato) son únicas en toda la sección,
+ * porque el id del DOM de un control es `fieldDomId("decisions", subfila, campo)`.
+ */
+function decisionValues(o: Obj, prefix = "d"): DecisionValues {
   const d = o as Partial<DecisionJson>;
   return {
     id: str(d.id),
@@ -1517,7 +1797,66 @@ function decisionValues(o: Obj): DecisionValues {
     estado: "estado" in o ? str(d.estado) : "propuesta",
     fecha: str(d.fecha),
     ref_ids: strings(d.ref_ids),
+    criterios: rowsOf(o.criterios).map((c, j) => ({ key: `${prefix}c${j}`, original: c, values: decisionCriterionValues(c) })),
+    alternativas: rowsOf(o.alternativas).map((a, j) => ({
+      key: `${prefix}a${j}`,
+      original: a,
+      values: decisionAlternativeValues(a, `${prefix}a${j}`),
+    })),
+    elegida: str(o.elegida),
+    criterioDeterminante: str(o.criterio_determinante),
+    datoPendiente: str(o.dato_pendiente),
+    sustituye: str(o.sustituye),
   };
+}
+
+function decisionCriterionValues(o: Obj): DecisionCriterionValues {
+  return { id: str(o.id), nombre: str(o.nombre), descripcion: str(o.descripcion), peso: str(o.peso), unidad: str(o.unidad) };
+}
+
+function decisionDatumValues(o: Obj): DecisionDatumValues {
+  return { criterio_id: str(o.criterio_id), valor: str(o.valor), unidad: str(o.unidad), tipo: str(o.tipo), nota: str(o.nota) };
+}
+
+function decisionAlternativeValues(o: Obj, prefix = "da"): DecisionAlternativeValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    descripcion: str(o.descripcion),
+    datos: rowsOf(o.datos).map((x, k) => ({ key: `${prefix}x${k}`, original: x, values: decisionDatumValues(x) })),
+    refIds: strings(o.ref_ids),
+  };
+}
+
+function workPackageValues(o: Obj): WorkPackageValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    owner: str(o.owner),
+    entrega: str(o.entrega),
+    node_ids: strings(o.node_ids),
+    parent_id: str(o.parent_id),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function measureValues(o: Obj): MeasureValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    clase: str(o.clase),
+    qoi: str(o.qoi),
+    op: str(o.op),
+    unidad: str(o.unidad),
+    umbral: str(o.umbral),
+    objetivo: str(o.objetivo),
+    ref_id: str(o.ref_id),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function variantOriginValues(o: Obj): VariantOriginValues {
+  return { id: str(o.id), nombre: str(o.nombre), descripcion: str(o.descripcion), baseline_ref: str(o.baseline_ref) };
 }
 
 /** Copia de los flujos de una función: sólo los objetos, cada uno copiado (no se comparte con el spec). */
@@ -1774,7 +2113,19 @@ function verificationRows(list: unknown): FormRow<VerificationValues>[] {
 }
 
 function decisionRows(list: unknown): FormRow<DecisionValues>[] {
-  return rowsOf(list).map((o, i) => ({ key: `d${i}`, original: o, values: decisionValues(o) }));
+  return rowsOf(list).map((o, i) => ({ key: `d${i}`, original: o, values: decisionValues(o, `d${i}`) }));
+}
+
+function workPackageRows(list: unknown): WorkPackageRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `wp${i}`, original: o, values: workPackageValues(o) }));
+}
+
+function measureRows(list: unknown): MeasureRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `me${i}`, original: o, values: measureValues(o) }));
+}
+
+function variantRows(list: unknown): VariantOriginRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `vr${i}`, original: o, values: variantOriginValues(o) }));
 }
 
 function rowsOf(list: unknown): Obj[] {
@@ -1871,6 +2222,9 @@ export function formFromSpec(
     mode_transitions: transitionRows(s.mode_transitions),
     relations: relationRows(s.relations),
     hookContracts: hookContractRows(s.hook_contracts),
+    work_packages: workPackageRows(s.work_packages),
+    measures: measureRows(s.measures),
+    variants: variantRows(s.variants),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -2240,7 +2594,92 @@ function verificationOut(row: FormRow<VerificationValues>): Obj {
   return out;
 }
 
-function decisionOut(row: FormRow<DecisionValues>): Obj {
+/**
+ * Lista con valor por defecto `[]` (fase 25): vacía sólo aparece si el original traía la clave, tampoco en
+ * una fila nueva. Así las claves de quasar.6 (`datos`, `ref_ids` de una alternativa) y las listas de una
+ * fila nueva no ganan una clave sin contenido.
+ */
+function putList(out: Obj, key: string, value: unknown[], original: Obj | null): void {
+  if (value.length === 0 && !(original && key in original)) {
+    delete out[key];
+    return;
+  }
+  out[key] = value;
+}
+
+/**
+ * Clave de quasar.6 que el servidor no vuelca vacía (`entrega`, `sustituye`, `criterio_determinante`,
+ * `dato_pendiente`, `datos` y `ref_ids` de una alternativa; 25-01): con contenido sale; vacía no sale, salvo
+ * que el original traiga ya ese mismo vacío (ida y vuelta exacta). Vaciar un valor que el original traía
+ * quita la clave en vez de dejar `""`.
+ */
+function putSparse(out: Obj, key: string, value: string | unknown[], original: Obj | null): void {
+  const empty = Array.isArray(value) ? value.length === 0 : value.trim() === "";
+  if (!empty) {
+    out[key] = value;
+    return;
+  }
+  const prev = original && key in original ? original[key] : undefined;
+  if (prev === null || prev === "" || (Array.isArray(prev) && prev.length === 0)) out[key] = prev;
+  else delete out[key];
+}
+
+/**
+ * Número opcional (`peso`, `valor`, `umbral`, `objetivo`): el original tal cual si el control no cambió
+ * (no se reescribe la huella); si no, el número, y vacío o no finito no sale (o queda `null` si el original
+ * traía `null`).
+ */
+function putOptionalNumber(out: Obj, key: string, value: string, original: Obj | null): void {
+  if (original && key in original && str(original[key]) === value) {
+    out[key] = original[key];
+    return;
+  }
+  const n = num(value);
+  if (n !== null) {
+    out[key] = n;
+    return;
+  }
+  if (original && key in original && original[key] === null) out[key] = null;
+  else delete out[key];
+}
+
+function decisionCriterionOut(row: DecisionCriterionRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putText(out, "descripcion", v.descripcion, o);
+  putOptionalNumber(out, "peso", v.peso, o);
+  putOptionalRef(out, "unidad", v.unidad, o);
+  return out;
+}
+
+function decisionDatumOut(row: DecisionDatumRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "criterio_id", v.criterio_id, o);
+  putOptionalNumber(out, "valor", v.valor, o);
+  putOptionalRef(out, "unidad", v.unidad, o);
+  put(out, "tipo", v.tipo, o);
+  putText(out, "nota", v.nota, o);
+  return out;
+}
+
+function decisionAlternativeOut(row: DecisionAlternativeRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putText(out, "descripcion", v.descripcion, o);
+  putSparse(out, "datos", v.datos.map(decisionDatumOut), o);
+  putSparse(out, "ref_ids", cleanList(v.refIds), o);
+  return out;
+}
+
+function decisionOut(row: FormRow<DecisionValues>, schema20: boolean): Obj {
   const o = row.original;
   const v = row.values;
   const out: Obj = { ...(o ?? {}) };
@@ -2251,6 +2690,59 @@ function decisionOut(row: FormRow<DecisionValues>): Obj {
   putDefault(out, "estado", v.estado, o, "propuesta");
   put(out, "fecha", refOrNull(v.fecha), o);
   put(out, "ref_ids", [...v.ref_ids], o);
+  if (schema20) {
+    // Tabla de alternativas (D-506..D-509): la `Decision` de 1.1 es estricta, así que sólo en 2.0. Las claves
+    // de quasar.6 vacías no salen (el servidor tampoco las vuelca).
+    putList(out, "criterios", v.criterios.map(decisionCriterionOut), o);
+    putList(out, "alternativas", v.alternativas.map(decisionAlternativeOut), o);
+    putOptionalRef(out, "elegida", v.elegida, o);
+    putSparse(out, "criterio_determinante", v.criterioDeterminante, o);
+    putSparse(out, "dato_pendiente", v.datoPendiente, o);
+    putSparse(out, "sustituye", v.sustituye, o);
+  }
+  return out;
+}
+
+function workPackageOut(row: WorkPackageRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  // `estado` no se edita (D-512, T-25-2002): sale el del original, o ninguno en un paquete nuevo.
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putOptionalRef(out, "parent_id", v.parent_id, o);
+  putList(out, "node_ids", cleanList(v.node_ids), o);
+  putOptionalRef(out, "owner", v.owner, o);
+  putText(out, "descripcion", v.descripcion, o);
+  putSparse(out, "entrega", v.entrega, o);
+  return out;
+}
+
+function measureOut(row: MeasureRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "clase", v.clase, o);
+  putOptionalRef(out, "qoi", v.qoi, o);
+  putOptionalRef(out, "op", v.op, o);
+  putOptionalRef(out, "unidad", v.unidad, o);
+  putOptionalNumber(out, "umbral", v.umbral, o);
+  putOptionalNumber(out, "objetivo", v.objetivo, o);
+  putOptionalRef(out, "ref_id", v.ref_id, o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
+function variantOut(row: VariantOriginRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putText(out, "descripcion", v.descripcion, o);
+  putOptionalRef(out, "baseline_ref", v.baseline_ref, o);
   return out;
 }
 
@@ -2412,7 +2904,7 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
   put(out, "interfaces", form.interfaces.map((r) => interfaceOut(r, schema20)), keys);
   put(out, "budgets", form.budgets.map(budgetOut), keys);
   put(out, "verifications", form.verifications.map(verificationOut), keys);
-  put(out, "decisions", form.decisions.map(decisionOut), keys);
+  put(out, "decisions", form.decisions.map((r) => decisionOut(r, schema20)), keys);
   if (schema20) {
     // La misión es opcional: sin contenido sólo se escribe (nula) si la spec copiada traía la clave.
     const mission = missionOut(form.mission);
@@ -2432,6 +2924,11 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
     // Fase 24: sólo las relaciones EXPLÍCITAS; las implícitas las deriva el servidor al leer (D-482).
     put(out, "relations", form.relations.map(relationOut), keys);
     put(out, "hook_contracts", form.hookContracts.map(hookContractOut), keys);
+    // Fase 25 (D-512, D-513, D-517): las definiciones; estados y aprobaciones viven en los registros. Vacías
+    // sólo salen si la spec copiada traía la clave (un sistema nuevo no gana tres listas vacías).
+    putList(out, "work_packages", form.work_packages.map(workPackageOut), keys);
+    putList(out, "measures", form.measures.map(measureOut), keys);
+    putList(out, "variants", form.variants.map(variantOut), keys);
   }
   return out as SystemSpecJson;
 }
@@ -2467,6 +2964,10 @@ export interface PreservedFields {
   // 2.0, fase 24
   relations: Record<string, string[]>;
   hook_contracts: Record<string, string[]>;
+  // 2.0, fase 25 (el `estado` de un paquete sale aquí: no se edita)
+  work_packages: Record<string, string[]>;
+  measures: Record<string, string[]>;
+  variants: Record<string, string[]>;
 }
 
 /** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
@@ -2505,6 +3006,9 @@ export function preservedFields(form: SystemForm): PreservedFields {
     mode_transitions: {},
     relations: {},
     hook_contracts: {},
+    work_packages: {},
+    measures: {},
+    variants: {},
   };
   const setRow =(bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
@@ -2551,6 +3055,8 @@ export function preservedFields(form: SystemForm): PreservedFields {
     setRow(res.budgets, row.key, list);
   }
   for (const row of form.verifications) setRow(res.verifications, row.key, extraKeys(row.original, EDITED_VERIFICATION));
+  // Fase 25: criterios, alternativas y los campos de quasar.6 ya son campos editados de la decisión (su
+  // editor es de 25-21); lo que no se edita dentro de ellos (`valoraciones`, `source`) viaja en su original.
   for (const row of form.decisions) setRow(res.decisions, row.key, extraKeys(row.original, EDITED_DECISION));
   if (form.mission) res.mission = extraKeysWithSource(form.mission.original, EDITED_MISSION);
   for (const row of form.stakeholders) setRow(res.stakeholders, row.key, extraKeysWithSource(row.original, EDITED_STAKEHOLDER));
@@ -2593,6 +3099,9 @@ export function preservedFields(form: SystemForm): PreservedFields {
     }
     setRow(res.hook_contracts, row.key, list);
   }
+  for (const row of form.work_packages) setRow(res.work_packages, row.key, extraKeys(row.original, EDITED_WORK_PACKAGE));
+  for (const row of form.measures) setRow(res.measures, row.key, extraKeys(row.original, EDITED_MEASURE));
+  for (const row of form.variants) setRow(res.variants, row.key, extraKeys(row.original, EDITED_VARIANT));
   return res;
 }
 
@@ -2811,6 +3320,43 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     req("decisions", key, "titulo", v.titulo);
     req("decisions", key, "texto", v.texto);
     if (v.fecha.trim() !== "" && !DATE_RE.test(v.fecha)) errs[fieldDomId("decisions", key, "fecha")] = "date";
+    // Fase 25 (D-506, D-507): la forma de la tabla; la coherencia (criterio existente, elegida…) es del servidor.
+    for (const { key: ck, values: c } of v.criterios) {
+      req("decisions", ck, "id", c.id);
+      req("decisions", ck, "nombre", c.nombre);
+      numeric("decisions", ck, "peso", c.peso, false);
+      const peso = num(c.peso);
+      if (peso !== null && peso < 0) errs[fieldDomId("decisions", ck, "peso")] = "number";
+    }
+    for (const { key: ak, values: a } of v.alternativas) {
+      req("decisions", ak, "id", a.id);
+      req("decisions", ak, "nombre", a.nombre);
+      for (const { key: xk, values: x } of a.datos) {
+        req("decisions", xk, "criterio_id", x.criterio_id);
+        oneOf("decisions", xk, "tipo", x.tipo, DATUM_KINDS);
+        numeric("decisions", xk, "valor", x.valor, false);
+      }
+    }
+  }
+  // Paso 14 (fase 25): paquetes, medidas y origen de variante.
+  for (const { key, values: v, original } of form.work_packages) {
+    req("work_packages", key, "id", v.id);
+    req("work_packages", key, "nombre", v.nombre);
+    // `paquete_sin_entrega` (25-12): un paquete activo sin entrega no se publica; uno retirado está exento.
+    if (str(original?.estado) !== "retirado") req("work_packages", key, "entrega", v.entrega);
+  }
+  for (const { key, values: v } of form.measures) {
+    req("measures", key, "id", v.id);
+    req("measures", key, "nombre", v.nombre);
+    oneOf("measures", key, "clase", v.clase, MEASURE_CLASSES);
+    if (v.op.trim() !== "") oneOf("measures", key, "op", v.op, MOE_OPS);
+    numeric("measures", key, "umbral", v.umbral, false);
+    numeric("measures", key, "objetivo", v.objetivo, false);
+  }
+  for (const { key, values: v } of form.variants) {
+    req("variants", key, "id", v.id);
+    req("variants", key, "nombre", v.nombre);
+    if (v.baseline_ref.trim() !== "" && !isBaselineRef(v.baseline_ref)) errs[fieldDomId("variants", key, "baseline_ref")] = "required";
   }
   return errs;
 }
@@ -2912,6 +3458,46 @@ function mapNeedField(tail: string): string | null {
 }
 
 /**
+ * Campo de una decisión (fase 25, D-506..D-509): los de la fila (`criterio_determinante` →
+ * `criterioDeterminante`…), un criterio (`criterios[C1].peso`), una alternativa (`alternativas[A2].ref_ids` →
+ * `refIds`) o un dato de una alternativa por su criterio (`alternativas[A2].datos[C1].tipo`). La subfila es
+ * la del criterio, la alternativa o el dato; un criterio, alternativa o dato que ya no está lleva a su lista.
+ */
+function locateDecisionField(row: FormRow<DecisionValues>, tail: string, step: FormStep): FieldLocation {
+  const at = (subRowKey: string | null, field: string | null, parts: string[]): FieldLocation => ({
+    step,
+    section: "decisions",
+    rowKey: row.key,
+    subRowKey,
+    field,
+    domId: fieldDomId("decisions", subRowKey ?? row.key, field ?? "id"),
+    label: [row.values.id, ...parts, field].filter((p): p is string => !!p).join(" › "),
+  });
+  const head = tail.split(".")[0].replace(/\[.*$/, "");
+  if (head === "criterios") {
+    const cs = takeSelector(tail.slice(head.length));
+    const cr = cs ? pick(row.values.criterios, cs, (r) => r.values.id) : null;
+    if (!cs || !cr) return at(null, "criterios", []);
+    return at(cr.key, mapRowField(cs.tail, EDITED_CRITERION, false), [cr.values.id]);
+  }
+  if (head === "alternativas") {
+    const as = takeSelector(tail.slice(head.length));
+    const ar = as ? pick(row.values.alternativas, as, (r) => r.values.id) : null;
+    if (!as || !ar) return at(null, "alternativas", []);
+    const sub = as.tail.split(".")[0].replace(/\[.*$/, "");
+    if (sub === "datos") {
+      const xs = takeSelector(as.tail.slice(sub.length));
+      const xr = xs ? pick(ar.values.datos, xs, (r) => r.values.criterio_id) : null;
+      if (!xs || !xr) return at(ar.key, "datos", [ar.values.id]);
+      return at(xr.key, mapRowField(xs.tail, EDITED_DATUM, false), [ar.values.id, xr.values.criterio_id]);
+    }
+    if (sub === "ref_ids") return at(ar.key, "refIds", [ar.values.id]);
+    return at(ar.key, ["id", "nombre", "descripcion"].includes(sub) ? sub : null, [ar.values.id]);
+  }
+  return at(null, Object.hasOwn(DECISION_FIELD, head) ? DECISION_FIELD[head] : null, []);
+}
+
+/**
  * Lleva un `campo` del servidor a su control (D-335): `name`/`nombre`/`descripcion` → paso 1,
  * `version` → revisión, filas por índice (orden del formulario) o por id actual, y variables o
  * asignaciones por índice o por nombre/nodo. Lo que no encaja devuelve `null`.
@@ -3007,6 +3593,37 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
       return at(row.key, null, head, head, [row.values.hook]);
     }
     return at(row.key, null, mapRowField(sel.tail, EDITED_HOOK_CONTRACT, false), "hook", [row.values.hook]);
+  }
+
+  // Fase 25 (paso 14): `work_packages[WP-001].entrega`, `measures[MED-1].ref_id`, `variants[VAR-1].baseline_ref`,
+  // por índice (`variants.0`) o la sección entera (`variants` de `variante_origen_multiple`). Un id que el
+  // formulario ya no tiene sigue siendo del paso 14, sin fila.
+  const gm = /^(work_packages|measures|variants)(.*)$/.exec(c);
+  if (gm) {
+    const section = gm[1] as "work_packages" | "measures" | "variants";
+    const step = SECTION_STEP[section];
+    const bare = (label: string): FieldLocation => ({ step, section, rowKey: null, subRowKey: null, field: null, domId: null, label });
+    if (gm[2] === "") return bare("");
+    const sel = takeSelector(gm[2]);
+    if (!sel) return null;
+    const [rows, edited] =
+      section === "work_packages"
+        ? [form.work_packages as FormRow<{ id: string }>[], EDITED_WORK_PACKAGE as readonly string[]]
+        : section === "measures"
+          ? [form.measures as FormRow<{ id: string }>[], EDITED_MEASURE as readonly string[]]
+          : [form.variants as FormRow<{ id: string }>[], EDITED_VARIANT as readonly string[]];
+    const row = pick(rows, sel, (r) => r.values.id);
+    if (!row) return bare(sel.id ?? "");
+    const field = mapRowField(sel.tail, edited, false);
+    return {
+      step,
+      section,
+      rowKey: row.key,
+      subRowKey: null,
+      field,
+      domId: fieldDomId(section, row.key, field ?? "id"),
+      label: [row.values.id, field].filter((p): p is string => !!p).join(" › "),
+    };
   }
 
   const m =
@@ -3114,14 +3731,14 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
     }
     return loc(row.key, row.values.id, mapSourcedField(sel.tail, EDITED_EXTERNAL));
   }
-  if (section === "verifications" || section === "decisions") {
-    const [rows, edited] =
-      section === "verifications"
-        ? [form.verifications as FormRow<{ id: string }>[], EDITED_VERIFICATION as readonly string[]]
-        : [form.decisions as FormRow<{ id: string }>[], EDITED_DECISION as readonly string[]];
-    const row = pick(rows, sel, (r) => r.values.id);
+  if (section === "verifications") {
+    const row = pick(form.verifications, sel, (r) => r.values.id);
     const head = sel.tail.split(".")[0];
-    return row ? loc(row.key, row.values.id, edited.includes(head) ? head : null) : null;
+    return row ? loc(row.key, row.values.id, (EDITED_VERIFICATION as readonly string[]).includes(head) ? head : null) : null;
+  }
+  if (section === "decisions") {
+    const row = pick(form.decisions, sel, (r) => r.values.id);
+    return row ? locateDecisionField(row, sel.tail, step) : null;
   }
   if (section === "interfaces") {
     const row = pick(form.interfaces, sel, (r) => r.values.id);
@@ -3215,8 +3832,11 @@ export function serverDraftTarget(mode: AuthoringMode): ServerDraftTarget | null
   return { name: mode.name, baseVersion: null };
 }
 
-/** Versión del sobre del borrador local (7 desde la fase 24: relaciones y contratos de los hooks). */
-export const DRAFT_SCHEMA = 7 as const;
+/**
+ * Versión del sobre del borrador local (8 desde la fase 25: paquetes, medidas, origen de variante y la tabla
+ * de alternativas de una decisión; 7 desde la fase 24: relaciones y contratos de los hooks).
+ */
+export const DRAFT_SCHEMA = 8 as const;
 
 export function serializeDraft(form: SystemForm): string {
   return JSON.stringify({ schema: DRAFT_SCHEMA, form });
@@ -3224,7 +3844,7 @@ export function serializeDraft(form: SystemForm): string {
 
 /**
  * Sobre del borrador local (`localStorage`) con la revisión del borrador del servidor de la que parte
- * el formulario (FE-CR-01, D-464): `{schema: 7, form, server_rev}`. `serverRev` es `null` en el modo
+ * el formulario (FE-CR-01, D-464): `{schema: 8, form, server_rev}`. `serverRev` es `null` en el modo
  * `new` (no hay borrador del servidor) y `0` cuando el formulario no parte de ningún borrador del
  * servidor. La comprobación de cambios sin guardar sigue comparando sólo `serializeDraft(form)`, así que
  * añadir `server_rev` no marca como sucio un formulario sin cambios.
@@ -3414,6 +4034,48 @@ export function draftV6toV7(f: Record<string, unknown>): Record<string, unknown>
   };
 }
 
+/** Campos de una decisión que añade la fase 25 (D-506..D-509). */
+const DECISION_FIELDS_V8 = ["criterios", "alternativas", "elegida", "criterioDeterminante", "datoPendiente", "sustituye"] as const;
+
+/**
+ * Campos nuevos de cada decisión de un borrador `schema: 7`: los suyos si ya los trae; si no, los de su
+ * fila original (con las subfilas con clave propia de la fila), o vacíos en una fila nueva. Nunca se
+ * inventa un valor: sin original, listas vacías y textos vacíos.
+ */
+function withDecisionFields(list: unknown): unknown {
+  if (!Array.isArray(list)) return list;
+  return list.map((row) => {
+    if (!isObj(row) || !isObj(row.values) || typeof row.key !== "string") return row;
+    const original = isObj(row.original) ? row.original : null;
+    const from: Obj = (original ? decisionValues(original, row.key) : blankDecisionValues()) as unknown as Obj;
+    const values: Obj = { ...row.values };
+    for (const k of DECISION_FIELDS_V8) if (!(k in values)) values[k] = from[k];
+    return { ...row, values };
+  });
+}
+
+/**
+ * Formulario de un borrador `schema: 7` (anterior a la fase 25) con la forma del 8. Nada se pierde: en una
+ * copia de una baseline con gestión, `work_packages`, `measures` y `variants` iban en `specExtras` tal cual y
+ * de ahí salen las filas (como en `formFromSpec`); sin ellas, las tres listas quedan vacías. Los criterios,
+ * alternativas y campos de quasar.6 de una decisión sólo estaban en su fila original: se copian a los valores
+ * (`withDecisionFields`). `review_items`, `change_requests` y el resto de secciones de gestión siguen en
+ * `specExtras`. No es idempotente una vez editadas las filas: un borrador que ya es `schema: 8` no pasa por
+ * aquí (D-512, D-513, D-517; 25-20).
+ */
+export function draftV7toV8(f: Record<string, unknown>): Record<string, unknown> {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const { work_packages, measures, variants, ...specExtras } = extras;
+  return {
+    ...f,
+    specExtras: isObj(f.specExtras) ? specExtras : f.specExtras,
+    work_packages: workPackageRows(work_packages),
+    measures: measureRows(measures),
+    variants: variantRows(variants),
+    decisions: withDecisionFields(f.decisions),
+  };
+}
+
 /** Parámetros de una hoja del borrador: lista de `{clave: texto, valor: escalar}`, o `null`. */
 function draftParams(list: unknown): ExternalParamEntry[] | null {
   if (!Array.isArray(list)) return null;
@@ -3478,8 +4140,9 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16, T-20-20, T-21-18, T-23-18, T-24-59). Un `schema: 1` a `6` se migra en cadena al leerlo
- * (1 → 2 → 3 → 4 → 5 → 6 → 7); uno que ya es 7 se valida tal cual, sin volver a migrarlo. Un borrador es siempre
+ * (T-19-16, T-20-20, T-21-18, T-23-18, T-24-59, T-25-2001). Un `schema: 1` a `7` se migra en cadena al
+ * leerlo (1 → 2 → 3 → 4 → 5 → 6 → 7 → 8); uno que ya es 8 se valida tal cual, sin volver a migrarlo. Un
+ * `schema` posterior (de una vista más nueva) se descarta. Un borrador es siempre
  * de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la conversión no
  * inventa contenido (D-394, D-411), tampoco un tipo de flujo (D-448).
  */
@@ -3492,7 +4155,7 @@ export function parseDraft(text: string): SystemForm | null {
   }
   if (!isObj(data) || !isObj(data.form)) return null;
   const schema = data.schema;
-  if (schema !== 1 && schema !== 2 && schema !== 3 && schema !== 4 && schema !== 5 && schema !== 6 && schema !== 7) return null;
+  if (typeof schema !== "number" || !Number.isInteger(schema) || schema < 1 || schema > DRAFT_SCHEMA) return null;
   let f: Obj = data.form;
   if (schema === 1) f = draftV1toV2(f);
   if (schema <= 2) f = draftV2toV3(f);
@@ -3500,6 +4163,7 @@ export function parseDraft(text: string): SystemForm | null {
   if (schema <= 4) f = draftV4toV5(f);
   if (schema <= 5) f = draftV5toV6(f);
   if (schema <= 6) f = draftV6toV7(f);
+  if (schema <= 7) f = draftV7toV8(f);
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -3520,7 +4184,15 @@ export function parseDraft(text: string): SystemForm | null {
     asignaciones: (l) => draftRows(l, blankAllocationValues),
   });
   const verifications = draftRows(f.verifications, blankVerificationValues, verificationValues);
-  const decisions = draftRows(f.decisions, blankDecisionValues, decisionValues);
+  // Fase 25: los criterios y las alternativas de una decisión son subfilas, y los datos de una alternativa,
+  // subfilas de ésta.
+  const decisions = draftRows(f.decisions, blankDecisionValues, (o) => decisionValues(o), {
+    criterios: (l) => draftRows(l, blankDecisionCriterionValues, decisionCriterionValues),
+    alternativas: (l) =>
+      draftRows(l, blankDecisionAlternativeValues, (o) => decisionAlternativeValues(o), {
+        datos: (x) => draftRows(x, blankDecisionDatumValues, decisionDatumValues),
+      }),
+  });
   if (!tree || !needs || !requirements || !interfaces || !budgets || !verifications || !decisions) return null;
   // 2.0: la misión es una fila o `null` (la clave tiene que estar); el resto, listas de filas.
   if (!("mission" in f)) return null;
@@ -3559,6 +4231,11 @@ export function parseDraft(text: string): SystemForm | null {
     outputs: signals,
   });
   if (!relations || !hookContracts) return null;
+  // Fase 25: paquetes, medidas y origen de variante.
+  const work_packages = draftRows(f.work_packages, blankWorkPackageValues, workPackageValues);
+  const measures = draftRows(f.measures, blankMeasureValues, measureValues);
+  const variants = draftRows(f.variants, blankVariantOriginValues, variantOriginValues);
+  if (!work_packages || !measures || !variants) return null;
   return {
     registryName,
     version,
@@ -3587,6 +4264,9 @@ export function parseDraft(text: string): SystemForm | null {
     mode_transitions,
     relations,
     hookContracts,
+    work_packages,
+    measures,
+    variants,
     specExtras,
     specKeys,
   };

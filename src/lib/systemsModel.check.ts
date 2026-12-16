@@ -3475,6 +3475,7 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
     "gate_previo_no_verde",
     "hallazgo_criterio_inexistente",
     "hallazgo_gate_retirado",
+    "hallazgo_gate_movido",
     // Unidades construidas (26-04).
     "baseline_no_aprobada",
     "unidad_duplicada",

@@ -506,6 +506,7 @@ export const SYSTEM_RULES = [
   "campana_no_heredable",
   "hallazgo_criterio_inexistente",
   "hallazgo_gate_retirado",
+  "hallazgo_gate_movido",
   // Unidades construidas, mediciones y desviaciones (26-04).
   "baseline_no_aprobada",
   "aprobacion_revocada",

@@ -2997,8 +2997,8 @@ export interface ReviewItemView {
   id: string;
   gate: string | null;
   /**
-   * Gate en el que se abrió, sólo si esta versión ya no lo declara (fase 26). Entonces `gate` es `G6`, donde
-   * pesa, o `null` si el gate iba después de G6: sólo avisa (D-552).
+   * Gate en el que se abrió, sólo si esta versión ya no lo declara o lo ha movido detrás de G6 (fase 26).
+   * Entonces `gate` es `G6`, donde pesa, o `null` si el gate retirado iba después de G6: sólo avisa (D-552).
    */
   gate_origen?: string;
   criterio: string | null;

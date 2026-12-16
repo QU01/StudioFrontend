@@ -16,7 +16,8 @@
 // - D-516: un RID heredado de una versión anterior del linaje lleva la versión en la que se abrió.
 // - 26-11 (D-536): el hallazgo se abre en cualquiera de los gates del sistema (`lifecycleGateIds`) y, si el gate
 //   declara criterios, se elige uno de ellos. El de un gate que esta versión ya no tiene sale en G6 con su gate de
-//   origen (`gate_origen`); si ese gate iba después de G6, sale sin gate y sólo avisa (D-552).
+//   origen (`gate_origen`); si ese gate iba después de G6, sale sin gate y sólo avisa (D-552). También sale en G6
+//   el de un gate que la versión ha movido detrás de G6 (`hallazgo_gate_movido`).
 // - D-512: paquetes de trabajo con responsable, entregable, nodos del árbol y estado; sólo se ofrecen las
 //   transiciones permitidas (espejo de `work_packages.TRANSICIONES`) y el servidor las vuelve a comprobar.
 // - D-513 / D-520: cada medida con sus dos valores y su unidad, si se acerca o se aleja del objetivo, si cumplía el
@@ -653,6 +654,8 @@ function RidRow({
   const [motivo, setMotivo] = useState("");
   const [errors, setErrors] = useState<Finding[]>([]);
   const cierreSinRegistro = avisos.some((a) => a.regla === "hallazgo_cierre_sin_registro" && a.campo === ridField(rid.id));
+  const gateMovido = avisos.some((a) => a.regla === "hallazgo_gate_movido" && a.campo === ridField(rid.id));
+  const originHint = gateMovido ? "originGateMovedHint" : rid.gate ? "originGateHint" : "originGatePostHint";
   const sev = rid.severidad;
   const open = rid.estado === "abierto";
 
@@ -692,7 +695,7 @@ function RidRow({
             tone="warning"
             icon={CircleAlert}
             label={t("systems.tracking.rids.originGate", { gate: rid.gate_origen })}
-            title={t(rid.gate ? "systems.tracking.rids.originGateHint" : "systems.tracking.rids.originGatePostHint")}
+            title={t(`systems.tracking.rids.${originHint}`)}
           />
         ) : null}
         {sev ? <StatusChip tone={SEVERITY_TONE[sev]} icon={CircleAlert} label={t(`systems.tracking.rids.severity.${sev}`)} /> : null}

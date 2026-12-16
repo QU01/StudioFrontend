@@ -3488,46 +3488,71 @@ export interface DeliveryChecklistView {
   [key: string]: unknown;
 }
 
-/** Incidencia de la vista: las registradas y las semillas de la spec (D-543). */
-export interface OperationalIncidentView {
-  incident_id: string;
-  titulo: string;
-  descripcion: string;
-  severidad: IncidentSeverity | null;
+/** Lo que comparten una incidencia y una tarea de la vista: lo declarado en la spec y, encima, lo registrado. */
+export interface OperationalRecordView {
+  /** Unidad construida a la que toca; `null` si no es de ninguna. */
   unit_id: string | null;
   node_ids: string[];
+  descripcion: string;
+  responsable: string | null;
+  fecha: string | null;
+  baseline_version: string;
+  /** `spec`: la declaró una baseline; su primer acto la pasa al registro. */
+  origen: "registro" | "spec";
+  /** Lo que declara la spec; nunca la cierra. */
+  estado_spec: string | null;
+  historial: SystemLedgerEntry[];
+  /** Responsable, acción, evidencia y firma de quien la cerró. */
+  cierre: OperationalClosureEntry | null;
+  [key: string]: unknown;
+}
+
+/** Cierre de una incidencia o de una tarea (`operations._cierre`). */
+export interface OperationalClosureEntry extends LedgerEvidenceFields {
+  tipo: "cierre_incidencia" | "cierre_tarea";
+  responsable: string;
+  accion_realizada: string;
+  desde: string;
+  estado: string;
+  autor: LedgerAuthor;
+  fecha: string;
+  registrada_en: string;
+  seq: number;
+  sha256: string;
+  /** Sólo en una incidencia: por qué no aplica el modo o el requisito que falta. */
+  justificacion_sin_modos?: string;
+  justificacion_sin_requisitos?: string;
+  [key: string]: unknown;
+}
+
+/** Incidencia de operación (`operations.incidents_view`, D-543). */
+export interface OperationalIncidentView extends OperationalRecordView {
+  incident_id: string;
+  titulo: string;
+  severidad: IncidentSeverity | null;
   mode_ids: string[];
   requirement_ids: string[];
   ref_ids: string[];
-  responsable: string | null;
   /** `cerrado` sólo con el cierre de una persona en el registro. */
   estado: IncidentState;
-  /** Acción, evidencia, justificaciones y firma del cierre. */
-  cierre: SystemLedgerEntry | null;
-  fecha?: string | null;
-  [key: string]: unknown;
 }
 
-/** Tarea de mantenimiento o de retiro de la vista, ligada a componentes (D-543). */
-export interface LifecycleTaskView {
+/** Tarea de mantenimiento o de retiro, ligada a componentes (`operations.tasks_view`, D-543). */
+export interface LifecycleTaskView extends OperationalRecordView {
   task_id: string;
   nombre: string;
-  node_ids: string[];
-  unit_id: string | null;
-  /** Sólo en mantenimiento. */
-  intervalo?: string;
-  /** Sólo en retiro. */
-  normativa?: string;
-  descripcion: string;
-  responsable: string | null;
-  /** `hecho` sólo con el cierre de una persona en el registro. */
+  /** De mantenimiento. */
+  intervalo: string | null;
+  /** De retiro. */
+  normativa: string | null;
+  /** `hecho` sólo con el cierre de una persona en el registro; nunca sale `retirado`. */
   estado: LifecycleTaskState;
-  cierre: SystemLedgerEntry | null;
-  fecha?: string | null;
-  [key: string]: unknown;
 }
 
-/** `GET /{name}/operations` (`operations.operations_view`). */
+/**
+ * `GET /{name}/operations` (`operations.operations_view`). Con una unidad, las listas llevan lo suyo y lo que no
+ * es de ninguna; `resumen` cuenta siempre todo el sistema.
+ */
 export interface OperationsViewResponse {
   sistema: string;
   entregas: DeliveryChecklistView[];

@@ -34,6 +34,9 @@
 //   que se abre al llegar desde la autoría). Desde 25-22, «Abrir en Seguimiento» de un RID (rail de gates y
 //   panel de causas) abre la pestaña en «Seguimiento» con el RID resaltado, y registrar algo allí reevalúa el
 //   veredicto.
+// - Fase 26 (SYS-69..72): una 2.0 suma la pestaña «Ciclo de vida y acuerdos» tras «Gestión técnica»
+//   (`LifecycleView`: criterios de gate, unidades construidas, entrega, operación y proveedores). Recibe la misma
+//   campaña que el veredicto, y registrar algo allí lo reevalúa. 1.0 y 1.1 no cambian.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -73,6 +76,7 @@ import { ArchitecturePanel, type ArchitectureFocus } from "./ArchitecturePanel";
 import { BehaviorPanel } from "./BehaviorPanel";
 import { TraceabilityPanel } from "./TraceabilityPanel";
 import { ManagementView, type ManagementFocus } from "./ManagementView";
+import { LifecycleView } from "./LifecycleView";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
@@ -108,6 +112,7 @@ export type WorkspaceTab =
   | "validation"
   | "traceability"
   | "management"
+  | "lifecycle"
   | "decisions";
 
 /** Pestañas del espacio de trabajo; Necesidades y Decisiones, sólo en una baseline 1.1. */
@@ -130,7 +135,8 @@ const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
  * (fase 23, Pantalla 5: máquina de estados e inspector del modo) va detrás de «Arquitectura» y oculta
  * el árbol. «Trazabilidad» (fase 24, Pantalla 6: grafo tipado, matriz y hilo de un requisito) va justo
  * detrás de «Validación» y oculta el árbol. «Gestión técnica» (fase 25: solicitudes y órdenes de cambio) va justo
- * detrás de «Trazabilidad» y oculta el árbol: 13 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
+ * detrás de «Trazabilidad» y oculta el árbol. «Ciclo de vida y acuerdos» (fase 26) va justo detrás de «Gestión
+ * técnica» y también lo oculta: 14 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
  */
 const TABS_2_0: typeof TABS = [
   { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
@@ -146,6 +152,7 @@ const TABS_2_0: typeof TABS = [
   { id: "validation", labelKey: "systems.ws.tabs.validation", tree: false },
   { id: "traceability", labelKey: "systems.ws.tabs.traceability", tree: false },
   { id: "management", labelKey: "systems.ws.tabs.management", tree: false },
+  { id: "lifecycle", labelKey: "systems.ws.tabs.lifecycle", tree: false },
   ...TABS.filter((x) => x.id === "decisions"),
 ];
 
@@ -1079,6 +1086,15 @@ export function WorkspaceView({
               onEditOrderDraft={onEditOrderDraft}
               focus={managementFocus ?? (trackingRequest ? { kind: "tracking", ridId: trackingRequest.ridId } : null)}
               onTrackingChanged={retryVerdict}
+            />
+          ) : currentTab === "lifecycle" && is20 ? (
+            <LifecycleView
+              name={name}
+              version={version}
+              spec={spec}
+              versions={load.phase === "ready" ? load.versions : null}
+              campaignId={evaluatedCampaignId}
+              onLifecycleChanged={retryVerdict}
             />
           ) : currentTab === "interfaces" && is20 ? (
             // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo

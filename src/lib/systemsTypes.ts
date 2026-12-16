@@ -347,6 +347,14 @@ export interface SystemSpecJson {
   // implícitas no se escriben nunca aquí: el servidor las deriva al leer (D-482).
   relations?: TypedRelationJson[];
   hook_contracts?: HookContractJson[];
+  // 2.0, fase 26 (SYS-69..SYS-72): ciclo de vida posterior al producto y acuerdos.
+  lifecycle?: LifecycleConfig | null;
+  as_built?: AsBuiltRecord | null;
+  delivery_items?: DeliveryCheckItem[];
+  incidents?: OperationalIncident[];
+  maintenance_tasks?: MaintenanceTask[];
+  disposal_tasks?: DisposalTask[];
+  supplier_specs?: SupplierSpec[];
   [key: string]: unknown;
 }
 
@@ -732,6 +740,181 @@ export interface IntegrationStepJson {
   descripcion?: string;
   /** Sin él, `planificada`. */
   estado?: EstadoVerificacion;
+  /** Lo que hay que registrar al ejecutar el paso (fase 26, D-550); la spec no la vuelca vacía. */
+  evidencia_esperada?: string;
+  [key: string]: unknown;
+}
+
+// ── Ciclo de vida posterior al producto y acuerdos (2.0, fase 26, SYS-69..SYS-72; espejo de qse_core/spec20.py) ──
+//
+// Lo que se escribe en la spec es una plantilla o una semilla: las mediciones, los cierres y los dictámenes
+// viven en registros firmados por personas (más abajo, «Registros posteriores al producto»).
+
+/** Etapa del ciclo de vida; el orden de la lista es el de las etapas. */
+export interface LifecycleStage {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  gate_ids?: string[];
+  [key: string]: unknown;
+}
+
+/** Momento del gate en el que se juzga un criterio. */
+export type LifecycleCriterionMoment = "entrada" | "salida";
+/** `bloquea` para el gate; `avisa` sólo deja un aviso. */
+export type LifecycleCriterionEffect = "bloquea" | "avisa";
+
+/** Criterio de un gate. Con `regla` lo juzga ese control automático; sin ella lo confirma una persona (D-537). */
+export interface LifecycleCriterion {
+  id: string;
+  /** Sin él, `salida`. */
+  momento?: LifecycleCriterionMoment;
+  texto: string;
+  regla?: string | null;
+  /** Sin él, `bloquea`. */
+  efecto?: LifecycleCriterionEffect;
+  [key: string]: unknown;
+}
+
+/** Gate configurado. Los seis de la plantilla conservan su id G1–G6 y su orden (D-536). */
+export interface LifecycleGateRule {
+  id: string;
+  nombre: string;
+  plantilla?: "G1" | "G2" | "G3" | "G4" | "G5" | "G6" | null;
+  criterios?: LifecycleCriterion[];
+  margen_pct?: number | null;
+  [key: string]: unknown;
+}
+
+/** Etapas y gates del sistema. Sin gates declarados valen los seis por defecto. */
+export interface LifecycleConfig {
+  etapas?: LifecycleStage[];
+  gates?: LifecycleGateRule[];
+  [key: string]: unknown;
+}
+
+/** Unidad construida de un nodo, en la ficha as-built de la spec. */
+export interface AsBuiltComponent {
+  id: string;
+  node_id: string;
+  numero_serie?: string;
+  lote?: string;
+  fecha?: string | null;
+  magnitudes?: NamedQuantityJson[];
+  descripcion?: string;
+  [key: string]: unknown;
+}
+
+export type AsBuiltDeviationState = "abierta" | "aceptada" | "corregida";
+
+/** Diferencia declarada en la spec entre una unidad construida y la baseline. */
+export interface AsBuiltDeviation {
+  id: string;
+  node_id: string;
+  componente_id?: string | null;
+  campo?: string;
+  esperado?: string;
+  real?: string;
+  justificacion?: string;
+  ref_ids?: string[];
+  /** Sin él, `abierta`. */
+  estado?: AsBuiltDeviationState;
+  [key: string]: unknown;
+}
+
+/** Ficha as-built de la spec, frente a una baseline aprobada. */
+export interface AsBuiltRecord {
+  baseline_ref: string;
+  baseline_sha256?: string | null;
+  componentes?: AsBuiltComponent[];
+  desviaciones?: AsBuiltDeviation[];
+  notas?: string;
+  [key: string]: unknown;
+}
+
+export type DeliveryItemState = "pendiente" | "cumplido" | "dispensado";
+
+/** Punto de la lista de entrega. */
+export interface DeliveryCheckItem {
+  id: string;
+  titulo: string;
+  ref_ids?: string[];
+  /** Sin él, `pendiente`. */
+  estado?: DeliveryItemState;
+  descripcion?: string;
+  /** Sin él, `true`: la spec sólo lo vuelca en un punto opcional (D-542). */
+  obligatorio?: boolean;
+  /** Responsable; nunca una cadena vacía. */
+  owner?: string | null;
+  [key: string]: unknown;
+}
+
+export type IncidentSeverity = "bloqueante" | "mayor" | "menor" | "observacion";
+export type IncidentState = "abierto" | "investigando" | "cerrado";
+
+/** Incidencia de operación; puede abrirse sin modos ni requisitos (D-543). */
+export interface OperationalIncident {
+  id: string;
+  titulo: string;
+  descripcion?: string;
+  fecha?: string | null;
+  severidad?: IncidentSeverity | null;
+  ref_ids?: string[];
+  mode_ids?: string[];
+  requirement_ids?: string[];
+  /** Sin él, `abierto`. */
+  estado?: IncidentState;
+  [key: string]: unknown;
+}
+
+export type LifecycleTaskState = "pendiente" | "en_curso" | "hecho" | "bloqueado" | "retirado";
+
+/** Tarea de mantenimiento de uno o varios nodos. */
+export interface MaintenanceTask {
+  id: string;
+  nombre: string;
+  node_ids?: string[];
+  intervalo?: string;
+  descripcion?: string;
+  estado?: LifecycleTaskState;
+  [key: string]: unknown;
+}
+
+/** Tarea de retiro de uno o varios nodos. */
+export interface DisposalTask {
+  id: string;
+  nombre: string;
+  node_ids?: string[];
+  descripcion?: string;
+  normativa?: string;
+  estado?: LifecycleTaskState;
+  [key: string]: unknown;
+}
+
+/** Lo que declara el proveedor de una fila (`supplier_specs.ESTADOS_DECLARACION`). */
+export type SupplierDeclarationState = "pendiente" | "cumple" | "parcial" | "no_cumple" | "no_aplica";
+/** Lo que dictamina una persona de la casa (`supplier_specs.ESTADOS_DICTAMEN`). */
+export type SupplierVerdictState = "pendiente" | "verificado" | "parcial" | "rechazado" | "no_aplica";
+
+/** Fila de cumplimiento escrita en la spec. */
+export interface SupplierCompliance {
+  requirement_id: string;
+  estado?: SupplierDeclarationState;
+  evidencia?: string;
+  comentario?: string;
+  [key: string]: unknown;
+}
+
+/** Especificación a proveedor declarada en la spec. */
+export interface SupplierSpec {
+  id: string;
+  proveedor?: string;
+  node_ids?: string[];
+  requirement_ids?: string[];
+  interface_ids?: string[];
+  cumplimiento?: SupplierCompliance[];
+  descripcion?: string;
+  estado?: EstadoRequisito | null;
   [key: string]: unknown;
 }
 
@@ -1252,7 +1435,15 @@ export type DiffSectionName =
   // 2.0, fase 25 (`qse_core.diff`: paquetes, medidas y variantes por id)
   | "work_packages"
   | "measures"
-  | "variants";
+  | "variants"
+  // 2.0, fase 26 (`lifecycle` y `as_built` son objetos: `qse_core.diff` lleva sus cambios a `general`)
+  | "lifecycle"
+  | "as_built"
+  | "delivery_items"
+  | "incidents"
+  | "maintenance_tasks"
+  | "disposal_tasks"
+  | "supplier_specs";
 
 export interface SystemDiff {
   /** `general` y `hooks` van dentro de `secciones`, con forma propia (`qse_core.diff`). */
@@ -1536,6 +1727,29 @@ export interface Cause {
 
 export type GateEstado = "pasa" | "blocked" | "no_evaluable";
 
+/** Sitio de un gate configurado respecto a G6 (D-538). */
+export type GatePosicion = "pre_g6" | "plantilla" | "post_g6";
+
+/** Resultado de un criterio de gate. Si uno que no pasa bloquea o sólo avisa lo dice su `efecto`. */
+export type GateCriterionState = "pasa" | "pendiente" | "fallido" | "alterado";
+
+/** Criterio de un gate tal y como se aplicó en una revisión (`gate_criteria.criterion_snapshot`). */
+export interface AppliedGateCriterion {
+  id: string;
+  momento: LifecycleCriterionMoment;
+  texto: string;
+  /** Control automático que lo juzga; `null` si lo confirma una persona. */
+  regla: string | null;
+  efecto: LifecycleCriterionEffect;
+}
+
+/** Criterio evaluado de un gate, con el mensaje que explica su estado. */
+export interface GateCriterionStatus extends AppliedGateCriterion {
+  estado: GateCriterionState;
+  mensaje: string;
+  confirmacion: GateCriterionConfirmation | null;
+}
+
 export interface Gate {
   gate: string;
   nombre: string;
@@ -1545,6 +1759,10 @@ export interface Gate {
   dispensas: { campo: string; [key: string]: unknown }[];
   hojas?: unknown;
   geometria?: unknown;
+  /** Sólo en un sistema con gates configurados (fase 26, D-538). */
+  posicion?: GatePosicion;
+  /** Criterios evaluados del gate; sólo en un sistema con gates configurados (D-537). */
+  criterios?: GateCriterionStatus[];
 }
 
 export type VcrmActivity =
@@ -1716,6 +1934,8 @@ export interface Verdict {
    * registro no se pudo leer (entonces cada gate lleva `hallazgos_ilegibles`).
    */
   hallazgos?: ReviewsView | { error: string } | null;
+  /** Gates configurados de esta revisión (fase 26, D-539); sólo con un ciclo de vida válido. Fuera del hash. */
+  lifecycle?: VerdictLifecycle | null;
 }
 
 // ── Matriz de Validación (2.0; espejo de services/systems/validation_matrix.py) ──
@@ -2764,6 +2984,8 @@ export type ReviewEvidenceKind = "fichero" | "evidencia" | "validacion" | "campa
 export interface ReviewItemView {
   id: string;
   gate: string | null;
+  /** Gate en el que se abrió, sólo si esta versión ya no lo declara (entonces `gate` es `G6`; fase 26). */
+  gate_origen?: string;
   criterio: string | null;
   titulo: string | null;
   descripcion: string | null;
@@ -2936,4 +3158,599 @@ export interface DecisionTable {
   }[];
   efectosElegida: string[];
   efectosContemplados: string[];
+}
+
+// ── Registros posteriores al producto y acuerdos (fase 26, SYS-69..SYS-72; respuestas) ───────────
+//
+// `autor` sale siempre del JWT y sólo aparece en respuestas. Las formas de as-built (26-04), proveedores
+// (26-05) y criterios de gate (26-16) son las de sus servicios; las rutas HTTP que las sirven son de 26-07.
+
+/** Sujeto del JWT que firmó una entrada, como lo guarda cada registro. */
+export type LedgerAuthor = string | number | null;
+
+/** Evidencia ya verificada que guarda una entrada: un fichero subido o una referencia a otro registro. */
+export interface LifecycleEvidence {
+  tipo: ReviewEvidenceKind;
+  /** De un fichero, una evidencia o una validación. */
+  sha256?: string;
+  bytes?: number;
+  /** Nombre original del fichero: un metadato, nunca una ruta ni el nombre de una descarga. */
+  nombre?: string | null;
+  campaign_id?: string;
+  bundle_sha256?: string | null;
+  [key: string]: unknown;
+}
+
+/** Evidencia de una entrada en las tres claves de `as_built` y `operations`. */
+export interface LedgerEvidenceFields {
+  evidencia: LifecycleEvidence | null;
+  /** Hash del fichero, de la entrada citada o del bundle de la campaña. Sólo el de un fichero se descarga. */
+  evidencia_sha256: string | null;
+  evidencia_nombre: string | null;
+}
+
+/**
+ * Evidencia que se manda al registrar algo: un fichero o una referencia, una de las dos (con las dos, el
+ * servidor responde `evidencia_ambigua`). `evidencia_ref` es el SHA-256, o el id si es una campaña.
+ */
+export interface LifecycleEvidenceInput {
+  fichero?: File | null;
+  evidencia_tipo?: Exclude<ReviewEvidenceKind, "fichero"> | null;
+  evidencia_ref?: string | null;
+}
+
+// Criterios de gate (SYS-69).
+
+/** Control automático que puede nombrar un criterio (`GET /lifecycle/controls`, `gate_criteria.list_controls`). */
+export interface LifecycleControlMeta {
+  id: string;
+  descripcion: string;
+  /** `gate`: su resultado depende del gate del criterio. */
+  alcance: "gate" | "sistema";
+  /** Lee registros que sólo existen con el producto en marcha. */
+  post_producto: boolean;
+}
+
+/** Confirmación humana de un criterio (`gate_criteria.confirm`). */
+export interface GateCriterionConfirmation {
+  tipo: "confirmacion";
+  gate: string;
+  criterio: string;
+  evidencia: LifecycleEvidence;
+  nota: string | null;
+  autor: LedgerAuthor;
+  fecha: string;
+  baseline: BaselineRef;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Revocación de una confirmación (`gate_criteria.revoke`). */
+export interface GateCriterionRevocation {
+  tipo: "revocacion";
+  gate: string;
+  criterio: string;
+  confirmacion_seq: number;
+  confirmacion_sha256: string;
+  motivo: string;
+  autor: LedgerAuthor;
+  fecha: string;
+  baseline: BaselineRef;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Estado de un criterio que confirma una persona; `alterado`: su evidencia falta o no es la que se subió. */
+export interface HumanGateCriterion {
+  estado: "confirmado" | "pendiente" | "alterado";
+  confirmacion: GateCriterionConfirmation | null;
+  /** Fecha de la última revocación si no hay otra confirmación después. */
+  revocada_en: string | null;
+}
+
+/** `{gate: {criterio: fila}}`. */
+export type HumanGateCriteria = Record<string, Record<string, HumanGateCriterion>>;
+
+/** Criterios que se aplicaron a un gate en una revisión (D-539). */
+export interface AppliedGateCriteria {
+  gate: string;
+  nombre: string;
+  posicion: GatePosicion;
+  criterios: AppliedGateCriterion[];
+}
+
+/** `veredicto.lifecycle`. Aquí `criterios_humanos` lleva una clave intermedia que `GateCriteriaResponse` no tiene. */
+export interface VerdictLifecycle {
+  etapas: LifecycleStage[];
+  criterios_aplicados: AppliedGateCriteria[];
+  criterios_humanos: { criterios: HumanGateCriteria } | { error: string } | null;
+}
+
+/** Gate evaluado de `GET /gate-criteria`, sin las causas ni los avisos del veredicto. */
+export interface GateCriteriaGate {
+  gate: string;
+  nombre: string;
+  posicion: GatePosicion;
+  estado: GateEstado;
+  criterios: GateCriterionStatus[];
+}
+
+/** `GET /{name}/{version}/gate-criteria` (26-16). Sin un ciclo de vida válido, las listas salen vacías. */
+export interface GateCriteriaResponse {
+  name: string;
+  version: string;
+  sha256: string;
+  etapas: LifecycleStage[];
+  gates: GateCriteriaGate[];
+  criterios_aplicados: AppliedGateCriteria[];
+  criterios_humanos: HumanGateCriteria;
+  historial: (GateCriterionConfirmation | GateCriterionRevocation)[];
+}
+
+// Configuración as-built (SYS-70).
+
+/** Baseline aprobada que autorizó una unidad; no cambia aunque se apruebe otra (D-540). */
+export interface UnitAuthorization {
+  baseline_ref: string;
+  baseline_version: string;
+  baseline_sha256: string;
+  aprobacion_sha256: string;
+  veredicto_sha256: string;
+}
+
+/** Entrada de alta de una unidad física (`as_built.register_unit`). */
+export interface AsBuiltUnitEntry {
+  tipo: "unidad";
+  unit_id: string;
+  node_id: string;
+  autorizacion: UnitAuthorization;
+  numero_serie: string;
+  lote: string;
+  fecha: string;
+  nota: string;
+  autor: LedgerAuthor;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Medición de una unidad (`as_built.record_measurement`). */
+export interface AsBuiltMeasurementEntry extends LedgerEvidenceFields {
+  tipo: "medicion";
+  unit_id: string;
+  magnitud: { nombre: string; valor: number; unidad: string; descripcion: string };
+  autor: LedgerAuthor;
+  fecha: string;
+  registrada_en: string;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Desviación registrada por una persona (`as_built.log_deviation`). */
+export interface AsBuiltDeviationEntry extends LedgerEvidenceFields {
+  tipo: "desviacion";
+  deviation_id: string;
+  unit_id: string;
+  campo: string;
+  esperado: string;
+  real: string;
+  justificacion: string;
+  ref_ids: string[];
+  autor: LedgerAuthor;
+  fecha: string;
+  registrada_en: string;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Resolución de una desviación; con `requiere_cambio_diseno`, `cr_id` es su solicitud de cambio (D-541). */
+export interface AsBuiltResolutionEntry extends LedgerEvidenceFields {
+  tipo: "resolucion";
+  deviation_id: string;
+  unit_id: string;
+  estado: Exclude<AsBuiltDeviationState, "abierta">;
+  justificacion: string;
+  requiere_cambio_diseno: boolean;
+  cr_id: string | null;
+  autor: LedgerAuthor;
+  fecha: string;
+  registrada_en: string;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Desviación de la vista: lo registrado con su estado y su resolución. */
+export interface AsBuiltDeviationView extends AsBuiltDeviationEntry {
+  estado: AsBuiltDeviationState;
+  resolucion: AsBuiltResolutionEntry | null;
+}
+
+/** Con qué se juzga una fila; las cinco últimas dejan `cumple` en `null`. */
+export type AsBuiltComparisonRule =
+  | "<="
+  | ">="
+  | "=="
+  | "nominal"
+  | "unidad_no_convertible"
+  | "valor_no_finito"
+  | "sin_medicion"
+  | "sin_valor_esperado"
+  | "depende_del_modo"
+  | "unidad_esperada_sin_declarar"
+  | "no_comparable";
+
+/**
+ * Fila de previsto frente a real. Hay una por requisito que acota la magnitud: `magnitud` sola no vale como
+ * clave. Una fila con `cumple` falso y `desviacion` nula no bloquea ningún gate: nadie la ha registrado.
+ */
+export interface AsBuiltComparisonRow {
+  magnitud: string;
+  origen_esperado: "campana" | "componente_externo" | "requisito" | null;
+  esperado: number | null;
+  unidad_esperada: string | null;
+  /** Una campaña multipunto da un valor por modo; si cambian, `esperado` es `null`. */
+  esperado_por_modo: Record<string, unknown> | null;
+  requisito: { id: string; op: string; valor: number; unidad: string; tol: number | null; modos: string[] | null } | null;
+  real: number | null;
+  unidad_real: string | null;
+  real_convertido: number | null;
+  evidencia_sha256: string | null;
+  evidencia_nombre: string | null;
+  medicion_seq: number | null;
+  cumple: boolean | null;
+  margen: number | null;
+  dentro_de_tol: boolean;
+  regla_comparacion: AsBuiltComparisonRule;
+  desviacion: { deviation_id: string; estado: AsBuiltDeviationState } | null;
+}
+
+/** Comparación de una unidad con una baseline. */
+export interface AsBuiltReference {
+  baseline_ref: string;
+  baseline_version: string;
+  baseline_sha256: string;
+  aprobada: boolean;
+  filas: AsBuiltComparisonRow[];
+  avisos: Finding[];
+}
+
+/** Unidad de la vista. Las dos referencias son `null` si no se pide `unit_id` ni `compare_version`. */
+export interface AsBuiltUnitView extends Omit<AsBuiltUnitEntry, "tipo"> {
+  mediciones: AsBuiltMeasurementEntry[];
+  desviaciones: AsBuiltDeviationView[];
+  /** Frente a la baseline que la autorizó (D-540). */
+  referencia_original: AsBuiltReference | null;
+  /** Frente a la versión pedida; nunca sustituye a la original. */
+  comparacion_solicitada: AsBuiltReference | null;
+}
+
+/** `GET /{name}/as-built` (`as_built.as_built_view`). `resumen` cuenta siempre todas las unidades. */
+export interface AsBuiltViewResponse {
+  sistema: string;
+  unidades: AsBuiltUnitView[];
+  resumen: { total_unidades: number; desviaciones_abiertas: number; desviaciones_resueltas: number };
+}
+
+/** `GET /{name}/as-built/units/{unit_id}/compare` (`as_built.compare_unit`). */
+export interface AsBuiltComparisonResponse {
+  unit_id: string;
+  node_id: string;
+  autorizacion: UnitAuthorization;
+  desviaciones: AsBuiltDeviationView[];
+  referencia_original: AsBuiltReference;
+  comparacion_solicitada: AsBuiltReference | null;
+}
+
+// Entrega, incidencias, mantenimiento y retiro (SYS-71).
+
+/** Punto de la lista de entrega de una unidad, con lo que confirmó una persona. */
+export interface DeliveryItemView extends LedgerEvidenceFields {
+  item_id: string;
+  titulo: string;
+  obligatorio: boolean;
+  ref_ids: string[];
+  descripcion: string;
+  /** Responsable que propone su definición. */
+  owner: string | null;
+  /** De la baseline que autorizó la unidad o añadido sólo a ella. */
+  origen: "baseline" | "unidad";
+  /** `pendiente` hasta que una persona lo confirma, diga lo que diga la spec. */
+  estado: DeliveryItemState;
+  responsable: string | null;
+  nota: string | null;
+  confirmado_por: LedgerAuthor;
+  fecha: string | null;
+  confirmacion_seq: number | null;
+  [key: string]: unknown;
+}
+
+/** Lista de entrega de una unidad (`operations.delivery_view`, D-542). */
+export interface DeliveryChecklistView {
+  unit_id: string;
+  node_id: string;
+  autorizacion: UnitAuthorization;
+  estado: "pendiente" | "cerrada";
+  items: DeliveryItemView[];
+  /** Ids que faltan para poder cerrarla. */
+  obligatorios_pendientes: string[];
+  /** Ids opcionales sin confirmar; cerrar la lista no los da por cumplidos. */
+  opcionales_abiertos: string[];
+  cierre: SystemLedgerEntry | null;
+  autor: LedgerAuthor;
+  fecha: string;
+  seq: number;
+  sha256: string;
+  [key: string]: unknown;
+}
+
+/** Incidencia de la vista: las registradas y las semillas de la spec (D-543). */
+export interface OperationalIncidentView {
+  incident_id: string;
+  titulo: string;
+  descripcion: string;
+  severidad: IncidentSeverity | null;
+  unit_id: string | null;
+  node_ids: string[];
+  mode_ids: string[];
+  requirement_ids: string[];
+  ref_ids: string[];
+  responsable: string | null;
+  /** `cerrado` sólo con el cierre de una persona en el registro. */
+  estado: IncidentState;
+  /** Acción, evidencia, justificaciones y firma del cierre. */
+  cierre: SystemLedgerEntry | null;
+  fecha?: string | null;
+  [key: string]: unknown;
+}
+
+/** Tarea de mantenimiento o de retiro de la vista, ligada a componentes (D-543). */
+export interface LifecycleTaskView {
+  task_id: string;
+  nombre: string;
+  node_ids: string[];
+  unit_id: string | null;
+  /** Sólo en mantenimiento. */
+  intervalo?: string;
+  /** Sólo en retiro. */
+  normativa?: string;
+  descripcion: string;
+  responsable: string | null;
+  /** `hecho` sólo con el cierre de una persona en el registro. */
+  estado: LifecycleTaskState;
+  cierre: SystemLedgerEntry | null;
+  fecha?: string | null;
+  [key: string]: unknown;
+}
+
+/** `GET /{name}/operations` (`operations.operations_view`). */
+export interface OperationsViewResponse {
+  sistema: string;
+  entregas: DeliveryChecklistView[];
+  incidencias: OperationalIncidentView[];
+  mantenimiento: LifecycleTaskView[];
+  retiro: LifecycleTaskView[];
+  resumen: {
+    entregas_cerradas: number;
+    entregas_pendientes: number;
+    incidencias_abiertas: number;
+    incidencias_bloqueantes_abiertas: number;
+    mantenimiento_pendiente: number;
+    retiro_pendiente: number;
+  };
+}
+
+// Especificaciones a proveedor y matriz de cumplimiento (SYS-72).
+
+/** De dónde sale una fila del alcance (D-544). */
+export interface SupplierItemSource {
+  origen: "manual" | "hook" | "presupuesto" | "interfaz";
+  ref_id: string | null;
+  parent_id: string | null;
+  budget_id: string | null;
+  cita: string;
+  baseline_ref: string;
+}
+
+/** Requisito o interfaz del alcance de una hoja. `item_key` es `requisito:<id>` o `interfaz:<id>`. */
+export interface SupplierScopeItem {
+  item_key: string;
+  item_tipo: "requisito" | "interfaz";
+  item_id: string;
+  texto: string;
+  fuente: SupplierItemSource;
+  fuente_texto: string;
+  criterio_aceptacion: string;
+  metodo: string | null;
+  modos: string[] | null;
+  contenido: Record<string, unknown>;
+  item_sha256: string;
+  /** Sólo en una interfaz. */
+  direccion?: "entrada" | "salida";
+  nodo_externo?: string;
+}
+
+/** Asignación de la que salen los requisitos derivados. */
+export interface SupplierAllocationSource {
+  origen: "indicada" | "guardada" | "calculada" | "ninguna";
+  sha256: string | null;
+}
+
+/** `GET /{name}/{version}/supplier-specs/preview/{node_id}` (`supplier_specs.preview_leaf_scope`). */
+export interface SupplierScopePreview {
+  sistema: string;
+  node_id: string;
+  nodo: string;
+  baseline_ref: string;
+  baseline_version: string;
+  baseline_sha256: string;
+  asignacion: SupplierAllocationSource;
+  items: SupplierScopeItem[];
+  avisos: Finding[];
+}
+
+/** Lo que declara el proveedor de una fila (D-545). */
+export interface SupplierDeclaration {
+  estado: SupplierDeclarationState;
+  comentario: string;
+  referencia_documento: string;
+  autor: LedgerAuthor;
+  fecha: string | null;
+  /** `null` mientras nadie ha registrado nada. */
+  entrada_sha256: string | null;
+}
+
+/** Lo que dictamina una persona de la casa, con su evidencia (D-545). */
+export interface SupplierInternalVerdict {
+  estado: SupplierVerdictState;
+  nota: string;
+  evidencia: LifecycleEvidence | null;
+  autor: LedgerAuthor;
+  fecha: string | null;
+  entrada_sha256: string | null;
+  /** `false` si el fichero falta o no es el que se subió (la fila vuelve a contar como pendiente); `null` sin fichero. */
+  evidencia_integra: boolean | null;
+}
+
+/**
+ * Estado que cuenta para una fila. La interfaz se apoya en él y no sólo en `dictamen_interno`: una fila sin
+ * cambios conserva la verificación de la revisión anterior (`heredada`) aunque su dictamen propio nazca pendiente.
+ */
+export interface SupplierEffectiveVerification {
+  estado: SupplierVerdictState;
+  /** Revisión en la que se dictaminó. */
+  revision: number;
+  heredada: boolean;
+}
+
+/** Fila de la matriz de cumplimiento de una revisión emitida. */
+export interface SupplierMatrixRow extends SupplierScopeItem {
+  cambio: "nuevo" | "modificado" | "sin_cambio";
+  /** La fila cambió desde la revisión anterior y aún no se ha vuelto a dictaminar (D-546). */
+  requiere_reverificacion: boolean;
+  antes_sha256: string | null;
+  campos_cambiados: string[];
+  declaracion_proveedor: SupplierDeclaration;
+  dictamen_interno: SupplierInternalVerdict;
+  verificacion_previa: {
+    revision: number;
+    declaracion_proveedor: SupplierDeclaration;
+    dictamen_interno: SupplierInternalVerdict;
+  } | null;
+  verificacion_vigente: SupplierEffectiveVerification;
+}
+
+/** Cambios de una revisión frente a la anterior, por `item_key` (D-546). */
+export interface SupplierRevisionDiff {
+  nuevos: string[];
+  modificados: string[];
+  retirados: string[];
+  sin_cambio: string[];
+}
+
+/** Cuentas de una matriz; `pendientes_verificacion` incluye las parciales. */
+export interface SupplierMatrixCounts {
+  pendientes_verificacion: number;
+  requieren_reverificacion: number;
+  rechazados: number;
+  todos_verificados: boolean;
+}
+
+/** Declaración o dictamen registrado (`supplier_specs._registrar`). */
+export interface SupplierLedgerEntry extends SystemLedgerEntry {
+  tipo: string;
+  spec_id: string;
+  revision: number;
+  item_key: string;
+  estado: string;
+}
+
+/** Revisión emitida, inmutable, con su matriz (`supplier_specs.revision_view`). Una superada no admite más actos. */
+export interface SupplierRevisionView {
+  sistema: string;
+  spec_id: string;
+  revision: number;
+  ultima_revision: number;
+  /** Es la última: la única que admite declaraciones y dictámenes. */
+  vigente: boolean;
+  prev_revision: number | null;
+  proveedor: string;
+  node_id: string;
+  nodo: string;
+  baseline_ref: string;
+  baseline_version: string;
+  baseline_sha256: string;
+  asignacion: SupplierAllocationSource;
+  descripcion: string;
+  nota: string;
+  autor: LedgerAuthor;
+  fecha: string;
+  avisos: Finding[];
+  /** `item_key` que el ingeniero dejó fuera al emitirla. */
+  excluidos: string[];
+  diff_resumen: SupplierRevisionDiff;
+  entrada_sha256: string;
+  items: SupplierMatrixRow[];
+  resumen: SupplierMatrixCounts & { filas: number };
+  historial: {
+    seq: number;
+    tipo: string;
+    item_key: string;
+    estado: string;
+    autor: LedgerAuthor;
+    fecha: string;
+    registrada_en: string;
+    sha256: string;
+  }[];
+}
+
+/** Fila sin cerrar; aquí los tres estados son texto, no objetos. */
+export interface SupplierGap {
+  item_key: string;
+  cambio: SupplierMatrixRow["cambio"];
+  requiere_reverificacion: boolean;
+  criterio_aceptacion: string;
+  declaracion_proveedor: SupplierDeclarationState;
+  dictamen_interno: SupplierVerdictState;
+  verificacion_vigente: SupplierVerdictState;
+}
+
+/** Especificación emitida, juzgada por su última revisión. */
+export interface SupplierSpecSummary {
+  spec_id: string;
+  revision: number;
+  proveedor: string;
+  node_id: string;
+  nodo: string;
+  baseline_ref: string;
+  baseline_version: string;
+  baseline_sha256: string;
+  autor: LedgerAuthor;
+  fecha: string;
+  avisos: Finding[];
+  diff_resumen: SupplierRevisionDiff;
+  resumen: SupplierMatrixCounts & { filas: number };
+  brechas: SupplierGap[];
+  revisiones: { revision: number; baseline_ref: string; autor: LedgerAuthor; fecha: string }[];
+}
+
+/** `GET /{name}/supplier-specs` (`supplier_specs.supplier_specs_view`). Los filtros acotan también el resumen. */
+export interface SupplierSpecsViewResponse {
+  sistema: string;
+  especificaciones: SupplierSpecSummary[];
+  resumen: SupplierMatrixCounts & { total_especificaciones: number };
+}
+
+// Bloques de revisión de la tarjeta de QUO (D-551).
+
+/** `payload.ciclo_vida` y `payload.acuerdos` de `system_propose_draft` (26-08). */
+export interface HitlLifecycleBlock {
+  baseline: { ref: string; version: string; sha256: string };
+  cambios: { seccion?: string; id?: string; accion?: string; resumen?: string; [key: string]: unknown }[];
+  /** `verificada` lo comprueba el servidor contra registros reales; `false` = no consta ninguno. */
+  evidencia_referenciada: { ref: string; tipo?: string; verificada: boolean; [key: string]: unknown }[];
 }

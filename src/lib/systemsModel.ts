@@ -20,10 +20,13 @@ import type {
   ExternalComponentJson,
   FunctionFlowJson,
   Gate,
+  GateCriterionStatus,
   HookContractStatus,
   ImpactLabel,
   ImpactResult,
   InterfaceJson,
+  LifecycleCriterion,
+  LifecycleGateRule,
   LogicalElementJson,
   NeedJson,
   PortJson,
@@ -475,6 +478,92 @@ export const SYSTEM_RULES = [
   "paquete_estado_sin_registro",
   "paquete_pendiente",
   "tendencia_desfavorable",
+  // Ciclo de vida configurado, tareas y especificaciones de la spec (26-02, `lifecycle.REGLAS_26`).
+  "lifecycle_plantilla_faltante",
+  "lifecycle_plantilla_duplicada",
+  "lifecycle_orden_plantilla",
+  "lifecycle_regla_desconocida",
+  "lifecycle_gate_inexistente",
+  "lifecycle_gate_duplicado_en_etapas",
+  "lifecycle_etapa_desordenada",
+  "tarea_sin_componente",
+  "tarea_nodo_inexistente",
+  "especificacion_sin_nodo",
+  "especificacion_nodo_no_hoja",
+  // Criterios de gate, su confirmación y los hallazgos de gates añadidos (26-03, 26-16).
+  "criterio_gate_pendiente",
+  "criterio_gate_fallido",
+  "gate_previo_no_verde",
+  "criterio_inexistente",
+  "criterio_automatico",
+  "criterio_ya_confirmado",
+  "criterio_sin_evidencia",
+  "sin_confirmacion_vigente",
+  "revocacion_sin_motivo",
+  "nota_demasiado_larga",
+  "evidencia_ambigua",
+  "campana_no_heredable",
+  "hallazgo_criterio_inexistente",
+  "hallazgo_gate_retirado",
+  // Unidades construidas, mediciones y desviaciones (26-04).
+  "baseline_no_aprobada",
+  "aprobacion_revocada",
+  "nodo_inexistente",
+  "unidad_duplicada",
+  "unidad_inexistente",
+  "unidad_invalida",
+  "valor_no_finito",
+  "sin_evidencia",
+  "estado_invalido",
+  "desviacion_duplicada",
+  "desviacion_inexistente",
+  "desviacion_ya_resuelta",
+  "resolucion_sin_justificacion",
+  "resolucion_requiere_ecr",
+  "sin_medicion",
+  "sin_valor_esperado",
+  "depende_del_modo",
+  "unidad_esperada_sin_declarar",
+  "no_comparable",
+  "campana_no_disponible",
+  "componente_externo_sin_firma",
+  "asignacion_no_disponible",
+  // Entrega, incidencias, mantenimiento y retiro (26-06).
+  "entrega_ya_inicializada",
+  "entrega_item_duplicado",
+  "entrega_item_inexistente",
+  "entrega_sin_responsable",
+  "entrega_sin_items",
+  "entrega_obligatorios_pendientes",
+  "entrega_ya_cerrada",
+  "incidencia_duplicada",
+  "incidencia_invalida",
+  "incidencia_sin_modos",
+  "incidencia_sin_requisitos",
+  "incidencia_ya_cerrada",
+  "tarea_duplicada",
+  "tarea_ya_cerrada",
+  "cierre_sin_responsable",
+  // Especificaciones a proveedor y matriz de cumplimiento (26-05).
+  "especificacion_inexistente",
+  "especificacion_id_invalido",
+  "especificacion_sin_alcance",
+  "especificacion_de_otro_nodo",
+  "especificacion_de_otro_proveedor",
+  "proveedor_requerido",
+  "item_inexistente",
+  "item_fuera_de_alcance",
+  "revision_inexistente",
+  "revision_superada",
+  "revision_concurrente",
+  "revision_sin_cambios",
+  "asignacion_invalida",
+  "asignacion_ambigua",
+  "asignacion_no_calculada",
+  "dictamen_sin_evidencia",
+  "fecha_invalida",
+  "texto_invalido",
+  "texto_demasiado_largo",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];
@@ -961,7 +1050,60 @@ export function firstNotGreen(gates: Gate[]): string | null {
   return gates.find((g) => g.estado !== "pasa")?.gate ?? null;
 }
 
-/** Resumen de un veredicto que el catálogo cachea por versión y campaña. */
+/**
+ * Gates de la aprobación del producto (los de la plantilla y los añadidos antes de G6) y gates posteriores a G6,
+ * cada grupo en el orden del servidor (D-536, D-538). Sin `posicion`, un gate es del producto.
+ */
+export function splitProductAndPostGates(gates: readonly Gate[]): { productGates: Gate[]; postGates: Gate[] } {
+  return {
+    productGates: gates.filter((g) => g.posicion !== "post_g6"),
+    postGates: gates.filter((g) => g.posicion === "post_g6"),
+  };
+}
+
+const TEMPLATE_GATE_IDS = ["G1", "G2", "G3", "G4", "G5", "G6"] as const;
+
+/**
+ * Gates declarados en la spec si el ciclo de vida está completo: los seis de la plantilla presentes, como
+ * exige `has_valid_lifecycle`. El orden y los controles los juzga el servidor. `[]` si no: el marcador
+ * `lifecycle` de una baseline anterior a la fase 26 no configura nada.
+ */
+function declaredLifecycleGates(spec: Pick<SystemSpecJson, "lifecycle"> | null | undefined): LifecycleGateRule[] {
+  const gates = spec?.lifecycle?.gates ?? [];
+  const ids = new Set(gates.map((g) => g.id));
+  return TEMPLATE_GATE_IDS.every((id) => ids.has(id)) ? gates : [];
+}
+
+/**
+ * Ids de los gates del sistema: los del veredicto si los trae, los de la spec si su ciclo de vida está completo
+ * y, si no, G1–G6 (D-536).
+ */
+export function lifecycleGateIds(
+  spec: Pick<SystemSpecJson, "lifecycle"> | null | undefined,
+  gates?: readonly Pick<Gate, "gate">[] | null,
+): string[] {
+  if (gates && gates.length > 0) return gates.map((g) => g.gate);
+  const declared = declaredLifecycleGates(spec);
+  return declared.length > 0 ? declared.map((g) => g.id) : [...TEMPLATE_GATE_IDS];
+}
+
+/**
+ * Criterios que declara un gate. Con alguno, un hallazgo tiene que nombrar uno por su id
+ * (`hallazgo_criterio_inexistente`); con ninguno, el criterio es texto libre.
+ */
+export function lifecycleGateCriteria(
+  spec: Pick<SystemSpecJson, "lifecycle"> | null | undefined,
+  gateId: string,
+): LifecycleCriterion[] {
+  return declaredLifecycleGates(spec).find((g) => g.id === gateId)?.criterios ?? [];
+}
+
+/** Criterios de un gate que no se cumplen y sólo avisan; los que bloquean ya son causas del gate (D-537). */
+export function gateCriterionWarnings(g: Pick<Gate, "criterios">): GateCriterionStatus[] {
+  return (g.criterios ?? []).filter((c) => c.efecto === "avisa" && c.estado !== "pasa");
+}
+
+/** Resumen de un veredicto que el catálogo cachea por versión y campaña; `firstNotGreen`, sólo del producto (D-538). */
 export type VerdictSummary = {
   firstNotGreen: string | null;
   hasCampaign: boolean;
@@ -969,7 +1111,8 @@ export type VerdictSummary = {
 };
 
 export function summarizeVerdict(v: Verdict): VerdictSummary {
-  return { firstNotGreen: firstNotGreen(v.gates ?? []), hasCampaign: v.campana != null, aprobable: v.aprobable === true };
+  const { productGates } = splitProductAndPostGates(v.gates ?? []);
+  return { firstNotGreen: firstNotGreen(productGates), hasCampaign: v.campana != null, aprobable: v.aprobable === true };
 }
 
 // ── Firma (D-347) ────────────────────────────────────────────────────────────
@@ -984,12 +1127,14 @@ export type SignReason =
 /**
  * ¿Se puede firmar? Aprobada si hay una vigente; un gate no verde manda sobre la falta de campaña
  * que cierra; firmable sólo con `aprobable === true`. Un veredicto no aprobable con todos los gates
- * verdes y campaña que cierra (p. ej. uno simulado) sale con `canSign` falso y `reason` nulo.
+ * verdes y campaña que cierra (p. ej. uno simulado) sale con `canSign` falso y `reason` nulo. Un gate
+ * posterior a G6 no cuenta: bloquea el avance posterior, no la aprobación del producto (D-538).
  */
 export function signAvailability(v: Verdict | null): { canSign: boolean; reason: SignReason } {
   if (!v) return { canSign: false, reason: { kind: "loading" } };
   if (v.aprobacion?.vigente) return { canSign: false, reason: { kind: "approved" } };
-  const gate = firstNotGreen(v.gates ?? []);
+  const { productGates } = splitProductAndPostGates(v.gates ?? []);
+  const gate = firstNotGreen(productGates);
   if (gate) return { canSign: false, reason: { kind: "gate", gate } };
   if (!v.campana || v.campana.rol !== "cierra") return { canSign: false, reason: { kind: "noCampaign" } };
   if (v.aprobable === true) return { canSign: true, reason: null };
@@ -2205,7 +2350,7 @@ export function catalogInterfaceResiduals(
 // ── Bloques de revisión de `system_propose_draft` (22-19; FE-CR-02, D-115, D-464) ──────────
 
 /** Bloques de revisión calculados en servidor de la tarjeta de `system_propose_draft`, en orden fijo. */
-export type DraftReviewBlock = "conexiones" | "hoja_externa" | "integracion";
+export type DraftReviewBlock = "conexiones" | "hoja_externa" | "integracion" | "ciclo_vida" | "acuerdos";
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -2261,10 +2406,45 @@ function readableIntegracion(v: unknown): boolean {
   return against === undefined || against === null || typeof against === "string";
 }
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function isFilledText(v: unknown): v is string {
+  return typeof v === "string" && v.trim() !== "";
+}
+
+/**
+ * Forma común de `ciclo_vida` y `acuerdos` (D-551, 26-08): la `baseline` completa (`ref`, `version`,
+ * `sha256`), los `cambios` como lista de objetos y la `evidencia_referenciada` con `ref` y `verificada`
+ * booleana en cada entrada. Sin ese booleano, una ejecución sin registro real pasaría por comprobada.
+ */
+function readableLifecycleBlock(v: unknown): boolean {
+  if (!isPlainRecord(v) || !isPlainRecord(v.baseline)) return false;
+  const { ref, version, sha256 } = v.baseline;
+  return (
+    isFilledText(ref) &&
+    isFilledText(version) &&
+    typeof sha256 === "string" &&
+    SHA256_HEX.test(sha256) &&
+    isRecordList(v.cambios) &&
+    isRecordList(v.evidencia_referenciada) &&
+    v.evidencia_referenciada.every((e) => isFilledText(e.ref) && typeof e.verificada === "boolean")
+  );
+}
+
+/** `ciclo_vida`: gates, as-built, entrega, incidencias, mantenimiento y retiro. */
+function readableCicloVida(v: unknown): boolean {
+  return readableLifecycleBlock(v);
+}
+
+/** `acuerdos`: especificaciones a proveedor. */
+function readableAcuerdos(v: unknown): boolean {
+  return readableLifecycleBlock(v);
+}
+
 /**
  * Bloques de revisión de una tarjeta de `system_propose_draft` que llegan con una forma ilegible
- * (FE-CR-02, D-464), en el orden fijo `conexiones`, `hoja_externa`, `integracion`; lista vacía = todos
- * los presentes se pueden leer.
+ * (FE-CR-02, D-464), en el orden fijo `conexiones`, `hoja_externa`, `integracion`, `ciclo_vida`,
+ * `acuerdos`; lista vacía = todos los presentes se pueden leer.
  *
  * Misma dirección segura del fallo que `sections` (D-115): una clave AUSENTE es válida (el servidor omite
  * el bloque que no tiene nada que enseñar), pero una clave PRESENTE (`key in payload`, también con
@@ -2278,6 +2458,8 @@ export function unreadableDraftBlocks(payload: Record<string, unknown>): DraftRe
   if ("conexiones" in payload && !readableConexiones(payload.conexiones)) out.push("conexiones");
   if ("hoja_externa" in payload && !readableHojaExterna(payload.hoja_externa)) out.push("hoja_externa");
   if ("integracion" in payload && !readableIntegracion(payload.integracion)) out.push("integracion");
+  if ("ciclo_vida" in payload && !readableCicloVida(payload.ciclo_vida)) out.push("ciclo_vida");
+  if ("acuerdos" in payload && !readableAcuerdos(payload.acuerdos)) out.push("acuerdos");
   return out;
 }
 

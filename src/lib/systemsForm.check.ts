@@ -4001,6 +4001,9 @@ const bytes26 = (s: SystemSpecJson): string => JSON_BYTES([...FASE26, "integrati
   assert.equal(sano.find((r) => r.values.id === "G1")?.values.criterios.length, 1);
   assert.equal(ids(restoreTemplateGates(sano, name)), ids(sano), "repararlo otra vez no cambia nada");
   assert.equal(templateGatesBroken([...seis, row("G1", "G1")]), true, "un id repetido también la rompe");
+  // Al escribir «G10» en un gate puesto delante se pasa por «G1»: el de la plantilla sigue siendo el suyo.
+  const tecleando = [row("G1"), ...seis];
+  assert.ok(!isTemplateGate(tecleando, tecleando[0]) && isTemplateGate(tecleando, tecleando[1]));
   assert.equal(templateGatesBroken(load(toySpec26()).lifecycle!.values.gates), false, "G2 sin plantilla vale por su id");
 }
 

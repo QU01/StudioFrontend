@@ -1793,11 +1793,15 @@ export function blankSupplierSpecValues(): SupplierSpecValues {
 // añadidos van delante, entre medias o detrás. Estas funciones son el espejo de `_check_plantilla`
 // (`app/systems/lifecycle.py`) y sólo sirven para que el paso 15 no deje romperlo: quien juzga es el servidor.
 
-/** ¿Es uno de los seis (su id, sin otra plantilla, y la primera fila que lo lleva)? No se quita, ni se mueve. */
+/**
+ * ¿Es uno de los seis (su id, sin otra `plantilla`)? No se quita ni se mueve. Si dos filas llevan el mismo id
+ * (p. ej. al escribir «G10» se pasa por «G1»), lo es la que declara su `plantilla` o, si ninguna, la primera.
+ */
 export function isTemplateGate(rows: readonly LifecycleGateRow[], row: LifecycleGateRow): boolean {
   const { id, plantilla } = row.values;
   if (!TEMPLATE_GATES.includes(id) || (plantilla !== "" && plantilla !== id)) return false;
-  return rows.find((r) => r.values.id === id) === row;
+  const same = rows.filter((r) => r.values.id === id);
+  return (same.find((r) => r.values.plantilla === id) ?? same.find((r) => r.values.plantilla === "")) === row;
 }
 
 /** ¿Faltan gates de la plantilla, se repiten o están desordenados? Sin gates declarados no: valen los seis. */

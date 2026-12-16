@@ -416,7 +416,13 @@ export function EvidenceFields({
           options={EVIDENCE_KINDS.map((k) => ({ value: k, label: t(`systems.lifecycle.evidence.kinds.${k}`) }))}
         />
         {value.kind === "fichero" ? (
-          <Field id={`${uid}-file`} label={t("systems.lifecycle.evidence.file")} hint={t("systems.lifecycle.evidence.fileHint")}>
+          // Con `key`: el campo de fichero y el de referencia no pueden compartir el mismo <input>.
+          <Field
+            key="file"
+            id={`${uid}-file`}
+            label={t("systems.lifecycle.evidence.file")}
+            hint={t("systems.lifecycle.evidence.fileHint")}
+          >
             <input
               id={`${uid}-file`}
               type="file"
@@ -426,7 +432,12 @@ export function EvidenceFields({
             />
           </Field>
         ) : (
-          <Field id={`${uid}-ref`} label={t("systems.lifecycle.evidence.ref")} hint={t("systems.lifecycle.evidence.notAccepted")}>
+          <Field
+            key="ref"
+            id={`${uid}-ref`}
+            label={t("systems.lifecycle.evidence.ref")}
+            hint={t("systems.lifecycle.evidence.notAccepted")}
+          >
             <input
               id={`${uid}-ref`}
               type="text"
@@ -582,7 +593,9 @@ export function ActDialog({
         return;
       }
       if ("conflict" in res) setStale(true);
-      setRefusals("conflict" in res ? [res.conflict] : res.validationErrors);
+      const found = "conflict" in res ? [res.conflict] : res.validationErrors;
+      // Un 422 de forma (el `detail` de FastAPI) no trae reglas: sin esto el diálogo no diría nada.
+      setRefusals(found.length > 0 ? found : [{ campo: "", regla: "", mensaje: t("systems.lifecycle.refusedNoDetail") }]);
     } catch (err) {
       setStale(true);
       setRefusals([findingFromError(err)]);

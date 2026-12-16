@@ -7,7 +7,7 @@
 // con `node`; NO se importa desde la app. Imprime `systems-form: OK` al final.
 
 import assert from "node:assert/strict";
-import type { Finding, HookIoEntry, HookSignal, SystemDiff, SystemSpecJson } from "./systemsTypes";
+import type { Finding, HookIoEntry, HookSignal, LifecycleGateRule, SystemDiff, SystemSpecJson } from "./systemsTypes";
 import {
   FORM_STEPS,
   MISSION_ROW,
@@ -1701,6 +1701,8 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
     "work_packages",
     "measures",
     "variants",
+    // Paso 15 (fase 26): ciclo de vida y acuerdos.
+    ...FASE26,
   ]);
   const of = (s: string) => rows.find((r) => r.section === s)!;
   assert.deepEqual(of("general").modified.map((r) => r.id), ["/sys_schema_version"]);
@@ -3736,10 +3738,10 @@ function toySpec25(): SystemSpecJson {
  */
 function toySpec26(): SystemSpecJson {
   const s = toySpec22();
-  const gate = (n: number, extra: Record<string, unknown> = {}) => ({
+  const gate = (n: number, extra: Partial<LifecycleGateRule> = {}): LifecycleGateRule => ({
     id: `G${n}`,
     nombre: `Gate ${n}`,
-    plantilla: `G${n}`,
+    plantilla: `G${n}` as LifecycleGateRule["plantilla"],
     criterios: [],
     margen_pct: null,
     ...extra,
@@ -3842,7 +3844,7 @@ const bytes26 = (s: SystemSpecJson): string => JSON_BYTES([...FASE26, "integrati
   assert.deepEqual(p.incidents, { in0: ["fecha", "estado"], in1: ["estado"] });
   assert.deepEqual([p.maintenance_tasks, p.disposal_tasks], [{ mt0: ["estado"] }, { dt0: ["estado"] }]);
   assert.deepEqual(p.supplier_specs, { sp0: ["cumplimiento", "estado"] });
-  assert.deepEqual(p.integration_steps, {}, "la evidencia esperada ya se edita");
+  assert.equal(p.integration_steps.is0, undefined, "la evidencia esperada ya se edita");
   assert.equal(form.lifecycle?.key, LIFECYCLE_ROW);
   assert.deepEqual(form.lifecycle?.values.gates.map((g) => g.key), ["lg0", "lg1", "lg2", "lg3", "lg4", "lg5", "lg6", "lg7"]);
   assert.deepEqual(form.lifecycle?.values.gates[7].values.criterios.map((c) => c.key), ["lg7c0", "lg7c1"]);
@@ -3923,7 +3925,9 @@ const bytes26 = (s: SystemSpecJson): string => JSON_BYTES([...FASE26, "integrati
   const orig = (k: string) => spec[k] as Record<string, unknown>[];
   assert.deepEqual(list("delivery_items")[0], { ...orig("delivery_items")[0], owner: "Luis", obligatorio: false });
   assert.equal(list("delivery_items")[0].estado, "cumplido", "el estado no lo cambia el formulario");
-  const { owner: _o, obligatorio: _b, ...limpio } = orig("delivery_items")[1];
+  const limpio = { ...orig("delivery_items")[1] };
+  delete limpio.owner;
+  delete limpio.obligatorio;
   assert.deepEqual(list("delivery_items")[1], limpio, "sin responsable y obligatorio: las dos claves se omiten, nunca owner vacío");
   assert.deepEqual(list("delivery_items")[2], { id: "ENT-003", titulo: "Acta" });
   assert.deepEqual(list("incidents")[0], { ...orig("incidents")[0], titulo: "Vibración alta" });
@@ -4139,8 +4143,8 @@ const bytes26 = (s: SystemSpecJson): string => JSON_BYTES([...FASE26, "integrati
   const upExtras = up.specExtras as Record<string, unknown>;
   assert.ok(FASE26.every((k) => !(k in upExtras) && k in up));
   assert.deepEqual([upExtras.review_items, upExtras.change_requests], [[{ id: "RID-1" }], [{ id: "CR-1" }]]);
-  const { review_items: _r, change_requests: _c, ...resto } = extras;
-  f.specExtras = resto;
+  delete extras.review_items;
+  delete extras.change_requests;
   const m = parseDraft(JSON.stringify({ schema: 8, form: f }));
   assert.deepEqual(m, load(spec));
   assert.equal(canon(specFromForm(m!)), canon(spec));

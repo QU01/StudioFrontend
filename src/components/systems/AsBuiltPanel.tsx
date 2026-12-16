@@ -5,7 +5,8 @@
 // - D-540: cada unidad física enseña siempre la baseline aprobada que la autorizó, y su tabla de previsto y real es
 //   contra ella. Otra baseline se compara sólo a petición, en una tabla aparte que nunca sustituye a la primera.
 // - D-541: previsto, real, evidencia y estado de cada desviación. La resuelve una persona con justificación y
-//   evidencia; si cambia el diseño aprobado, cita una solicitud de cambio que exista o registra una nueva.
+//   evidencia; si cambia el diseño aprobado, cita una solicitud de cambio que siga abierta o registra una nueva. Si
+//   esa solicitud se rechaza después, el servidor vuelve a dar la desviación por abierta y dice por qué (T-26-15).
 // - Una medición que no cumple no abre sola una desviación y ningún gate la ve: la fila se señala y ofrece
 //   registrarla con sus datos.
 // - Hay una fila por requisito que acota la magnitud, así que `magnitud` sola no vale como clave.
@@ -35,6 +36,7 @@ import type {
   AsBuiltUnitView,
   AsBuiltViewResponse,
   CatalogVersion,
+  ChangeRequestState,
   SystemSpecJson,
 } from "@/lib/systemsTypes";
 import { Notice } from "@/components/phy/ui";
@@ -83,6 +85,15 @@ const DEVIATION_VISUAL: Record<AsBuiltDeviationState, { tone: Tone; icon: Lucide
   aceptada: { tone: "info", icon: CircleCheck },
   corregida: { tone: "success", icon: CircleCheck },
 };
+
+/** Estados en los que una solicitud ya no puede amparar una resolución: el servidor tampoco los admite. */
+const CLOSED_CHANGES: readonly ChangeRequestState[] = ["publicada", "rechazada"];
+
+/** Por qué el servidor volvió a abrir una desviación que tenía resolución, o `null` si no la reabrió. */
+function reopenedReason(deviation: AsBuiltDeviationView): string | null {
+  const reopened = deviation.reapertura as { motivo?: unknown } | null | undefined;
+  return typeof reopened?.motivo === "string" ? reopened.motivo : null;
+}
 
 /** Número con su unidad; los muy pequeños, en notación científica para que no salgan como 0. */
 function quantity(value: number | null | undefined, unit: string | null | undefined, locale: "es" | "en"): string {
@@ -361,12 +372,19 @@ function ResolveDeviationDialog({
   const [existing, setExisting] = useState("");
   const [newId, setNewId] = useState("");
   const [newTitle, setNewTitle] = useState("");
-  const readChanges = useCallback(() => listChanges(name), [name]);
-  const changes = useRead(readChanges).state;
-  // Una solicitud rechazada no ampara nada: el servidor tampoco la admite.
-  const open =
-    changes.status === "ready" ? (changes.data?.solicitudes ?? []).filter((c) => c.estado !== "rechazada") : [];
+  const [retries, setRetries] = useState(0);
+  // `listChanges` da `null` si la lectura falla: no es lo mismo que no tener solicitudes.
+  const readChanges = useCallback(async () => {
+    const data = await listChanges(name);
+    if (!data || !Array.isArray(data.solicitudes)) throw new Error(t("systems.changes.list.loadFailed", { name }));
+    return data.solicitudes;
+  }, [name, t]);
+  const { state: changes, refreshing } = useRead(readChanges, retries);
+  const filed = changes.status === "ready" ? changes.data : [];
+  const open = filed.filter((c) => !CLOSED_CHANGES.includes(c.estado));
   const crId = existing || newId.trim();
+  // El servidor enlazaría la que ya existe sin usar el título: se elige de la lista, no se escribe.
+  const taken = !existing && filed.some((c) => c.cr_id.toLowerCase() === crId.toLowerCase());
   const needsTitle = changesDesign && !existing;
   return (
     <ActDialog
@@ -377,8 +395,12 @@ function ResolveDeviationDialog({
       check={() => [
         ...(justificacion.trim() ? [] : [t("systems.lifecycle.asBuilt.resolveNeedJustification")]),
         ...(hasEvidence(evidence) ? [] : [t("systems.lifecycle.evidence.need")]),
-        ...(changesDesign && !isValidId(crId) ? [t("systems.lifecycle.asBuilt.crNeed")] : []),
-        ...(needsTitle && !newTitle.trim() ? [t("systems.lifecycle.asBuilt.crNeedTitle")] : []),
+        ...(changesDesign && changes.status !== "ready"
+          ? [t(changes.status === "error" ? "systems.changes.list.loadFailed" : "systems.changes.list.loading", { name })]
+          : []),
+        ...(changesDesign && changes.status === "ready" && !isValidId(crId) ? [t("systems.lifecycle.asBuilt.crNeed")] : []),
+        ...(changesDesign && taken ? [t("systems.rules.solicitud_duplicada")] : []),
+        ...(needsTitle && changes.status === "ready" && !newTitle.trim() ? [t("systems.lifecycle.asBuilt.crNeedTitle")] : []),
       ]}
       run={() =>
         resolveAsBuiltDeviation(name, deviation.deviation_id, {
@@ -429,7 +451,16 @@ function ResolveDeviationDialog({
           <span style={LC.hint}>{t("systems.lifecycle.asBuilt.changesDesignHint")}</span>
         </span>
       </label>
-      {changesDesign ? (
+      {changesDesign && changes.status !== "ready" ? (
+        <div style={LC.item}>
+          <ReadPending
+            state={refreshing ? { status: "loading" } : changes}
+            reference={name}
+            onRetry={() => setRetries((n) => n + 1)}
+          />
+        </div>
+      ) : null}
+      {changesDesign && changes.status === "ready" ? (
         <div style={LC.item}>
           <SelectField
             label={`${t("systems.lifecycle.asBuilt.crId")} *`}
@@ -447,7 +478,7 @@ function ResolveDeviationDialog({
             <div style={LC.grid}>
               <TextField
                 label={`${t("systems.lifecycle.identifier")} *`}
-                hint={t("systems.lifecycle.asBuilt.crIdHint")}
+                hint={t("systems.changes.file.crIdHint")}
                 value={newId}
                 onChange={setNewId}
                 maxLength={64}
@@ -655,6 +686,7 @@ function DeviationsTable({
         <tbody>
           {unit.desviaciones.map((d) => {
             const r = d.resolucion;
+            const reopened = reopenedReason(d);
             return (
               <tr key={d.deviation_id}>
                 <td style={LC.td}>
@@ -687,9 +719,12 @@ function DeviationsTable({
                         <Signed labelKey="systems.lifecycle.asBuilt.resolvedBy" autor={r.autor} fecha={r.fecha} />
                       </>
                     ) : (
-                      <SysButton variant="secondary" size="compact" disabled={busy} onClick={() => onResolve(d)}>
-                        {t("systems.lifecycle.asBuilt.resolve")}
-                      </SysButton>
+                      <>
+                        {reopened ? <span style={LC.text}>{reopened}</span> : null}
+                        <SysButton variant="secondary" size="compact" disabled={busy} onClick={() => onResolve(d)}>
+                          {t("systems.lifecycle.asBuilt.resolve")}
+                        </SysButton>
+                      </>
                     )}
                   </div>
                 </td>

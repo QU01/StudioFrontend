@@ -1717,6 +1717,7 @@ export const systemsEn = {
     states: {
       inProgress: "In progress",
       converged: "Converged",
+      completed: "Completed",
       iterationCap: "Stopped at iteration cap",
       runCap: "Stopped at run cap",
       stalled: "Stalled",
@@ -5564,6 +5565,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
     states: {
       inProgress: "En curso",
       converged: "Convergida",
+      completed: "Completada",
       iterationCap: "Parada por tope de iteraciones",
       runCap: "Parada por tope de corridas",
       stalled: "Estancada",

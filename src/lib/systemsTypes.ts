@@ -1563,6 +1563,8 @@ export type CampaignEstado =
   | "en_marcha"
   | "convergió"
   | "no_convergió"
+  /** Sólo multipunto: terminó todos sus modos; si cumple lo dice su veredicto, no el estado. */
+  | "completada"
   | "cancelada"
   | "error"
   | "interrumpida";

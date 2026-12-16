@@ -261,6 +261,7 @@ function announcementText(t: Translate, locale: Locale, a: Announcement | null):
 const STATE_ICON: Record<ReturnType<typeof campaignStateKind>, { icon: typeof Circle; tone: Tone }> = {
   en_curso: { icon: Contrast, tone: "info" },
   convergida: { icon: CircleCheck, tone: "success" },
+  completada: { icon: CircleCheck, tone: "success" },
   tope_iteraciones: { icon: CircleX, tone: "warning" },
   tope_corridas: { icon: CircleX, tone: "warning" },
   estancada: { icon: CircleX, tone: "warning" },

@@ -80,6 +80,7 @@ export const SYS_SELECT_STYLE: CSSProperties = {
 const STATE_LABEL_KEY: Record<CampaignStateKind, string> = {
   en_curso: "inProgress",
   convergida: "converged",
+  completada: "completed",
   tope_iteraciones: "iterationCap",
   tope_corridas: "runCap",
   estancada: "stalled",

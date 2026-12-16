@@ -712,6 +712,15 @@ assert.equal(
   "tope_corridas",
 );
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "en_marcha" })), "en_curso");
+// Una multipunto termina en «completada» (UAT de la fase 26: salía como «Error · no elegible» siendo la firmada).
+{
+  const mpc = status({ campaign_id: "mpc1", estado: "completada" });
+  const cierra = campaignOption(mpc, { autoCampaignId: "mpc1", autoRole: "cierra", descartadas: [] });
+  assert.equal(campaignStateKind(mpc), "completada");
+  assert.deepEqual([cierra.eligibility, cierra.disabled, cierra.latestValid], ["valida", false, true]);
+  const diagnostica = campaignOption(mpc, { autoCampaignId: "mpc1", autoRole: "diagnostica", descartadas: [] });
+  assert.deepEqual([diagnostica.eligibility, diagnostica.latestValid], ["diagnostico", false]);
+}
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "en_cola" })), "en_curso");
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "convergió" })), "convergida");
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "error" })), "error");

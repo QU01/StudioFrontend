@@ -1185,12 +1185,17 @@ export function campaignOption(
   }
   if (row.estado === "convergió") return { ...base, eligibility: "valida", disabled: false, reason: null };
   if (row.estado === "no_convergió") return { ...base, eligibility: "diagnostico", disabled: false, reason: null };
+  // Multipunto: que cierre la baseline lo decide el servidor con su veredicto global.
+  if (row.estado === "completada") {
+    return { ...base, eligibility: base.latestValid ? "valida" : "diagnostico", disabled: false, reason: null };
+  }
   return { ...base, latestValid: false, eligibility: "no_elegible", disabled: true, reason: null };
 }
 
 // ── Estado de una campaña ────────────────────────────────────────────────────
 
 export type CampaignStateKind =
+  | "completada"
   | "en_curso"
   | "convergida"
   | "tope_iteraciones"
@@ -1211,6 +1216,8 @@ export function campaignStateKind(status: Pick<CampaignStatus, "estado" | "causa
       return "en_curso";
     case "convergió":
       return "convergida";
+    case "completada":
+      return "completada";
     case "no_convergió": {
       const stop = (status.causas ?? []).find((c) => STOP_RULES.has(c.regla));
       return stop ? (stop.regla as CampaignStateKind) : "no_convergida";

@@ -3440,6 +3440,7 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
     "lifecycle_gate_inexistente",
     "lifecycle_gate_duplicado_en_etapas",
     "lifecycle_etapa_desordenada",
+    "lifecycle_control_posterior_al_producto",
     "lifecycle_regla_desconocida",
     "tarea_sin_componente",
     "tarea_nodo_inexistente",
@@ -3473,6 +3474,8 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
     // Acuerdos con proveedores (26-05).
     "especificacion_sin_alcance",
     "revision_superada",
+    "sistema_inexistente",
+    "evidencia_vacia",
     "dictamen_sin_evidencia",
   ]) {
     assert.ok(known.has(code), `falta ${code} en SYSTEM_RULES`);

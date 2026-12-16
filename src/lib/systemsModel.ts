@@ -486,6 +486,7 @@ export const SYSTEM_RULES = [
   "lifecycle_gate_inexistente",
   "lifecycle_gate_duplicado_en_etapas",
   "lifecycle_etapa_desordenada",
+  "lifecycle_control_posterior_al_producto",
   "tarea_sin_componente",
   "tarea_nodo_inexistente",
   "especificacion_sin_nodo",
@@ -570,6 +571,9 @@ export const SYSTEM_RULES = [
   "fecha_invalida",
   "texto_invalido",
   "texto_demasiado_largo",
+  // Comunes a las rutas HTTP de los registros nuevos (26-07).
+  "sistema_inexistente",
+  "evidencia_vacia",
 ] as const;
 
 export type SystemRule = (typeof SYSTEM_RULES)[number];

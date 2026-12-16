@@ -37,6 +37,7 @@ import {
   locateField,
   parseDraft,
   preservedFields,
+  draftContentChanged,
   serializeDraft,
   shapeErrors,
   specFromForm,
@@ -4206,6 +4207,16 @@ const bytes26 = (s: SystemSpecJson): string => JSON_BYTES([...FASE26, "integrati
   ];
   malos9.forEach((edit, i) => assert.equal(parseDraft(v9(edit)), null, `schema 9 malo ${i}`));
   assert.ok(parseDraft(text));
+}
+
+// Bajo una orden, escribir la versión destino no es un cambio del borrador (D-531; UAT de la fase 26).
+{
+  const initial = load();
+  assert.equal(draftContentChanged(initial, initial), false);
+  assert.equal(draftContentChanged({ ...initial, version: "2.0.0" }, initial), false, "sólo cambia la versión");
+  const edited: SystemForm = { ...initial, general: { ...initial.general, nombre: "Otro nombre" } };
+  assert.equal(draftContentChanged(edited, initial), true);
+  assert.equal(draftContentChanged({ ...edited, version: "2.0.0" }, initial), true);
 }
 
 console.log("systems-form: OK");

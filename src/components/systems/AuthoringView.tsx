@@ -99,6 +99,7 @@ import {
   parseLocalDraft,
   preservedFields,
   reconcileLocalDraft,
+  draftContentChanged,
   serializeDraft,
   serializeLocalDraft,
   serverDraftTarget,
@@ -821,7 +822,8 @@ export function AuthoringView({
     // y contrastado; fuera del modo `order` nunca bloquea.
     const publishBlock = authoringOrderPublishBlock({
       order: ready?.order ?? null,
-      dirty,
+      // La versión destino no es contenido del borrador: no cuenta como cambio sin guardar.
+      dirty: initialForm !== null && draftContentChanged(form, initialForm),
       contrastStale,
       serverDraft: ready?.serverDraft ?? null,
     });

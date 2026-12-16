@@ -4676,6 +4676,16 @@ export function serializeDraft(form: SystemForm): string {
 }
 
 /**
+ * `true` si el contenido del formulario cambió, sin contar la versión con la que se va a publicar. Bajo una orden
+ * de cambio la versión destino se escribe en la revisión y no está en el borrador del servidor: contarla como
+ * cambio sin guardar impedía publicar con cualquier versión que no fuera la propuesta (D-531). Si el contraste
+ * se hizo hacia otra versión, lo rechaza el servidor (`contraste_obsoleto`).
+ */
+export function draftContentChanged(form: SystemForm, initial: SystemForm): boolean {
+  return serializeDraft({ ...form, version: initial.version }) !== serializeDraft(initial);
+}
+
+/**
  * Sobre del borrador local (`localStorage`) con la revisión del borrador del servidor de la que parte
  * el formulario (FE-CR-01, D-464): `{schema: 9, form, server_rev}`. `serverRev` es `null` en el modo
  * `new` (no hay borrador del servidor) y `0` cuando el formulario no parte de ningún borrador del

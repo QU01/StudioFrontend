@@ -3627,6 +3627,7 @@ export const systemsEn = {
       resolveSubmit: "Record resolution",
       resolved: "Deviation {id} resolved",
       resolvedBy: "Resolved by {who} · {date}",
+      reopened: "Reopened: change request {id} was rejected, so the resolution no longer stands.",
     },
     delivery: {
       title: "Delivery checklist",
@@ -7476,6 +7477,7 @@ export const systemsEs: Widen<typeof systemsEn> = {
       resolveSubmit: "Registrar resolución",
       resolved: "Desviación {id} resuelta",
       resolvedBy: "Resuelta por {who} · {date}",
+      reopened: "Reabierta: se rechazó la solicitud de cambio {id}, así que la resolución ya no vale.",
     },
     delivery: {
       title: "Lista de entrega",

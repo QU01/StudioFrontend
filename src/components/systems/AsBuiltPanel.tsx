@@ -89,12 +89,6 @@ const DEVIATION_VISUAL: Record<AsBuiltDeviationState, { tone: Tone; icon: Lucide
 /** Estados en los que una solicitud ya no puede amparar una resolución: el servidor tampoco los admite. */
 const CLOSED_CHANGES: readonly ChangeRequestState[] = ["publicada", "rechazada"];
 
-/** Por qué el servidor volvió a abrir una desviación que tenía resolución, o `null` si no la reabrió. */
-function reopenedReason(deviation: AsBuiltDeviationView): string | null {
-  const reopened = deviation.reapertura as { motivo?: unknown } | null | undefined;
-  return typeof reopened?.motivo === "string" ? reopened.motivo : null;
-}
-
 /** Número con su unidad; los muy pequeños, en notación científica para que no salgan como 0. */
 function quantity(value: number | null | undefined, unit: string | null | undefined, locale: "es" | "en"): string {
   if (value === null || value === undefined) return "—";
@@ -686,7 +680,7 @@ function DeviationsTable({
         <tbody>
           {unit.desviaciones.map((d) => {
             const r = d.resolucion;
-            const reopened = reopenedReason(d);
+            const reopened = d.reapertura ? t("systems.lifecycle.asBuilt.reopened", { id: d.reapertura.cr_id }) : null;
             return (
               <tr key={d.deviation_id}>
                 <td style={LC.td}>

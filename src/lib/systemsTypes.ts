@@ -3265,6 +3265,8 @@ export interface HumanGateCriterion {
   confirmacion: GateCriterionConfirmation | null;
   /** Fecha de la última revocación si no hay otra confirmación después. */
   revocada_en: string | null;
+  /** Por qué una confirmación que citaba otra evidencia dejó de valer. */
+  mensaje?: string;
 }
 
 /** `{gate: {criterio: fila}}`. */
@@ -3385,6 +3387,8 @@ export interface AsBuiltResolutionEntry extends LedgerEvidenceFields {
 export interface AsBuiltDeviationView extends AsBuiltDeviationEntry {
   estado: AsBuiltDeviationState;
   resolucion: AsBuiltResolutionEntry | null;
+  /** Tuvo una resolución, pero se rechazó la solicitud de cambio que la amparaba: vuelve a estar abierta. */
+  reapertura?: { cr_id: string; resolucion_seq: number; motivo: string } | null;
 }
 
 /** Con qué se juzga una fila; las cinco últimas dejan `cumple` en `null`. */

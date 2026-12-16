@@ -2405,10 +2405,17 @@ const INTEGRATION_DIFF_LISTS = [
 /**
  * `integracion` (D-461, D-462, `integration_plan.hitl_integration_summary` / `diff_sequences`): `etapas`
  * obligatoria como lista de listas de objetos; cada lista de diff presente, lista de objetos; y
- * `diff_contra_propuesta_id` ausente, `null` o texto.
+ * `diff_contra_propuesta_id` ausente, `null` o texto. La evidencia esperada de un paso y cada fila de
+ * `evidencia_cambiada` (D-550), si están, son textos: si no, el cambio no se vería antes de aceptar.
  */
 function readableIntegracion(v: unknown): boolean {
   if (!isPlainRecord(v) || !isRecordListList(v.etapas)) return false;
+  if (v.etapas.some((etapa) => etapa.some((paso) => !isOptionalText(paso.evidencia_esperada)))) return false;
+  if ("evidencia_cambiada" in v) {
+    const cambiada = v.evidencia_cambiada;
+    if (!isRecordList(cambiada)) return false;
+    if (!cambiada.every((c) => isFilledText(c.step_id) && typeof c.antes === "string" && typeof c.despues === "string")) return false;
+  }
   for (const key of INTEGRATION_DIFF_LISTS) {
     if (key in v && !isRecordList(v[key])) return false;
   }
@@ -2422,10 +2429,15 @@ function isFilledText(v: unknown): v is string {
   return typeof v === "string" && v.trim() !== "";
 }
 
+function isOptionalText(v: unknown): boolean {
+  return v === undefined || typeof v === "string";
+}
+
 /**
  * Forma común de `ciclo_vida` y `acuerdos` (D-551, 26-08): la `baseline` completa (`ref`, `version`,
- * `sha256`), los `cambios` como lista de objetos y la `evidencia_referenciada` con `ref` y `verificada`
- * booleana en cada entrada. Sin ese booleano, una ejecución sin registro real pasaría por comprobada.
+ * `sha256`), los `cambios` con `accion`, `seccion`, `id` y `resumen` de texto y la `evidencia_referenciada` con
+ * `ref`, `verificada` booleana y `detalle` de texto si viene. Sin ese booleano, una ejecución sin registro real
+ * pasaría por comprobada; un cambio sin acción ni resumen legibles se aceptaría sin verlo.
  */
 function readableLifecycleBlock(v: unknown): boolean {
   if (!isPlainRecord(v) || !isPlainRecord(v.baseline)) return false;
@@ -2436,8 +2448,13 @@ function readableLifecycleBlock(v: unknown): boolean {
     typeof sha256 === "string" &&
     SHA256_HEX.test(sha256) &&
     isRecordList(v.cambios) &&
+    v.cambios.every(
+      (c) => isFilledText(c.accion) && typeof c.seccion === "string" && typeof c.id === "string" && typeof c.resumen === "string",
+    ) &&
     isRecordList(v.evidencia_referenciada) &&
-    v.evidencia_referenciada.every((e) => isFilledText(e.ref) && typeof e.verificada === "boolean")
+    v.evidencia_referenciada.every(
+      (e) => isFilledText(e.ref) && typeof e.verificada === "boolean" && isOptionalText(e.tipo) && isOptionalText(e.detalle),
+    )
   );
 }
 

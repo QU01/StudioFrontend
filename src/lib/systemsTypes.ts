@@ -1353,6 +1353,8 @@ export interface HitlIntegrationStepSummary {
   predecesor_ids: string[];
   estado: EstadoVerificacion | string;
   etapa: number;
+  /** Lo que hay que registrar al ejecutarlo (D-550); sólo si el paso la declara. */
+  evidencia_esperada?: string;
 }
 
 /**
@@ -1366,6 +1368,14 @@ export interface HitlIntegrationStepChange {
   etapa_despues: number | null;
 }
 
+/** Paso que sigue en la secuencia y cambia su `evidencia_esperada` (D-550); `""` = sin declarar. */
+export interface HitlIntegrationEvidenceChange {
+  step_id: string;
+  nombre: string;
+  antes: string;
+  despues: string;
+}
+
 /** `payload.integracion` de `system_propose_draft` (D-461, D-462). */
 export interface HitlIntegrationSummary {
   etapas: HitlIntegrationStepSummary[][];
@@ -1374,6 +1384,8 @@ export interface HitlIntegrationSummary {
   predecesores_anadidos: { step_id: string; predecesor_id: string }[];
   predecesores_eliminados: { step_id: string; predecesor_id: string }[];
   cambios_etapa: HitlIntegrationStepChange[];
+  /** Sólo si alguna cambia. */
+  evidencia_cambiada?: HitlIntegrationEvidenceChange[];
   /** Propuesta rechazada contra la que se compara una revisión (D-462). */
   diff_contra_propuesta_id?: string | null;
 }
@@ -3774,10 +3786,22 @@ export interface SupplierSpecsViewResponse {
 
 // Bloques de revisión de la tarjeta de QUO (D-551).
 
-/** `payload.ciclo_vida` y `payload.acuerdos` de `system_propose_draft` (26-08). */
+/**
+ * `payload.ciclo_vida` y `payload.acuerdos` de `system_propose_draft` (`agent_tools._bloque_26`, 26-08). Sólo
+ * vienen si cambian sus secciones y el sistema tiene alguna versión publicada.
+ */
 export interface HitlLifecycleBlock {
+  /** La publicada, aunque la propuesta parta de un borrador o de una orden. */
   baseline: { ref: string; version: string; sha256: string };
-  cambios: { seccion?: string; id?: string; accion?: string; resumen?: string; [key: string]: unknown }[];
-  /** `verificada` lo comprueba el servidor contra registros reales; `false` = no consta ninguno. */
-  evidencia_referenciada: { ref: string; tipo?: string; verificada: boolean; [key: string]: unknown }[];
+  /**
+   * `seccion` es `lifecycle.etapas`, `lifecycle.gates`, `as_built`, `as_built.componentes`,
+   * `as_built.desviaciones` o el nombre de la lista. `accion`: `anadido`, `modificado`, `eliminado`,
+   * `reordenado` (sin `id`) o, en la última fila de una lista con más de 200 cambios, `recortado`.
+   */
+  cambios: { seccion: string; id: string; accion: string; resumen: string; [key: string]: unknown }[];
+  /**
+   * `verificada` lo comprueba el servidor contra registros reales; `detalle` dice cuál la respalda o por qué
+   * ninguno. `tipo: "sin_comprobar"` es la última fila de una lista con más de 200 citas.
+   */
+  evidencia_referenciada: { ref: string; tipo?: string; verificada: boolean; detalle?: string; [key: string]: unknown }[];
 }

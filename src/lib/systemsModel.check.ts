@@ -1867,11 +1867,24 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     { ...integracion, predecesores_anadidos: {} },
     { ...integracion, predecesores_eliminados: [1] },
     { ...integracion, cambios_etapa: "S1" },
+    // D-550: un cambio de evidencia que no se pudiera leer no puede pasar sin verse.
+    { ...integracion, evidencia_cambiada: null },
+    { ...integracion, evidencia_cambiada: ["S1"] },
+    { ...integracion, evidencia_cambiada: [{ step_id: "S1", nombre: "", antes: null, despues: "x" }] },
+    { ...integracion, evidencia_cambiada: [{ nombre: "", antes: "", despues: "x" }] },
+    { ...integracion, etapas: [[{ id: "S1", evidencia_esperada: 3 }]] },
     { ...integracion, diff_contra_propuesta_id: 12 },
     { ...integracion, diff_contra_propuesta_id: {} },
   ]) {
     assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: bad }), ["integracion"], JSON.stringify(bad));
   }
+
+  const conEvidencia = {
+    ...integracion,
+    etapas: [[{ id: "S1", nombre: "Montar", evidencia_esperada: "Foto" }, { id: "S2", nombre: "Probar" }]],
+    evidencia_cambiada: [{ step_id: "S1", nombre: "Montar", antes: "", despues: "Foto" }],
+  };
+  assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: conEvidencia }), []);
 
   // Varios bloques ilegibles: todos, en orden fijo conexiones, hoja_externa, integracion.
   assert.deepEqual(
@@ -3384,10 +3397,14 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
 {
   const bloque = {
     baseline: { ref: "sis@1.0.0", version: "1.0.0", sha256: "a".repeat(64) },
-    cambios: [{ seccion: "lifecycle", id: "G7", accion: "añadido", resumen: "Gate de entrada en servicio" }],
+    cambios: [
+      { seccion: "lifecycle.gates", id: "G7", accion: "anadido", resumen: "nombre: Entrada en servicio" },
+      { seccion: "lifecycle.etapas", id: "", accion: "reordenado", resumen: "orden: ET-1, ET-2 → ET-2, ET-1" },
+      { seccion: "", id: "", accion: "recortado", resumen: "3 cambios más: están en el diff por sección" },
+    ],
     evidencia_referenciada: [
-      { ref: "b".repeat(64), tipo: "evidencia", verificada: true },
-      { ref: "acta-de-banco", tipo: "desconocida", verificada: false },
+      { ref: "b".repeat(64), tipo: "evidencia", verificada: true, detalle: "consta en el registro de evidencia" },
+      { ref: "acta-de-banco", tipo: "texto", verificada: false, detalle: "texto libre" },
     ],
   };
   const payload = { kind: "system_propose_draft", sections: [] };
@@ -3410,6 +3427,10 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
       { ...bloque, cambios: null },
       { ...bloque, cambios: {} },
       { ...bloque, cambios: ["lifecycle"] },
+      { ...bloque, cambios: [{ seccion: "lifecycle.gates", id: "G7", resumen: "x" }] },
+      { ...bloque, cambios: [{ seccion: "lifecycle.gates", id: "G7", accion: "anadido" }] },
+      { ...bloque, cambios: [{ seccion: "lifecycle.gates", id: 7, accion: "anadido", resumen: "x" }] },
+      { ...bloque, evidencia_referenciada: [{ ref: "x", verificada: false, detalle: 3 }] },
       { ...bloque, evidencia_referenciada: undefined },
       { ...bloque, evidencia_referenciada: { ref: "x", verificada: true } },
       { ...bloque, evidencia_referenciada: ["x"] },

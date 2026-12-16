@@ -3480,6 +3480,7 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
     "criterio_gate_fallido",
     "criterio_ya_confirmado",
     "criterio_sin_evidencia",
+    "evidencia_no_valida",
     "sin_confirmacion_vigente",
     "gate_previo_no_verde",
     "hallazgo_criterio_inexistente",

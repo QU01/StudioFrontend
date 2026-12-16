@@ -503,6 +503,7 @@ export const SYSTEM_RULES = [
   "revocacion_sin_motivo",
   "nota_demasiado_larga",
   "evidencia_ambigua",
+  "evidencia_no_valida",
   "campana_no_heredable",
   "hallazgo_criterio_inexistente",
   "hallazgo_gate_retirado",

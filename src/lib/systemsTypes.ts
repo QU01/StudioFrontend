@@ -3551,11 +3551,13 @@ export interface LifecycleTaskView extends OperationalRecordView {
 
 /**
  * `GET /{name}/operations` (`operations.operations_view`). Con una unidad, las listas llevan lo suyo y lo que no
- * es de ninguna; `resumen` cuenta siempre todo el sistema.
+ * es de ninguna; `resumen` y `unidades_sin_lista` son siempre de todo el sistema.
  */
 export interface OperationsViewResponse {
   sistema: string;
   entregas: DeliveryChecklistView[];
+  /** Unidades construidas que no han iniciado su lista, de todo el sistema; cuentan como entregas pendientes. */
+  unidades_sin_lista: string[];
   incidencias: OperationalIncidentView[];
   mantenimiento: LifecycleTaskView[];
   retiro: LifecycleTaskView[];

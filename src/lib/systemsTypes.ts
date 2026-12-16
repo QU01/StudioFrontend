@@ -2996,7 +2996,10 @@ export type ReviewEvidenceKind = "fichero" | "evidencia" | "validacion" | "campa
 export interface ReviewItemView {
   id: string;
   gate: string | null;
-  /** Gate en el que se abrió, sólo si esta versión ya no lo declara (entonces `gate` es `G6`; fase 26). */
+  /**
+   * Gate en el que se abrió, sólo si esta versión ya no lo declara (fase 26). Entonces `gate` es `G6`, donde
+   * pesa, o `null` si el gate iba después de G6: sólo avisa (D-552).
+   */
   gate_origen?: string;
   criterio: string | null;
   titulo: string | null;

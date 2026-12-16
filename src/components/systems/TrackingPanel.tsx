@@ -16,7 +16,7 @@
 // - D-516: un RID heredado de una versión anterior del linaje lleva la versión en la que se abrió.
 // - 26-11 (D-536): el hallazgo se abre en cualquiera de los gates del sistema (`lifecycleGateIds`) y, si el gate
 //   declara criterios, se elige uno de ellos. El de un gate que esta versión ya no tiene sale en G6 con su gate de
-//   origen (`gate_origen`).
+//   origen (`gate_origen`); si ese gate iba después de G6, sale sin gate y sólo avisa (D-552).
 // - D-512: paquetes de trabajo con responsable, entregable, nodos del árbol y estado; sólo se ofrecen las
 //   transiciones permitidas (espejo de `work_packages.TRANSICIONES`) y el servidor las vuelve a comprobar.
 // - D-513 / D-520: cada medida con sus dos valores y su unidad, si se acerca o se aleja del objetivo, si cumplía el
@@ -692,7 +692,7 @@ function RidRow({
             tone="warning"
             icon={CircleAlert}
             label={t("systems.tracking.rids.originGate", { gate: rid.gate_origen })}
-            title={t("systems.tracking.rids.originGateHint")}
+            title={t(rid.gate ? "systems.tracking.rids.originGateHint" : "systems.tracking.rids.originGatePostHint")}
           />
         ) : null}
         {sev ? <StatusChip tone={SEVERITY_TONE[sev]} icon={CircleAlert} label={t(`systems.tracking.rids.severity.${sev}`)} /> : null}

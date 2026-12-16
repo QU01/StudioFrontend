@@ -4678,8 +4678,8 @@ export function serializeDraft(form: SystemForm): string {
 /**
  * `true` si el contenido del formulario cambió, sin contar la versión con la que se va a publicar. Bajo una orden
  * de cambio la versión destino se escribe en la revisión y no está en el borrador del servidor: contarla como
- * cambio sin guardar impedía publicar con cualquier versión que no fuera la propuesta (D-531). Si el contraste
- * se hizo hacia otra versión, lo rechaza el servidor (`contraste_obsoleto`).
+ * cambio sin guardar impedía publicar con cualquier versión que no fuera la propuesta (D-531). Al publicar,
+ * el servidor exige el contenido contrastado, pero no que la versión sea la que se puso en el contraste.
  */
 export function draftContentChanged(form: SystemForm, initial: SystemForm): boolean {
   return serializeDraft({ ...form, version: initial.version }) !== serializeDraft(initial);

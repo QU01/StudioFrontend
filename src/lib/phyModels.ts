@@ -582,16 +582,27 @@ export async function launchPhyRun(
   }
 }
 
-/** Snapshot pollable de la corrida. null si no existe / sin token. */
-export async function getPhyRun(modelId: string, runId: string): Promise<PhyRunSnapshot | null> {
-  if (!getAccessToken()) return null;
+/**
+ * Snapshot pollable de la corrida con el código HTTP: sólo un 404 significa que la
+ * corrida no existe. `status: null` = sin sesión o sin respuesta del backend.
+ */
+export async function fetchPhyRun(
+  modelId: string,
+  runId: string,
+): Promise<{ run: PhyRunSnapshot | null; status: number | null }> {
+  if (!getAccessToken()) return { run: null, status: null };
   try {
     const res = await fetchWithAuth(`${modelBase(modelId)}/runs/${encodeURIComponent(runId)}`);
-    if (!res.ok) return null;
-    return (await res.json()) as PhyRunSnapshot;
+    if (!res.ok) return { run: null, status: res.status };
+    return { run: (await res.json()) as PhyRunSnapshot, status: res.status };
   } catch {
-    return null;
+    return { run: null, status: null };
   }
+}
+
+/** Snapshot de la corrida, o null si no se pudo obtener (por la razón que sea). */
+export async function getPhyRun(modelId: string, runId: string): Promise<PhyRunSnapshot | null> {
+  return (await fetchPhyRun(modelId, runId)).run;
 }
 
 /** Lista las corridas conocidas del modelo (disco=verdad). Tolerante → []. */

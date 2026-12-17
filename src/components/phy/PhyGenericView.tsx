@@ -36,7 +36,7 @@ import {
   cancelPhyRun,
   evaluatePhyTheta,
   fetchPhySchema,
-  getPhyRun,
+  fetchPhyRun,
   getPhyTrace,
   launchPhyRun,
 } from "@/lib/phyModels";
@@ -57,8 +57,15 @@ import { SlotRenderer, slotKey, type SlotContext } from "./slots/SlotRenderer";
 import { defaultFamily } from "./slots/ChoiceFamilySlot";
 
 const POLL_INTERVAL_MS = 3000;
+/** Sondeos fallidos seguidos antes de avisar: uno suelto es un tropiezo de red. */
+const POLL_FAILURES_TO_WARN = 3;
 
 export { fmtDuration };
+
+/** Por qué no llegó el snapshot: sólo el 404 dice que la corrida no existe. */
+function runFetchReason(status: number | null): string {
+  return status === null ? "el backend no contesta" : `el backend respondió con el error ${status}`;
+}
 
 /** Una corrida sigue viva mientras optimiza o cancela. */
 function isLive(status: PhyRunSnapshot["status"] | null | undefined): boolean {
@@ -299,6 +306,8 @@ export function PhyGenericView({
   // `Editar y re-lanzar`; `Badge dim` `corrida guardada` en la etapa 2.
   const [reopened, setReopened] = useState(false);
   const [reopenError, setReopenError] = useState<string | null>(null);
+  // Sondeo que falla varias veces seguidas: lo pintado es el último estado conocido.
+  const [pollError, setPollError] = useState<{ runId: string; status: number | null } | null>(null);
 
   // ── Carga del schema cuando la vista está activa (una vez por modelo) ───────
   const loadedRef = useRef<string | null>(null);
@@ -344,12 +353,14 @@ export function PhyGenericView({
     if (!active || !schema || !initialRunId || reopenedRef.current === initialRunId) return;
     let cancelled = false;
     (async () => {
-      const snap = await getPhyRun(modelId, initialRunId);
+      const { run: snap, status } = await fetchPhyRun(modelId, initialRunId);
       if (cancelled) return;
       reopenedRef.current = initialRunId;
       if (!snap) {
         setReopenError(
-          `No se encontró la corrida ${initialRunId} de ${modelName}: puede haberse borrado del disco.`,
+          status === 404
+            ? `No se encontró la corrida ${initialRunId} de ${modelName}: puede haberse borrado del disco.`
+            : `No se pudo abrir la corrida ${initialRunId} de ${modelName}: ${runFetchReason(status)}. Sus archivos no se han tocado.`,
         );
         return;
       }
@@ -414,9 +425,16 @@ export function PhyGenericView({
     if (!active || !run || !isLive(run.status)) return;
     const runId = run.run_id;
     let cancelled = false;
+    let failures = 0;
     const poll = setInterval(async () => {
-      const snap = await getPhyRun(modelId, runId);
-      if (cancelled || !snap) return;
+      const { run: snap, status } = await fetchPhyRun(modelId, runId);
+      if (cancelled) return;
+      if (!snap) {
+        failures += 1;
+        if (failures >= POLL_FAILURES_TO_WARN) setPollError({ runId, status });
+        return;
+      }
+      setPollError(null);
       setRun(snap);
       if (!isLive(snap.status)) {
         setCancelling(false);
@@ -759,6 +777,12 @@ export function PhyGenericView({
       </header>
 
       {reopenError ? <Notice tone="err">{reopenError}</Notice> : null}
+      {pollError && run && pollError.runId === run.run_id && isLive(run.status) ? (
+        <Notice tone="warn">
+          {`No se puede consultar la corrida ${run.run_id}: ${runFetchReason(pollError.status)}. ` +
+            "Lo que se ve es el último estado recibido; la corrida puede haber terminado. Se sigue reintentando."}
+        </Notice>
+      ) : null}
 
       {schema === null && schemaError === null ? (
         <span style={{ ...monoStyle, fontSize: "13px" }}>Cargando el spec de {modelName}…</span>

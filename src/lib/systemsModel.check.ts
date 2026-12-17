@@ -1922,6 +1922,11 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     "modo_sin_evidencia",
     "cobertura_parcial",
     "sin_modos_cuantitativos",
+    // Fase 27: por qué una MoE se queda sin punto, y el aviso que lo adelanta.
+    "moes_sin_modo_unico",
+    "escenario_de_otro_modo",
+    "varios_modos_obligatorios",
+    "punto_no_valido",
   ];
   const all: readonly string[] = SYSTEM_RULES;
   for (const r of fase23) {

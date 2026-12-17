@@ -36,6 +36,7 @@ import { EstadoChip } from "./NeedsPanel";
 import type { RevokeTarget } from "./RevokeValidationDialog";
 import {
   MOE_RESULT_VISUAL,
+  moeReasonText,
   shortDate,
   validationTargetForCase,
   validationTargetForNeed,
@@ -189,16 +190,19 @@ export function ValidationPanel({
 
   // ── Piezas ─────────────────────────────────────────────────────────────────
   /** Chips de MoE con el icono de su resultado; el texto del resultado va en `title` y `aria-label`. */
-  const moeChips = (ids: string[]) => {
+  const moeChips = (ids: string[], deOtroModo: string[] = []) => {
     const list = [...new Set(ids)];
     if (list.length === 0) return none;
     return (
       <ul style={chipList}>
         {list.map((id) => {
           const row = moeById.get(id);
-          const visual = row ? (MOE_RESULT_VISUAL[row.estado] ?? MOE_RESULT_VISUAL.no_evaluable) : null;
-          const result = row ? t(`systems.valMatrix.moeResults.${row.estado}`) : null;
-          const text = result ? `${id} · ${result}` : id;
+          const otroModo = deOtroModo.includes(id);
+          const estado = otroModo ? "no_evaluable" : row?.estado;
+          const visual = estado ? (MOE_RESULT_VISUAL[estado] ?? MOE_RESULT_VISUAL.no_evaluable) : null;
+          const result = estado ? t(`systems.valMatrix.moeResults.${estado}`) : null;
+          const why = moeReasonText(otroModo ? "escenario_de_otro_modo" : row?.razon, t);
+          const text = [id, result, why].filter(Boolean).join(" · ");
           const Icon = visual?.icon;
           return (
             <li key={id}>
@@ -448,7 +452,7 @@ export function ValidationPanel({
             tone={visual.tone}
             icon={visual.icon}
             label={t(`systems.valMatrix.moeResults.${m.estado}`)}
-            title={m.razon ?? undefined}
+            title={moeReasonText(m.razon, t) ?? undefined}
           />
         </td>
         <td style={td}>{needChips(m.need_ids ?? [], (id) => onFocus("need", id))}</td>
@@ -528,7 +532,7 @@ export function ValidationPanel({
           ) : null}
         </td>
         <td style={cell}>{scenarioChips(caso.scenario_ids ?? [])}</td>
-        <td style={cell}>{moeChips(caso.moe_ids ?? [])}</td>
+        <td style={cell}>{moeChips(caso.moe_ids ?? [], caso.moes_de_otro_modo)}</td>
         <td style={cell}>{acceptanceCell(caso)}</td>
         <td style={cell}>
           {retired ? none : actionCell(caso.id, caso.validacion, () => validationTargetForCase(caso))}
@@ -593,7 +597,7 @@ export function ValidationPanel({
           <td style={td}>
             <EstadoChip estado={row.estado_declarado} />
           </td>
-          <td style={td}>{moeChips(row.moe_ids ?? [])}</td>
+          <td style={td}>{moeChips(row.moe_ids ?? [], row.moes_de_otro_modo)}</td>
           <td style={{ ...td, fontFamily: MONO, whiteSpace: "nowrap" }}>
             {byCase ? `${row.n_casos_aceptados}/${row.n_casos_activos}` : t("systems.common.none")}
           </td>

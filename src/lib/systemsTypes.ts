@@ -1960,6 +1960,9 @@ export type MoeEvalEstado = "pasa" | "falla" | "no_evaluable";
 export type MoeEvalRazon =
   | "sin_campana"
   | "campana_diagnostico"
+  | "varios_modos_obligatorios"
+  | "punto_no_valido"
+  | "escenario_de_otro_modo"
   | "qoi_ausente"
   | "qoi_provisional"
   | "valor_no_numerico"
@@ -2014,6 +2017,8 @@ interface ValidationTargetState {
   revocada_en: string | null;
   /** MoE enlazadas que no pasan: impiden aceptar. */
   moes_bloqueantes: string[];
+  /** De las anteriores, las medidas en un modo que no es de este objetivo; sólo viene si hay alguna (fase 27). */
+  moes_de_otro_modo?: string[];
 }
 
 export interface ValidationCaseStatusRow extends ValidationTargetState {

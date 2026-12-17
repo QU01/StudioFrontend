@@ -286,6 +286,11 @@ export const SYSTEM_RULES = [
   "transicion_sin_disparador",
   "modo_sin_requisitos",
   "funcion_activa_sin_componente",
+  // Fase 27: aviso del validador y razones de una MoE que no tiene un punto del que leerse.
+  "moes_sin_modo_unico",
+  "escenario_de_otro_modo",
+  "varios_modos_obligatorios",
+  "punto_no_valido",
   "modo_inicial_faltante",
   "modo_inicial_duplicado",
   "escenario_tramo_sin_camino",

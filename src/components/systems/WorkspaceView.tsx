@@ -68,6 +68,7 @@ import type {
   CatalogVersion,
   CauseWaiverHint,
   IterationSummary,
+  SystemSpecJson,
   SystemVersionResponse,
   Verdict,
 } from "@/lib/systemsTypes";
@@ -127,7 +128,14 @@ const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "vcrm", labelKey: "systems.ws.tabs.vcrm", tree: false },
   { id: "decisions", labelKey: "systems.ws.tabs.decisions", tree: false },
 ];
-const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
+/**
+ * «Gestión técnica» también en una baseline 1.0 o 1.1 (27-06b, D-498, D-521): revisar una versión aprobada exige
+ * una orden de cambio sea cual sea su esquema, y su borrador sale ya en 2.0. En 1.x sólo trae el segmento
+ * «Cambios» (`ManagementView`); qué se puede registrar, aprobar o publicar lo decide el servidor.
+ */
+const MANAGEMENT_TAB = { id: "management" as const, labelKey: "systems.ws.tabs.management", tree: false };
+const TABS_1_0: typeof TABS = [...TABS.filter((x) => x.id !== "needs" && x.id !== "decisions"), MANAGEMENT_TAB];
+const TABS_1_1: typeof TABS = TABS.flatMap((x) => (x.id === "decisions" ? [MANAGEMENT_TAB, x] : [x]));
 /**
  * Pestañas de una baseline 2.0 en el orden del ciclo de la misión a la validación [C-3]; «Validación»
  * va justo detrás de «Verificación (VCRM)». Las dos nuevas ocultan el árbol (20-UI-SPEC §S4′).
@@ -136,7 +144,7 @@ const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
  * el árbol. «Trazabilidad» (fase 24, Pantalla 6: grafo tipado, matriz y hilo de un requisito) va justo
  * detrás de «Validación» y oculta el árbol. «Gestión técnica» (fase 25: solicitudes y órdenes de cambio) va justo
  * detrás de «Trazabilidad» y oculta el árbol. «Ciclo de vida y acuerdos» (fase 26) va justo detrás de «Gestión
- * técnica» y también lo oculta: 14 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
+ * técnica» y también lo oculta: 14 pestañas. Las de 1.0 (6) y 1.1 (8) llevan «Gestión técnica» desde 27-06b.
  */
 const TABS_2_0: typeof TABS = [
   { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
@@ -155,6 +163,11 @@ const TABS_2_0: typeof TABS = [
   { id: "lifecycle", labelKey: "systems.ws.tabs.lifecycle", tree: false },
   ...TABS.filter((x) => x.id === "decisions"),
 ];
+
+/** Pestañas visibles de una spec según su esquema (2.0, 1.1 o 1.0); el arnés de 27-06b las comprueba. */
+export function workspaceTabs(spec: SystemSpecJson | null): readonly { id: WorkspaceTab; labelKey: string; tree: boolean }[] {
+  return isSpec20(spec) ? TABS_2_0 : isSpec11(spec) ? TABS_1_1 : TABS_1_0;
+}
 
 type LoadState =
   | { phase: "loading" }
@@ -263,7 +276,7 @@ export function WorkspaceView({
 
   const spec = load.phase === "ready" ? load.data.spec : null;
   const is20 = isSpec20(spec);
-  const visibleTabs = useMemo(() => (isSpec20(spec) ? TABS_2_0 : isSpec11(spec) ? TABS : TABS_1_0), [spec]);
+  const visibleTabs = useMemo(() => workspaceTabs(spec), [spec]);
   // Se deriva, no se guarda: al volver a una 1.1 (o 2.0) reaparece la pestaña pedida.
   const currentTab: WorkspaceTab = visibleTabs.some((x) => x.id === tab) ? tab : "requirements";
   const showTree = visibleTabs.find((x) => x.id === currentTab)?.tree ?? true;
@@ -1076,7 +1089,8 @@ export function WorkspaceView({
             <BehaviorPanel name={name} version={version} spec={spec} />
           ) : currentTab === "traceability" && is20 ? (
             <TraceabilityPanel name={name} version={version} spec={spec} />
-          ) : currentTab === "management" && is20 ? (
+          ) : currentTab === "management" ? (
+            // En toda baseline (27-06b): en 1.x `ManagementView` sólo pinta «Cambios».
             <ManagementView
               // El foco sólo cuenta al montar: cada «Abrir en Seguimiento» remonta con su RID (25-22).
               key={!managementFocus && trackingRequest ? `tracking-${trackingRequest.nonce}` : "management"}

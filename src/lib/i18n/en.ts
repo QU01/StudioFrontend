@@ -11,6 +11,7 @@ import { turboGuideEn } from "./turboGuide";
 // keys and are NEVER translated. Only the labels around them live here.
 
 import { hitlEn } from "./cards/hitl";
+import { mdoEn } from "./cards/mdo";
 import { streamEn } from "./cards/stream";
 import { artifactsEn } from "./cards/artifacts";
 import { confirmEn } from "./cards/confirm";
@@ -3424,6 +3425,7 @@ export const en = {
   // Tarjetas del stream del Agente: un fragmento por grupo (src/lib/i18n/cards/*).
   cards: {
     hitl: hitlEn,
+    mdo: mdoEn,
     stream: streamEn,
     artifacts: artifactsEn,
     confirm: confirmEn,

@@ -7,6 +7,7 @@ import { turboGuideEs } from "./turboGuide";
 import type { Dictionary } from "./en";
 
 import { hitlEs } from "./cards/hitl";
+import { mdoEs } from "./cards/mdo";
 import { streamEs } from "./cards/stream";
 import { artifactsEs } from "./cards/artifacts";
 import { confirmEs } from "./cards/confirm";
@@ -3382,6 +3383,7 @@ export const es: Dictionary = {
   // Tarjetas del stream del Agente: un fragmento por grupo (src/lib/i18n/cards/*).
   cards: {
     hitl: hitlEs,
+    mdo: mdoEs,
     stream: streamEs,
     artifacts: artifactsEs,
     confirm: confirmEs,

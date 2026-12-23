@@ -59,6 +59,7 @@ import {
 import { CommandDiff } from "./CommandDiff";
 import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone } from "./CadHitlContent";
 import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
+import { MDO_SCENARIO_TOOL, MdoScenarioHitlContent, mdoScenarioApproveLabel, mdoScenarioBlockedReason } from "./MdoScenarioHitlContent";
 import { EDIT_HITL_TOOLS, EditHitlContent, editHitlApproveLabel, editHitlBlockedReason } from "./EditHitlContent";
 import {
   CAMPAIGN_HITL_TOOL,
@@ -559,6 +560,8 @@ export function HitlCard({
   const isPipelineSave = tool === PIPELINE_SAVE_TOOL;
   // Campaña multipunto (23-09, T-23-22): coste, origen de lo heredado y deriva los pinta MultipointCampaignRunContent.
   const isMultipoint = tool === MULTIPOINT_CAMPAIGN_HITL_TOOL;
+  // Escenario de análisis u optimización (MD-12): eco de lo interpretado y presupuesto los pinta MdoScenarioHitlContent.
+  const isMdo = tool === MDO_SCENARIO_TOOL;
   const commandData = isCommand ? parseCommandPayload(payload) : null;
   const editRef =
     (isEdit || isPipelineSave) && payload
@@ -678,7 +681,10 @@ export function HitlCard({
     : null;
   // Campaña multipunto: la MISMA guarda que el cuerpo de la tarjeta (`unreadableMultipointHitl`, T-23-22).
   const multipointBlocked = isMultipoint ? multipointHitlBlockedReason(payload, t) : null;
-  const approveLabel = isMultipoint
+  const mdoBlocked = isMdo ? mdoScenarioBlockedReason(payload, t) : null;
+  const approveLabel = isMdo
+    ? mdoScenarioApproveLabel(payload, t)
+    : isMultipoint
     ? t("systems.hitl.multipoint.approve")
     : isPipelineSave
     ? pipelineSaveApproveLabel(payload, t)
@@ -704,7 +710,7 @@ export function HitlCard({
   const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || isSystem || isPipelineSave || variant === "mcp_call";
   // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
   const approveDisabled =
-    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || systemBlocked !== null || saveBlocked !== null || multipointBlocked !== null;
+    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || systemBlocked !== null || saveBlocked !== null || multipointBlocked !== null || mdoBlocked !== null;
   // La aprobación de `install_python_package` devuelve el plan con `allow_build` según la casilla
   // (11-17: el backend compila sólo si llega `true`); el resto responde sólo con la decisión.
   // El guardado de QUO devuelve el MISMO payload aprobado (hash del grafo incluido): el backend escribe
@@ -777,6 +783,7 @@ export function HitlCard({
             {/* Tools CAD (09-16): árbol como pasos, script ÍNTEGRO + diff, o coste (D-150/D-115). */}
             {isCad ? <CadHitlContent tool={tool} payload={payload} /> : null}
             {isAdmin ? <SkillHitlContent tool={tool} payload={payload} /> : null}
+            {isMdo ? <MdoScenarioHitlContent payload={payload} /> : null}
             {/* Edición con diff (11-32, D-207/D-115): diff por sección, prueba, hallazgos y geometría. */}
             {isEdit ? <EditHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
             {/* Propuestas de Systems Engineering (16-04, D-319/D-322/D-323): diff por sección, rastro y avisos de autoridad. */}
@@ -889,7 +896,7 @@ export function HitlCard({
         <button
           onClick={() => !approveDisabled && approve()}
           disabled={approveDisabled}
-          title={packageBlocked ?? editBlocked ?? systemBlocked ?? saveBlocked ?? multipointBlocked ?? undefined}
+          title={packageBlocked ?? editBlocked ?? systemBlocked ?? saveBlocked ?? multipointBlocked ?? mdoBlocked ?? undefined}
           className="hitl-focusable"
           style={{
             flex: 1,

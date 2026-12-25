@@ -166,6 +166,16 @@ const ver = (es: StreamEntry[]) =>
   const sondeos = [tool({ r: 1 }), tool({ r: 1 }), tool({ r: 1 })];
   check("1 llamadas repetidas se casan una a una", ver(fusionarEntradas(sondeos, [...sondeos, tool({ r: 1 })])).split("|").length === 4);
 
+  // Turno automático a medias: su texto sigue en la entrada anterior (nada la cerró) o en otra.
+  const aviso = { kind: "task_notice", id: "av", taskId: "t", taskAgent: "x", status: "completed", autoResume: true, ts: 1 } as unknown as StreamEntry;
+  const separado = [txt("quo", "fin1"), aviso, txt("quo", "auto1 ")];
+  const sep = fusionarEntradas(separado, [txt("quo", "fin1"), txt("quo", "auto1 auto2")]);
+  check("1 turno automático a medias tras un aviso", ver(sep) === "q:fin1|task_notice|q:auto1 auto2", ver(sep));
+  const pegado = fusionarEntradas([txt("quo", "fin1auto1 ")], [txt("quo", "fin1"), txt("quo", "auto1 auto2")]);
+  check("1 y pegado al texto anterior", ver(pegado) === "q:fin1auto1 auto2", ver(pegado));
+  const ajeno = fusionarEntradas([txt("usuario", "a"), txt("quo", "a medias")], [txt("usuario", "a"), txt("usuario", "desde otra ventana"), txt("quo", "a medias, completa")]);
+  check("1 un texto a medias casa tras algo que aquí no se vio", ver(ajeno) === "u:a|u:desde otra ventana|q:a medias, completa", ver(ajeno));
+
   const hueco = fusionarEntradas([txt("usuario", "a"), tool({ x: 9 })], [txt("usuario", "a"), txt("quo", "medio"), tool({ x: 9 })]);
   check("1 un hueco en medio se rellena en su sitio", ver(hueco) === 'u:a|q:medio|t:{"x":9}:done', ver(hueco));
 }
@@ -226,11 +236,20 @@ check("3 chat abierto", textos() === "uno|dos", textos());
 }
 {
   const antes = textos();
-  const guardado = backend.historial.A;
+  const guardado = backend.historial.A!;
+  const lecturas = backend.lecturas;
   backend.historial.A = null;
   await reconexion();
   check("3 lectura fallida: el chat se queda como estaba", textos() === antes && S().sessionId === "A", textos());
-  backend.historial.A = guardado;
+  check("3 se reintenta, pero no para siempre", backend.lecturas - lecturas === 6, backend.lecturas - lecturas);
+  let fallidas = 0;
+  backend.durante = () => {
+    if (++fallidas < 3) return;
+    backend.durante = null;
+    backend.historial.A = [...guardado, U("perdido y releído")];
+  };
+  await reconexion();
+  check("3 y al recuperarse trae lo que falta", textos().endsWith("perdido y releído"), textos());
 }
 
 // ── 4 · turno cortado con el socket ──────────────────────────────────────────────────────
@@ -251,7 +270,10 @@ check("3 chat abierto", textos() === "uno|dos", textos());
 // ── 5 · turno automático en marcha durante el corte ──────────────────────────────────────
 {
   const ahora = () => Date.now() / 1000 + 1;
-  backend.vivo.A = { user_message: null, events: [Q("auto1 "), Q("auto2 ")], next_seq: 2 };
+  // Como lo guarda `invoke_agent_stream`: el aviso que abre el turno figura como mensaje del usuario.
+  const bloque = "<task_updates>\n- task_id: t1 · estado: completed\n</task_updates>";
+  ultimo().emitir({ ...Q("auto1 "), session_id: "A", ts: ahora() });
+  backend.vivo.A = { user_message: bloque, events: [Q("auto1 "), Q("auto2 ")], next_seq: 2 };
   backend.durante = () => {
     backend.durante = null;
     ultimo().emitir({ ...Q("auto2 "), session_id: "A", ts: ahora() });
@@ -259,11 +281,15 @@ check("3 chat abierto", textos() === "uno|dos", textos());
   };
   await reconexion();
   check("5 el turno automático sigue y bloquea el compositor", S().isStreaming);
-  check("5 sin duplicar lo que llegó durante la lectura", textos().endsWith("auto1 auto2 auto3"), textos());
+  check("5 sin duplicar lo que llegó durante la lectura", textos().split("auto1").length === 2 && textos().endsWith("auto1 auto2 auto3"), textos());
+  check("5 el aviso interno no aparece como mensaje del usuario", !textos().includes("task_updates") && !S().messages.some((m) => m.content.includes("task_updates")));
   ultimo().emitir({ type: "done", session_id: "A" });
   check("5 su done lo libera", !S().isStreaming);
   backend.vivo.A = undefined;
-  backend.historial.A!.push(Q("auto1 auto2 auto3"));
+  backend.historial.A!.push(U(bloque), Q("auto1 auto2 auto3"));
+  const antes = textos();
+  await reconexion();
+  check("5 releerlo ya guardado no repite nada", textos() === antes, textos());
 }
 
 // ── 6 · escribir sin conexión ────────────────────────────────────────────────────────────
@@ -306,6 +332,20 @@ check("3 chat abierto", textos() === "uno|dos", textos());
   check("6b y el otro al cerrar su turno", salidos().at(-1) === "tercero" && S().queuedMessages.length === 0);
   ultimo().emitir({ type: "done", session_id: "A" });
   backend.historial.A!.push(U("primero"), U("segundo"), U("tercero"));
+}
+
+// ── 6c · sin conexión y sin chat ─────────────────────────────────────────────────────────
+{
+  const { comprobarEnvio } = await import("@/stores/agentStream");
+  FakeWebSocket.acepta = false;
+  ultimo().cortar();
+  check("6c con chat abierto, a la cola", (await comprobarEnvio()) === "listo");
+  S().clear();
+  S().setSessionId(null);
+  check("6c sin chat no se puede encolar: se dice y el texto no se toca", (await comprobarEnvio()) === "sin-conexion" && textos().startsWith("error"), textos());
+  FakeWebSocket.acepta = true;
+  await asentar();
+  await S().switchSession("A");
 }
 
 // ── 7 · hueco avisado por el servidor, corridas y token ──────────────────────────────────

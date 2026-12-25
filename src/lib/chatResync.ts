@@ -40,6 +40,14 @@ function iguales(a: StreamEntry, b: StreamEntry): boolean {
   }
 }
 
+/**
+ * Mensaje con el que la plataforma abre un turno automático. Se guarda como si fuera del usuario,
+ * pero en vivo no se ve: la relectura no puede hacerlo aparecer en su chat.
+ */
+export function esAvisoInterno(texto: string): boolean {
+  return /^\s*<(task_updates|job_updates|auto_mode|project)>/.test(texto);
+}
+
 /** Un texto del agente es el principio del otro: el corte lo dejó a medias. */
 function continuan(a: StreamEntry, b: StreamEntry | undefined): b is Texto {
   if (!esTexto(a) || a.agent === USUARIO || !esTexto(b, a) || !a.content || !b.content) return false;
@@ -73,9 +81,15 @@ export function fusionarEntradas(prev: StreamEntry[], guardadas: StreamEntry[]):
       resto = { texto: resto.texto.slice(p.content.length), en: out.length - 1 };
       continue;
     }
-    if (continuan(p, guardadas[j])) {
+    let k = j;
+    if (!continuan(p, guardadas[j])) while (k < guardadas.length && !iguales(p, guardadas[k])) k++;
+    // Sin una igual, un texto a medias puede continuar tras entradas que aquí no se vieron.
+    const sigue = k === guardadas.length && esTexto(p) ? guardadas.findIndex((g, i) => i >= j && esTexto(g, p)) : k;
+    if (continuan(p, guardadas[sigue])) {
       cerrarResto();
-      const g = guardadas[j++] as Texto;
+      out.push(...guardadas.slice(j, sigue));
+      const g = guardadas[sigue] as Texto;
+      j = sigue + 1;
       out.push(p);
       const texto = (p as Texto).content;
       if (g.content.length > texto.length) {
@@ -87,11 +101,15 @@ export function fusionarEntradas(prev: StreamEntry[], guardadas: StreamEntry[]):
           cola = cola.slice(sig.content.length);
           j++;
         }
+        // Y la última de ellas, a medias.
+        const ultima = guardadas[j];
+        if (cola && esTexto(ultima, p as Texto) && ultima.content.startsWith(cola)) {
+          resto = { texto: ultima.content.slice(cola.length), en: out.length - 1 };
+          j++;
+        }
       }
       continue;
     }
-    let k = j;
-    while (k < guardadas.length && !iguales(p, guardadas[k])) k++;
     if (k === guardadas.length) {
       if (esTexto(p) || (p.kind === "tool" && !p.taskId)) cerrarResto();
       out.push(p);

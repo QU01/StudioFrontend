@@ -57,7 +57,7 @@ import { useAgentSessions } from "@/stores/agentSessions";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 import { applySubagentEvent } from "@/lib/subagentEvents";
-import { descartarYaVistos, fusionarEntradas } from "@/lib/chatResync";
+import { descartarYaVistos, esAvisoInterno, esperaReconexion, fusionarEntradas } from "@/lib/chatResync";
 import { getDesignRun } from "@/lib/designers";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
 // en runtime aunque AgentPage importe este store). Es el mismo patrón que ya usan
@@ -114,6 +114,9 @@ let umbralTurno: { sessionId: string; seq: number } | null = null;
 let releyendo: string | null = null;
 /** Llegó otro aviso de hueco durante la relectura: hay que repetirla. */
 let releerOtraVez = false;
+/** Lecturas fallidas seguidas desde la última reconexión, y cuántas se reintentan. */
+let lecturasFallidas = 0;
+const MAX_LECTURAS_FALLIDAS = 6;
 
 /** Chats con un turno salido por el socket vigente, y los que lo tenían cuando se cayó. */
 const turnosPropios = new Set<string>();
@@ -217,6 +220,8 @@ function sellarStreaming(messages: ChatMessage[]): ChatMessage[] {
 }
 
 const AGENT_FALLBACK = "quo";
+
+const SIN_CHAT = "No se pudo crear el chat. Revisa la conexión con el backend.";
 
 /**
  * Autor con el que ADK marca los eventos del USUARIO en la sesión persistida
@@ -518,6 +523,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
         // Reconexión: lo publicado con el socket caído no llegó ni llegará. Se relee el chat y,
         // con lo que falte ya en pantalla, sale lo que se escribió sin conexión.
         const id = get().sessionId;
+        lecturasFallidas = 0;
         if (cayo && id && !get().loadingSession) void releerChat(set, get, id);
         else flushQueue(set, get);
         cayo = false;
@@ -632,8 +638,9 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   sendConfirmation: (id, approved, payload) => {
     // Un socket de otra cuenta no responde confirmaciones de la identidad anterior.
     if (generacionSocket !== null && generacionSocket !== getAuthGeneration()) return;
+    // Aprobada en primer plano, el resto del turno sale por este socket. Una `pending` no tiene turno.
     const chat = get().sessionId;
-    if (chat && approved) turnosPropios.add(chat);
+    if (chat && approved && get().confirmations[id]?.mode !== "pending") turnosPropios.add(chat);
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
     // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
     socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
@@ -943,11 +950,13 @@ async function releerChat(set: SetState, get: () => AgentStreamState, id: string
     lectura = { vivos, pedido };
     activo = turnoVivo && !turnosCortados.has(id);
     if (!activo) umbralTurno = null;
+    const guardadas = aparte.entries.filter((e) => !(e.kind === "text" && e.agent === USER_AGENT && esAvisoInterno(e.content)));
+    const burbujas = aparte.messages.filter((m) => !(m.role === "user" && esAvisoInterno(m.content)));
     set((s) => {
-      const entries = fusionarEntradas(s.entries, aparte.entries);
+      const entries = fusionarEntradas(s.entries, guardadas);
       return {
         entries,
-        messages: entries === s.entries ? s.messages : aparte.messages,
+        messages: entries === s.entries ? s.messages : burbujas,
         confirmations: { ...aparte.confirmations, ...s.confirmations },
         verdicts: { ...aparte.verdicts, ...s.verdicts },
       };
@@ -975,10 +984,30 @@ async function releerChat(set: SetState, get: () => AgentStreamState, id: string
   sincronizarDocumentos(set, get, id);
   sincronizarConfirmaciones(set, get, id);
   sincronizarCorridas(set, get);
-  // Un backend reiniciado ha perdido la clave del proveedor (sólo vive en memoria): esta consulta la
-  // repone si falta, antes de soltar lo que esperaba.
-  if (get().queuedMessages.length > 0) await hasActiveChatService();
   flushQueue(set, get);
+  // La lectura falló con el socket ya vivo (el backend aún arrancando, un fallo puntual): se repite,
+  // porque lo que falta en pantalla no va a llegar por otro lado.
+  if (lectura) lecturasFallidas = 0;
+  else if (++lecturasFallidas < MAX_LECTURAS_FALLIDAS) {
+    setTimeout(() => {
+      if (get().connected && get().sessionId === id && !get().loadingSession && releyendo === null) {
+        void releerChat(set, get, id);
+      }
+    }, esperaReconexion(lecturasFallidas));
+  }
+}
+
+/**
+ * ¿Puede salir ahora lo que el usuario acaba de escribir? Lo preguntan los dos compositores antes de
+ * vaciarse. Sin conexión no hay a quién preguntar por el proveedor: con un chat abierto el mensaje
+ * espera en su cola; sin él no hay dónde dejarlo, así que se dice y el texto se queda escrito.
+ */
+export async function comprobarEnvio(): Promise<"listo" | "sin-proveedor" | "sin-conexion"> {
+  const { connected, sessionId } = useAgentStream.getState();
+  if (connected) return (await hasActiveChatService()) ? "listo" : "sin-proveedor";
+  if (sessionId) return "listo";
+  reduce(useAgentStream.setState, useAgentStream.getState, { type: "error", content: SIN_CHAT }, true);
+  return "sin-conexion";
 }
 
 // ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──
@@ -1063,7 +1092,7 @@ async function crearChatDelEnvio(
         {
           kind: "error",
           id: nanoid(),
-          message: "No se pudo crear el chat. Revisa la conexión con el backend.",
+          message: SIN_CHAT,
           ts: Date.now(),
         },
       ],

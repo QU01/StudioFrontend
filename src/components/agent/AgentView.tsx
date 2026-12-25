@@ -3,12 +3,11 @@
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
 import {
-  hasActiveChatService,
   restoreProviderFromBridge,
   type ChatMessage,
   type ToolCallDisplay,
 } from "@/lib/agent-api";
-import { useAgentStream } from "@/stores/agentStream";
+import { comprobarEnvio, useAgentStream } from "@/stores/agentStream";
 import { AgentMarkdown } from "@/components/agent/AgentMarkdown";
 import {
   VisualizationArtifact,
@@ -296,12 +295,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
   const sendMessage = useCallback(() => {
     const text = inputValue.trim();
     if (!text || subiendoAdjuntos) return;
-    void hasActiveChatService().then((ok) => {
-      if (!ok) {
+    void comprobarEnvio().then((estado) => {
+      if (estado === "sin-proveedor") {
         agentSwitchView("ai-setup");
         onClose?.();
-        return;
       }
+      if (estado !== "listo") return;
       setInputValue("");
       // El store añade la burbuja del usuario, engancha los adjuntos listos (D-118) y
       // envía por el WS único; con un turno en curso lo encola (D-170).

@@ -4,7 +4,6 @@ import { memo, useCallback, useEffect, useRef, useState, KeyboardEvent, type Rea
 import { ArrowUp, Square, ShieldCheck, Folder, X, ChevronDown } from "lucide-react";
 import {
   fetchAgentTopology,
-  hasActiveChatService,
   type AgentTopology,
   type AgentVerdict,
   type AttachmentRef,
@@ -13,7 +12,7 @@ import { agentSwitchView } from "@/lib/agent-events";
 import type { TaskNoticeEntry, TaskStreamEntry } from "@/lib/agentTasks";
 import type { HitlStreamEntry, PlanConfirmStreamEntry } from "@/lib/pendingConfirmations";
 import type { DocumentRequest } from "@/lib/documentRequests";
-import { useAgentStream } from "@/stores/agentStream";
+import { comprobarEnvio, useAgentStream } from "@/stores/agentStream";
 import { useAgentSessions } from "@/stores/agentSessions";
 import { useT } from "@/lib/i18n";
 import { goToCard, type CardTarget } from "@/lib/attention";
@@ -243,12 +242,12 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
   /** `true` si el mensaje salió (o quedó en cola): el Composer se vacía sólo entonces. */
   const enviarTexto = useCallback(
     async (texto: string): Promise<boolean> => {
-      // Sin conexión no hay a quién preguntarle: el store deja el mensaje en la cola visible.
-      if (useAgentStream.getState().connected && !(await hasActiveChatService())) {
+      const estado = await comprobarEnvio();
+      if (estado === "sin-proveedor") {
         if (onNavigate) onNavigate("ai-setup");
         else agentSwitchView("ai-setup");
-        return false;
       }
+      if (estado !== "listo") return false;
       // Antes de enviar: el primer mensaje pasa del inicio al chat y monta otro Composer.
       guardarBorrador("");
       // Con un turno en curso el store lo ENCOLA (D-170) y saldrá solo al terminar.

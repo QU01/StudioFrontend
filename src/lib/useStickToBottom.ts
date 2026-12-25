@@ -33,9 +33,15 @@ export function useStickToBottom<T extends HTMLElement>(content: unknown, repinK
     pinned.current = true;
   }, [repinKey]);
 
+  // Una vez por fotograma y no por cambio: leer `scrollHeight` obliga a maquetar el contenedor
+  // entero en ese instante, y con varios eventos por fotograma se repetía para nada.
   useEffect(() => {
-    const el = ref.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+    if (!pinned.current) return;
+    const frame = requestAnimationFrame(() => {
+      const el = ref.current;
+      if (el && pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [content, repinKey]);
 
   return { ref, onScroll };

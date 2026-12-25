@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
+import { memo, useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
 import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
 import {
   restoreProviderFromBridge,
@@ -123,7 +123,9 @@ function ToolCallCard({ tc }: { tc: ToolCallDisplay }) {
   );
 }
 
-function UserBubble({ msg }: { msg: ChatMessage }) {
+// Memoizadas: el reductor conserva el objeto de cada mensaje y sólo cambia el último, así que un
+// fragmento de texto repinta una burbuja y no la conversación entera.
+const UserBubble = memo(function UserBubble({ msg }: { msg: ChatMessage }) {
   return (
     <div className="flex justify-end gap-2 items-start">
       <div
@@ -144,9 +146,9 @@ function UserBubble({ msg }: { msg: ChatMessage }) {
       </div>
     </div>
   );
-}
+});
 
-function AssistantBubble({ msg, isStreaming }: { msg: ChatMessage; isStreaming?: boolean }) {
+const AssistantBubble = memo(function AssistantBubble({ msg, isStreaming }: { msg: ChatMessage; isStreaming?: boolean }) {
   return (
     <div className="flex gap-2 items-start">
       <div
@@ -192,7 +194,7 @@ function AssistantBubble({ msg, isStreaming }: { msg: ChatMessage; isStreaming?:
       </div>
     </div>
   );
-}
+});
 
 function WelcomeCard() {
   return (

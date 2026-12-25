@@ -4,6 +4,7 @@ import {
   createAgentWebSocket,
   getAgentSession,
   type AgentEvent,
+  type SessionHistory,
   type AgentVerdict,
   type AgentWebSocket,
   type AttachmentRef,
@@ -55,6 +56,8 @@ import { useAgentSessions } from "@/stores/agentSessions";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 import { applySubagentEvent } from "@/lib/subagentEvents";
+import { descartarYaVistos, fusionarEntradas } from "@/lib/chatResync";
+import { getDesignRun } from "@/lib/designers";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
 // en runtime aunque AgentPage importe este store). Es el mismo patrón que ya usan
 // OperationsStream/TopologyGraph/AgentCards para StreamEntry.
@@ -102,6 +105,22 @@ let eventosDuranteCarga: AgentEvent[] = [];
  * olvida con su `done`, al enviar otro mensaje y al cambiar de chat.
  */
 let umbralTurno: { sessionId: string; seq: number } | null = null;
+
+/**
+ * Chat que se está releyendo tras un corte (`releerChat`); sus eventos en vivo esperan en
+ * `eventosDuranteCarga` igual que al abrirlo. `clear()` abandona la relectura.
+ */
+let releyendo: string | null = null;
+/** Llegó otro aviso de hueco durante la relectura: hay que repetirla. */
+let releerOtraVez = false;
+
+/** Chats con un turno salido por el socket vigente, y los que lo tenían cuando se cayó. */
+const turnosPropios = new Set<string>();
+/**
+ * El backend corta con la conexión los turnos que nacieron de ella: su `done` ya no llegará, así
+ * que no pueden volver a bloquear el compositor aunque aún figuren activos al reconectar.
+ */
+const turnosCortados = new Set<string>();
 
 /** Generación de login con la que se abrió el socket vigente (null = sin socket). */
 let generacionSocket: string | null = null;
@@ -477,6 +496,10 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
           return;
         }
         reduce(set, get, event);
+        // El servidor descartó eventos de este chat (cola llena): se relee lo que falte.
+        if (event.resync && event.session_id && event.session_id === get().sessionId && !get().loadingSession) {
+          void releerChat(set, get, event.session_id);
+        }
       },
       // Socket caído → el turno DEJA de estar en curso para esta vista. No es un matiz:
       // `isStreaming` bloquea el compositor, así que un turno que se cortó (el backend se
@@ -487,13 +510,15 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
         set(connected ? { connected } : { connected, isStreaming: false });
         if (!connected) {
           cayo = true;
+          for (const id of turnosPropios) turnosCortados.add(id);
+          turnosPropios.clear();
           return;
         }
-        // Reconexión: el `task_update` del cierre (`interrupted · shutdown` cuando el backend se
-        // reinicia) se publicó con el socket ya caído y no llegó; sin releer el registro la
-        // tarjeta seguía en «running» para siempre.
+        // Reconexión: lo publicado con el socket caído no llegó ni llegará. Se relee el chat y,
+        // con lo que falte ya en pantalla, sale lo que se escribió sin conexión.
         const id = get().sessionId;
-        if (cayo && id && !get().loadingSession) sincronizarTareas(set, get, id);
+        if (cayo && id && !get().loadingSession) void releerChat(set, get, id);
+        else flushQueue(set, get);
         cayo = false;
       },
     );
@@ -564,7 +589,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // Turno en curso → a la cola (D-170). El backend rechaza dos turnos solapados en
     // el mismo chat; en vez de bloquear el compositor, el mensaje espera y sale solo.
     // Los adjuntos listos se van CON él: la barra queda libre para el siguiente.
-    if (get().isStreaming) {
+    // Sin conexión también espera: el socket descartaba el mensaje a los 5 s sin decirlo.
+    if (get().isStreaming || !get().connected || releyendo === chat) {
       set((s) => ({
         queuedMessages: [
           ...s.queuedMessages,
@@ -605,6 +631,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   sendConfirmation: (id, approved, payload) => {
     // Un socket de otra cuenta no responde confirmaciones de la identidad anterior.
     if (generacionSocket !== null && generacionSocket !== getAuthGeneration()) return;
+    const chat = get().sessionId;
+    if (chat && approved) turnosPropios.add(chat);
     // El session_id viaja SIEMPRE: sin él el resume reanuda la tool pausada en la
     // sesión equivocada (Pitfall 8). Si hubo un turno, hay chat (D-163).
     socket?.sendConfirmation(id, approved, payload, get().sessionId ?? undefined);
@@ -659,6 +687,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     get().clear();
     set({ sessionId: id, loadingSession: true });
 
+    const pedido = Date.now();
     const history = await getAgentSession(id);
 
     // El usuario pudo alternar otra vez mientras el fetch volaba: sin este guard el
@@ -668,30 +697,8 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
 
     // getAgentSession degrada a null por contrato (404, red, JSON inválido): un chat
     // sin historial legible se abre VACÍO, no rompe el cockpit.
-    if (history) {
-      for (const raw of history.entries) {
-        if (isAgentEvent(raw)) reduce(set, get, raw, true);
-      }
-    }
+    const { turnoVivo, vivos } = proyectarHistorial(set, get, id, history);
     if (descartados > 0) avisarEnvioCancelado(set, "chat");
-
-    // Turno en curso: Claude Code, Codex y Devin sólo escriben el turno en el historial al
-    // cerrarlo, así que lo emitido hasta ahora (y el mensaje del usuario) viene en `live_turn`.
-    // Sin esto, volver a un chat a mitad de turno lo mostraba vacío, con el compositor libre y
-    // sin botón de parar, y el backend rechazaba el siguiente mensaje por el turno vivo.
-    const vivo = history?.turn_active ? history.live_turn : null;
-    let turnoVivo = Boolean(history?.turn_active);
-    if (vivo) {
-      if (vivo.user_message) {
-        reduce(set, get, { type: "text_chunk", agent: USER_AUTHOR, content: vivo.user_message }, true);
-      }
-      for (const raw of vivo.events) {
-        if (!isAgentEvent(raw)) continue;
-        reduce(set, get, raw, true);
-        if (raw.type === "done") turnoVivo = false; // terminó mientras volaba el fetch
-      }
-      umbralTurno = turnoVivo ? { sessionId: id, seq: vivo.next_seq } : null;
-    }
 
     // El historial no tiene por qué cerrar con `done` (`_adapt_event` no lo emite: lo
     // añade `stream_events` al cerrar el turno). Sin sellar aquí, el input quedaría
@@ -700,46 +707,15 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     set({ loadingSession: false, isStreaming: turnoVivo, activeTool: null });
     // Desde aquí el backend reenvía a esta conexión los eventos del chat que no nacen de ella.
     socket?.sendWatch(id);
-    const pendientes = eventosDuranteCarga.filter((e) => e.session_id === id);
-    eventosDuranteCarga = [];
-    for (const ev of pendientes) reduce(set, get, ev);
+    aplicarEsperados(set, get, id, history ? { vivos, pedido } : null);
 
     // Tarjetas de tarea (D-184): se reconstruyen desde el REGISTRO de tareas del backend, no
     // desde el replay del WS — el historial de ADK no las contiene y una tarea sigue viva
     // aunque su turno terminara.
     sincronizarTareas(set, get, id);
 
-    // Documentos pedidos (11-39 · D-192): el replay dejó cada tarjeta con la salida de la tool
-    // (todo `pendiente`); el backend dice qué llegó de verdad, y además conoce las solicitudes de
-    // tareas en segundo plano, cuyo `tool_end` no está en el historial del chat. Mismo guard.
-    void listDocumentRequests(id).then((requests) => {
-      if (get().sessionId !== id || requests.length === 0) return;
-      set((s) => ({
-        entries: syncDocsTaskEnded(reconcileDocumentRequests(s.entries, requests), s.tasks),
-      }));
-    });
-
-    // Confirmaciones (D-187, S7.3): el replay dejó cada tarjeta del historial en `legacy` (sin
-    // botones). El REGISTRO de la sesión dice cuáles siguen vivas: sólo esas recuperan los
-    // botones; las decididas o caducadas se colapsan con su estado real, y las ausentes siguen
-    // `legacy` — nunca un botón que no puede funcionar (T-11-22-01). Mismo guard de chat.
-    void listSessionConfirmations(id).then((registro) => {
-      if (get().sessionId !== id || registro.length === 0) return;
-      set((s) => {
-        const r = reconcileConfirmations(
-          s.entries,
-          registro.filter((c) => c.session_id === id),
-          s.confirmations,
-        );
-        // Una `foreground` que sigue `pending` en el registro tiene una tool esperando en el
-        // backend: es la confirmación en primer plano del chat (bloquea la cola, C-16).
-        return {
-          entries: r.entries,
-          confirmations: r.confirmations,
-          pendingConfirmation: s.pendingConfirmation ?? foregroundPending(r.entries, r.confirmations),
-        };
-      });
-    });
+    sincronizarDocumentos(set, get, id);
+    sincronizarConfirmaciones(set, get, id);
   },
 
   upsertTask: (snapshot) => {
@@ -756,6 +732,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
   clear: () => {
     seleccionChat++;
     eventosDuranteCarga = [];
+    releyendo = null;
     umbralTurno = null;
     set({
       entries: [],
@@ -816,6 +793,188 @@ function sincronizarTareas(set: SetState, get: () => AgentStreamState, id: strin
       return { ...r, entries: syncDocsTaskEnded(r.entries as StreamEntry[], r.tasks) };
     });
   });
+}
+
+/**
+ * Documentos pedidos (11-39 · D-192): el replay dejó cada tarjeta con la salida de la tool (todo
+ * `pendiente`); el backend dice qué llegó de verdad, y además conoce las solicitudes de tareas en
+ * segundo plano, cuyo `tool_end` no está en el historial del chat. Mismo guard.
+ */
+function sincronizarDocumentos(set: SetState, get: () => AgentStreamState, id: string): void {
+  void listDocumentRequests(id).then((requests) => {
+    if (get().sessionId !== id || requests.length === 0) return;
+    set((s) => ({
+      entries: syncDocsTaskEnded(reconcileDocumentRequests(s.entries, requests), s.tasks),
+    }));
+  });
+}
+
+/**
+ * Confirmaciones (D-187, S7.3): el replay dejó cada tarjeta del historial en `legacy` (sin
+ * botones). El REGISTRO de la sesión dice cuáles siguen vivas: sólo esas recuperan los botones; las
+ * decididas o caducadas se colapsan con su estado real, y las ausentes siguen `legacy` — nunca un
+ * botón que no puede funcionar (T-11-22-01). Mismo guard de chat.
+ */
+function sincronizarConfirmaciones(set: SetState, get: () => AgentStreamState, id: string): void {
+  void listSessionConfirmations(id).then((registro) => {
+    if (get().sessionId !== id || registro.length === 0) return;
+    set((s) => {
+      const r = reconcileConfirmations(
+        s.entries,
+        registro.filter((c) => c.session_id === id),
+        s.confirmations,
+      );
+      // La que estaba en primer plano pudo decidirse o caducar con el socket caído.
+      const pc = s.pendingConfirmation;
+      const estado = pc?.status === "pending" ? r.confirmations[pc.id]?.status : undefined;
+      const vigente =
+        pc && (estado === "approved" || estado === "denied" || estado === "expired")
+          ? { ...pc, status: estado === "denied" ? ("rejected" as const) : estado }
+          : pc;
+      // Una `foreground` que sigue `pending` en el registro tiene una tool esperando en el
+      // backend: es la confirmación en primer plano del chat (bloquea la cola, C-16).
+      return {
+        entries: r.entries,
+        confirmations: r.confirmations,
+        pendingConfirmation: vigente ?? foregroundPending(r.entries, r.confirmations),
+      };
+    });
+  });
+}
+
+/**
+ * Corridas que en pantalla seguían en marcha. Si el backend se reinició ya no hay poller que cuente
+ * su final: se pregunta por él. Las que siguen vivas las vuelve a contar el servidor (`watch`).
+ */
+function sincronizarCorridas(set: SetState, get: () => AgentStreamState): void {
+  for (const runId of Object.keys(get().activeRuns)) {
+    void getDesignRun(runId).then((run) => {
+      if (!run || !get().activeRuns[runId]) return;
+      const estado: string = run.status;
+      const status = estado === "interrupted" ? "stopped" : estado; // el backend murió con ella
+      if (!TERMINAL_RUN_STATUSES.has(status)) return;
+      reduce(set, get, {
+        type: "run_progress",
+        run_id: runId,
+        status,
+        progress: (run.progress ?? {}) as Record<string, unknown>,
+      });
+    });
+  }
+}
+
+/**
+ * Pinta el historial y, si hay un turno en curso, lo que lleva emitido. Claude Code, Codex y Devin
+ * sólo escriben el turno en el historial al cerrarlo, así que lo emitido hasta ahora (y el mensaje
+ * del usuario) viene en `live_turn`. Sin esto, volver a un chat a mitad de turno lo mostraba vacío,
+ * con el compositor libre y sin botón de parar, y el backend rechazaba el siguiente mensaje.
+ */
+function proyectarHistorial(
+  set: SetState,
+  get: () => AgentStreamState,
+  id: string,
+  history: SessionHistory | null,
+): { turnoVivo: boolean; vivos: AgentEvent[] | null } {
+  for (const raw of history?.entries ?? []) {
+    if (isAgentEvent(raw)) reduce(set, get, raw, true);
+  }
+  const vivo = history?.turn_active ? history.live_turn : null;
+  let turnoVivo = Boolean(history?.turn_active);
+  if (!vivo) return { turnoVivo, vivos: null };
+  if (vivo.user_message) {
+    reduce(set, get, { type: "text_chunk", agent: USER_AUTHOR, content: vivo.user_message }, true);
+  }
+  const vivos = vivo.events.filter(isAgentEvent);
+  for (const raw of vivos) {
+    reduce(set, get, raw, true);
+    if (raw.type === "done") turnoVivo = false; // terminó mientras volaba el fetch
+  }
+  umbralTurno = turnoVivo ? { sessionId: id, seq: vivo.next_seq } : null;
+  return { turnoVivo, vivos };
+}
+
+/** Aplica los eventos que esperaban a la lectura del chat, sin los que ya venían en ella. */
+function aplicarEsperados(
+  set: SetState,
+  get: () => AgentStreamState,
+  id: string,
+  lectura: { vivos: AgentEvent[] | null; pedido: number } | null,
+): void {
+  const esperados = eventosDuranteCarga.filter((e) => e.session_id === id);
+  eventosDuranteCarga = [];
+  const nuevos = lectura ? descartarYaVistos(esperados, lectura.vivos, lectura.pedido) : esperados;
+  for (const ev of nuevos) reduce(set, get, ev);
+}
+
+/**
+ * Pone al día el chat abierto tras un hueco: reconexión del socket o eventos que el servidor
+ * descartó. Relee el historial en un estado aparte y añade sólo lo que falta en pantalla, así que no
+ * parpadea, no pierde la cola ni los adjuntos y, si no faltaba nada, no repinta. Con la lectura
+ * fallida se queda lo que había: nunca se vacía un chat por un fallo de red.
+ */
+async function releerChat(set: SetState, get: () => AgentStreamState, id: string): Promise<void> {
+  if (releyendo === id) {
+    releerOtraVez = true;
+    return;
+  }
+  releyendo = id;
+  eventosDuranteCarga = [];
+  let lectura: { vivos: AgentEvent[] | null; pedido: number } | null = null;
+  let activo = false;
+  do {
+    releerOtraVez = false;
+    const pedido = Date.now();
+    const history = await getAgentSession(id);
+    if (releyendo !== id || get().sessionId !== id) {
+      if (releyendo === id) releyendo = null;
+      return;
+    }
+    if (!history) continue;
+    let aparte: AgentStreamState = { ...get(), entries: [], messages: [], confirmations: {}, verdicts: {}, agentStates: {} };
+    const { turnoVivo, vivos } = proyectarHistorial(
+      (p) => {
+        aparte = { ...aparte, ...(typeof p === "function" ? p(aparte) : p) };
+      },
+      () => aparte,
+      id,
+      history,
+    );
+    lectura = { vivos, pedido };
+    activo = turnoVivo && !turnosCortados.has(id);
+    if (!activo) umbralTurno = null;
+    set((s) => {
+      const entries = fusionarEntradas(s.entries, aparte.entries);
+      return {
+        entries,
+        messages: entries === s.entries ? s.messages : aparte.messages,
+        confirmations: { ...aparte.confirmations, ...s.confirmations },
+        verdicts: { ...aparte.verdicts, ...s.verdicts },
+      };
+    });
+  } while (releerOtraVez);
+  releyendo = null;
+  turnosCortados.delete(id);
+
+  if (activo) set({ isStreaming: true });
+  else if (lectura) {
+    // Sin turno en el backend nada sigue corriendo: se cierra como lo habría cerrado su `done`.
+    reduce(set, get, { type: "done", session_id: id }, true);
+    if (!Object.values(get().confirmations).some((c) => c.status === "pending")) {
+      set((s) => ({
+        entries: s.entries.map((e) =>
+          e.kind === "tool" && e.status === "running" && !e.taskId
+            ? { ...e, status: "error" as const, output: "interrumpida: se perdió la conexión con el backend" }
+            : e,
+        ),
+      }));
+    }
+  }
+  aplicarEsperados(set, get, id, lectura);
+  sincronizarTareas(set, get, id);
+  sincronizarDocumentos(set, get, id);
+  sincronizarConfirmaciones(set, get, id);
+  sincronizarCorridas(set, get);
+  flushQueue(set, get);
 }
 
 // ── Envío real de un mensaje (compartido por sendMessage y por la cola, D-170) ──
@@ -937,6 +1096,8 @@ function alCambiarCuenta(set: SetState, get: () => AgentStreamState): void {
   socket = null;
   generacionSocket = null;
   creandoSesion = null;
+  turnosPropios.clear();
+  turnosCortados.clear();
   for (const id of Object.keys(get().confirmations)) clearAttention(id);
   get().clear();
   set({ connected: false, sessionId: null, loadingSession: false });
@@ -994,6 +1155,7 @@ function dispatchMessage(set: SetState, get: () => AgentStreamState, envio: Envi
     // Turno enviado → la barra se vacía (los ficheros ya viven en el workspace).
     pendingAttachments: [],
   }));
+  turnosPropios.add(envio.sessionId);
   socket?.send(text, messages, opciones);
   return true;
 }
@@ -1032,8 +1194,8 @@ function foregroundPending(
  * `set` del reductor.
  */
 function flushQueue(set: SetState, get: () => AgentStreamState): void {
-  const { queuedMessages, pendingConfirmation, isStreaming } = get();
-  if (isStreaming || queuedMessages.length === 0) return;
+  const { queuedMessages, pendingConfirmation, isStreaming, connected } = get();
+  if (isStreaming || !connected || releyendo !== null || queuedMessages.length === 0) return;
   if (pendingConfirmation?.status === "pending") return;
   const [siguiente, ...resto] = queuedMessages;
   set({ queuedMessages: resto });
@@ -1142,6 +1304,8 @@ function reduce(
   event: AgentEvent,
   replay = false,
 ): void {
+  if (!replay && event.type === "done" && event.session_id) turnosPropios.delete(event.session_id);
+
   if (
     !replay &&
     event.session_id &&
@@ -1155,8 +1319,13 @@ function reduce(
     return;
   }
 
-  // Turno de ESTE chat mientras `switchSession` lee su historial: se aplica al terminar.
-  if (!replay && EVENTOS_DEL_TURNO.has(event.type) && event.session_id && get().loadingSession) {
+  // Turno de ESTE chat mientras `switchSession` o `releerChat` leen su historial: se aplica al terminar.
+  if (
+    !replay &&
+    EVENTOS_DEL_TURNO.has(event.type) &&
+    event.session_id &&
+    (get().loadingSession || releyendo === event.session_id)
+  ) {
     eventosDuranteCarga.push(event);
     return;
   }

@@ -57,7 +57,7 @@ import { useAgentSessions } from "@/stores/agentSessions";
 import { agentSwitchView, dispatchAgentEvent } from "@/lib/agent-events";
 import { dispatchCanvasEvent } from "@/lib/agent-canvas-bridge";
 import { applySubagentEvent } from "@/lib/subagentEvents";
-import { descartarYaVistos, esAvisoInterno, esperaReconexion, fusionarEntradas } from "@/lib/chatResync";
+import { descartarYaVistos, esAvisoInterno, esperaReconexion, fusionarEntradas, type Lectura } from "@/lib/chatResync";
 import { getDesignRun } from "@/lib/designers";
 // Tipos del cockpit — import SÓLO de tipos (se borra en compilación: no hay ciclo
 // en runtime aunque AgentPage importe este store). Es el mismo patrón que ya usan
@@ -596,8 +596,9 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     // Turno en curso → a la cola (D-170). El backend rechaza dos turnos solapados en
     // el mismo chat; en vez de bloquear el compositor, el mensaje espera y sale solo.
     // Los adjuntos listos se van CON él: la barra queda libre para el siguiente.
-    // Sin conexión también espera: el socket descartaba el mensaje a los 5 s sin decirlo.
-    if (get().isStreaming || !get().connected || releyendo === chat) {
+    // Sin conexión también espera: el socket descartaba el mensaje a los 5 s sin decirlo. Y mientras
+    // se lee el chat: lo que llegue entretanto se compara con esa lectura.
+    if (get().isStreaming || !get().connected || get().loadingSession || releyendo === chat) {
       set((s) => ({
         queuedMessages: [
           ...s.queuedMessages,
@@ -715,7 +716,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
     set({ loadingSession: false, isStreaming: turnoVivo, activeTool: null });
     // Desde aquí el backend reenvía a esta conexión los eventos del chat que no nacen de ella.
     socket?.sendWatch(id);
-    aplicarEsperados(set, get, id, history ? { vivos, pedido } : null);
+    aplicarEsperados(set, get, id, history ? { vivos, turnoVivo, pedido } : null);
 
     // Tarjetas de tarea (D-184): se reconstruyen desde el REGISTRO de tareas del backend, no
     // desde el replay del WS — el historial de ADK no las contiene y una tarea sigue viva
@@ -724,6 +725,7 @@ export const useAgentStream = create<AgentStreamState>((set, get) => ({
 
     sincronizarDocumentos(set, get, id);
     sincronizarConfirmaciones(set, get, id);
+    flushQueue(set, get);
   },
 
   upsertTask: (snapshot) => {
@@ -906,11 +908,11 @@ function aplicarEsperados(
   set: SetState,
   get: () => AgentStreamState,
   id: string,
-  lectura: { vivos: AgentEvent[] | null; pedido: number } | null,
+  lectura: Lectura | null,
 ): void {
   const esperados = eventosDuranteCarga.filter((e) => e.session_id === id);
   eventosDuranteCarga = [];
-  const nuevos = lectura ? descartarYaVistos(esperados, lectura.vivos, lectura.pedido) : esperados;
+  const nuevos = lectura ? descartarYaVistos(esperados, lectura) : esperados;
   for (const ev of nuevos) reduce(set, get, ev);
 }
 
@@ -927,7 +929,7 @@ async function releerChat(set: SetState, get: () => AgentStreamState, id: string
   }
   releyendo = id;
   eventosDuranteCarga = [];
-  let lectura: { vivos: AgentEvent[] | null; pedido: number } | null = null;
+  let lectura: Lectura | null = null;
   let activo = false;
   do {
     releerOtraVez = false;
@@ -947,7 +949,7 @@ async function releerChat(set: SetState, get: () => AgentStreamState, id: string
       id,
       history,
     );
-    lectura = { vivos, pedido };
+    lectura = { vivos, turnoVivo, pedido };
     activo = turnoVivo && !turnosCortados.has(id);
     if (!activo) umbralTurno = null;
     const guardadas = aparte.entries.filter((e) => !(e.kind === "text" && e.agent === USER_AGENT && esAvisoInterno(e.content)));
@@ -1230,8 +1232,8 @@ let saliendoDeLaCola = false;
  * `set` del reductor.
  */
 function flushQueue(set: SetState, get: () => AgentStreamState): void {
-  const { queuedMessages, pendingConfirmation, isStreaming, connected } = get();
-  if (isStreaming || !connected || releyendo !== null || queuedMessages.length === 0) return;
+  const { queuedMessages, pendingConfirmation, isStreaming, connected, loadingSession } = get();
+  if (isStreaming || !connected || loadingSession || releyendo !== null || queuedMessages.length === 0) return;
   if (pendingConfirmation?.status === "pending") return;
   // Uno en camino basta: `isStreaming` no sube hasta que sale, y dos avisos en el mismo tick (el
   // `done` que esperaba a una relectura y el fin de ésta) abrirían dos turnos a la vez.

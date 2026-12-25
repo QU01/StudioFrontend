@@ -184,11 +184,11 @@ const ver = (es: StreamEntry[]) =>
 {
   const ev = (content: string, ts?: number, turn_seq?: number): AgentEvent => ({ type: "text_chunk", agent: "quo", content, ts, turn_seq }) as AgentEvent;
   const cont = (es: AgentEvent[]) => es.map((e) => e.content).join("");
-  check("2 descarta lo publicado antes de la lectura", cont(descartarYaVistos([ev("a", 1), ev("b", 3)], null, 2000)) === "b");
-  check("2 descarta el solape con el turno vivo", cont(descartarYaVistos([ev("b", 9), ev("c", 9), ev("d", 9)], [ev("a"), ev("b"), ev("c")], 0)) === "d");
-  check("2 los numerados los filtra el reductor", descartarYaVistos([ev("a", undefined, 0)], [ev("a")], 0).length === 1);
+  check("2 descarta lo publicado antes de la lectura", cont(descartarYaVistos([ev("a", 1), ev("b", 3)], { vivos: null, turnoVivo: false, pedido: 2000 })) === "b");
+  check("2 descarta el solape con el turno vivo", cont(descartarYaVistos([ev("b", 9), ev("c", 9), ev("d", 9)], { vivos: [ev("a"), ev("b"), ev("c")], turnoVivo: true, pedido: 0 })) === "d");
+  check("2 los numerados los filtra el reductor", descartarYaVistos([ev("a", undefined, 0)], { vivos: [ev("a")], turnoVivo: true, pedido: 0 }).length === 1);
   const err = { type: "error", content: "x", ts: 1 } as AgentEvent;
-  check("2 un error no está en el historial: no se pierde", descartarYaVistos([err], null, 2000).length === 1);
+  check("2 un error no está en el historial: no se pierde", descartarYaVistos([err], { vivos: null, turnoVivo: false, pedido: 2000 }).length === 1);
   const topes = [0, 1, 2, 3, 4, 50].map((i) => [esperaReconexion(i, () => 0), esperaReconexion(i, () => 1)]);
   check("2 espera exponencial con jitter y tope de 10 s", JSON.stringify(topes) === "[[500,1000],[1000,2000],[2000,4000],[4000,8000],[5000,10000],[5000,10000]]", topes);
   check("2 token caducado", tokenCaducado(jwt(-5)) && !tokenCaducado(jwt(60)) && !tokenCaducado("raro"));
@@ -332,6 +332,32 @@ check("3 chat abierto", textos() === "uno|dos", textos());
   check("6b y el otro al cerrar su turno", salidos().at(-1) === "tercero" && S().queuedMessages.length === 0);
   ultimo().emitir({ type: "done", session_id: "A" });
   backend.historial.A!.push(U("primero"), U("segundo"), U("tercero"));
+}
+
+// ── 6d · el turno propio acaba entre la petición y la lectura ─────────────────────────────
+{
+  await S().sendMessage("corto");
+  const antes = [...backend.historial.A!];
+  backend.historial.A = [...antes, U("corto"), Q("respuesta corta")]; // la lectura ya lo trae entero
+  backend.durante = () => {
+    backend.durante = null;
+    ultimo().emitir({ ...Q("respuesta corta"), session_id: "A", turn_seq: 0 });
+    ultimo().emitir({ type: "done", session_id: "A", turn_seq: 1 });
+  };
+  ultimo().emitir({ type: "session_mode", mode: "production", session_id: "A", resync: true });
+  await asentar();
+  check("6d su respuesta no sale dos veces", textos().split("respuesta corta").length === 2 && !S().isStreaming, textos().slice(-60));
+}
+
+// ── 6e · escribir mientras el chat se está abriendo ──────────────────────────────────────
+{
+  const abriendo = S().switchSession("B");
+  const modo = await S().sendMessage("con prisa");
+  await abriendo;
+  await asentar();
+  check("6e espera a que cargue y sale después", modo === "queued" && textos() === "chat b|con prisa" && S().isStreaming, textos());
+  ultimo().emitir({ type: "done", session_id: "B" });
+  await S().switchSession("A");
 }
 
 // ── 6c · sin conexión y sin chat ─────────────────────────────────────────────────────────

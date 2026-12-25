@@ -141,23 +141,30 @@ function mismoEvento(a: AgentEvent, b: AgentEvent): boolean {
   );
 }
 
+/** Lo que hay que saber de una lectura del chat para no repetir lo que llegó mientras tanto. */
+export interface Lectura {
+  /** Eventos de `live_turn`; `null` si no lo traía. */
+  vivos: AgentEvent[] | null;
+  /** El turno seguía en curso al leer. */
+  turnoVivo: boolean;
+  /** Cuándo se pidió (epoch ms). */
+  pedido: number;
+}
+
 /**
  * Eventos llegados mientras se releía el chat, sin los que ya venían en la lectura.
  *
- * Los del turno propio llevan `turn_seq` y los filtra el reductor. Los de un turno automático no:
- * se descartan los publicados (`ts`) antes de pedir la lectura, y del resto, los que coinciden con
- * el final de `live_turn`. `vivos` es `null` si el chat no tenía ningún turno en curso.
+ * Los del turno propio llevan `turn_seq`: con el turno aún vivo los filtra el reductor, y si la
+ * lectura ya lo encontró cerrado, lo trae entero. Los de un turno automático no lo llevan: se
+ * descartan los publicados (`ts`) antes de pedir la lectura y, del resto, los que coinciden con el
+ * final de `live_turn`.
  */
-export function descartarYaVistos(
-  eventos: AgentEvent[],
-  vivos: AgentEvent[] | null,
-  pedidoMs: number,
-): AgentEvent[] {
+export function descartarYaVistos(eventos: AgentEvent[], { vivos, turnoVivo, pedido }: Lectura): AgentEvent[] {
   const numerado = (e: AgentEvent) => typeof e.turn_seq === "number";
-  const quedan = eventos.filter(
-    (e) =>
-      numerado(e) || typeof e.ts !== "number" || e.ts * 1000 >= pedidoMs || (!vivos && !GUARDADOS.has(e.type)),
-  );
+  const quedan = eventos.filter((e) => {
+    if (numerado(e)) return turnoVivo || !GUARDADOS.has(e.type);
+    return typeof e.ts !== "number" || e.ts * 1000 >= pedido || (!vivos && !GUARDADOS.has(e.type));
+  });
   if (!vivos || quedan.some(numerado)) return quedan;
   for (let n = Math.min(quedan.length, vivos.length); n > 0; n--) {
     const final = vivos.slice(-n);

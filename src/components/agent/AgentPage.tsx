@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, Square, ShieldCheck, Folder, X, ChevronDown } from "lucide-react";
 import {
   fetchAgentTopology,
@@ -179,7 +179,6 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
   const queuedMessages = useAgentStream((s) => s.queuedMessages);
   const removeQueuedMessage = useAgentStream((s) => s.removeQueuedMessage);
   const sendConfirmation = useAgentStream((s) => s.sendConfirmation);
-  // Enviar con un adjunto a medio subir mandaría el turno SIN él.
   const subiendoAdjuntos = useAgentStream((s) =>
     s.pendingAttachments.some((a) => a.status === "uploading"),
   );
@@ -196,9 +195,15 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
   const t = useT();
 
   const streamRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [topology, setTopology] = useState<AgentTopology | null>(null);
-  const [inputValue, setInputValue] = useState("");
+  // El texto a medio escribir es estado del Composer: aquí, cada tecla repintaba el chat entero.
+  // Se guarda una copia porque el Composer se monta en dos sitios (inicio y chat) y al pasar de
+  // uno a otro no puede perder el borrador.
+  const borrador = useRef("");
+  const leerBorrador = useCallback(() => borrador.current, []);
+  const guardarBorrador = useCallback((texto: string) => {
+    borrador.current = texto;
+  }, []);
   // Pestaña activa = filtro por agente (D-126): una LENTE DE LECTURA sobre el stream, no
   // un canal. No se persiste: reabrir filtrado por un agente mudo parecería un chat vacío.
   const [agenteFiltro, setAgenteFiltro] = useState<string | null>(null);
@@ -235,28 +240,22 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
     [sendConfirmation],
   );
 
-  const sendIntent = useCallback(() => {
-    const text = inputValue.trim();
-    if (!text || subiendoAdjuntos) return;
-    void hasActiveChatService().then((ok) => {
-      if (!ok) {
+  /** `true` si el mensaje salió (o quedó en cola): el Composer se vacía sólo entonces. */
+  const enviarTexto = useCallback(
+    async (texto: string): Promise<boolean> => {
+      if (!(await hasActiveChatService())) {
         if (onNavigate) onNavigate("ai-setup");
         else agentSwitchView("ai-setup");
-        return;
+        return false;
       }
-      setInputValue("");
-      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      // Antes de enviar: el primer mensaje pasa del inicio al chat y monta otro Composer.
+      guardarBorrador("");
       // Con un turno en curso el store lo ENCOLA (D-170) y saldrá solo al terminar.
-      void sendMessage(text);
-    });
-  }, [inputValue, subiendoAdjuntos, sendMessage, onNavigate]);
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendIntent();
-    }
-  };
+      void sendMessage(texto);
+      return true;
+    },
+    [sendMessage, onNavigate, guardarBorrador],
+  );
 
   // «Ir a la tarjeta» de tareas y confirmaciones (ids DOM estables por tarjeta).
   const irATarjeta = useCallback((target: CardTarget) => {
@@ -307,17 +306,14 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
 
   const composer = (
     <Composer
-      value={inputValue}
-      onChange={setInputValue}
-      onKeyDown={handleKeyDown}
-      textareaRef={textareaRef}
+      leerBorrador={leerBorrador}
+      guardarBorrador={guardarBorrador}
       isStreaming={isStreaming}
       isResearch={isResearch}
       sessionId={sessionId}
-      disabled={!inputValue.trim() || isStreaming || subiendoAdjuntos}
       subiendo={subiendoAdjuntos}
       cede={confirmacionPendiente}
-      onSend={sendIntent}
+      onSend={enviarTexto}
       onStop={cancelTurn}
       queued={queuedMessages}
       onRemoveQueued={removeQueuedMessage}
@@ -799,33 +795,30 @@ function FichaAgente({
 }
 
 interface ComposerProps {
-  value: string;
-  onChange: (v: string) => void;
-  onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  leerBorrador: () => string;
+  guardarBorrador: (texto: string) => void;
   isStreaming: boolean;
   isResearch: boolean;
   /** Chat activo (null en uno nuevo): el interruptor «Auto» guarda ahí el modo auto. */
   sessionId: string | null;
-  disabled: boolean;
   subiendo: boolean;
   cede: boolean;
-  onSend: () => void;
+  onSend: (texto: string) => Promise<boolean>;
   onStop: () => void;
   queued: Array<{ id: string; content: string }>;
   onRemoveQueued: (id: string) => void;
 }
 
-/** Caja de texto: cola + textarea arriba; adjuntar · modo · modelo · enviar abajo. */
-function Composer({
-  value,
-  onChange,
-  onKeyDown,
-  textareaRef,
+/**
+ * Caja de texto: cola + textarea arriba; adjuntar · modo · modelo · enviar abajo.
+ * Es dueña del texto y está memoizada: ni teclear repinta el chat ni un evento la repinta a ella.
+ */
+const Composer = memo(function Composer({
+  leerBorrador,
+  guardarBorrador,
   isStreaming,
   isResearch,
   sessionId,
-  disabled,
   subiendo,
   cede,
   onSend,
@@ -834,6 +827,22 @@ function Composer({
   onRemoveQueued,
 }: ComposerProps) {
   const t = useT();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [value, setValue] = useState(leerBorrador);
+  const cambiar = (texto: string) => {
+    guardarBorrador(texto);
+    setValue(texto);
+  };
+  const enviar = () => {
+    const texto = value.trim();
+    // Enviar con un adjunto a medio subir mandaría el turno SIN él.
+    if (!texto || subiendo) return;
+    void onSend(texto).then((enviado) => {
+      if (!enviado) return;
+      cambiar("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+    });
+  };
   const above = (
     <>
       {/* D-170: mensajes en espera mientras corre el turno. */}
@@ -892,11 +901,16 @@ function Composer({
         value={value}
         rows={2}
         onChange={(e) => {
-          onChange(e.target.value);
+          cambiar(e.target.value);
           e.target.style.height = "auto";
           e.target.style.height = Math.min(e.target.scrollHeight, 180) + "px";
         }}
-        onKeyDown={onKeyDown}
+        onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            enviar();
+          }
+        }}
       />
     </>
   );
@@ -953,8 +967,8 @@ function Composer({
       ) : (
         <button
           type="button"
-          onClick={onSend}
-          disabled={disabled}
+          onClick={enviar}
+          disabled={!value.trim() || subiendo}
           aria-label={t("shell.agentView.send")}
           title={subiendo ? t("shell.agentView.waitingUploads") : undefined}
           className="hitl-focusable disabled:opacity-40 disabled:cursor-not-allowed"
@@ -978,6 +992,6 @@ function Composer({
       )}
     </AttachmentBar>
   );
-}
+});
 
 export default AgentPage;

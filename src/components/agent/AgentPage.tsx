@@ -243,7 +243,8 @@ export function AgentPage({ active, onNavigate }: AgentPageProps) {
   /** `true` si el mensaje salió (o quedó en cola): el Composer se vacía sólo entonces. */
   const enviarTexto = useCallback(
     async (texto: string): Promise<boolean> => {
-      if (!(await hasActiveChatService())) {
+      // Sin conexión no hay a quién preguntarle: el store deja el mensaje en la cola visible.
+      if (useAgentStream.getState().connected && !(await hasActiveChatService())) {
         if (onNavigate) onNavigate("ai-setup");
         else agentSwitchView("ai-setup");
         return false;

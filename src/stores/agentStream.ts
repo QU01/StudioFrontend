@@ -3,6 +3,7 @@ import {
   createAgentSession,
   createAgentWebSocket,
   getAgentSession,
+  hasActiveChatService,
   type AgentEvent,
   type SessionHistory,
   type AgentVerdict,
@@ -974,6 +975,9 @@ async function releerChat(set: SetState, get: () => AgentStreamState, id: string
   sincronizarDocumentos(set, get, id);
   sincronizarConfirmaciones(set, get, id);
   sincronizarCorridas(set, get);
+  // Un backend reiniciado ha perdido la clave del proveedor (sólo vive en memoria): esta consulta la
+  // repone si falta, antes de soltar lo que esperaba.
+  if (get().queuedMessages.length > 0) await hasActiveChatService();
   flushQueue(set, get);
 }
 
@@ -1186,6 +1190,9 @@ function foregroundPending(
   return { id, tool: e.tool, hint: e.hint, status: "pending", plan: null, payload: e.payload };
 }
 
+/** Un mensaje de la cola ya tiene su envío programado (ver `flushQueue`). */
+let saliendoDeLaCola = false;
+
 /**
  * Al cerrar un turno, despacha el siguiente mensaje en cola (D-170). Sólo si no hay una
  * confirmación HITL EN PRIMER PLANO pendiente: mientras el humano decide, un mensaje nuevo
@@ -1197,9 +1204,14 @@ function flushQueue(set: SetState, get: () => AgentStreamState): void {
   const { queuedMessages, pendingConfirmation, isStreaming, connected } = get();
   if (isStreaming || !connected || releyendo !== null || queuedMessages.length === 0) return;
   if (pendingConfirmation?.status === "pending") return;
+  // Uno en camino basta: `isStreaming` no sube hasta que sale, y dos avisos en el mismo tick (el
+  // `done` que esperaba a una relectura y el fin de ésta) abrirían dos turnos a la vez.
+  if (saliendoDeLaCola) return;
+  saliendoDeLaCola = true;
   const [siguiente, ...resto] = queuedMessages;
   set({ queuedMessages: resto });
   setTimeout(() => {
+    saliendoDeLaCola = false;
     const enviado = dispatchMessage(set, get, {
       text: siguiente.content,
       refs: siguiente.refs,

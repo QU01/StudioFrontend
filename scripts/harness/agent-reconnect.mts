@@ -43,8 +43,16 @@ const backend = {
   /** Se ejecuta con la lectura pedida y aún sin responder. */
   durante: null as null | (() => void),
 };
+let enVuelo = 0;
 g.fetch = async (input: unknown) => {
-  const url = String(input);
+  enVuelo++;
+  try {
+    return await responder(String(input));
+  } finally {
+    enVuelo--;
+  }
+};
+async function responder(url: string): Promise<Response> {
   if (url.includes("/auth/refresh/")) {
     backend.renovaciones++;
     return json({ access: jwt(3600), refresh: "r2" });
@@ -62,7 +70,7 @@ g.fetch = async (input: unknown) => {
   backend.durante?.();
   await pausa(5);
   return cuerpo ? json(cuerpo) : json({}, 503);
-};
+}
 
 function jwt(segundos: number): string {
   const b = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -179,16 +187,23 @@ const ver = (es: StreamEntry[]) =>
 // ── 3 · corte y reconexión con el store real ─────────────────────────────────────────────
 const textos = () => S().entries.map((e) => ("content" in e ? e.content : e.kind)).join("|");
 const watches = (ws: FakeWebSocket) => ws.enviados.filter((m) => m.type === "watch").map((m) => m.session_id);
+/** Espera a que haya socket y ninguna petición pendiente (y no un tiempo fijo: la CPU puede ir cargada). */
+async function asentar() {
+  for (let i = 0, quieto = 0; i < 1000 && quieto < 4; i++) {
+    await pausa(5);
+    quieto = enVuelo === 0 && S().connected && ultimo().readyState === 1 ? quieto + 1 : 0;
+  }
+}
 async function reconexion() {
   ultimo().cortar();
-  await pausa(60);
+  await asentar();
 }
 const U = (content: string): Json => ({ type: "text_chunk", agent: "user", content });
 const Q = (content: string): Json => ({ type: "text_chunk", agent: "quo", content });
 
 S().connect();
 S().connect();
-await pausa();
+await asentar();
 check("3 connect() repetido abre un solo socket", FakeWebSocket.todos.length === 1);
 backend.historial.B = [U("chat b")];
 backend.historial.A = [U("uno"), Q("dos")];
@@ -270,13 +285,36 @@ check("3 chat abierto", textos() === "uno|dos", textos());
   backend.historial.A!.push(U("escrito sin red"));
 }
 
+// ── 6b · el turno acaba mientras se relee, con dos mensajes esperando ────────────────────
+{
+  await S().sendMessage("primero");
+  await S().sendMessage("segundo");
+  await S().sendMessage("tercero");
+  check("6b dos en la cola", S().isStreaming && S().queuedMessages.length === 2);
+  const salidos = () => ultimo().enviados.filter((m) => m.type === "message").map((m) => m.content);
+  backend.vivo.A = { user_message: "primero", events: [], next_seq: 0 };
+  backend.durante = () => {
+    backend.durante = null;
+    ultimo().emitir({ type: "done", session_id: "A", turn_seq: 0 });
+  };
+  ultimo().emitir({ type: "session_mode", mode: "production", session_id: "A", resync: true });
+  await asentar();
+  check("6b sale uno, no los dos a la vez", salidos().at(-1) === "segundo" && S().queuedMessages.length === 1 && S().isStreaming, salidos());
+  backend.vivo.A = undefined;
+  ultimo().emitir({ type: "done", session_id: "A" });
+  await asentar();
+  check("6b y el otro al cerrar su turno", salidos().at(-1) === "tercero" && S().queuedMessages.length === 0);
+  ultimo().emitir({ type: "done", session_id: "A" });
+  backend.historial.A!.push(U("primero"), U("segundo"), U("tercero"));
+}
+
 // ── 7 · hueco avisado por el servidor, corridas y token ──────────────────────────────────
 {
   backend.historial.A!.push(Q("descartado por la cola"));
   const lecturas = backend.lecturas;
   ultimo().emitir({ type: "session_mode", mode: "production", session_id: "A", resync: true });
   ultimo().emitir({ type: "session_mode", mode: "production", session_id: "A", resync: true });
-  await pausa(60);
+  await asentar();
   check("7 `resync: true` relee el chat", textos().endsWith("descartado por la cola"), textos());
   check("7 varios avisos seguidos no encadenan lecturas", backend.lecturas - lecturas === 2, backend.lecturas - lecturas);
 
@@ -296,7 +334,7 @@ check("3 chat abierto", textos() === "uno|dos", textos());
   ultimo().cortar();
   await pausa(8);
   await S().switchSession("B");
-  await pausa(60);
+  await asentar();
   check("8 la relectura del chat anterior no pisa al nuevo", textos() === "chat b", textos());
   await S().switchSession("A");
   const base = textos();

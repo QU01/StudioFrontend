@@ -1,4 +1,5 @@
 import { fetchWithAuth, getAccessToken, renewAccessToken } from "./auth";
+import { perfEvent } from "./perf"; // temporal (QUASAR_PERF)
 import { esperaReconexion, tokenCaducado } from "./chatResync";
 import type { PipelineTurnTarget } from "./pipeline/contracts";
 // Sólo tipos (se borra en compilación): el cliente de tareas importa `API_BASE`/`_detail` de
@@ -564,6 +565,7 @@ export function createAgentWebSocket(
       if (closed) return;
       try {
         const event = JSON.parse(e.data) as AgentEvent;
+        perfEvent("agent", event);
         if (event.type === "session_created" && event.id) vistos.add(event.id);
         onEvent(event);
       } catch {

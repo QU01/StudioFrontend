@@ -1,5 +1,6 @@
 "use client";
 
+import "@/lib/monaco"; // antes que cualquier vista: fija de dónde se carga Monaco
 import { useCallback, useEffect, useRef, useState, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -29,6 +30,7 @@ import { useCadNavigation } from "@/stores/cadNavigation";
 import { useSystemsNavigation } from "@/stores/systemsNavigation";
 import { ProfileView } from "@/components/profile/ProfileView";
 import { BlogView } from "@/components/blog/BlogView";
+import { NotebooksView } from "@/components/notebooks/NotebooksView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
@@ -278,6 +280,10 @@ export default function Home() {
         </div>
         <div style={{ display: activeView === "cad" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
           <PerfBoundary id="CadStudioView"><CadStudioView active={activeView === "cad"} /></PerfBoundary>
+        </div>
+        {/* Notebooks (ADR 0023): oculta suelta su canal de eventos; el kernel sigue en el backend. */}
+        <div style={{ display: activeView === "notebooks" ? "block" : "none", height: "100%" }}>
+          <NotebooksView active={activeView === "notebooks"} />
         </div>
         {/* Ajustes de perfil (10-06): página completa, misma convención de montaje oculto. */}
         <div style={{ display: activeView === "profile" ? "block" : "none", height: "100%", overflowY: "auto" }}>

@@ -1,13 +1,14 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, useCallback, KeyboardEvent } from "react";
-import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square } from "lucide-react";
+import { Send, Bot, User, Loader2, ChevronDown, ChevronRight, Wrench, CheckCircle, XCircle, X, Settings, Square, NotebookPen } from "lucide-react";
 import {
   restoreProviderFromBridge,
   type ChatMessage,
   type ToolCallDisplay,
 } from "@/lib/agent-api";
 import { comprobarEnvio, useAgentStream } from "@/stores/agentStream";
+import { useChatContext } from "@/stores/chatContext";
 import { AgentMarkdown } from "@/components/agent/AgentMarkdown";
 import {
   VisualizationArtifact,
@@ -275,6 +276,12 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
 
   const [inputValue, setInputValue] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const chatContext = useChatContext((s) => s.context);
+  const hasDraft = inputValue.trim() !== "";
+  useEffect(() => {
+    useChatContext.setState({ hasDraft });
+    return () => useChatContext.setState({ hasDraft: false });
+  }, [hasDraft]);
   // Sigue el final sólo si el usuario ya estaba abajo; enviar un mensaje vuelve a anclar.
   const userTurns = messages.filter((m) => m.role === "user").length;
   const { ref: scrollRef, onScroll: onMessagesScroll } = useStickToBottom<HTMLDivElement>(
@@ -306,7 +313,9 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
       setInputValue("");
       // El store añade la burbuja del usuario, engancha los adjuntos listos (D-118) y
       // envía por el WS único; con un turno en curso lo encola (D-170).
-      void sendMessageToAgent(text);
+      const context = useChatContext.getState().context;
+      if (!context) void sendMessageToAgent(text);
+      else void context.prepare().then((opts) => sendMessageToAgent(text, opts));
     });
   }, [inputValue, subiendoAdjuntos, sendMessageToAgent, onClose]);
 
@@ -582,6 +591,20 @@ export function AgentChatDrawer({ onClose }: AgentChatDrawerProps) {
         className="flex-shrink-0 border-t px-3 py-3"
         style={{ borderColor: "rgba(255,255,255,0.06)", backgroundColor: "#1e242d" }}
       >
+        {chatContext && (
+          <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs" style={{ color: "var(--ink-muted)" }}>
+            <NotebookPen size={13} aria-hidden="true" style={{ color: "var(--script)" }} />
+            <span className="min-w-0 flex-1 truncate">{chatContext.label}</span>
+            {chatContext.notice && (
+              <span className="flex w-full items-center gap-2" style={{ color: "var(--warning-ink)" }}>
+                <span className="min-w-0 flex-1">{chatContext.notice.text}</span>
+                <button type="button" onClick={chatContext.notice.run} className="hitl-focusable shrink-0 rounded px-1.5 py-0.5 underline underline-offset-2">
+                  {chatContext.notice.action}
+                </button>
+              </span>
+            )}
+          </div>
+        )}
         {/* Mismo AttachmentBar que el cockpit, mismo store (AG-10): un fichero soltado
             aquí se ve allí. Envuelve la caja del input para que el drag & drop la cubra
             entera y los chips vayan encima del textarea. */}

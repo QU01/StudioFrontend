@@ -31,6 +31,7 @@ import { composerEn } from "./cards/composer";
 import { systemsEn } from "./systems";
 import { explorationEn } from "./exploration";
 import { mdaoEn } from "./mdao";
+import { notebooksEn } from "./notebooks";
 
 export const en = {
   common: {
@@ -4594,6 +4595,8 @@ export const en = {
   exploration: explorationEn,
   // Vista MDAO del CAD: fragmento en `mdao.ts`.
   mdao: mdaoEn,
+  // Sección Notebooks (ADR 0023): fragmento en `notebooks.ts`.
+  notebooks: notebooksEn,
 } as const;
 
 /**

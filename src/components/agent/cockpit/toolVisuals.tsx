@@ -29,6 +29,7 @@ import {
   ListChecks,
   Wrench,
   Gauge,
+  NotebookPen,
   Sparkles,
 } from "lucide-react";
 
@@ -55,6 +56,7 @@ const RULES: FamilyRule[] = [
   { family: "mcp", test: pre("mcp__", "mcp_"), Icon: Plug, color: "#5FD3F3" },
   { family: "delegation", test: pre("delegate_", "iterate_", "get_task", "cancel_task", "resume_task", "list_tasks"), Icon: GitBranch, color: "#C59BFF" },
   { family: "cad", test: pre("cad_", "generate_geometry"), Icon: Box, color: "#5CC8E8" },
+  { family: "notebook", test: pre("notebook_"), Icon: NotebookPen, color: "#5EEAD4" },
   { family: "cfd", test: pre("cfd_", "mesh_"), Icon: Wind, color: "#7FA8F5" },
   { family: "fem", test: pre("fem_"), Icon: Grid3x3, color: "#4FD1A5" },
   { family: "turbo", test: pre("turbo_"), Icon: Gauge, color: "#F2B84B" },

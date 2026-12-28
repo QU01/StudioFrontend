@@ -489,6 +489,8 @@ export interface SendMessageOptions {
    * backend lo valida contra el borrador antes de añadirlo al turno; nunca lleva índices.
    */
   cad_context?: Record<string, unknown> | null;
+  /** Notebook abierto (ADR 0023). Sólo dice cuál y qué celda: el código y las salidas los lee el backend. */
+  notebook_context?: { notebook_id: string; active_cell_id: string | null } | null;
 }
 
 export interface AgentWebSocket {
@@ -614,6 +616,7 @@ export function createAgentWebSocket(
       }
       if (opts?.attachments_mode === "text") message_.attachments_mode = "text";
       if (opts?.cad_context && typeof opts.cad_context === "object") message_.cad_context = opts.cad_context;
+      if (opts?.notebook_context) message_.notebook_context = opts.notebook_context;
       // Lista permitida: sólo estos dos campos del binding viajan, y nunca owner ni origen.
       if (typeof opts?.client_message_id === "string") message_.client_message_id = opts.client_message_id;
       if (opts?.pipeline_target !== undefined) {

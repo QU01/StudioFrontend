@@ -20,6 +20,9 @@
 # production
 /build
 
+# copia de node_modules/monaco-editor (scripts/copy-monaco.mjs)
+/public/monaco/
+
 # misc
 .DS_Store
 *.pem

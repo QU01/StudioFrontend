@@ -61,6 +61,7 @@ import { CAD_HITL_TOOLS, CadHitlContent, cadHitlApproveLabel, cadHitlApproveTone
 import { ADMIN_HITL_TOOLS, SkillHitlContent, adminHitlApproveLabel } from "./SkillHitlContent";
 import { EXPLORATION_HITL_TOOL, ExplorationHitlContent, explorationBlockedReason } from "./ExplorationHitlContent";
 import { MDO_SCENARIO_TOOL, MdoScenarioHitlContent, mdoScenarioApproveLabel, mdoScenarioBlockedReason } from "./MdoScenarioHitlContent";
+import { NOTEBOOK_RUN_TOOL, NotebookHitlContent, notebookRunBlockedReason } from "./NotebookHitlContent";
 import { EDIT_HITL_TOOLS, EditHitlContent, editHitlApproveLabel, editHitlBlockedReason } from "./EditHitlContent";
 import {
   CAMPAIGN_HITL_TOOL,
@@ -150,6 +151,8 @@ function classify(tool: string, hint: string): HitlVariant {
   // vista. La clase se decide por el NOMBRE de la tool (dato del backend), nunca
   // por palabras dentro de un texto que el agente controla.
   if (t.includes("run_workspace_command")) return "command";
+  // Celdas de un notebook (ADR 0023): por el NOMBRE. El hint cita el nombre del notebook, que elige cualquiera.
+  if (t === NOTEBOOK_RUN_TOOL) return "costly";
   // ADR 0005: toda tool ``mcp_<servidor>_*`` es externa; su clase la decide el backend por
   // el nombre (prefijo de ADK), nunca por el hint.
   if (t.startsWith("mcp_")) return "mcp_call";
@@ -565,6 +568,8 @@ export function HitlCard({
   const isMultipoint = tool === MULTIPOINT_CAMPAIGN_HITL_TOOL;
   // Escenario de análisis u optimización (MD-12): eco de lo interpretado y presupuesto los pinta MdoScenarioHitlContent.
   const isMdo = tool === MDO_SCENARIO_TOOL;
+  // Celdas de un notebook (ADR 0023): el código íntegro lo pinta NotebookHitlContent.
+  const isNotebook = tool === NOTEBOOK_RUN_TOOL;
   // Exploración de un sistema (MD-4): problema, plan y presupuesto los pinta ExplorationHitlContent.
   const isExploration = tool === EXPLORATION_HITL_TOOL;
   const commandData = isCommand ? parseCommandPayload(payload) : null;
@@ -687,9 +692,12 @@ export function HitlCard({
   // Campaña multipunto: la MISMA guarda que el cuerpo de la tarjeta (`unreadableMultipointHitl`, T-23-22).
   const multipointBlocked = isMultipoint ? multipointHitlBlockedReason(payload, t) : null;
   const mdoBlocked = isMdo ? mdoScenarioBlockedReason(payload, t) : null;
+  const notebookBlocked = isNotebook ? notebookRunBlockedReason(payload, t) : null;
   const explorationBlocked = isExploration ? explorationBlockedReason(payload, t) : null;
   const approveLabel = isMdo
     ? mdoScenarioApproveLabel(payload, t)
+    : isNotebook
+    ? t("notebooks.card.approve")
     : isExploration
     ? t("exploration.hitl.approve")
     : isMultipoint
@@ -715,10 +723,10 @@ export function HitlCard({
         : t("cards.hitl.approve");
   const approveIsError = variant === "destructive" && !isCad;
   // Botón NEUTRO (regla D-117/E10) para el comando y para las propuestas CAD de árbol/script.
-  const neutral = isCommand || cadNeutral || isAdmin || isPackageInstall || isEdit || isSystem || isPipelineSave || variant === "mcp_call";
+  const neutral = isCommand || isNotebook || cadNeutral || isAdmin || isPackageInstall || isEdit || isSystem || isPipelineSave || variant === "mcp_call";
   // Sin conexión (C-15) el clic no llegaría: el botón se deshabilita en vez de fallar en silencio.
   const approveDisabled =
-    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || systemBlocked !== null || saveBlocked !== null || multipointBlocked !== null || mdoBlocked !== null || explorationBlocked !== null;
+    recommendBlocked || disabled || packageBlocked !== null || editBlocked !== null || systemBlocked !== null || saveBlocked !== null || multipointBlocked !== null || mdoBlocked !== null || notebookBlocked !== null || explorationBlocked !== null;
   // La aprobación de `install_python_package` devuelve el plan con `allow_build` según la casilla
   // (11-17: el backend compila sólo si llega `true`); el resto responde sólo con la decisión.
   // El guardado de QUO devuelve el MISMO payload aprobado (hash del grafo incluido): el backend escribe
@@ -792,6 +800,7 @@ export function HitlCard({
             {isCad ? <CadHitlContent tool={tool} payload={payload} /> : null}
             {isAdmin ? <SkillHitlContent tool={tool} payload={payload} /> : null}
             {isMdo ? <MdoScenarioHitlContent payload={payload} /> : null}
+            {isNotebook ? <NotebookHitlContent payload={payload} /> : null}
             {isExploration ? <ExplorationHitlContent payload={payload} /> : null}
             {/* Edición con diff (11-32, D-207/D-115): diff por sección, prueba, hallazgos y geometría. */}
             {isEdit ? <EditHitlContent tool={tool} payload={payload} onUnreadable={markEditUnreadable} /> : null}
@@ -905,7 +914,7 @@ export function HitlCard({
         <button
           onClick={() => !approveDisabled && approve()}
           disabled={approveDisabled}
-          title={packageBlocked ?? editBlocked ?? systemBlocked ?? saveBlocked ?? multipointBlocked ?? mdoBlocked ?? explorationBlocked ?? undefined}
+          title={packageBlocked ?? editBlocked ?? systemBlocked ?? saveBlocked ?? multipointBlocked ?? mdoBlocked ?? notebookBlocked ?? explorationBlocked ?? undefined}
           className="hitl-focusable"
           style={{
             flex: 1,

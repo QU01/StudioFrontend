@@ -27,6 +27,7 @@ import { composerEs } from "./cards/composer";
 import { systemsEs } from "./systems";
 import { explorationEs } from "./exploration";
 import { mdaoEs } from "./mdao";
+import { notebooksEs } from "./notebooks";
 
 export const es: Dictionary = {
   common: {
@@ -4552,4 +4553,6 @@ export const es: Dictionary = {
   exploration: explorationEs,
   // Vista MDAO del CAD: fragmento en `mdao.ts`.
   mdao: mdaoEs,
+  // Sección Notebooks (ADR 0023): fragmento en `notebooks.ts`.
+  notebooks: notebooksEs,
 };

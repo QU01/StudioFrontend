@@ -8,6 +8,7 @@ import { Loader2 } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import {
   adjointParameters,
+  gradientRows,
   getAdjoint,
   loadAdjointSurface,
   startAdjoint,
@@ -132,6 +133,7 @@ export function CfdAdjointPanel({ runId, onMap }: { runId: string; onMap: (map: 
               {Object.entries(g.objectives).map(([name, res]) => {
                 if (!res) return null;
                 const label = OBJECTIVES.find((o) => o.id === name)?.label ?? name;
+                const { rows, hidden } = gradientRows(res.gradients, g.parameters);
                 return (
                   <div key={name} className="flex flex-col gap-1">
                     <div className="flex items-center justify-between">
@@ -150,16 +152,17 @@ export function CfdAdjointPanel({ runId, onMap }: { runId: string; onMap: (map: 
                         </tr>
                       </thead>
                       <tbody>
-                        {Object.entries(res.gradients).map(([p, gr]) => (
-                          <tr key={p} title={gr.method}>
-                            <td className="pr-3">{available.find((a) => a.id === p)?.label ?? p}</td>
-                            <td className="pr-3">{fmt(g.parameters[p]?.value, 4)}</td>
-                            <td className="pr-3">{fmt(gr.value, 4)}</td>
-                            <td>{gr.unit}</td>
+                        {rows.map((r) => (
+                          <tr key={r.key} title={r.method}>
+                            <td className="pr-3">{`${available.find((a) => a.id === r.parameter)?.label ?? r.parameter}${r.index === null ? "" : ` [${r.index}]`}`}</td>
+                            <td className="pr-3">{fmt(r.value, 4)}</td>
+                            <td className="pr-3">{fmt(r.gradient, 4)}</td>
+                            <td>{r.unit}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                    {hidden ? <span style={hint}>{t("cad.cfd.adjoint.hiddenRows", { count: String(hidden) })}</span> : null}
                     <span style={hint}>
                       {t("cad.cfd.adjoint.linear", { preconditioner: res.linear.preconditioner, iterations: String(res.linear.iterations),
                         residual: fmt(res.linear.residual, 2), seconds: fmt(res.linear.seconds, 3) })}

@@ -22,6 +22,7 @@ import { generateAllocation, launchCampaign, listAllocations, planCampaign } fro
 import { formatNumber, truncHash } from "@/lib/systemsModel";
 import type {
   AllocationRow,
+  CampaignAcceleration,
   CampaignPlan,
   CampaignRequest,
   CutVariable,
@@ -139,6 +140,7 @@ function buildRequest(
   sha: string,
   vars: CutVariable[],
   value: (key: FieldKey) => string,
+  accel: CampaignAcceleration,
   t: Translate,
 ): { errors: Partial<Record<FieldKey, string>>; req: CampaignRequest | null } {
   const errors: Partial<Record<FieldKey, string>> = {};
@@ -175,6 +177,7 @@ function buildRequest(
     semilla: seed,
   };
   if (tol !== null) req.tol_por_defecto = tol;
+  if (accel !== "ninguna") req.aceleracion = accel;
   return { errors, req };
 }
 
@@ -283,6 +286,7 @@ export function CampaignLaunchWizard({
   const [reviewing, setReviewing] = useState(false);
   const [reviewErrors, setReviewErrors] = useState<string[]>([]);
   const [reviewed, setReviewed] = useState<Reviewed | null>(null);
+  const [accel, setAccel] = useState<CampaignAcceleration>("ninguna");
   const [changed, setChanged] = useState(false);
   const [accepted, setAccepted] = useState<Record<string, boolean>>({});
   const [launching, setLaunching] = useState(false);
@@ -340,7 +344,7 @@ export function CampaignLaunchWizard({
   const vars = useMemo(() => cutVariables(prePlan?.plan ?? null), [prePlan]);
   const defaults = useMemo(() => defaultsOf(prePlan?.plan ?? null), [prePlan]);
   const value = (key: FieldKey): string => overrides[key] ?? defaults[key] ?? "";
-  const form = prePlan?.plan ? buildRequest(effectiveAlloc, vars, value, t) : null;
+  const form = prePlan?.plan ? buildRequest(effectiveAlloc, vars, value, accel, t) : null;
   const errors: Partial<Record<FieldKey, string>> = form?.errors ?? {};
 
   const nodeName = useMemo(() => {
@@ -651,6 +655,24 @@ export function CampaignLaunchWizard({
             {/* Plegado: los campos siguen montados para que su validación cuente aunque no se vean. */}
             <div id={optionalId} hidden={!optionalOpen} style={{ display: optionalOpen ? "flex" : "none", flexWrap: "wrap", gap: 16 }}>
               {numberField("relax", t("systems.launch.relaxation"), { min: 0, max: 1 })}
+              <label htmlFor={`${uid}-accel`} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <span style={FIELD_LABEL}>{t("exploration.accel.label")}</span>
+                <select
+                  id={`${uid}-accel`}
+                  className={FOCUS_RING}
+                  value={accel}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setAccel(e.target.value as CampaignAcceleration);
+                    discardPlan();
+                  }}
+                  style={inputStyle(false)}
+                >
+                  {(["ninguna", "aitken", "anderson"] as const).map((a) => (
+                    <option key={a} value={a}>{t(`exploration.accel.${a}`)}</option>
+                  ))}
+                </select>
+              </label>
               {numberField("stall", t("systems.launch.stall"), { min: 1, max: MAX_ITERACIONES, step: 1, width: 200 })}
               {numberField("tol", t("systems.launch.defaultTol"), { min: 0 })}
               {numberField("seed", t("systems.launch.seed"), { min: 0, max: MAX_SEMILLA, step: 1 })}

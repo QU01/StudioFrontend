@@ -25,6 +25,8 @@ import { domainModelsLayoutEs } from "./domainModelsLayout";
 import { designLayoutEs } from "./designLayout";
 import { composerEs } from "./cards/composer";
 import { systemsEs } from "./systems";
+import { explorationEs } from "./exploration";
+import { mdaoEs } from "./mdao";
 
 export const es: Dictionary = {
   common: {
@@ -4546,4 +4548,8 @@ export const es: Dictionary = {
   },
   // Vista «Sistemas» (fase 17): fragmento en `systems.ts`.
   systems: systemsEs,
+  // Exploraciones de un sistema (MD-4): fragmento en `exploration.ts`.
+  exploration: explorationEs,
+  // Vista MDAO del CAD: fragmento en `mdao.ts`.
+  mdao: mdaoEs,
 };

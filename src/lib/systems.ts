@@ -38,6 +38,11 @@ import type {
   ExternalSignatureConfirm,
   ExternalSignatureGroupPreview,
   ExternalSignaturesResponse,
+  ExplorationDetail,
+  ExplorationLaunchRequest,
+  ExplorationPlan,
+  ExplorationRequest,
+  ExplorationStatus,
   Finding,
   HookIoResponse,
   ImpactPreflight,
@@ -857,6 +862,82 @@ export function verifyMultipointCampaign(
   multipointId: string,
 ): Promise<MultipointActionResult<Record<string, unknown>>> {
   return multipointAction<Record<string, unknown>>(`${multipointUrl(name, version, multipointId)}/verify`);
+}
+
+// ── Exploraciones (MD-4) ─────────────────────────────────────────────────────
+
+function explorationUrl(name: string, version: string, id?: string): string {
+  const base = `${versionUrl(name, version)}/explorations`;
+  return id === undefined ? base : `${base}/${encodeURIComponent(id)}`;
+}
+
+export type PlanExplorationResult =
+  | { ok: true; plan: ExplorationPlan }
+  | { validationErrors: Finding[]; warnings: Finding[] }
+  | { conflict: Finding };
+
+/** Plan de la exploración: no lanza ni gasta nada. Uno no lanzable llega con 200 y sus `errores`. */
+export async function planExploration(
+  name: string,
+  version: string,
+  req: ExplorationRequest,
+): Promise<PlanExplorationResult> {
+  const res = await postJson(`${explorationUrl(name, version)}/plan`, req);
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, plan: (await res.json()) as ExplorationPlan };
+}
+
+export type LaunchExplorationResult =
+  | { ok: true; status: ExplorationStatus }
+  | { conflict: Finding }
+  | { validationErrors: Finding[]; warnings: Finding[] };
+
+/** Lanza (202) el plan aprobado; un hash obsoleto o una deriva sin aceptar dan 409. */
+export async function launchExploration(
+  name: string,
+  version: string,
+  req: ExplorationLaunchRequest,
+): Promise<LaunchExplorationResult> {
+  const res = await postJson(explorationUrl(name, version), req);
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, status: (await res.json()) as ExplorationStatus };
+}
+
+/** Exploraciones de la baseline, la más reciente primero. Tolerante: `null`. */
+export async function listExplorations(name: string, version: string): Promise<ExplorationStatus[] | null> {
+  const body = await getJson<{ explorations?: ExplorationStatus[] }>(explorationUrl(name, version));
+  if (!body) return null;
+  return Array.isArray(body.explorations) ? body.explorations : [];
+}
+
+/** Estado, plan, evaluaciones y bundle, discriminando el fallo como el monitor (WR-01). */
+export function getExploration(name: string, version: string, id: string): Promise<MonitorRead<ExplorationDetail>> {
+  return readJson<ExplorationDetail>(explorationUrl(name, version, id));
+}
+
+/** Informe en Markdown; sólo existe con el bundle sellado. */
+export function getExplorationReport(name: string, version: string, id: string): Promise<MonitorRead<{ markdown: string }>> {
+  return readJson<{ markdown: string }>(`${explorationUrl(name, version, id)}/report`);
+}
+
+/** Parada cooperativa: la respuesta puede seguir `en_marcha` hasta que el punto en curso se corta. */
+export function cancelExploration(name: string, version: string, id: string): Promise<MultipointActionResult<ExplorationStatus>> {
+  return multipointAction<ExplorationStatus>(`${explorationUrl(name, version, id)}/cancel`);
+}
+
+/** Sigue una interrumpida o cancelada con lo que quede de su presupuesto. */
+export function resumeExploration(name: string, version: string, id: string): Promise<MultipointActionResult<ExplorationStatus>> {
+  return multipointAction<ExplorationStatus>(`${explorationUrl(name, version, id)}/resume`);
 }
 
 // ── Veredicto ────────────────────────────────────────────────────────────────

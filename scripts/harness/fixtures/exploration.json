@@ -1,0 +1,1757 @@
+{
+ "spec": {
+  "sys_schema_version": "1.0",
+  "nombre": "Problema de Sellar",
+  "metadatos": {
+   "ejemplo": true,
+   "parametros_ciclo": {
+    "z2": {
+     "valor": 2.0,
+     "unidad": "1",
+     "fuente": "Sellar, Batill y Renaud, AIAA 96-0714"
+    },
+    "x1": {
+     "valor": 1.0,
+     "unidad": "1",
+     "fuente": "Sellar, Batill y Renaud, AIAA 96-0714"
+    }
+   },
+   "optimizacion": {
+    "schema": "mdo-problem/1.0",
+    "objetivos": [
+     {
+      "qoi": "f",
+      "direccion": "min"
+     }
+    ],
+    "variables": [
+     {
+      "nombre": "z1",
+      "unidad": "1",
+      "min": 0.0,
+      "max": 5.0,
+      "inicial": 4.0,
+      "destinos": [
+       {
+        "hoja": "disciplina_1",
+        "entrada": "z1"
+       },
+       {
+        "hoja": "disciplina_2",
+        "entrada": "z1"
+       }
+      ]
+     },
+     {
+      "nombre": "z2",
+      "unidad": "1",
+      "min": 0.0,
+      "max": 5.0,
+      "inicial": 2.0,
+      "destinos": [
+       {
+        "hoja": "disciplina_1",
+        "entrada": "z2"
+       },
+       {
+        "hoja": "disciplina_2",
+        "entrada": "z2"
+       },
+       {
+        "parametro": "z2"
+       }
+      ]
+     },
+     {
+      "nombre": "x1",
+      "unidad": "1",
+      "min": 0.0,
+      "max": 5.0,
+      "inicial": 1.0,
+      "destinos": [
+       {
+        "hoja": "disciplina_1",
+        "entrada": "x1"
+       },
+       {
+        "parametro": "x1"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "product_tree": [
+   {
+    "id": "sellar",
+    "nombre": "Sellar",
+    "nivel": "sistema"
+   },
+   {
+    "id": "disciplina_1",
+    "nombre": "Disciplina 1",
+    "nivel": "componente",
+    "parent_id": "sellar",
+    "component": {
+     "kind": "domain_model",
+     "ref": "sellar_d1@1.0.0"
+    }
+   },
+   {
+    "id": "disciplina_2",
+    "nombre": "Disciplina 2",
+    "nivel": "componente",
+    "parent_id": "sellar",
+    "component": {
+     "kind": "domain_model",
+     "ref": "sellar_d2@1.0.0"
+    }
+   }
+  ],
+  "requirements": [
+   {
+    "id": "REQ-Y1",
+    "texto": "y1 >= 3.16",
+    "allocated_to": [
+     "sellar"
+    ],
+    "tipo": "rendimiento",
+    "metodo": "A",
+    "quantity": {
+     "qoi": "y1",
+     "op": ">=",
+     "value": 3.16,
+     "unit": "1"
+    },
+    "source": {
+     "cita": "Sellar, Batill y Renaud, AIAA 96-0714"
+    }
+   },
+   {
+    "id": "REQ-Y2",
+    "texto": "y2 <= 24.0",
+    "allocated_to": [
+     "sellar"
+    ],
+    "tipo": "rendimiento",
+    "metodo": "A",
+    "quantity": {
+     "qoi": "y2",
+     "op": "<=",
+     "value": 24.0,
+     "unit": "1"
+    },
+    "source": {
+     "cita": "Sellar, Batill y Renaud, AIAA 96-0714"
+    }
+   }
+  ],
+  "interfaces": [
+   {
+    "id": "IF-12",
+    "nombre": "IF-12",
+    "from_node": "disciplina_1",
+    "to_node": "disciplina_2",
+    "variables": [
+     {
+      "nombre": "y1",
+      "from_output": "y1",
+      "to_input": "y1",
+      "unit": "1",
+      "tol": 1e-06
+     }
+    ]
+   },
+   {
+    "id": "IF-21",
+    "nombre": "IF-21",
+    "from_node": "disciplina_2",
+    "to_node": "disciplina_1",
+    "variables": [
+     {
+      "nombre": "y2",
+      "from_output": "y2",
+      "to_input": "y2",
+      "unit": "1",
+      "tol": 1e-06
+     }
+    ]
+   }
+  ]
+ },
+ "spec_absent": {
+  "sys_schema_version": "1.0",
+  "nombre": "Problema de Sellar",
+  "metadatos": {
+   "ejemplo": true,
+   "parametros_ciclo": {
+    "z2": {
+     "valor": 2.0,
+     "unidad": "1",
+     "fuente": "Sellar, Batill y Renaud, AIAA 96-0714"
+    },
+    "x1": {
+     "valor": 1.0,
+     "unidad": "1",
+     "fuente": "Sellar, Batill y Renaud, AIAA 96-0714"
+    }
+   }
+  },
+  "product_tree": [
+   {
+    "id": "sellar",
+    "nombre": "Sellar",
+    "nivel": "sistema"
+   },
+   {
+    "id": "disciplina_1",
+    "nombre": "Disciplina 1",
+    "nivel": "componente",
+    "parent_id": "sellar",
+    "component": {
+     "kind": "domain_model",
+     "ref": "sellar_d1@1.0.0"
+    }
+   },
+   {
+    "id": "disciplina_2",
+    "nombre": "Disciplina 2",
+    "nivel": "componente",
+    "parent_id": "sellar",
+    "component": {
+     "kind": "domain_model",
+     "ref": "sellar_d2@1.0.0"
+    }
+   }
+  ],
+  "requirements": [
+   {
+    "id": "REQ-Y1",
+    "texto": "y1 >= 3.16",
+    "allocated_to": [
+     "sellar"
+    ],
+    "tipo": "rendimiento",
+    "metodo": "A",
+    "quantity": {
+     "qoi": "y1",
+     "op": ">=",
+     "value": 3.16,
+     "unit": "1"
+    },
+    "source": {
+     "cita": "Sellar, Batill y Renaud, AIAA 96-0714"
+    }
+   },
+   {
+    "id": "REQ-Y2",
+    "texto": "y2 <= 24.0",
+    "allocated_to": [
+     "sellar"
+    ],
+    "tipo": "rendimiento",
+    "metodo": "A",
+    "quantity": {
+     "qoi": "y2",
+     "op": "<=",
+     "value": 24.0,
+     "unit": "1"
+    },
+    "source": {
+     "cita": "Sellar, Batill y Renaud, AIAA 96-0714"
+    }
+   }
+  ],
+  "interfaces": [
+   {
+    "id": "IF-12",
+    "nombre": "IF-12",
+    "from_node": "disciplina_1",
+    "to_node": "disciplina_2",
+    "variables": [
+     {
+      "nombre": "y1",
+      "from_output": "y1",
+      "to_input": "y1",
+      "unit": "1",
+      "tol": 1e-06
+     }
+    ]
+   },
+   {
+    "id": "IF-21",
+    "nombre": "IF-21",
+    "from_node": "disciplina_2",
+    "to_node": "disciplina_1",
+    "variables": [
+     {
+      "nombre": "y2",
+      "from_output": "y2",
+      "to_input": "y2",
+      "unit": "1",
+      "tol": 1e-06
+     }
+    ]
+   }
+  ]
+ },
+ "plan_blocked": {
+  "schema": "system-exploration-plan/1.0",
+  "baseline": {
+   "name": "sellar",
+   "version": "1.0.0",
+   "sha256": "e1f459dafb20df3c0e96ec6d457d4c39c7534a050e479246e956435fa8343e69"
+  },
+  "lanzable": false,
+  "errores": [
+   {
+    "campo": "problema",
+    "regla": "sin_problema",
+    "mensaje": "la baseline no declara metadatos.optimizacion y la petición no trae un problema"
+   }
+  ],
+  "avisos": [],
+  "plan_hash": null
+ },
+ "plan_loop": {
+  "schema": "system-exploration-plan/1.0",
+  "baseline": {
+   "name": "sellar",
+   "version": "1.0.0",
+   "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929"
+  },
+  "lanzable": false,
+  "errores": [
+   {
+    "campo": "valores_iniciales[IF-21.y2]",
+    "regla": "valor_inicial_faltante",
+    "mensaje": "el arco disciplina_2 → disciplina_1 se corta para romper un ciclo: da un valor inicial a 'IF-21.y2', o a las variables de otro arco del ciclo para cortar ese"
+   }
+  ],
+  "avisos": [],
+  "plan_hash": null
+ },
+ "plan": {
+  "schema": "system-exploration-plan/1.0",
+  "baseline": {
+   "name": "sellar",
+   "version": "1.0.0",
+   "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929"
+  },
+  "lanzable": true,
+  "errores": [],
+  "avisos": [
+   {
+    "campo": "valores_iniciales[IF-12.y1]",
+    "regla": "valor_inicial_sin_uso",
+    "mensaje": "'IF-12.y1' no está en un arco cortado: su valor inicial no se usa",
+    "severidad": "aviso"
+   },
+   {
+    "campo": "presupuesto.max_campanas",
+    "regla": "presupuesto_corto",
+    "mensaje": "5 campañas para 3 variables: es un muestreo, no una optimización"
+   }
+  ],
+  "plan_hash": "0cb40f701e2be1c144fcb3ce369e3f7ff759929034d52722aa2abf6cc77f7ea7",
+  "problema": {
+   "schema": "mdo-problem/1.0",
+   "objetivos": [
+    {
+     "qoi": "f",
+     "direccion": "min"
+    }
+   ],
+   "variables": [
+    {
+     "nombre": "z1",
+     "unidad": "1",
+     "min": 0.0,
+     "max": 5.0,
+     "inicial": 4.0,
+     "destinos": [
+      {
+       "hoja": "disciplina_1",
+       "entrada": "z1"
+      },
+      {
+       "hoja": "disciplina_2",
+       "entrada": "z1"
+      }
+     ]
+    },
+    {
+     "nombre": "z2",
+     "unidad": "1",
+     "min": 0.0,
+     "max": 5.0,
+     "inicial": 2.0,
+     "destinos": [
+      {
+       "hoja": "disciplina_1",
+       "entrada": "z2"
+      },
+      {
+       "hoja": "disciplina_2",
+       "entrada": "z2"
+      },
+      {
+       "parametro": "z2"
+      }
+     ]
+    },
+    {
+     "nombre": "x1",
+     "unidad": "1",
+     "min": 0.0,
+     "max": 5.0,
+     "inicial": 1.0,
+     "destinos": [
+      {
+       "hoja": "disciplina_1",
+       "entrada": "x1"
+      },
+      {
+       "parametro": "x1"
+      }
+     ]
+    }
+   ]
+  },
+  "formulacion": "monolitica",
+  "escalon": "S1",
+  "referencia": {
+   "z1": 4.0,
+   "z2": 2.0,
+   "x1": 1.0
+  },
+  "restricciones": [
+   "REQ-Y1",
+   "REQ-Y2"
+  ],
+  "modos": [],
+  "presupuesto": {
+   "max_campanas": 5,
+   "max_horas": 1.0
+  },
+  "busqueda": {
+   "n_inicial": 2,
+   "lote": 4,
+   "semilla": 71,
+   "arranque_en_caliente": true
+  },
+  "coste": {
+   "campanas_max": 5,
+   "horas_max": 1.0,
+   "corridas_por_campana_max": 400,
+   "hojas": {
+    "disciplina_1": {
+     "segundos": null,
+     "base": "sin_estimacion",
+     "n_evals": 16
+    },
+    "disciplina_2": {
+     "segundos": null,
+     "base": "sin_estimacion",
+     "n_evals": 16
+    }
+   }
+  },
+  "hojas": {
+   "disciplina_1": {
+    "modo": "punto",
+    "ref": "sellar_d1@1.0.0",
+    "fijadas": [
+     "z1",
+     "z2",
+     "x1",
+     "y2"
+    ],
+    "libres": []
+   },
+   "disciplina_2": {
+    "modo": "punto",
+    "ref": "sellar_d2@1.0.0",
+    "fijadas": [
+     "z1",
+     "z2",
+     "y1"
+    ],
+    "libres": []
+   }
+  },
+  "deriva": []
+ },
+ "done": {
+  "estado": "completada",
+  "causa": "presupuesto",
+  "terminada_en": "2026-12-23T17:45:08.878663+00:00",
+  "exploration_id": "xpl-0007a1b69111",
+  "baseline": {
+   "name": "sellar",
+   "version": "1.0.0",
+   "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929"
+  },
+  "plan_hash": "0b2da405f165869d68ac807a850573e6b378066045a86dee3efed39c76829a66",
+  "presupuesto": {
+   "max_campanas": 14,
+   "max_horas": 1.0
+  },
+  "escalon": "S1",
+  "formulacion": "monolitica",
+  "creada_en": "2026-12-23T17:44:58.424645+00:00",
+  "progreso": {
+   "campanas": 14,
+   "segundos": 5.6,
+   "evaluaciones": 14
+  },
+  "ronda": {
+   "ronda": -1,
+   "evaluaciones": 14,
+   "con_dato": 14,
+   "factibles": 13,
+   "frente": 1,
+   "mejor": {
+    "x": {
+     "z1": 1.97733025609,
+     "z2": 0.0,
+     "x1": 0.0280992161143
+    },
+    "objetivos": {
+     "f": 3.2095321095683187
+    }
+   }
+  },
+  "mejor": {
+   "x": {
+    "z1": 1.97733025609,
+    "z2": 0.0,
+    "x1": 0.0280992161143
+   },
+   "objetivos": {
+    "f": 3.2095321095683187
+   },
+   "g": {
+    "REQ-Y1": -0.008072257330747465,
+    "REQ-Y2": -0.8432446042588403
+   },
+   "n": 11
+  },
+  "bundle_sha256": "27b1b9ca470a3fb27c82dec795d24175525d1f0e8e35a12dfebbe7e354cea606",
+  "revision": "pass",
+  "plan": {
+   "avisos": [
+    {
+     "campo": "valores_iniciales[IF-12.y1]",
+     "mensaje": "'IF-12.y1' no está en un arco cortado: su valor inicial no se usa",
+     "regla": "valor_inicial_sin_uso",
+     "severidad": "aviso"
+    }
+   ],
+   "baseline": {
+    "name": "sellar",
+    "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929",
+    "version": "1.0.0"
+   },
+   "busqueda": {
+    "arranque_en_caliente": true,
+    "lote": 4,
+    "n_inicial": 7,
+    "semilla": 71
+   },
+   "coste": {
+    "campanas_max": 14,
+    "corridas_por_campana_max": 400,
+    "hojas": {
+     "disciplina_1": {
+      "base": "sin_estimacion",
+      "n_evals": 16,
+      "segundos": null
+     },
+     "disciplina_2": {
+      "base": "sin_estimacion",
+      "n_evals": 16,
+      "segundos": null
+     }
+    },
+    "horas_max": 1.0
+   },
+   "deriva": [],
+   "errores": [],
+   "escalon": "S1",
+   "formulacion": "monolitica",
+   "hojas": {
+    "disciplina_1": {
+     "fijadas": [
+      "z1",
+      "z2",
+      "x1",
+      "y2"
+     ],
+     "libres": [],
+     "modo": "punto",
+     "ref": "sellar_d1@1.0.0"
+    },
+    "disciplina_2": {
+     "fijadas": [
+      "z1",
+      "z2",
+      "y1"
+     ],
+     "libres": [],
+     "modo": "punto",
+     "ref": "sellar_d2@1.0.0"
+    }
+   },
+   "lanzable": true,
+   "modos": [],
+   "plan_hash": "0b2da405f165869d68ac807a850573e6b378066045a86dee3efed39c76829a66",
+   "presupuesto": {
+    "max_campanas": 14,
+    "max_horas": 1.0
+   },
+   "problema": {
+    "objetivos": [
+     {
+      "direccion": "min",
+      "qoi": "f"
+     }
+    ],
+    "schema": "mdo-problem/1.0",
+    "variables": [
+     {
+      "destinos": [
+       {
+        "entrada": "z1",
+        "hoja": "disciplina_1"
+       },
+       {
+        "entrada": "z1",
+        "hoja": "disciplina_2"
+       }
+      ],
+      "inicial": 4.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "z1",
+      "unidad": "1"
+     },
+     {
+      "destinos": [
+       {
+        "entrada": "z2",
+        "hoja": "disciplina_1"
+       },
+       {
+        "entrada": "z2",
+        "hoja": "disciplina_2"
+       },
+       {
+        "parametro": "z2"
+       }
+      ],
+      "inicial": 2.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "z2",
+      "unidad": "1"
+     },
+     {
+      "destinos": [
+       {
+        "entrada": "x1",
+        "hoja": "disciplina_1"
+       },
+       {
+        "parametro": "x1"
+       }
+      ],
+      "inicial": 1.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "x1",
+      "unidad": "1"
+     }
+    ]
+   },
+   "referencia": {
+    "x1": 1.0,
+    "z1": 4.0,
+    "z2": 2.0
+   },
+   "restricciones": [
+    "REQ-Y1",
+    "REQ-Y2"
+   ],
+   "schema": "system-exploration-plan/1.0"
+  },
+  "evaluaciones": [
+   {
+    "n": 1,
+    "x": {
+     "z1": 4.0,
+     "z2": 2.0,
+     "x1": 1.0
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 19.976002341772727
+    },
+    "g": {
+     "REQ-Y1": -4.372139899772049,
+     "REQ-Y2": -0.5783254346311523
+    },
+    "factible": true,
+    "coste_s": 3.473,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 2,
+    "x": {
+     "z1": 2.10263786758,
+     "z2": 1.00347702482,
+     "x1": 4.09208661477
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 26.069740227894822
+    },
+    "g": {
+     "REQ-Y1": -1.6324643844555262,
+     "REQ-Y2": -0.7504037063990533
+    },
+    "factible": true,
+    "coste_s": 0.199,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 3,
+    "x": {
+     "z1": 4.34126906418,
+     "z2": 3.88505988143,
+     "x1": 0.871474749102
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 25.685018545175552
+    },
+    "g": {
+     "REQ-Y1": -5.6583821839178725,
+     "REQ-Y2": -0.4661116631779663
+    },
+    "factible": true,
+    "coste_s": 0.183,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 4,
+    "x": {
+     "z1": 0.211178064531,
+     "z2": 1.83450986718,
+     "x1": 2.16024771454
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 9.79101207106961
+    },
+    "g": {
+     "REQ-Y1": -0.03437634063843429,
+     "REQ-Y2": -0.8394323747088265
+    },
+    "factible": true,
+    "coste_s": 0.189,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 5,
+    "x": {
+     "z1": 1.36230088545,
+     "z2": 0.439615696372,
+     "x1": 2.81403555343
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 12.71181427074115
+    },
+    "g": {
+     "REQ-Y1": -0.37114651313452063,
+     "REQ-Y2": -0.8381891668693915
+    },
+    "factible": true,
+    "coste_s": 0.172,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 6,
+    "x": {
+     "z1": 3.59483571436,
+     "z2": 4.62072778043,
+     "x1": 0.634155465625
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 20.763999140329126
+    },
+    "g": {
+     "REQ-Y1": -3.981364901574114,
+     "REQ-Y2": -0.4923720559226972
+    },
+    "factible": true,
+    "coste_s": 0.122,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 7,
+    "x": {
+     "z1": 2.53235587351,
+     "z2": 3.17345147654,
+     "x1": 4.93675451589
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 40.2150639676709
+    },
+    "g": {
+     "REQ-Y1": -3.009485027984809,
+     "REQ-Y2": -0.6139459225116596
+    },
+    "factible": true,
+    "coste_s": 0.181,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 8,
+    "x": {
+     "z1": 2.02458769145,
+     "z2": 0.0,
+     "x1": 0.0
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.3504175451114024
+    },
+    "g": {
+     "REQ-Y1": -0.053519067677282386,
+     "REQ-Y2": -0.8396176922641936
+    },
+    "factible": true,
+    "coste_s": 0.146,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 9,
+    "x": {
+     "z1": 2.01782566123,
+     "z2": 0.0260577343046,
+     "x1": 0.0
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.371226813717721
+    },
+    "g": {
+     "REQ-Y1": -0.05197812998678075,
+     "REQ-Y2": -0.8388693238371597
+    },
+    "factible": true,
+    "coste_s": 0.139,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 10,
+    "x": {
+     "z1": 2.03276151545,
+     "z2": 0.0195324777537,
+     "x1": 0.0
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.4138294848901594
+    },
+    "g": {
+     "REQ-Y1": -0.06766870976556916,
+     "REQ-Y2": -0.8379544296206692
+    },
+    "factible": true,
+    "coste_s": 0.156,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 11,
+    "x": {
+     "z1": 1.97733025609,
+     "z2": 0.0,
+     "x1": 0.0280992161143
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.2095321095683187
+    },
+    "g": {
+     "REQ-Y1": -0.008072257330747465,
+     "REQ-Y2": -0.8432446042588403
+    },
+    "factible": true,
+    "coste_s": 0.174,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 12,
+    "x": {
+     "z1": 1.76064411831,
+     "z2": 0.246339149763,
+     "x1": 0.623530044531
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.8675404668468567
+    },
+    "g": {
+     "REQ-Y1": -0.015826024131390212,
+     "REQ-Y2": -0.8417236078563387
+    },
+    "factible": true,
+    "coste_s": 0.15,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 13,
+    "x": {
+     "z1": 1.93440052389,
+     "z2": 0.0,
+     "x1": 0.159499209986
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.20892435647624
+    },
+    "g": {
+     "REQ-Y1": 0.000300577035582802,
+     "REQ-Y2": -0.8453428238099295
+    },
+    "factible": false,
+    "coste_s": 0.169,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 14,
+    "x": {
+     "z1": 1.93070068889,
+     "z2": 0.0,
+     "x1": 0.246967421727
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 3.3140838369508865
+    },
+    "g": {
+     "REQ-Y1": -0.021848653188480217,
+     "REQ-Y2": -0.8446810770522578
+    },
+    "factible": true,
+    "coste_s": 0.159,
+    "corridas": 6,
+    "ahorradas": 0
+   }
+  ],
+  "bundle": {
+   "con_dato": 14,
+   "escalon": "S1",
+   "estado": "completada",
+   "evaluaciones": 14,
+   "exploration_id": "xpl-0007a1b69111",
+   "formulacion": "monolitica",
+   "frente": [
+    {
+     "g": {
+      "REQ-Y1": -0.008072257330747465,
+      "REQ-Y2": -0.8432446042588403
+     },
+     "n": 11,
+     "objetivos": {
+      "f": 3.2095321095683187
+     },
+     "x": {
+      "x1": 0.0280992161143,
+      "z1": 1.97733025609,
+      "z2": 0.0
+     }
+    }
+   ],
+   "mejor": {
+    "g": {
+     "REQ-Y1": -0.008072257330747465,
+     "REQ-Y2": -0.8432446042588403
+    },
+    "n": 11,
+    "objetivos": {
+     "f": 3.2095321095683187
+    },
+    "x": {
+     "x1": 0.0280992161143,
+     "z1": 1.97733025609,
+     "z2": 0.0
+    }
+   },
+   "motivo": "presupuesto",
+   "plan_hash": "0b2da405f165869d68ac807a850573e6b378066045a86dee3efed39c76829a66",
+   "referencia": {
+    "g": {
+     "REQ-Y1": -4.372139899772049,
+     "REQ-Y2": -0.5783254346311523
+    },
+    "n": 1,
+    "objetivos": {
+     "f": 19.976002341772727
+    },
+    "x": {
+     "x1": 1.0,
+     "z1": 4.0,
+     "z2": 2.0
+    }
+   },
+   "revision": {
+    "causes": [],
+    "checks": [
+     {
+      "name": "objectives",
+      "source": "phase-review/1.0",
+      "status": "pass",
+      "value": {
+       "f": {
+        "baseline": 19.976002341772727,
+        "final": 3.2095321095683187,
+        "sense": "min"
+       }
+      }
+     },
+     {
+      "limit": 1e-09,
+      "name": "feasibility",
+      "source": "phase-review/1.0",
+      "status": "pass",
+      "value": 0.0
+     },
+     {
+      "limit": 0.0,
+      "name": "improvement",
+      "source": "phase-review/1.0",
+      "status": "pass",
+      "value": {
+       "f": 0.8393306100662233
+      }
+     },
+     {
+      "name": "fidelity",
+      "source": "phase-review/1.0",
+      "status": "pass",
+      "value": {
+       "final": "S1",
+       "highest_paid": "S1"
+      }
+     }
+    ],
+    "limits": {
+     "adjoint_residual": {
+      "fail": 0.001,
+      "warn": 1e-06
+     },
+     "feasibility_tolerance": 1e-09,
+     "min_improvement": 0.0
+    },
+    "phase": "optimization",
+    "schema": "phase-review/1.0",
+    "status": "pass"
+   },
+   "schema": "system-exploration/1.0",
+   "sha256": "27b1b9ca470a3fb27c82dec795d24175525d1f0e8e35a12dfebbe7e354cea606"
+  }
+ },
+ "report": "# Exploración xpl-0007a1b69111\n\n- **Baseline:** sellar@1.0.0 (`e3b836db7b7a`)\n- **Final:** completada por presupuesto, escalón S1, formulación monolitica\n- **Gasto:** 14 campañas y 0.00 h; 96 corridas de hoja y 0 reutilizadas\n- **Evaluaciones:** 14, 14 con dato\n- **Revisión:** pass\n\n## Diseño recomendado\n\n| | Partida | Recomendado |\n|---|---|---|\n| **f** (min) | 19.976 | 3.20953 |\n| z1 (1) | 4 | 1.97733 |\n| z2 (1) | 2 | 0 |\n| x1 (1) | 1 | 0.0280992 |\n\nRequisitos en el límite (margen < 1 %): REQ-Y1.\n\n\nTodos los puntos son campañas corridas; ninguno viene de una predicción. Bundle `27b1b9ca470a3fb27c82dec795d24175525d1f0e8e35a12dfebbe7e354cea606`.\n",
+ "none": {
+  "estado": "completada",
+  "causa": "presupuesto",
+  "terminada_en": "2026-12-23T17:45:12.754905+00:00",
+  "exploration_id": "xpl-71d172fb349d",
+  "baseline": {
+   "name": "sellar",
+   "version": "1.0.0",
+   "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929"
+  },
+  "plan_hash": "e5cfba782c2b9e9e211a5c0b546ca52be04a82c0f9846339202033493bb2ee4e",
+  "presupuesto": {
+   "max_campanas": 4,
+   "max_horas": 1.0
+  },
+  "escalon": "S1",
+  "formulacion": "monolitica",
+  "creada_en": "2026-12-23T17:45:08.924990+00:00",
+  "progreso": {
+   "campanas": 4,
+   "segundos": 3.3,
+   "evaluaciones": 4
+  },
+  "ronda": {
+   "ronda": -1,
+   "evaluaciones": 4,
+   "con_dato": 0,
+   "factibles": 0,
+   "frente": 0,
+   "mejor": null
+  },
+  "mejor": null,
+  "bundle_sha256": "33d2a4678ba96909e2e4eda25408f1f2057fab80e9a6c70c234ec99603f7bd99",
+  "revision": "fail",
+  "plan": {
+   "avisos": [
+    {
+     "campo": "valores_iniciales[IF-12.y1]",
+     "mensaje": "'IF-12.y1' no está en un arco cortado: su valor inicial no se usa",
+     "regla": "valor_inicial_sin_uso",
+     "severidad": "aviso"
+    },
+    {
+     "campo": "presupuesto.max_campanas",
+     "mensaje": "4 campañas para 3 variables: es un muestreo, no una optimización",
+     "regla": "presupuesto_corto"
+    }
+   ],
+   "baseline": {
+    "name": "sellar",
+    "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929",
+    "version": "1.0.0"
+   },
+   "busqueda": {
+    "arranque_en_caliente": true,
+    "lote": 4,
+    "n_inicial": 2,
+    "semilla": 71
+   },
+   "coste": {
+    "campanas_max": 4,
+    "corridas_por_campana_max": 400,
+    "hojas": {
+     "disciplina_1": {
+      "base": "sin_estimacion",
+      "n_evals": 16,
+      "segundos": null
+     },
+     "disciplina_2": {
+      "base": "sin_estimacion",
+      "n_evals": 16,
+      "segundos": null
+     }
+    },
+    "horas_max": 1.0
+   },
+   "deriva": [],
+   "errores": [],
+   "escalon": "S1",
+   "formulacion": "monolitica",
+   "hojas": {
+    "disciplina_1": {
+     "fijadas": [
+      "z1",
+      "z2",
+      "x1",
+      "y2"
+     ],
+     "libres": [],
+     "modo": "punto",
+     "ref": "sellar_d1@1.0.0"
+    },
+    "disciplina_2": {
+     "fijadas": [
+      "z1",
+      "z2",
+      "y1"
+     ],
+     "libres": [],
+     "modo": "punto",
+     "ref": "sellar_d2@1.0.0"
+    }
+   },
+   "lanzable": true,
+   "modos": [],
+   "plan_hash": "e5cfba782c2b9e9e211a5c0b546ca52be04a82c0f9846339202033493bb2ee4e",
+   "presupuesto": {
+    "max_campanas": 4,
+    "max_horas": 1.0
+   },
+   "problema": {
+    "objetivos": [
+     {
+      "direccion": "min",
+      "qoi": "f"
+     }
+    ],
+    "schema": "mdo-problem/1.0",
+    "variables": [
+     {
+      "destinos": [
+       {
+        "entrada": "z1",
+        "hoja": "disciplina_1"
+       },
+       {
+        "entrada": "z1",
+        "hoja": "disciplina_2"
+       }
+      ],
+      "inicial": 4.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "z1",
+      "unidad": "1"
+     },
+     {
+      "destinos": [
+       {
+        "entrada": "z2",
+        "hoja": "disciplina_1"
+       },
+       {
+        "entrada": "z2",
+        "hoja": "disciplina_2"
+       },
+       {
+        "parametro": "z2"
+       }
+      ],
+      "inicial": 2.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "z2",
+      "unidad": "1"
+     },
+     {
+      "destinos": [
+       {
+        "entrada": "x1",
+        "hoja": "disciplina_1"
+       },
+       {
+        "parametro": "x1"
+       }
+      ],
+      "inicial": 1.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "x1",
+      "unidad": "1"
+     }
+    ]
+   },
+   "referencia": {
+    "x1": 1.0,
+    "z1": 4.0,
+    "z2": 2.0
+   },
+   "restricciones": [
+    "REQ-Y1",
+    "REQ-Y2"
+   ],
+   "schema": "system-exploration-plan/1.0"
+  },
+  "evaluaciones": [
+   {
+    "n": 1,
+    "x": {
+     "z1": 4.0,
+     "z2": 2.0,
+     "x1": 1.0
+    },
+    "estado": "sin_dato",
+    "causa": "sin_acoplar",
+    "detalle": "interfaces fuera de tolerancia: IF-21.y2",
+    "objetivos": {},
+    "g": {},
+    "factible": false,
+    "coste_s": 2.952,
+    "corridas": 0,
+    "ahorradas": 4
+   },
+   {
+    "n": 2,
+    "x": {
+     "z1": 1.26706838719,
+     "z2": 2.63769417823,
+     "x1": 3.80493279375
+    },
+    "estado": "sin_dato",
+    "causa": "sin_acoplar",
+    "detalle": "interfaces fuera de tolerancia: IF-21.y2",
+    "objetivos": {},
+    "g": {},
+    "factible": false,
+    "coste_s": 0.127,
+    "corridas": 4,
+    "ahorradas": 0
+   },
+   {
+    "n": 3,
+    "x": {
+     "z1": 4.9419881218,
+     "z2": 2.14447912773,
+     "x1": 1.63806872402
+    },
+    "estado": "sin_dato",
+    "causa": "sin_acoplar",
+    "detalle": "interfaces fuera de tolerancia: IF-21.y2",
+    "objetivos": {},
+    "g": {},
+    "factible": false,
+    "coste_s": 0.115,
+    "corridas": 4,
+    "ahorradas": 0
+   },
+   {
+    "n": 4,
+    "x": {
+     "z1": 1.39279443074,
+     "z2": 4.88446446975,
+     "x1": 4.18532966265
+    },
+    "estado": "sin_dato",
+    "causa": "sin_acoplar",
+    "detalle": "interfaces fuera de tolerancia: IF-21.y2",
+    "objetivos": {},
+    "g": {},
+    "factible": false,
+    "coste_s": 0.121,
+    "corridas": 4,
+    "ahorradas": 0
+   }
+  ],
+  "bundle": {
+   "con_dato": 0,
+   "escalon": "S1",
+   "estado": "completada",
+   "evaluaciones": 4,
+   "exploration_id": "xpl-71d172fb349d",
+   "formulacion": "monolitica",
+   "frente": [],
+   "mejor": null,
+   "motivo": "presupuesto",
+   "plan_hash": "e5cfba782c2b9e9e211a5c0b546ca52be04a82c0f9846339202033493bb2ee4e",
+   "referencia": null,
+   "revision": {
+    "causes": [
+     "opt_infeasible"
+    ],
+    "checks": [
+     {
+      "message": "el desenlace no trae objetivos",
+      "name": "objectives",
+      "source": "phase-review/1.0",
+      "status": "unknown",
+      "value": {}
+     },
+     {
+      "cause": "opt_infeasible",
+      "limit": 1e-09,
+      "message": "el diseño final viola restricciones",
+      "name": "feasibility",
+      "source": "phase-review/1.0",
+      "status": "fail"
+     },
+     {
+      "message": "sin baseline no se puede medir la mejora",
+      "name": "improvement",
+      "source": "phase-review/1.0",
+      "status": "unknown"
+     },
+     {
+      "message": "no consta a qué escalón se evaluó el diseño final",
+      "name": "fidelity",
+      "source": "phase-review/1.0",
+      "status": "unknown"
+     }
+    ],
+    "limits": {
+     "adjoint_residual": {
+      "fail": 0.001,
+      "warn": 1e-06
+     },
+     "feasibility_tolerance": 1e-09,
+     "min_improvement": 0.0
+    },
+    "phase": "optimization",
+    "schema": "phase-review/1.0",
+    "status": "fail"
+   },
+   "schema": "system-exploration/1.0",
+   "sha256": "33d2a4678ba96909e2e4eda25408f1f2057fab80e9a6c70c234ec99603f7bd99"
+  }
+ },
+ "cancelled": {
+  "estado": "cancelada",
+  "causa": "cancelada",
+  "terminada_en": "2026-12-23T17:45:17.166386+00:00",
+  "exploration_id": "xpl-cba5a10f1c79",
+  "baseline": {
+   "name": "sellar",
+   "version": "1.0.0",
+   "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929"
+  },
+  "plan_hash": "f2de2ddc44bc0c510ad0554a29b3d5cba928afdcec34ea084baa72d51d862ea3",
+  "presupuesto": {
+   "max_campanas": 9,
+   "max_horas": 1.0
+  },
+  "escalon": "S1",
+  "formulacion": "monolitica",
+  "creada_en": "2026-12-23T17:45:12.800550+00:00",
+  "progreso": {
+   "campanas": 5,
+   "segundos": 3.8,
+   "evaluaciones": 6
+  },
+  "ronda": {
+   "ronda": -1,
+   "evaluaciones": 6,
+   "con_dato": 6,
+   "factibles": 6,
+   "frente": 1,
+   "mejor": {
+    "x": {
+     "z1": 0.57500208839,
+     "z2": 2.60883507971,
+     "x1": 1.46339836481
+    },
+    "objetivos": {
+     "f": 8.154377908436318
+    }
+   }
+  },
+  "mejor": null,
+  "bundle_sha256": null,
+  "plan": {
+   "avisos": [
+    {
+     "campo": "valores_iniciales[IF-12.y1]",
+     "mensaje": "'IF-12.y1' no está en un arco cortado: su valor inicial no se usa",
+     "regla": "valor_inicial_sin_uso",
+     "severidad": "aviso"
+    },
+    {
+     "campo": "presupuesto.max_campanas",
+     "mensaje": "9 campañas para 3 variables: es un muestreo, no una optimización",
+     "regla": "presupuesto_corto"
+    }
+   ],
+   "baseline": {
+    "name": "sellar",
+    "sha256": "e3b836db7b7a77a3bd51d7e39f5b3c94e1ed5d6469c5b0d08b31ffaa2c08e929",
+    "version": "1.0.0"
+   },
+   "busqueda": {
+    "arranque_en_caliente": true,
+    "lote": 4,
+    "n_inicial": 8,
+    "semilla": 5
+   },
+   "coste": {
+    "campanas_max": 9,
+    "corridas_por_campana_max": 400,
+    "hojas": {
+     "disciplina_1": {
+      "base": "sin_estimacion",
+      "n_evals": 16,
+      "segundos": null
+     },
+     "disciplina_2": {
+      "base": "sin_estimacion",
+      "n_evals": 16,
+      "segundos": null
+     }
+    },
+    "horas_max": 1.0
+   },
+   "deriva": [],
+   "errores": [],
+   "escalon": "S1",
+   "formulacion": "monolitica",
+   "hojas": {
+    "disciplina_1": {
+     "fijadas": [
+      "z1",
+      "z2",
+      "x1",
+      "y2"
+     ],
+     "libres": [],
+     "modo": "punto",
+     "ref": "sellar_d1@1.0.0"
+    },
+    "disciplina_2": {
+     "fijadas": [
+      "z1",
+      "z2",
+      "y1"
+     ],
+     "libres": [],
+     "modo": "punto",
+     "ref": "sellar_d2@1.0.0"
+    }
+   },
+   "lanzable": true,
+   "modos": [],
+   "plan_hash": "f2de2ddc44bc0c510ad0554a29b3d5cba928afdcec34ea084baa72d51d862ea3",
+   "presupuesto": {
+    "max_campanas": 9,
+    "max_horas": 1.0
+   },
+   "problema": {
+    "objetivos": [
+     {
+      "direccion": "min",
+      "qoi": "f"
+     }
+    ],
+    "schema": "mdo-problem/1.0",
+    "variables": [
+     {
+      "destinos": [
+       {
+        "entrada": "z1",
+        "hoja": "disciplina_1"
+       },
+       {
+        "entrada": "z1",
+        "hoja": "disciplina_2"
+       }
+      ],
+      "inicial": 4.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "z1",
+      "unidad": "1"
+     },
+     {
+      "destinos": [
+       {
+        "entrada": "z2",
+        "hoja": "disciplina_1"
+       },
+       {
+        "entrada": "z2",
+        "hoja": "disciplina_2"
+       },
+       {
+        "parametro": "z2"
+       }
+      ],
+      "inicial": 2.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "z2",
+      "unidad": "1"
+     },
+     {
+      "destinos": [
+       {
+        "entrada": "x1",
+        "hoja": "disciplina_1"
+       },
+       {
+        "parametro": "x1"
+       }
+      ],
+      "inicial": 1.0,
+      "max": 5.0,
+      "min": 0.0,
+      "nombre": "x1",
+      "unidad": "1"
+     }
+    ]
+   },
+   "referencia": {
+    "x1": 1.0,
+    "z1": 4.0,
+    "z2": 2.0
+   },
+   "restricciones": [
+    "REQ-Y1",
+    "REQ-Y2"
+   ],
+   "schema": "system-exploration-plan/1.0"
+  },
+  "evaluaciones": [
+   {
+    "n": 1,
+    "x": {
+     "z1": 4.0,
+     "z2": 2.0,
+     "x1": 1.0
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 19.976002341772727
+    },
+    "g": {
+     "REQ-Y1": -4.372139899772049,
+     "REQ-Y2": -0.5783254346311523
+    },
+    "factible": true,
+    "coste_s": 0.0,
+    "corridas": 0,
+    "ahorradas": 0
+   },
+   {
+    "n": 2,
+    "x": {
+     "z1": 4.17445074115,
+     "z2": 0.752807644558,
+     "x1": 4.68256865494
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 43.63964626185225
+    },
+    "g": {
+     "REQ-Y1": -5.633011065805285,
+     "REQ-Y2": -0.6039374149550422
+    },
+    "factible": true,
+    "coste_s": 3.079,
+    "corridas": 6,
+    "ahorradas": 0
+   },
+   {
+    "n": 3,
+    "x": {
+     "z1": 1.72033800387,
+     "z2": 0.577100564097,
+     "x1": 3.92358787052
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 22.470714918525704
+    },
+    "g": {
+     "REQ-Y1": -1.0541793403236226,
+     "REQ-Y2": -0.7981156984937967
+    },
+    "factible": true,
+    "coste_s": 0.166,
+    "corridas": 8,
+    "ahorradas": 0
+   },
+   {
+    "n": 4,
+    "x": {
+     "z1": 0.57500208839,
+     "z2": 2.60883507971,
+     "x1": 1.46339836481
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 8.154377908436318
+    },
+    "g": {
+     "REQ-Y1": -0.07514239105462178,
+     "REQ-Y2": -0.7905393947844691
+    },
+    "factible": true,
+    "coste_s": 0.196,
+    "corridas": 7,
+    "ahorradas": 0
+   },
+   {
+    "n": 5,
+    "x": {
+     "z1": 0.918429557206,
+     "z2": 1.46091085279,
+     "x1": 3.49834114865
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 18.594321729969455
+    },
+    "g": {
+     "REQ-Y1": -0.545842493688569,
+     "REQ-Y2": -0.8087702948096153
+    },
+    "factible": true,
+    "coste_s": 0.167,
+    "corridas": 7,
+    "ahorradas": 0
+   },
+   {
+    "n": 6,
+    "x": {
+     "z1": 4.76906382274,
+     "z2": 3.55299013804,
+     "x1": 0.988120629133
+    },
+    "estado": "dato",
+    "causa": null,
+    "detalle": "",
+    "objetivos": {
+     "f": 29.157509102826083
+    },
+    "g": {
+     "REQ-Y1": -6.793713571773976,
+     "REQ-Y2": -0.44646966134671223
+    },
+    "factible": true,
+    "coste_s": 0.194,
+    "corridas": 8,
+    "ahorradas": 0
+   }
+  ],
+  "bundle": null
+ }
+}

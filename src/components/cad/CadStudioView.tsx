@@ -43,12 +43,13 @@ import { CadHome, type CadHomeTab } from "./CadHome";
 import { TurboWorkspace } from "./cfd/TurboWorkspace";
 import { CfxWorkspace } from "./cfd/CfxWorkspace";
 import { MeshStudio, type MeshStudioTarget } from "./mesh/MeshStudio";
+import { MdaoWorkspace, type MdaoTarget } from "./mdao/MdaoWorkspace";
 
 export interface CadStudioViewProps {
   active: boolean;
 }
 
-type View = "home" | "editor" | "mesh" | "turbo";
+type View = "home" | "editor" | "mesh" | "turbo" | "mdao";
 
 interface MeshState {
   target: MeshStudioTarget;
@@ -95,6 +96,7 @@ export function CadStudioView({ active }: CadStudioViewProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [turbo, setTurbo] = useState<{caseId?: string; runId?: string; engine?: "multall" | "cfx"; cfxSourceId?: string; cfxRunId?: string}>({});
   const [mesh, setMesh] = useState<MeshState | null>(null);
+  const [mdao, setMdao] = useState<{ target: MdaoTarget; key: number }>({ target: {}, key: 0 });
   /** Apertura en curso (`pendingOpen` o «Nuevo diseño») y su error, si lo hubo. */
   const [opening, setOpening] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -115,6 +117,13 @@ export function CadStudioView({ active }: CadStudioViewProps) {
       const seq = ++openSeq.current;
       const stale = () => seq !== openSeq.current;
       if (target.kind === "cfd_turbo") { setTurbo(target); setView("turbo"); setOpening({busy: false, error: null}); return; }
+      if (target.kind === "mdao") {
+        setMdao((m) => ({ target, key: m.key + 1 }));
+        setHomeTab("meshes");
+        setView("mdao");
+        setOpening({ busy: false, error: null });
+        return;
+      }
       if (target.kind === "home") {
         setView("home");
         setOpening({ busy: false, error: null });
@@ -231,6 +240,8 @@ export function CadStudioView({ active }: CadStudioViewProps) {
 
   if (view === "turbo" && turbo.engine === "cfx") return <CfxWorkspace key={`cfx:${turbo.cfxSourceId}:${turbo.cfxRunId}`} onBack={backHome} initialSource={turbo.cfxSourceId} initialRun={turbo.cfxRunId} />;
   if (view === "turbo") return <TurboWorkspace key={`${turbo.caseId}:${turbo.runId}`} part={null} onBack={backHome} initialCase={turbo.caseId} initialRun={turbo.runId} />;
+
+  if (view === "mdao") return <MdaoWorkspace key={mdao.key} active={active} target={mdao.target} onBack={backHome} />;
 
   if (view === "mesh" && mesh) {
     return (

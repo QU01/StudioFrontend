@@ -29,6 +29,8 @@ import { domainModelsLayoutEn } from "./domainModelsLayout";
 import { designLayoutEn } from "./designLayout";
 import { composerEn } from "./cards/composer";
 import { systemsEn } from "./systems";
+import { explorationEn } from "./exploration";
+import { mdaoEn } from "./mdao";
 
 export const en = {
   common: {
@@ -4588,6 +4590,10 @@ export const en = {
   },
   // Vista «Sistemas» (fase 17): fragmento en `systems.ts`.
   systems: systemsEn,
+  // Exploraciones de un sistema (MD-4): fragmento en `exploration.ts`.
+  exploration: explorationEn,
+  // Vista MDAO del CAD: fragmento en `mdao.ts`.
+  mdao: mdaoEn,
 } as const;
 
 /**

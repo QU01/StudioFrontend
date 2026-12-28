@@ -95,10 +95,10 @@ interface ResidualInfo {
 
 /** Fase 39.2: refinamiento adjunto de los candidatos verificados (``fidelity_schedule_report.adjoint_refine``). */
 interface AdjointStepRow { k: number; q: number | null; accepted: boolean; gradient: number[]; radius: number | null;
-  frozen: boolean; runId: string | null }
-interface AdjointCandidate { q0: number | null; qBest: number | null; improved: boolean; stop: string | null;
+  frozen: boolean; violates: boolean; runId: string | null }
+interface AdjointCandidate { q0: number | null; qBest: number | null; improved: boolean; infeasible: boolean; stop: string | null;
   steps: AdjointStepRow[] }
-interface AdjointInfo { qoi: string; sense: string; candidates: AdjointCandidate[] }
+interface AdjointInfo { qoi: string; sense: string; constraints: string[]; candidates: AdjointCandidate[] }
 
 export interface SimulationReport {
   adjoint: AdjointInfo | null;
@@ -221,15 +221,15 @@ export function readSimulation(result: DesignRunResult): SimulationReport | null
   const cp = rec(raw.checkpoint);
   const adj = rec(rec((result as unknown as Record<string, unknown>).fidelity_schedule_report)?.adjoint_refine);
   const adjoint: AdjointInfo | null = adj ? {
-    qoi: str(adj.qoi) ?? "—", sense: str(adj.sense) ?? "min",
+    qoi: str(adj.qoi) ?? "—", sense: str(adj.sense) ?? "min", constraints: arr(adj.constraints).flatMap((c) => str(c) ?? []),
     candidates: arr(adj.candidates).flatMap((c) => {
       const r = rec(c);
-      return r ? [{ q0: num(r.q0), qBest: num(r.q_best), improved: r.improved === true, stop: str(r.stop),
+      return r ? [{ q0: num(r.q0), qBest: num(r.q_best), improved: r.improved === true, infeasible: r.feasible === false, stop: str(r.stop),
         steps: arr(r.steps).flatMap((s) => {
           const x = rec(s);
           return x ? [{ k: num(x.k) ?? 0, q: num(x.q), accepted: x.accepted === true, gradient: nums(x.gradient),
             radius: num(x.radius), frozen: x.frozen_limiter === true || x.frozen_turbulence === true,
-            runId: str(x.from_run) }] : [];
+            violates: x.feasible === false, runId: str(x.from_run) }] : [];
         }) }] : [];
     }),
   } : null;
@@ -438,6 +438,9 @@ export function SimulationLevelsCard({ report }: { report: SimulationReport }) {
       {report.adjoint && report.adjoint.candidates.length > 0 ? (
         <Section title={t("designWorkflows.sim.adjointTitle")}>
           <Dim>{t("designWorkflows.sim.adjointIntro")}</Dim>
+          {report.adjoint.constraints.length ? (
+            <Dim>{t("designWorkflows.sim.adjointConstraints", { names: report.adjoint.constraints.join(", ") })}</Dim>
+          ) : null}
           {report.adjoint.candidates.map((c, i) => (
             <div key={i} className="flex flex-col gap-1" data-testid="sim-adjoint-refine">
               <Pill ok={c.improved}>
@@ -449,9 +452,11 @@ export function SimulationLevelsCard({ report }: { report: SimulationReport }) {
                   {t("designWorkflows.sim.adjointStep", { k: s.k + 1, qoi: report.adjoint!.qoi, q: fmt(s.q),
                     grad: fmtTheta(s.gradient), radius: fmt(s.radius) })}
                   {" · "}{s.accepted ? t("designWorkflows.sim.adjointAccepted") : t("designWorkflows.sim.adjointRejected")}
+                  {s.violates ? ` · ${t("designWorkflows.sim.adjointViolates")}` : ""}
                   {s.frozen ? ` · ${t("designWorkflows.sim.adjointFrozen")}` : ""}
                 </span>
               ))}
+              {c.infeasible ? <Dim>{t("designWorkflows.sim.adjointInfeasible")}</Dim> : null}
               {c.stop ? <Dim>{t("designWorkflows.sim.adjointStop", { reason: c.stop })}</Dim> : null}
             </div>
           ))}

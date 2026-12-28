@@ -18,7 +18,8 @@ export interface AdjointRequest {
 }
 
 export interface AdjointGradient {
-  value: number;
+  /** Una lista con las amplitudes de una caja de forma (FFD). */
+  value: number | number[];
   unit: string;
   partial_J?: number;
   lambda_dR?: number;
@@ -41,7 +42,7 @@ export interface AdjointGradients {
   frozen_limiter: boolean;
   frozen_turbulence: boolean;
   primal_residual: { rms: number[]; max_abs: number };
-  parameters: Record<string, { value: number; unit: string }>;
+  parameters: Record<string, { value: number | number[]; unit: string }>;
   objectives: Partial<Record<AdjointObjective, AdjointObjectiveResult>>;
   seconds: number;
 }
@@ -87,11 +88,26 @@ export async function loadAdjointSurface(runId: string, signal?: AbortSignal): P
   return decodeSurface(index, buf);
 }
 
-/** Parámetros que admite la corrida: α, Mach y la amplitud de cada deformación de diseño de la petición. */
-export function adjointParameters(deformations: { name: string }[] | null | undefined): { id: string; label: string }[] {
+/** Parámetros que admite la corrida: α, Mach y la amplitud (o las amplitudes de la caja FFD) de cada deformación. */
+export function adjointParameters(deformations: { name: string; kind?: string }[] | null | undefined): { id: string; label: string }[] {
   return [
     { id: "alpha", label: "α" },
     { id: "mach", label: "M∞" },
-    ...(deformations ?? []).map((d, i) => ({ id: `deformations.${i}.amplitude`, label: d.name })),
+    ...(deformations ?? []).map((d, i) => ({ id: `deformations.${i}.${d.kind === "ffd" ? "amplitudes" : "amplitude"}`, label: d.name })),
   ];
+}
+
+export interface GradientRow { key: string; parameter: string; index: number | null; value: number | null; gradient: number; unit: string; method: string }
+
+/** Filas de la tabla: una por escalar y, de una caja FFD, las `max` amplitudes con más gradiente. */
+export function gradientRows(gradients: Record<string, AdjointGradient>, parameters: AdjointGradients["parameters"], max = 12): { rows: GradientRow[]; hidden: number } {
+  let hidden = 0;
+  const rows = Object.entries(gradients).flatMap(([parameter, g]): GradientRow[] => {
+    const at = parameters[parameter]?.value ?? null, base = { parameter, unit: g.unit, method: g.method };
+    if (!Array.isArray(g.value)) return [{ ...base, key: parameter, index: null, value: Array.isArray(at) ? null : at, gradient: g.value }];
+    const all = g.value.map((gradient, index) => ({ ...base, key: `${parameter}.${index}`, index, value: Array.isArray(at) ? (at[index] ?? null) : null, gradient }));
+    hidden += Math.max(0, all.length - max);
+    return all.sort((a, b) => Math.abs(b.gradient) - Math.abs(a.gradient)).slice(0, max);
+  });
+  return { rows, hidden };
 }

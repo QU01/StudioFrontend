@@ -1666,6 +1666,8 @@ export interface AllocationRow {
   integro: boolean;
 }
 
+export type CampaignAcceleration = "ninguna" | "aitken" | "anderson";
+
 export interface CampaignRequest {
   allocation_sha256: string;
   valores_iniciales?: Record<string, number>;
@@ -1674,6 +1676,8 @@ export interface CampaignRequest {
   tope_iteraciones?: number | null;
   tope_corridas?: number | null;
   relajacion?: number;
+  /** Aceleración del punto fijo; se omite sin ella («ninguna»), y el plan es entonces el de siempre. */
+  aceleracion?: Exclude<CampaignAcceleration, "ninguna">;
   k_estancada?: number;
   semilla?: number;
 }
@@ -1721,6 +1725,155 @@ export interface CampaignPlan {
   semilla: number;
   coste: { corridas_max: number; hojas: Record<string, LeafCost> };
   deriva: DriftRow[];
+}
+
+// ── Exploración (MD-4): optimización de sistema sobre una baseline ───────────
+//
+// Contrato de `exploration_service.py` y `exploration.py`; el problema, de `app/systems/optimization.py`.
+
+export type ExplorationDirection = "min" | "max";
+
+export interface ExplorationObjective {
+  qoi: string;
+  direccion: ExplorationDirection;
+}
+
+/** Dónde se pone una variable: un parámetro de ciclo o una entrada de una hoja. */
+export type ExplorationTarget = { parametro: string } | { hoja: string; entrada: string };
+
+export interface ExplorationVariable {
+  nombre: string;
+  unidad: string;
+  min: number;
+  max: number;
+  inicial?: number | null;
+  destinos: ExplorationTarget[];
+}
+
+/** `metadatos.optimizacion` (`mdo-problem/1.0`). */
+export interface ExplorationProblem {
+  objetivos: ExplorationObjective[];
+  variables: ExplorationVariable[];
+  multipunto?: { agregado: "ponderado" | "peor_caso"; pesos: Record<string, number> } | null;
+}
+
+/** Los dos topes que se aprueban: al agotar cualquiera no empiezan puntos nuevos. */
+export interface ExplorationBudget {
+  max_campanas: number;
+  max_horas: number;
+}
+
+export interface ExplorationRequest {
+  presupuesto: ExplorationBudget;
+  problema?: Record<string, unknown>;
+  campana?: {
+    plantillas?: Record<string, unknown>;
+    valores_iniciales?: Record<string, number>;
+    tope_iteraciones?: number;
+    tope_corridas?: number;
+    aceleracion?: CampaignAcceleration;
+  };
+  /** `confirmar`: semillas con las que se repiten la partida y el recomendado; sin él decide el servidor. */
+  busqueda?: { n_inicial?: number; lote?: number; semilla?: number; confirmar?: number };
+}
+
+export interface ExplorationLaunchRequest extends ExplorationRequest {
+  plan_hash: string;
+  aceptar_deriva: Record<string, string>;
+}
+
+/** Un plan no lanzable sólo trae `errores` y `avisos`: todo lo demás es opcional. */
+export interface ExplorationPlan {
+  lanzable: boolean;
+  plan_hash: string | null;
+  errores: Finding[];
+  avisos: Finding[];
+  problema?: unknown;
+  formulacion?: "monolitica" | "distribuida";
+  escalon?: "S1" | "S2";
+  /** Punto de partida: valor de cada variable. */
+  referencia?: Record<string, number>;
+  /** Ids de los requisitos con cantidad. */
+  restricciones?: string[];
+  /** Modos de operación de un problema multipunto; vacío si no lo es. */
+  modos?: string[];
+  presupuesto?: ExplorationBudget;
+  busqueda?: Record<string, unknown>;
+  coste?: { campanas_max: number; horas_max: number; corridas_por_campana_max: number; hojas?: Record<string, LeafCost> };
+  hojas?: Record<string, { modo: string; ref: string | null; fijadas: string[]; libres: string[] }>;
+  deriva?: DriftRow[];
+}
+
+/** Un punto del bundle; sólo hay puntos con dato. `g` = −margen relativo: positivo si incumple. */
+export interface ExplorationPoint {
+  n: number;
+  x: Record<string, number>;
+  objetivos: Record<string, number>;
+  g: Record<string, number>;
+}
+
+export interface ExplorationEvaluation extends ExplorationPoint {
+  estado: "dato" | "sin_dato";
+  causa: string | null;
+  detalle: string;
+  /** También es `false` sin dato: hay que mirar antes `estado`. */
+  factible: boolean;
+  coste_s: number;
+  corridas: number;
+  ahorradas: number;
+}
+
+export type ExplorationEstado = "en_cola" | "en_marcha" | "completada" | "cancelada" | "interrumpida" | "error";
+
+export interface ExplorationStatus {
+  exploration_id: string;
+  estado: ExplorationEstado;
+  causa: string | null;
+  progreso: { campanas: number; segundos: number; evaluaciones: number } | null;
+  ronda: {
+    ronda: number;
+    evaluaciones: number;
+    mejor: { x: Record<string, number>; objetivos: Record<string, number> } | null;
+  } | null;
+  mejor: ExplorationPoint | null;
+  presupuesto: ExplorationBudget;
+  escalon: "S1" | "S2";
+  formulacion: "monolitica" | "distribuida";
+  creada_en: string | null;
+  terminada_en: string | null;
+  /** Desenlace de la revisión: `pass`, `warn` o `fail`. */
+  revision?: string | null;
+}
+
+export type ConfirmedPoint = Pick<ExplorationEvaluation, "estado" | "causa" | "detalle" | "objetivos" | "factible">;
+
+/** La partida y el recomendado repetidos con otras semillas de las hojas, por parejas. */
+export interface ExplorationConfirmation {
+  objetivo: string;
+  semillas: number[];
+  pares: { semilla: number; partida: ConfirmedPoint; mejor: ConfirmedPoint; gana: boolean }[];
+  confirmada: boolean;
+  /** `presupuesto` si se acabó antes de repetir todas. */
+  motivo: string | null;
+  /** Cuánto cambia la partida sólo por la semilla, relativo a su valor. */
+  dispersion_partida: number;
+}
+
+export interface ExplorationBundle {
+  motivo: string;
+  referencia: ExplorationPoint | null;
+  mejor: ExplorationPoint | null;
+  frente: ExplorationPoint[];
+  /** Ausente en los bundles anteriores; `null` si no había nada que confirmar. */
+  confirmacion?: ExplorationConfirmation | null;
+  revision: { status: string; checks: { name: string; status: string; message?: string }[] } | null;
+  sha256: string;
+}
+
+export interface ExplorationDetail extends ExplorationStatus {
+  plan: ExplorationPlan | null;
+  evaluaciones: ExplorationEvaluation[];
+  bundle: ExplorationBundle | null;
 }
 
 // ── Veredicto ────────────────────────────────────────────────────────────────

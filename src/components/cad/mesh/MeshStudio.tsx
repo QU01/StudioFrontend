@@ -65,6 +65,7 @@ import {
   type WorstCell,
 } from "@/lib/meshing";
 import { exportCadDraft, getCadRun } from "@/lib/cadGenerators";
+import { retentionReasonText } from "@/lib/geometry";
 import { Badge, Notice, ProgressBar, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { useAgentStream } from "@/stores/agentStream";
@@ -114,6 +115,7 @@ import { FluentResults } from "./FluentResults";
 import { useFluentSolve } from "./useFluentSolve";
 import { WALL_FIELDS, type WallField } from "@/lib/cfdSolve";
 import type { FemPreview } from "@/lib/fem";
+import { openInCad } from "@/stores/cadNavigation";
 import { fluxFmt, listFemRuns, stabilizationPins, tempC, usesInlineLoads, type FemField, type FemSolveRequest } from "@/lib/fem";
 
 /** Cuerpo del estudio: en el caso CFD, el armazón de tres columnas (`CfdWorkspace`); si no, dos. */
@@ -401,7 +403,7 @@ export function MeshStudio({
       }
       const step = cad?.artifacts?.find((a) => a.kind === "step");
       if (!cad || cad.status !== "ok" || !step) {
-        const why = cad?.error ? `${cad.error.code ?? ""} ${cad.error.message ?? ""}` : cad?.reason ?? cad?.status ?? "—";
+        const why = cad?.error ? `${cad.error.code ?? ""} ${cad.error.message ?? ""}` : retentionReasonText(cad?.reason) ?? cad?.status ?? "—";
         setPhase({ kind: "error", message: t("cad.mesh.studio.exportFailed", { error: why }) });
         return;
       }
@@ -955,6 +957,11 @@ export function MeshStudio({
           </span>
         )}
         <span className="flex-1" />
+        {runId ? (
+          <button type="button" onClick={() => openInCad({ kind: "mdao", meshRunId: runId })} className={BUTTON} style={{ ...ghostStyle, color: "var(--ink-primary)" }}>
+            {t("mdao.aero.tab")}
+          </button>
+        ) : null}
         {runId ? <Badge tone="dim">{runId}</Badge> : null}
         {avail?.available ? <Badge tone="ok">{`Gmsh ${avail.gmsh_version ?? ""}`}</Badge> : null}
       </header>

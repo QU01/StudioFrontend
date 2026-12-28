@@ -6,7 +6,7 @@
 // de red se dice donde ocurre y se reintenta; nunca se finge una lista vacía.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Layers, Upload } from "lucide-react";
+import { Layers, Upload, Waypoints } from "lucide-react";
 import {
   geometryLabel,
   getMeshAvailability,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/meshing";
 import { Badge, Notice, monoStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
+import { openInCad } from "@/stores/cadNavigation";
 
 export interface MeshRunsTabProps {
   active: boolean;
@@ -146,6 +147,16 @@ export function MeshRunsTab({ active, onOpenRun, onNewMesh }: MeshRunsTabProps) 
             e.target.value = "";
           }}
         />
+        <button
+          type="button"
+          data-testid="open-mdao"
+          onClick={() => openInCad({ kind: "mdao" })}
+          className={BUTTON}
+          style={{ fontFamily: "var(--quasar-font-mono)", fontSize: "13px", background: "var(--surface-2)", color: "var(--ink-primary)", border: "1px solid rgba(255,255,255,0.10)" }}
+        >
+          <Waypoints size={14} aria-hidden="true" />
+          {t("mdao.open")}
+        </button>
         <button
           type="button"
           onClick={() => fileRef.current?.click()}

@@ -125,7 +125,7 @@ export function MdoScenarioHitlContent({ payload }: { payload: unknown }): React
       <div>
         <strong>{t("cards.mdo.base")}</strong>
         <p className="break-words font-mono">{fixed.filter(Boolean).join(" · ")}</p>
-        {base.engine === "cfd-fem" ? <p className="text-[var(--ink-dim)]">{t("cards.mdo.oneWay")}</p> : null}
+        {base.engine === "cfd-fem" ? <p className="text-[var(--ink-dim)]">{t(base.aeroelastic === true ? "cards.mdo.twoWay" : "cards.mdo.oneWay")}</p> : null}
       </div>
       <div data-testid="mdo-budget" className="rounded bg-[var(--surface-3)] p-3">
         <strong>{t("cards.mdo.budget")}</strong>

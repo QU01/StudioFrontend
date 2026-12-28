@@ -27,7 +27,7 @@ import { CommitText, Switch as VizSwitch } from "./viz/VizOptionsPanel";
 import { LEGEND_POSITIONS, PALETTE_NAMES, normalizeVizOptions, numberOrNull } from "@/lib/pipeline/vizChart";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 import type { Node } from "@xyflow/react";
 import { NODE_META, IO_PORT_COLORS, type NodeKind, type DatasetInfo, type IOPort, type IOContract, type IOPortType } from "./nodeTypes";
 import type { PipelineNodeData } from "./nodes/PipelineNode";

@@ -11,7 +11,7 @@ import type { PipelineApi } from "@/lib/pipeline/api";
 import { pipelineStore } from "@/stores/pipeline";
 import { useT } from "@/lib/i18n";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 /** Nodos con un modelo guardado en la última corrida del documento; sus ids son los `model_refs` que acepta el nodo. */
 export async function loadRunModelNodes(api: Pick<PipelineApi, "listRuns">, docId: string): Promise<string[]> {

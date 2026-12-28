@@ -15,7 +15,7 @@ import { compileWidget } from "./runtime";
 import { WIDGET_API_HELP } from "./presets";
 import { paramValuesWithDefaults, validateParamSpecs, type CustomJsWidgetConfig } from "../types";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 interface Props {
   config: CustomJsWidgetConfig;

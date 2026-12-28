@@ -12,7 +12,7 @@ import { memo, useMemo, useRef, useState } from "react";
 import { notebooksApi } from "@/lib/notebooks";
 import { useNotebook } from "@/stores/notebook";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 const FONT = 13;
 const LINE = 20;
@@ -103,6 +103,8 @@ export function CodeEditor({ cellId, language, value, label, caret, onChange, ke
     editor.onDidContentSizeChange(fit);
     fit();
     const model = editor.getModel();
+    // En Windows Monaco usa CRLF: el .ipynb y el diff con lo que propone QUO van con LF.
+    model?.setEOL(monaco.editor.EndOfLineSequence.LF);
     if (model) editor.setPosition(model.getPositionAt(caret ?? model.getValueLength()));
     editor.focus();
   };

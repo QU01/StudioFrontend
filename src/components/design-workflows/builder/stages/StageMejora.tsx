@@ -24,7 +24,7 @@ import { Eyebrow, NumberField, cardStyle } from "../bits/controls";
 import { Section } from "../bits/Section";
 import { QuoStrategyPanel } from "../bits/QuoStrategyPanel";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 const MONACO_OPTIONS = {
   minimap: { enabled: false },

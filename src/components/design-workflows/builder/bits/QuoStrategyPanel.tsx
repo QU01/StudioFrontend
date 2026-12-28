@@ -20,7 +20,7 @@ import { useT } from "@/lib/i18n";
 import { ValidationPanel } from "@/components/designers/ValidationPanel";
 import { outlineButtonStyle } from "./controls";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 const MONACO_READONLY_OPTIONS = {
   minimap: { enabled: false },

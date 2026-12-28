@@ -70,10 +70,24 @@ interface OptimizerTreeProps {
    * Ausente ⇒ sin botón. Un candidato sin θ no ofrece la acción y dice por qué (H-5).
    */
   onOpenInCad?: (family: string, theta: number[], index: number) => void;
+  /** Usar un candidato como diseño de trabajo. Ausente ⇒ sin botón. */
+  onUseCandidate?: (index: number, theta: number[]) => void;
+  /** Índice del candidato que se está preparando (deshabilita el botón). */
+  usingIndex?: number | null;
+  /** Índice del candidato en uso; `null` si se trabaja con el recomendado. */
+  activeIndex?: number | null;
 }
 
-export function OptimizerTree({ trace, onEvaluateTheta, evaluating, onOpenInCad }: OptimizerTreeProps) {
-  const candidates = trace.candidates ?? [];
+export function OptimizerTree({
+  trace,
+  onEvaluateTheta,
+  evaluating,
+  onOpenInCad,
+  onUseCandidate,
+  usingIndex,
+  activeIndex,
+}: OptimizerTreeProps) {
+  const candidates = useMemo(() => trace.candidates ?? [], [trace.candidates]);
   const rounds = trace.rounds ?? [];
   const warnings = trace.warnings ?? [];
   const deg = trace.degradation;
@@ -90,7 +104,15 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating, onOpenInCad 
   // dentro de un efecto y funciona aunque los ejes lleguen tarde (traza en vivo).
   const [xOverride, setXOverride] = useState<string | null>(null);
   const [yOverride, setYOverride] = useState<string | null>(null);
-  const [selected, setSelected] = useState<PhyTraceCandidate | null>(null);
+  const [picked, setSelected] = useState<PhyTraceCandidate | null>(null);
+  // Al recargar la traza los candidatos son objetos nuevos: se reengancha por θ.
+  const selected = useMemo(() => {
+    if (!picked || candidates.includes(picked)) return picked;
+    const key = JSON.stringify(picked.theta);
+    return (
+      candidates.find((c) => c.family === picked.family && JSON.stringify(c.theta) === key) ?? picked
+    );
+  }, [picked, candidates]);
 
   const xKey =
     xOverride && axes.some((a) => a.key === xOverride) ? xOverride : (axes[0]?.key ?? "");
@@ -184,6 +206,9 @@ export function OptimizerTree({ trace, onEvaluateTheta, evaluating, onOpenInCad 
           evaluating={evaluating}
           index={candidates.indexOf(selected)}
           onOpenInCad={onOpenInCad}
+          onUseCandidate={onUseCandidate}
+          usingIndex={usingIndex}
+          activeIndex={activeIndex}
         />
       )}
     </div>
@@ -471,6 +496,9 @@ function CandidatePanel({
   evaluating,
   index,
   onOpenInCad,
+  onUseCandidate,
+  usingIndex,
+  activeIndex,
 }: {
   candidate: PhyTraceCandidate;
   axes: { key: string; label: string }[];
@@ -481,7 +509,11 @@ function CandidatePanel({
   /** Índice global del candidato en `trace.candidates` (-1 si no se encontró). */
   index?: number;
   onOpenInCad?: (family: string, theta: number[], index: number) => void;
+  onUseCandidate?: (index: number, theta: number[]) => void;
+  usingIndex?: number | null;
+  activeIndex?: number | null;
 }) {
+  const inUse = index != null && index >= 0 && index === activeIndex;
   const theta = candidate.theta ?? [];
   const feasible = candidate.violation !== null && candidate.violation <= 1e-9;
   // Los QoIs del modelo (sin la violación, que va como métrica aparte), más ella.
@@ -494,7 +526,10 @@ function CandidatePanel({
     >
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
-          <span style={labelStyle}>candidato seleccionado</span>
+          <span style={labelStyle}>
+            candidato seleccionado{index != null && index >= 0 ? ` #${index}` : ""}
+          </span>
+          {inUse ? <Badge tone="ok">en uso</Badge> : null}
           <Badge tone={feasible ? "ok" : "dim"}>{feasible ? "factible" : "infactible"}</Badge>
           <Badge tone={candidate.fidelity_outcome === "reached" ? "ok" : "warn"}>
             {candidate.fidelity_outcome === "reached"
@@ -544,6 +579,25 @@ function CandidatePanel({
       </span>
 
       <div className="flex items-center gap-2 flex-wrap">
+        {/* Candidato → diseño de trabajo: geometría, CAD, malla y reporte pasan a ser los suyos. */}
+        {onUseCandidate && theta.length > 0 && index != null && index >= 0 && !inUse && (
+          <button
+            type="button"
+            disabled={usingIndex != null}
+            onClick={() => onUseCandidate(index, theta)}
+            className="rounded-lg px-4 py-2 transition-colors"
+            style={{
+              fontFamily: "var(--quasar-font-mono)",
+              fontSize: "13px",
+              color: "var(--ink-primary)",
+              background: "transparent",
+              border: "1px solid var(--electric)",
+              cursor: usingIndex != null ? "wait" : "pointer",
+            }}
+          >
+            {usingIndex === index ? "preparando el diseño…" : "Usar este candidato"}
+          </button>
+        )}
         {onEvaluate && theta.length > 0 && (
           <button
             type="button"

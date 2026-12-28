@@ -21,6 +21,11 @@ export interface TreeStageProps {
   /** Reevaluar un θ desde la nube — sólo si `evaluate_theta ∈ capabilities`. */
   onEvaluateTheta?: (family: string, theta: number[]) => void;
   evaluating: boolean;
+  /** Usar un candidato como diseño — sólo si el schema declara `candidates.available`. */
+  onUseCandidate?: (index: number, theta: number[]) => void;
+  usingIndex?: number | null;
+  activeIndex?: number | null;
+  useError?: string | null;
   /** Resultado/error de una evaluación pedida DESDE el árbol. */
   evalResult?: PhyEvalResponse | null;
   evalError?: string | null;
@@ -32,6 +37,10 @@ export function TreeStage({
   schema,
   onEvaluateTheta,
   evaluating,
+  onUseCandidate,
+  usingIndex,
+  activeIndex,
+  useError,
   evalResult,
   evalError,
 }: TreeStageProps) {
@@ -66,7 +75,11 @@ export function TreeStage({
           trace={trace}
           onEvaluateTheta={canEvaluate ? onEvaluateTheta : undefined}
           evaluating={evaluating}
+          onUseCandidate={schema.candidates?.available ? onUseCandidate : undefined}
+          usingIndex={usingIndex}
+          activeIndex={activeIndex}
         />
+        {useError ? <Notice tone="err">{useError}</Notice> : null}
         {evalError ? <Notice tone="err">{evalError}</Notice> : null}
         {evalResult ? <EvalResultPanel result={evalResult} /> : null}
       </>

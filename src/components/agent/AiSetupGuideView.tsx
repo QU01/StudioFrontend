@@ -41,6 +41,7 @@ const CLAUDE_MODELS = [
   { id: "default", es: "Por defecto de tu plan", en: "Plan default" },
   { id: "sonnet", es: "Sonnet (equilibrado)", en: "Sonnet (balanced)" },
   { id: "opus", es: "Opus (máxima capacidad)", en: "Opus (max capability)" },
+  { id: "claude-opus-5-6", es: "Opus 5.6 (ID fijado)", en: "Opus 5.6 (pinned ID)" },
   { id: "haiku", es: "Haiku (rápido)", en: "Haiku (fast)" },
 ];
 

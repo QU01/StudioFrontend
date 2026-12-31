@@ -47,6 +47,8 @@ export type CadOpenTarget =
    * modelo Phy (`cfxSourceId` = `phy--<modelo>--<corrida>`) o una simulación CFX ya lanzada.
    */
   | { kind: "cfd_turbo"; caseId?: string; runId?: string; engine?: "multall" | "cfx"; cfxSourceId?: string; cfxRunId?: string }
+  /** Vista MDAO: análisis acoplado y optimización, partiendo de una corrida o de una malla si se conoce. */
+  | { kind: "mdao"; cfdRunId?: string; meshRunId?: string }
   | { kind: "mesh"; runId: string; solveRunId?: string; solveEngine?: "quasar" | "fluent"; solveViewId?: string; solveViewSnapshot?: ViewDoc; solveAnalysisId?: string }
   /**
    * Mallado nuevo: desde un borrador abierto (se exporta su STEP antes de mallar) o desde una

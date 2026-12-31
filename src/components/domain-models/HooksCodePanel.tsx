@@ -14,7 +14,7 @@ import dynamic from "next/dynamic";
 import { ShieldCheck, Plus, Trash2 } from "lucide-react";
 import { useT } from "@/lib/i18n";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 // El residual_spec es opaco para el backend (lo valida el residual_engine del plan
 // 03). Aquí editamos una lista de términos: template | fn_src, weight, kind.

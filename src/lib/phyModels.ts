@@ -210,6 +210,8 @@ export interface PhySchema {
     contract?: string | null;
   };
   trace?: { source?: string | null; available: boolean; reason: string | null };
+  /** ¿Puede el modelo usar cualquier candidato del árbol como diseño de trabajo? */
+  candidates?: { available: boolean };
   search?: PhySearchSchema | null;
   release_blocked?: PhyReleaseBlocked | null;
   gas_provenance?: PhyGasProvenance | null;
@@ -298,6 +300,18 @@ export interface PhyRunSnapshot {
   result?: PhyRunResult | null;
   deliverables?: PhyDeliverables | null;
   error?: { message?: string; traceback_tail?: string } | null;
+  /** Sólo en corridas derivadas: el candidato del árbol de otra corrida usado como diseño. */
+  derived_from?: PhyDerivedFrom | null;
+}
+
+/** Origen de una corrida derivada (`candidates.derive_run`). */
+export interface PhyDerivedFrom {
+  run_id: string;
+  candidate_index: number;
+  /** Suma de restricciones incumplidas del spec completo; 0 ⇒ las cumple todas. */
+  violation: number;
+  /** QoIs que la reevaluación no reproduce respecto al árbol (vacío = mismo diseño). */
+  drift: { key: string; checkpoint: number; reevaluado: number }[];
 }
 
 /** Fila del historial unificado (`GET /api/phy-models/runs`, `history.ROW_KEYS`). */
@@ -582,16 +596,27 @@ export async function launchPhyRun(
   }
 }
 
-/** Snapshot pollable de la corrida. null si no existe / sin token. */
-export async function getPhyRun(modelId: string, runId: string): Promise<PhyRunSnapshot | null> {
-  if (!getAccessToken()) return null;
+/**
+ * Snapshot pollable de la corrida con el código HTTP: sólo un 404 significa que la
+ * corrida no existe. `status: null` = sin sesión o sin respuesta del backend.
+ */
+export async function fetchPhyRun(
+  modelId: string,
+  runId: string,
+): Promise<{ run: PhyRunSnapshot | null; status: number | null }> {
+  if (!getAccessToken()) return { run: null, status: null };
   try {
     const res = await fetchWithAuth(`${modelBase(modelId)}/runs/${encodeURIComponent(runId)}`);
-    if (!res.ok) return null;
-    return (await res.json()) as PhyRunSnapshot;
+    if (!res.ok) return { run: null, status: res.status };
+    return { run: (await res.json()) as PhyRunSnapshot, status: res.status };
   } catch {
-    return null;
+    return { run: null, status: null };
   }
+}
+
+/** Snapshot de la corrida, o null si no se pudo obtener (por la razón que sea). */
+export async function getPhyRun(modelId: string, runId: string): Promise<PhyRunSnapshot | null> {
+  return (await fetchPhyRun(modelId, runId)).run;
 }
 
 /** Lista las corridas conocidas del modelo (disco=verdad). Tolerante → []. */
@@ -662,6 +687,35 @@ export async function evaluatePhyTheta(
       return { error: detailMessage(detail, "No se pudo evaluar el diseño.") };
     }
     return { ok: true, data: (await res.json()) as PhyEvalResponse };
+  } catch {
+    return { error: "No se pudo contactar el backend. Verifica que esté activo." };
+  }
+}
+
+/**
+ * Usa un candidato del árbol como diseño: el backend crea (o reabre) una corrida derivada
+ * y devuelve su snapshot. `theta` sólo se contrasta; el diseño sale de la traza guardada.
+ */
+export async function derivePhyCandidateRun(
+  modelId: string,
+  runId: string,
+  index: number,
+  theta: number[],
+): Promise<{ run: PhyRunSnapshot } | { error: string }> {
+  try {
+    const res = await fetchWithAuth(`${modelBase(modelId)}/runs/${encodeURIComponent(runId)}/candidates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index, theta }),
+    });
+    if (!res.ok) {
+      const detail = await readDetail(res);
+      const errors = detailErrors(detail);
+      return {
+        error: errors?.map((e) => e.mensaje).join(" · ") ?? detailMessage(detail, "No se pudo usar el candidato."),
+      };
+    }
+    return { run: (await res.json()) as PhyRunSnapshot };
   } catch {
     return { error: "No se pudo contactar el backend. Verifica que esté activo." };
   }

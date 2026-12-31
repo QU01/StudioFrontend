@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/dialog";
 import { campaignStateLabel, SYS_SELECT_STYLE } from "./GateRail";
 import { hasActiveModes, MultipointCampaignPanel } from "./MultipointCampaignPanel";
+import { ExplorationPanel } from "./ExplorationPanel";
 import { ResidualTrendChart } from "./ResidualTrendChart";
 import { RunLink, type RunLinkProps } from "./RunLink";
 import { FilterChip, FOCUS_RING, StatusChip, SysButton, SysCard, TONES, type Tone } from "./ui";
@@ -103,21 +104,32 @@ function defaultCampaignId(campaigns: CampaignStatus[], initial: string | null):
 /**
  * Pestaña Campañas. En una 2.0 con modos activos (fase 23, SYS-57) monta además el panel multipunto
  * encima del de un solo punto; en 1.0, 1.1 y 2.0 sin modos el panel de un solo punto queda exactamente
- * como estaba.
+ * como estaba. Debajo va siempre el de exploraciones (MD-4), que vale para cualquier esquema.
  */
 export function CampaignsPanel(props: CampaignsPanelProps) {
-  if (!hasActiveModes(props.spec)) return <SinglePointCampaigns {...props} />;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <MultipointCampaignPanel
+      {hasActiveModes(props.spec) ? (
+        <MultipointCampaignPanel
+          name={props.name}
+          version={props.version}
+          spec={props.spec}
+          active={props.active}
+          visible={props.visible}
+          onCampaignFinished={props.onCampaignFinished}
+        />
+      ) : null}
+      <SinglePointCampaigns {...props} />
+      <ExplorationPanel
+        // Otra baseline es otro panel: ni plan revisado ni selección de la anterior.
+        key={`${props.name}@${props.version}`}
         name={props.name}
         version={props.version}
         spec={props.spec}
         active={props.active}
         visible={props.visible}
-        onCampaignFinished={props.onCampaignFinished}
+        canLaunch={props.onLaunch !== undefined}
       />
-      <SinglePointCampaigns {...props} />
     </div>
   );
 }
@@ -261,6 +273,7 @@ function announcementText(t: Translate, locale: Locale, a: Announcement | null):
 const STATE_ICON: Record<ReturnType<typeof campaignStateKind>, { icon: typeof Circle; tone: Tone }> = {
   en_curso: { icon: Contrast, tone: "info" },
   convergida: { icon: CircleCheck, tone: "success" },
+  completada: { icon: CircleCheck, tone: "success" },
   tope_iteraciones: { icon: CircleX, tone: "warning" },
   tope_corridas: { icon: CircleX, tone: "warning" },
   estancada: { icon: CircleX, tone: "warning" },

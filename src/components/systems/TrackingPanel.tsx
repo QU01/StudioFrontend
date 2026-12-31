@@ -14,6 +14,10 @@
 //   salen con su texto y el mensaje del servidor. Un cierre escrito sólo en la spec no cuenta
 //   (`hallazgo_cierre_sin_registro`): el hallazgo sigue abierto y se avisa.
 // - D-516: un RID heredado de una versión anterior del linaje lleva la versión en la que se abrió.
+// - 26-11 (D-536): el hallazgo se abre en cualquiera de los gates del sistema (`lifecycleGateIds`) y, si el gate
+//   declara criterios, se elige uno de ellos. El de un gate que esta versión ya no tiene sale en G6 con su gate de
+//   origen (`gate_origen`); si ese gate iba después de G6, sale sin gate y sólo avisa (D-552). También sale en G6
+//   el de un gate que la versión ha movido detrás de G6 (`hallazgo_gate_movido`).
 // - D-512: paquetes de trabajo con responsable, entregable, nodos del árbol y estado; sólo se ofrecen las
 //   transiciones permitidas (espejo de `work_packages.TRANSICIONES`) y el servidor las vuelve a comprobar.
 // - D-513 / D-520: cada medida con sus dos valores y su unidad, si se acerca o se aleja del objetivo, si cumplía el
@@ -33,9 +37,10 @@ import { toast } from "sonner";
 import { CircleAlert, CircleCheck, CircleDot, History, Plus, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import { useLocale, useT, type Translate } from "@/lib/i18n";
 import { SystemsApiError, addReviewEvent, addWorkPackageEvent, closeReview, getMeasures, getTracking } from "@/lib/systems";
-import { formatNumber, ruleCopyKey, trendSummary } from "@/lib/systemsModel";
+import { formatNumber, lifecycleGateCriteria, lifecycleGateIds, ruleCopyKey, trendSummary } from "@/lib/systemsModel";
 import type {
   Finding,
+  Gate,
   MeasureTrend,
   MeasuresView,
   ReviewEvidenceKind,
@@ -92,7 +97,6 @@ const TD: CSSProperties = {
   wordBreak: "break-word",
 };
 
-const GATES = ["G1", "G2", "G3", "G4", "G5", "G6"] as const;
 const SEVERITIES: readonly ReviewSeverity[] = ["bloqueante", "mayor", "menor", "observacion"];
 /** Formato de un id de la spec (`qse_core.spec.ID_PATTERN`). */
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -219,6 +223,8 @@ const DIALOG_STYLE: CSSProperties = {
 function OpenRidDialog({
   name,
   version,
+  spec,
+  gates,
   prefill,
   existingIds,
   onClose,
@@ -226,6 +232,8 @@ function OpenRidDialog({
 }: {
   name: string;
   version: string;
+  spec: SystemSpecJson;
+  gates: readonly Gate[] | null;
   prefill: OpenPrefill;
   existingIds: readonly string[];
   onClose: () => void;
@@ -244,6 +252,15 @@ function OpenRidDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<Finding[]>([]);
   const [submitting, setSubmitting] = useState(false);
+
+  // D-536: los gates del sistema. Si el elegido declara criterios, el servidor exige uno de ellos por su id.
+  const gateIds = lifecycleGateIds(spec, gates);
+  const gateNames = new Map((spec.lifecycle?.gates ?? []).map((g) => [g.id, g.nombre]));
+  const criterios = lifecycleGateCriteria(spec, gate);
+  const changeGate = (next: string) => {
+    if (criterios.length > 0 || lifecycleGateCriteria(spec, next).length > 0) setCriterio("");
+    setGate(next);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -316,10 +333,10 @@ function OpenRidDialog({
               />
             </Field>
             <Field id={`${uid}-gate`} label={`${t("systems.tracking.openDialog.gate")} *`}>
-              <select id={`${uid}-gate`} value={gate} onChange={(e) => setGate(e.target.value)} className={FOCUS_RING} style={INPUT}>
-                {GATES.map((g) => (
+              <select id={`${uid}-gate`} value={gate} onChange={(e) => changeGate(e.target.value)} className={FOCUS_RING} style={INPUT}>
+                {gateIds.map((g) => (
                   <option key={g} value={g}>
-                    {g}
+                    {gateNames.has(g) ? `${g} · ${gateNames.get(g)}` : g}
                   </option>
                 ))}
               </select>
@@ -355,15 +372,32 @@ function OpenRidDialog({
             id={`${uid}-crit`}
             label={`${t("systems.tracking.openDialog.criterion")}${severidad === "bloqueante" ? " *" : ""}`}
           >
-            <input
-              id={`${uid}-crit`}
-              type="text"
-              value={criterio}
-              maxLength={MAX_TEXT}
-              onChange={(e) => setCriterio(e.target.value)}
-              className={FOCUS_RING}
-              style={INPUT}
-            />
+            {criterios.length > 0 ? (
+              <select
+                id={`${uid}-crit`}
+                value={criterio}
+                onChange={(e) => setCriterio(e.target.value)}
+                className={FOCUS_RING}
+                style={INPUT}
+              >
+                <option value="">{t("systems.tracking.openDialog.chooseCriterion")}</option>
+                {criterios.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {`${c.id} · ${c.texto}`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id={`${uid}-crit`}
+                type="text"
+                value={criterio}
+                maxLength={MAX_TEXT}
+                onChange={(e) => setCriterio(e.target.value)}
+                className={FOCUS_RING}
+                style={INPUT}
+              />
+            )}
           </Field>
           <Field id={`${uid}-action`} label={`${t("systems.tracking.openDialog.action")} *`}>
             <Textarea id={`${uid}-action`} value={accion} rows={2} maxLength={MAX_TEXT} onChange={(e) => setAccion(e.target.value)} />
@@ -620,6 +654,8 @@ function RidRow({
   const [motivo, setMotivo] = useState("");
   const [errors, setErrors] = useState<Finding[]>([]);
   const cierreSinRegistro = avisos.some((a) => a.regla === "hallazgo_cierre_sin_registro" && a.campo === ridField(rid.id));
+  const gateMovido = avisos.some((a) => a.regla === "hallazgo_gate_movido" && a.campo === ridField(rid.id));
+  const originHint = gateMovido ? "originGateMovedHint" : rid.gate ? "originGateHint" : "originGatePostHint";
   const sev = rid.severidad;
   const open = rid.estado === "abierto";
 
@@ -654,6 +690,14 @@ function RidRow({
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <span style={{ fontFamily: MONO, fontSize: 13, fontWeight: 600 }}>{rid.id}</span>
         {rid.gate ? <StatusChip tone="info" icon={CircleDot} label={rid.gate} /> : null}
+        {rid.gate_origen ? (
+          <StatusChip
+            tone="warning"
+            icon={CircleAlert}
+            label={t("systems.tracking.rids.originGate", { gate: rid.gate_origen })}
+            title={t(`systems.tracking.rids.${originHint}`)}
+          />
+        ) : null}
         {sev ? <StatusChip tone={SEVERITY_TONE[sev]} icon={CircleAlert} label={t(`systems.tracking.rids.severity.${sev}`)} /> : null}
         <StatusChip
           tone={open ? "warning" : "success"}
@@ -1198,8 +1242,10 @@ export interface TrackingPanelProps {
   name: string;
   /** Versión en pantalla. El contenedor lo monta con `key` por `name@version`. */
   version: string;
-  /** Spec en pantalla: nombres de los nodos del árbol de los paquetes. */
+  /** Spec en pantalla: nombres de los nodos del árbol, y los gates y criterios que puede nombrar un hallazgo. */
   spec: SystemSpecJson;
+  /** Gates del veredicto, si el contenedor los tiene; sin ellos salen de la spec (`lifecycleGateIds`). */
+  gates?: readonly Gate[] | null;
   /** RID que se resalta al montar (llegada desde el rail de gates o el panel de causas). */
   focusRidId?: string | null;
   /** Tras registrar algo (RID o paquete): el contenedor puede reevaluar el veredicto. */
@@ -1207,7 +1253,7 @@ export interface TrackingPanelProps {
 }
 
 /** Seguimiento técnico de `name@version`: RID, paquetes de trabajo, tendencias y avisos (SYS-67). */
-export function TrackingPanel({ name, version, spec, focusRidId = null, onChanged }: TrackingPanelProps) {
+export function TrackingPanel({ name, version, spec, gates = null, focusRidId = null, onChanged }: TrackingPanelProps) {
   const t = useT();
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [tick, setTick] = useState(0);
@@ -1363,6 +1409,8 @@ export function TrackingPanel({ name, version, spec, focusRidId = null, onChange
           key={openKey}
           name={name}
           version={version}
+          spec={spec}
+          gates={gates}
           prefill={openPrefill}
           existingIds={data.hallazgos.map((h) => h.id)}
           onClose={() => setOpenPrefill(null)}

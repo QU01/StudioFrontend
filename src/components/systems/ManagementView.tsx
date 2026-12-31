@@ -1,6 +1,8 @@
 "use client";
 
-// Pestaña «Gestión técnica» de una baseline 2.0 (fase 25, SYS-64; D-498, D-499, D-500, D-501, D-518, D-522).
+// Pestaña «Gestión técnica» (fase 25, SYS-64; D-498, D-499, D-500, D-501, D-518, D-522). Desde 27-06b también en
+// una baseline 1.0 o 1.1, con SÓLO el segmento «Cambios»: revisar una versión aprobada exige una orden de cambio
+// (D-498, D-521) sea cual sea su esquema; «Variante» y «Seguimiento» (RID, paquetes) son de la 2.0.
 //
 // - Contenedor de la gestión técnica: un control segmentado cuyo primer segmento, «Cambios», pinta el panel de
 //   solicitudes y órdenes de cambio (`ChangesPanel`). Los segmentos de variantes y de seguimiento los añaden los
@@ -19,6 +21,7 @@
 
 import { useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
+import { isSpec20 } from "@/lib/systemsModel";
 import type { SystemSpecJson } from "@/lib/systemsTypes";
 import { ChangesPanel } from "./ChangesPanel";
 import { TrackingPanel } from "./TrackingPanel";
@@ -59,9 +62,11 @@ export function ManagementView({ name, version, spec, onEditOrderDraft, focus = 
   const t = useT();
   const [chosen, setSegment] = useState<SegmentId>(focus?.kind === "tracking" ? "tracking" : "changes");
   const focusRidId = focus?.kind === "tracking" ? (focus.ridId ?? null) : null;
-  const hasOrigin = selfDeclaredOrigin(spec, name) !== null;
-  const visible = SEGMENTS.filter((s) => s.id !== "variant" || hasOrigin);
-  // Un segmento que deja de verse (otra versión sin origen) vuelve a «Cambios».
+  const is20 = isSpec20(spec);
+  const hasOrigin = is20 && selfDeclaredOrigin(spec, name) !== null;
+  // 1.x (27-06b): sólo «Cambios».
+  const visible = SEGMENTS.filter((s) => s.id === "changes" || (is20 && (s.id !== "variant" || hasOrigin)));
+  // Un segmento que deja de verse (otra versión sin origen, o una 1.x con foco de seguimiento) vuelve a «Cambios».
   const segment: SegmentId = visible.some((s) => s.id === chosen) ? chosen : "changes";
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {

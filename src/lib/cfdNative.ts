@@ -252,6 +252,16 @@ export interface MeshDeformationSpec {
   amplitude: number;
 }
 
+/** Caja FFD común al CFD y al FEM: desplazamientos de sus puntos de control. */
+export interface ShapeBoxSpec {
+  name: string;
+  kind: "ffd";
+  origin: number[];
+  size: number[];
+  shape: number[];
+  amplitudes: number[];
+}
+
 export interface CfdNativeRequest {
   contract: "cfd-native/1.0" | "cfd-native/1.1";
   title?: string | null;
@@ -279,7 +289,7 @@ export interface CfdNativeRequest {
   /** Fase 38: estado inicial; null o ausente ⇒ corriente libre. */
   initialization?: InitializationSpec | null;
   /** Fase 39: deformaciones de diseño de la malla (caída de un extremo); None ⇒ la malla tal cual. */
-  deformations?: MeshDeformationSpec[] | null;
+  deformations?: (MeshDeformationSpec | ShapeBoxSpec)[] | null;
 }
 
 export interface InitializationSpec {

@@ -8,7 +8,7 @@
 // why — and the run stays available regardless.
 
 import { useCallback, useEffect, useState } from "react";
-import Editor from "@monaco-editor/react";
+import Editor from "@/components/ui/MonacoEditor";
 import { api, ApiError, type DeckSlot } from "@/lib/turbo/api";
 import { formEnabled, useDeckStore } from "@/lib/turbo/deckStore";
 import { FieldLabel } from "./Quantity";

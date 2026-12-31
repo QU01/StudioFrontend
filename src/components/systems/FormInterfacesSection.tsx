@@ -353,6 +353,18 @@ export function FormInterfacesSection({ form, onChange, errors, preserved }: Sec
           rows={2}
           wide
         />
+        {/* D-550: lo que hay que registrar al ejecutar el paso; es una previsión, no evidencia. */}
+        <TextField
+          {...base}
+          field="evidencia_esperada"
+          label={i("expectedEvidence")}
+          value={v.evidencia_esperada}
+          hint={i("expectedEvidenceHint")}
+          onChange={(x) => setStep(row.key, { evidencia_esperada: x })}
+          multiline
+          rows={2}
+          wide
+        />
         <PreservedBlock fields={preservedEntries(preserved.integration_steps[row.key], row.original)} />
       </FieldGrid>
     );

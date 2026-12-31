@@ -78,6 +78,17 @@
 // una fila nueva, para que la ida y vuelta dé los mismos bytes canónicos. El borrador pasa a `schema: 8`
 // (`draftV7toV8` saca las tres secciones de `specExtras`); `review_items` y `change_requests` siguen
 // viajando en `specExtras` tal cual.
+//
+// Ciclo de vida y acuerdos (fase 26, 26-13; SYS-69..SYS-73, D-536..D-544, D-550): un paso propio, el 15, antes
+// de la revisión, que pasa al 16. Edita las etapas y los gates con sus criterios (`lifecycle`), la ficha
+// as-built que se prepara (`as_built`), los puntos de entrega, las incidencias, las tareas de mantenimiento y
+// de retiro y las especificaciones a proveedor; un paso de integración gana `evidencia_esperada`. Son
+// plantillas: el `estado` de cada fila, las desviaciones, la matriz de cumplimiento, el hash de la baseline y
+// los datos de una unidad (serie, lote, fecha) NO se editan, viajan en la fila original y los gobiernan los
+// registros firmados. `lifecycle` y `as_built` son objetos: una fila única o `null`, como la misión. Un criterio
+// sin control automático lleva `regla: null`, nunca `""`. `obligatorio: true`, `owner` sin valor y
+// `evidencia_esperada` vacía no se escriben, igual que no los vuelca el servidor, salvo que el original los
+// trajera: publicar bajo una orden compara byte a byte. El borrador pasa a `schema: 9` (`draftV8toV9`).
 
 import type {
   DecisionJson,
@@ -98,10 +109,10 @@ import type {
 // ── Tipos ────────────────────────────────────────────────────────────────────
 
 /**
- * Paso de la revisión: el último (15 en 2.0 desde la fase 25; 14 desde la fase 24; 13 desde la fase 21;
- * 12 en §S2′).
+ * Paso de la revisión: el último (16 en 2.0 desde la fase 26; 15 desde la fase 25; 14 desde la fase 24; 13
+ * desde la fase 21; 12 en §S2′).
  */
-export const REVIEW_STEP = 15 as const;
+export const REVIEW_STEP = 16 as const;
 
 /** Paso «Trazabilidad» (fase 24): relaciones tipadas explícitas y contratos de los hooks. */
 export const TRACEABILITY_STEP = 13 as const;
@@ -109,10 +120,13 @@ export const TRACEABILITY_STEP = 13 as const;
 /** Paso «Gestión» (fase 25, 25-20; D-512, D-513, D-517): paquetes de trabajo, medidas y origen de variante. */
 export const MANAGEMENT_STEP = 14 as const;
 
+/** Paso «Ciclo de vida y acuerdos» (fase 26, 26-13; D-536..D-544): gates, as-built, operación y proveedores. */
+export const LIFECYCLE_STEP = 15 as const;
+
 /** Pasos de la vista 1.1 (fase 19); sólo se conserva el tipo. */
 export type FormStep11 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
-export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+export type FormStep20 = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
+export const FORM_STEPS: readonly FormStep20[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 export type FormSection11 =
   | "general"
   | "tree"
@@ -147,7 +161,15 @@ export type FormSection20 =
   // Fase 25: paquetes de trabajo, medidas y origen de variante (paso 14, «Gestión»).
   | "work_packages"
   | "measures"
-  | "variants";
+  | "variants"
+  // Fase 26: ciclo de vida, as-built, operación y proveedores (paso 15).
+  | "lifecycle"
+  | "as_built"
+  | "delivery_items"
+  | "incidents"
+  | "maintenance_tasks"
+  | "disposal_tasks"
+  | "supplier_specs";
 
 export type FormStep = FormStep20;
 export type FormSection = FormSection20;
@@ -183,6 +205,13 @@ export const SECTION_STEP: Record<FormSection, FormStep> = {
   work_packages: 14,
   measures: 14,
   variants: 14,
+  lifecycle: 15,
+  as_built: 15,
+  delivery_items: 15,
+  incidents: 15,
+  maintenance_tasks: 15,
+  disposal_tasks: 15,
+  supplier_specs: 15,
 };
 
 export interface FormRow<T> {
@@ -338,6 +367,8 @@ export interface IntegrationStepValues {
   descripcion: string;
   /** Sin él, `planificada`. */
   estado: string;
+  /** Lo que hay que registrar al ejecutar el paso (fase 26, D-550); vacía no sale. */
+  evidencia_esperada: string;
 }
 
 export type PortRow = FormRow<PortValues>;
@@ -484,6 +515,125 @@ export interface VariantOriginValues {
 export type WorkPackageRow = FormRow<WorkPackageValues>;
 export type MeasureRow = FormRow<MeasureValues>;
 export type VariantOriginRow = FormRow<VariantOriginValues>;
+
+/** Criterio de un gate (`LifecycleCriterion`, D-537). */
+export interface LifecycleCriterionValues {
+  id: string;
+  /** `entrada` o `salida` (por defecto). */
+  momento: string;
+  texto: string;
+  /** Control automático que lo juzga; `""` = lo confirma una persona con evidencia (sale `null`). */
+  regla: string;
+  /** `bloquea` (por defecto) o `avisa`. */
+  efecto: string;
+}
+
+/** Gate configurado (`LifecycleGateRule`, D-536). Los seis de la plantilla conservan su id y su orden. */
+export interface LifecycleGateValues {
+  id: string;
+  nombre: string;
+  /** Gate por defecto del que sale (`G1`–`G6`); `""` en uno añadido (sale `null`). */
+  plantilla: string;
+  /** Se guarda y se valida; ningún gate lo aplica todavía. */
+  margen_pct: string;
+  criterios: FormRow<LifecycleCriterionValues>[];
+}
+
+/** Etapa del ciclo de vida (`LifecycleStage`); el orden de la lista es el de las etapas. */
+export interface LifecycleStageValues {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  gate_ids: string[];
+}
+
+/** `lifecycle`: un bloque único. Sin gates declarados valen los seis por defecto. */
+export interface LifecycleValues {
+  etapas: FormRow<LifecycleStageValues>[];
+  gates: FormRow<LifecycleGateValues>[];
+}
+
+/** Unidad prevista en la ficha as-built. Serie, lote y fecha no se editan: los da el registro de la unidad. */
+export interface AsBuiltComponentValues {
+  id: string;
+  node_id: string;
+  descripcion: string;
+  /** Magnitudes previstas, con las que se comparará lo que se mida. */
+  magnitudes: FormRow<ExternalMagnitudeValues>[];
+}
+
+/**
+ * `as_built`: la ficha que se prepara, un bloque único. Las `desviaciones` y `baseline_sha256` no se editan y
+ * viajan en la fila original; el hash se anula si cambia `baseline_ref`, porque era el de la otra baseline.
+ */
+export interface AsBuiltValues {
+  /** «nombre@versión» de la baseline aprobada que autoriza la unidad. */
+  baseline_ref: string;
+  notas: string;
+  componentes: FormRow<AsBuiltComponentValues>[];
+}
+
+/** Punto de la lista de entrega (`DeliveryCheckItem`, D-542), sin su `estado`. */
+export interface DeliveryItemValues {
+  id: string;
+  titulo: string;
+  /** `true` por defecto: sólo `false` se escribe en la spec. */
+  obligatorio: boolean;
+  /** Responsable; `""` = sin asignar, y la clave no sale (nunca `owner: ""`). */
+  owner: string;
+  ref_ids: string[];
+  descripcion: string;
+}
+
+/** Incidencia de operación (`OperationalIncident`, D-543), sin su `fecha` ni su `estado`. */
+export interface IncidentValues {
+  id: string;
+  titulo: string;
+  descripcion: string;
+  /** `""` = sin clasificar. */
+  severidad: string;
+  mode_ids: string[];
+  requirement_ids: string[];
+  ref_ids: string[];
+}
+
+/** Tarea de mantenimiento (`MaintenanceTask`, D-543), sin su `estado`. */
+export interface MaintenanceTaskValues {
+  id: string;
+  nombre: string;
+  node_ids: string[];
+  intervalo: string;
+  descripcion: string;
+}
+
+/** Tarea de retiro (`DisposalTask`, D-543), sin su `estado`. */
+export interface DisposalTaskValues {
+  id: string;
+  nombre: string;
+  node_ids: string[];
+  normativa: string;
+  descripcion: string;
+}
+
+/** Especificación a proveedor (`SupplierSpec`, D-544), sin su matriz (`cumplimiento`) ni su `estado`. */
+export interface SupplierSpecValues {
+  id: string;
+  proveedor: string;
+  node_ids: string[];
+  requirement_ids: string[];
+  interface_ids: string[];
+  descripcion: string;
+}
+
+export type LifecycleCriterionRow = FormRow<LifecycleCriterionValues>;
+export type LifecycleGateRow = FormRow<LifecycleGateValues>;
+export type LifecycleStageRow = FormRow<LifecycleStageValues>;
+export type AsBuiltComponentRow = FormRow<AsBuiltComponentValues>;
+export type DeliveryItemRow = FormRow<DeliveryItemValues>;
+export type IncidentRow = FormRow<IncidentValues>;
+export type MaintenanceTaskRow = FormRow<MaintenanceTaskValues>;
+export type DisposalTaskRow = FormRow<DisposalTaskValues>;
+export type SupplierSpecRow = FormRow<SupplierSpecValues>;
 
 /** Misión (2.0): un bloque único. Todo vacío = sin misión (se publica sin ella y G1 avisa). */
 export interface MissionValues {
@@ -720,6 +870,21 @@ export interface SystemForm {
   measures: MeasureRow[];
   /** Entradas de `variants`: el origen de la variante (D-517), cero o una en un spec válido. */
   variants: VariantOriginRow[];
+  // 2.0, fase 26
+  /** Etapas y gates (fila `LIFECYCLE_ROW`); `null` sin `lifecycle`. */
+  lifecycle: FormRow<LifecycleValues> | null;
+  /** Ficha as-built (fila `AS_BUILT_ROW`); `null` sin ella. */
+  as_built: FormRow<AsBuiltValues> | null;
+  /** Puntos de la lista de entrega (D-542). */
+  delivery_items: DeliveryItemRow[];
+  /** Incidencias de operación (D-543). */
+  incidents: IncidentRow[];
+  /** Tareas de mantenimiento (D-543). */
+  maintenance_tasks: MaintenanceTaskRow[];
+  /** Tareas de retiro (D-543). */
+  disposal_tasks: DisposalTaskRow[];
+  /** Especificaciones a proveedor (D-544). */
+  supplier_specs: SupplierSpecRow[];
   /** Claves del spec que el formulario no edita, tal cual venían. */
   specExtras: Record<string, unknown>;
   /** Claves de primer nivel del spec copiado (vacío en un sistema nuevo). */
@@ -869,6 +1034,13 @@ const EDITED_SPEC = [
   "work_packages",
   "measures",
   "variants",
+  "lifecycle",
+  "as_built",
+  "delivery_items",
+  "incidents",
+  "maintenance_tasks",
+  "disposal_tasks",
+  "supplier_specs",
 ] as const;
 // Fase 25: `estado` de un paquete NO se edita (T-25-2002); `base_variant_id`, `parametros`, `cambios` y
 // `estado` de una variante, tampoco.
@@ -881,6 +1053,21 @@ const EDITED_DATUM = ["criterio_id", "valor", "unidad", "tipo", "nota"] as const
 export const MEASURE_CLASSES: readonly string[] = ["moe", "kpp", "tpm"];
 /** Tipos de un dato de una alternativa (`DecisionDatum.tipo`, D-507). */
 export const DATUM_KINDS: readonly string[] = ["medido", "estimado", "desconocido"];
+// Fase 26: `estado`, `cumplimiento`, `desviaciones`, `baseline_sha256`, la `fecha` de una incidencia y la serie,
+// el lote y la fecha de una unidad NO se editan (T-26-52): los gobiernan los registros firmados por personas.
+const EDITED_LIFECYCLE = ["etapas", "gates"] as const;
+const EDITED_STAGE = ["id", "nombre", "descripcion", "gate_ids"] as const;
+const EDITED_GATE = ["id", "nombre", "plantilla", "margen_pct", "criterios"] as const;
+const EDITED_GATE_CRITERION = ["id", "momento", "texto", "regla", "efecto"] as const;
+const EDITED_AS_BUILT = ["baseline_ref", "notas", "componentes"] as const;
+const EDITED_BUILT_COMPONENT = ["id", "node_id", "descripcion", "magnitudes"] as const;
+const EDITED_DELIVERY = ["id", "titulo", "obligatorio", "owner", "ref_ids", "descripcion"] as const;
+const EDITED_INCIDENT = ["id", "titulo", "descripcion", "severidad", "mode_ids", "requirement_ids", "ref_ids"] as const;
+const EDITED_MAINTENANCE = ["id", "nombre", "node_ids", "intervalo", "descripcion"] as const;
+const EDITED_DISPOSAL = ["id", "nombre", "node_ids", "normativa", "descripcion"] as const;
+const EDITED_SUPPLIER = ["id", "proveedor", "node_ids", "requirement_ids", "interface_ids", "descripcion"] as const;
+/** Gates por defecto, en su orden (D-536): un ciclo de vida propio los conserva con su id. */
+export const TEMPLATE_GATES: readonly string[] = ["G1", "G2", "G3", "G4", "G5", "G6"];
 const EDITED_RELATION = ["id", "tipo", "source_id", "target_id", "source_section", "target_section", "rationale"] as const;
 const EDITED_HOOK_CONTRACT = ["hook", "inputs", "outputs", "descripcion"] as const;
 const EDITED_HOOK_SIGNAL = ["tipo", "ref", "node_id", "unidad", "descripcion"] as const;
@@ -942,6 +1129,19 @@ const EXTERNAL_KINDS: readonly string[] = ["cots", "black_box", "external_actor"
 
 /** Clave de la única fila de la misión. */
 export const MISSION_ROW = "main";
+/** Clave de fila de `lifecycle` y de `as_built` (bloques únicos; sus ids del DOM: `sys-f-lifecycle-main-{campo}`). */
+export const LIFECYCLE_ROW = "main";
+export const AS_BUILT_ROW = "main";
+/** Las siete secciones de la fase 26, en el orden del esquema. */
+const LIFECYCLE_SECTIONS = [
+  "lifecycle",
+  "as_built",
+  "delivery_items",
+  "incidents",
+  "maintenance_tasks",
+  "disposal_tasks",
+  "supplier_specs",
+] as const;
 const EDITED_VERIFICATION = ["id", "requirement_ids", "metodo", "descripcion", "estado", "owner"] as const;
 const EDITED_DECISION = [
   "id",
@@ -1028,6 +1228,7 @@ const EDITED_INTEGRATION = [
   "predecesor_ids",
   "descripcion",
   "estado",
+  "evidencia_esperada",
 ] as const;
 const EDITED_VAR = ["nombre", "from_output", "to_input", "unit", "tol"] as const;
 const EDITED_BUDGET = ["id", "parametro", "unit", "total", "contingencia_pct", "asignaciones"] as const;
@@ -1365,6 +1566,7 @@ export function blankIntegrationStepValues(): IntegrationStepValues {
     predecesor_ids: [],
     descripcion: "",
     estado: "planificada",
+    evidencia_esperada: "",
   };
 }
 
@@ -1422,6 +1624,17 @@ export function nextMeasureId(rows: readonly FormRow<{ id: string }>[]): string 
 /** Id libre para la entrada de origen de una variante (`VAR-NNN`). */
 export function nextVariantId(rows: readonly FormRow<{ id: string }>[]): string {
   return nextPrefixedId("VAR", rows.map((r) => r.values.id));
+}
+
+/** Id libre para una fila nueva de las listas del paso 15 (`ENT-NNN`, `INC-NNN`…, los prefijos de la pestaña). */
+export function nextLifecycleId(prefix: string, rows: readonly FormRow<{ id: string }>[]): string {
+  return nextPrefixedId(prefix, rows.map((r) => r.values.id));
+}
+
+/** Id libre para un gate añadido (`GN`, desde `G7`). */
+export function nextGateId(rows: readonly FormRow<{ id: string }>[]): string {
+  const used = rows.map((r) => /^G(\d+)$/.exec(r.values.id.trim())).map((m) => (m ? Number.parseInt(m[1], 10) : 0));
+  return `G${Math.max(TEMPLATE_GATES.length, ...used) + 1}`;
 }
 
 /**
@@ -1530,6 +1743,130 @@ export function blankVariantOriginValues(): VariantOriginValues {
   return { id: "", nombre: "", descripcion: "", baseline_ref: "" };
 }
 
+export function blankLifecycleCriterionValues(): LifecycleCriterionValues {
+  return { id: "", momento: "salida", texto: "", regla: "", efecto: "bloquea" };
+}
+
+export function blankLifecycleGateValues(): LifecycleGateValues {
+  return { id: "", nombre: "", plantilla: "", margen_pct: "", criterios: [] };
+}
+
+export function blankLifecycleStageValues(): LifecycleStageValues {
+  return { id: "", nombre: "", descripcion: "", gate_ids: [] };
+}
+
+export function blankLifecycleValues(): LifecycleValues {
+  return { etapas: [], gates: [] };
+}
+
+export function blankAsBuiltComponentValues(): AsBuiltComponentValues {
+  return { id: "", node_id: "", descripcion: "", magnitudes: [] };
+}
+
+export function blankAsBuiltValues(): AsBuiltValues {
+  return { baseline_ref: "", notas: "", componentes: [] };
+}
+
+export function blankDeliveryItemValues(): DeliveryItemValues {
+  return { id: "", titulo: "", obligatorio: true, owner: "", ref_ids: [], descripcion: "" };
+}
+
+export function blankIncidentValues(): IncidentValues {
+  return { id: "", titulo: "", descripcion: "", severidad: "", mode_ids: [], requirement_ids: [], ref_ids: [] };
+}
+
+export function blankMaintenanceTaskValues(): MaintenanceTaskValues {
+  return { id: "", nombre: "", node_ids: [], intervalo: "", descripcion: "" };
+}
+
+export function blankDisposalTaskValues(): DisposalTaskValues {
+  return { id: "", nombre: "", node_ids: [], normativa: "", descripcion: "" };
+}
+
+export function blankSupplierSpecValues(): SupplierSpecValues {
+  return { id: "", proveedor: "", node_ids: [], requirement_ids: [], interface_ids: [], descripcion: "" };
+}
+
+// ── Gates de la plantilla (D-536) ────────────────────────────────────────────
+//
+// Un ciclo de vida propio declara los seis gates por defecto, una vez cada uno, con su id y en orden; los
+// añadidos van delante, entre medias o detrás. Estas funciones son el espejo de `_check_plantilla`
+// (`app/systems/lifecycle.py`) y sólo sirven para que el paso 15 no deje romperlo: quien juzga es el servidor.
+
+/**
+ * ¿Es uno de los seis (su id, sin otra `plantilla`)? No se quita ni se mueve. Si dos filas llevan el mismo id
+ * (p. ej. al escribir «G10» se pasa por «G1»), lo es la que declara su `plantilla` o, si ninguna, la primera.
+ */
+export function isTemplateGate(rows: readonly LifecycleGateRow[], row: LifecycleGateRow): boolean {
+  const { id, plantilla } = row.values;
+  if (!TEMPLATE_GATES.includes(id) || (plantilla !== "" && plantilla !== id)) return false;
+  const same = rows.filter((r) => r.values.id === id);
+  return (same.find((r) => r.values.plantilla === id) ?? same.find((r) => r.values.plantilla === "")) === row;
+}
+
+/** ¿Faltan gates de la plantilla, se repiten o están desordenados? Sin gates declarados no: valen los seis. */
+export function templateGatesBroken(rows: readonly LifecycleGateRow[]): boolean {
+  if (rows.length === 0) return false;
+  const propios = rows.filter((r) => TEMPLATE_GATES.includes(r.values.id) || r.values.plantilla !== "");
+  return (
+    propios.length !== TEMPLATE_GATES.length ||
+    propios.some((r, i) => r.values.id !== TEMPLATE_GATES[i] || !isTemplateGate(rows, r))
+  );
+}
+
+/**
+ * La misma lista con los seis gates de la plantilla en su sitio (sin gates, los seis): pone los que faltan,
+ * ordena los que hay sin tocar lo que llevan y quita la `plantilla` de una fila que no es la suya, que pasa a
+ * ser un gate añadido. Un id repetido no se borra: lo arregla quien edita. `nameOf` da el nombre de uno nuevo.
+ */
+export function restoreTemplateGates(rows: readonly LifecycleGateRow[], nameOf: (gateId: string) => string): LifecycleGateRow[] {
+  const propios = rows.filter((r) => isTemplateGate(rows, r));
+  const porId = new Map(propios.map((r) => [r.values.id, r]));
+  const ordenados = TEMPLATE_GATES.flatMap((g) => porId.get(g) ?? []);
+  let siguiente = 0;
+  const out = rows.map((r) => {
+    if (porId.get(r.values.id) === r) return ordenados[siguiente++];
+    return r.values.plantilla === "" ? r : { ...r, values: { ...r.values, plantilla: "" } };
+  });
+  let desde = 0;
+  for (const g of TEMPLATE_GATES) {
+    const hay = porId.get(g);
+    if (hay) {
+      desde = out.indexOf(hay) + 1;
+      continue;
+    }
+    const values = { ...blankLifecycleGateValues(), id: g, nombre: nameOf(g), plantilla: g };
+    out.splice(desde, 0, { key: newRowKey(`lg${g}`), original: null, values });
+    desde += 1;
+  }
+  return out;
+}
+
+/** ¿Se puede mover este gate una posición? Sólo los añadidos: G1–G6 no cambian de orden. */
+export function canMoveGate(rows: readonly LifecycleGateRow[], key: string, delta: -1 | 1): boolean {
+  const i = rows.findIndex((r) => r.key === key);
+  const j = i + delta;
+  return i >= 0 && j >= 0 && j < rows.length && !isTemplateGate(rows, rows[i]);
+}
+
+/** Intercambia el gate con su vecino; la misma lista si no se puede. */
+export function moveGate(rows: LifecycleGateRow[], key: string, delta: -1 | 1): LifecycleGateRow[] {
+  if (!canMoveGate(rows, key, delta)) return rows;
+  const i = rows.findIndex((r) => r.key === key);
+  const out = [...rows];
+  [out[i], out[i + delta]] = [out[i + delta], out[i]];
+  return out;
+}
+
+/** Los gates de una etapa en el orden de `gates` (`lifecycle_etapa_desordenada`); los que no existen, al final. */
+export function orderGateIds(ids: readonly string[], gates: readonly LifecycleGateRow[]): string[] {
+  const pos = (id: string) => {
+    const i = gates.findIndex((g) => g.values.id === id);
+    return i < 0 ? gates.length : i;
+  };
+  return [...ids].sort((a, b) => pos(a) - pos(b));
+}
+
 export function blankMissionValues(): MissionValues {
   return { problema: "", limites: "", objetivos: [], supuestos: [], restricciones: [], cita: "" };
 }
@@ -1629,6 +1966,13 @@ export function emptyForm(): SystemForm {
     work_packages: [],
     measures: [],
     variants: [],
+    lifecycle: null,
+    as_built: null,
+    delivery_items: [],
+    incidents: [],
+    maintenance_tasks: [],
+    disposal_tasks: [],
+    supplier_specs: [],
     specExtras: {},
     specKeys: [],
   };
@@ -2000,6 +2344,7 @@ function integrationValues(o: Obj): IntegrationStepValues {
     predecesor_ids: strings(o.predecesor_ids),
     descripcion: str(o.descripcion),
     estado: "estado" in o ? str(o.estado) : "planificada",
+    evidencia_esperada: str(o.evidencia_esperada),
   };
 }
 
@@ -2128,6 +2473,144 @@ function variantRows(list: unknown): VariantOriginRow[] {
   return rowsOf(list).map((o, i) => ({ key: `vr${i}`, original: o, values: variantOriginValues(o) }));
 }
 
+function lifecycleCriterionValues(o: Obj): LifecycleCriterionValues {
+  return {
+    id: str(o.id),
+    momento: "momento" in o ? str(o.momento) : "salida",
+    texto: str(o.texto),
+    regla: str(o.regla),
+    efecto: "efecto" in o ? str(o.efecto) : "bloquea",
+  };
+}
+
+function lifecycleGateValues(o: Obj, prefix = "lg"): LifecycleGateValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    plantilla: str(o.plantilla),
+    margen_pct: str(o.margen_pct),
+    criterios: rowsOf(o.criterios).map((c, j) => ({ key: `${prefix}c${j}`, original: c, values: lifecycleCriterionValues(c) })),
+  };
+}
+
+function lifecycleStageValues(o: Obj): LifecycleStageValues {
+  return { id: str(o.id), nombre: str(o.nombre), descripcion: str(o.descripcion), gate_ids: strings(o.gate_ids) };
+}
+
+function lifecycleValues(o: Obj): LifecycleValues {
+  return {
+    etapas: rowsOf(o.etapas).map((x, i) => ({ key: `ls${i}`, original: x, values: lifecycleStageValues(x) })),
+    gates: rowsOf(o.gates).map((x, i) => ({ key: `lg${i}`, original: x, values: lifecycleGateValues(x, `lg${i}`) })),
+  };
+}
+
+function lifecycleRow(value: unknown): FormRow<LifecycleValues> | null {
+  return isObj(value) ? { key: LIFECYCLE_ROW, original: value, values: lifecycleValues(value) } : null;
+}
+
+function asBuiltComponentValues(o: Obj, prefix = "ac"): AsBuiltComponentValues {
+  return { id: str(o.id), node_id: str(o.node_id), descripcion: str(o.descripcion), magnitudes: magnitudeRows(o.magnitudes, prefix) };
+}
+
+function asBuiltValues(o: Obj): AsBuiltValues {
+  return {
+    baseline_ref: str(o.baseline_ref),
+    notas: str(o.notas),
+    componentes: rowsOf(o.componentes).map((x, i) => ({ key: `ac${i}`, original: x, values: asBuiltComponentValues(x, `ac${i}`) })),
+  };
+}
+
+function asBuiltRow(value: unknown): FormRow<AsBuiltValues> | null {
+  return isObj(value) ? { key: AS_BUILT_ROW, original: value, values: asBuiltValues(value) } : null;
+}
+
+function deliveryItemValues(o: Obj): DeliveryItemValues {
+  return {
+    id: str(o.id),
+    titulo: str(o.titulo),
+    obligatorio: o.obligatorio !== false,
+    owner: str(o.owner),
+    ref_ids: strings(o.ref_ids),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function incidentValues(o: Obj): IncidentValues {
+  return {
+    id: str(o.id),
+    titulo: str(o.titulo),
+    descripcion: str(o.descripcion),
+    severidad: str(o.severidad),
+    mode_ids: strings(o.mode_ids),
+    requirement_ids: strings(o.requirement_ids),
+    ref_ids: strings(o.ref_ids),
+  };
+}
+
+function maintenanceTaskValues(o: Obj): MaintenanceTaskValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    node_ids: strings(o.node_ids),
+    intervalo: str(o.intervalo),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function disposalTaskValues(o: Obj): DisposalTaskValues {
+  return {
+    id: str(o.id),
+    nombre: str(o.nombre),
+    node_ids: strings(o.node_ids),
+    normativa: str(o.normativa),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function supplierSpecValues(o: Obj): SupplierSpecValues {
+  return {
+    id: str(o.id),
+    proveedor: str(o.proveedor),
+    node_ids: strings(o.node_ids),
+    requirement_ids: strings(o.requirement_ids),
+    interface_ids: strings(o.interface_ids),
+    descripcion: str(o.descripcion),
+  };
+}
+
+function deliveryRows(list: unknown): DeliveryItemRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `de${i}`, original: o, values: deliveryItemValues(o) }));
+}
+
+function incidentRows(list: unknown): IncidentRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `in${i}`, original: o, values: incidentValues(o) }));
+}
+
+function maintenanceRows(list: unknown): MaintenanceTaskRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `mt${i}`, original: o, values: maintenanceTaskValues(o) }));
+}
+
+function disposalRows(list: unknown): DisposalTaskRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `dt${i}`, original: o, values: disposalTaskValues(o) }));
+}
+
+function supplierRows(list: unknown): SupplierSpecRow[] {
+  return rowsOf(list).map((o, i) => ({ key: `sp${i}`, original: o, values: supplierSpecValues(o) }));
+}
+
+/** Las siete secciones de la fase 26 de una spec (o del `specExtras` de un borrador anterior). */
+function lifecycleSections(s: Obj): Pick<SystemForm, (typeof LIFECYCLE_SECTIONS)[number]> {
+  return {
+    lifecycle: lifecycleRow(s.lifecycle),
+    as_built: asBuiltRow(s.as_built),
+    delivery_items: deliveryRows(s.delivery_items),
+    incidents: incidentRows(s.incidents),
+    maintenance_tasks: maintenanceRows(s.maintenance_tasks),
+    disposal_tasks: disposalRows(s.disposal_tasks),
+    supplier_specs: supplierRows(s.supplier_specs),
+  };
+}
+
 function rowsOf(list: unknown): Obj[] {
   return Array.isArray(list) ? list.filter(isObj) : [];
 }
@@ -2225,6 +2708,7 @@ export function formFromSpec(
     work_packages: workPackageRows(s.work_packages),
     measures: measureRows(s.measures),
     variants: variantRows(s.variants),
+    ...lifecycleSections(s),
     specExtras,
     specKeys: Object.keys(s),
   };
@@ -2746,6 +3230,164 @@ function variantOut(row: VariantOriginRow): Obj {
   return out;
 }
 
+/** El texto del original tal cual si el control no lo cambió, aunque sea vacío o sólo espacios (D-334). */
+function keepText(out: Obj, key: string, value: string, original: Obj | null): boolean {
+  if (!original || !(key in original) || original[key] !== value) return false;
+  out[key] = value;
+  return true;
+}
+
+function lifecycleCriterionOut(row: LifecycleCriterionRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  putDefault(out, "momento", v.momento, o, "salida");
+  put(out, "texto", v.texto, o);
+  // Sin control lo confirma una persona: `null`, nunca `""` (el servidor lo tomaría por un control inexistente).
+  put(out, "regla", refOrNull(v.regla), o);
+  putDefault(out, "efecto", v.efecto, o, "bloquea");
+  return out;
+}
+
+function lifecycleGateOut(row: LifecycleGateRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  put(out, "plantilla", refOrNull(v.plantilla), o);
+  putList(out, "criterios", v.criterios.map(lifecycleCriterionOut), o);
+  putOptionalNumber(out, "margen_pct", v.margen_pct, o);
+  return out;
+}
+
+function lifecycleStageOut(row: LifecycleStageRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putText(out, "descripcion", v.descripcion, o);
+  putList(out, "gate_ids", cleanList(v.gate_ids), o);
+  return out;
+}
+
+/** `lifecycle`, o `null` si la spec no lo traía y sigue sin etapas ni gates. */
+function lifecycleOut(row: FormRow<LifecycleValues> | null): Obj | null {
+  if (!row) return null;
+  const o = row.original;
+  const { etapas, gates } = row.values;
+  if (!o && etapas.length === 0 && gates.length === 0) return null;
+  const out: Obj = { ...(o ?? {}) };
+  putList(out, "etapas", etapas.map(lifecycleStageOut), o);
+  putList(out, "gates", gates.map(lifecycleGateOut), o);
+  return out;
+}
+
+/** ¿Una ficha as-built nueva en la que todavía no hay nada escrito? No se publica ni pide campos. */
+function isAsBuiltEmpty(row: FormRow<AsBuiltValues>): boolean {
+  const v = row.values;
+  return row.original === null && v.baseline_ref.trim() === "" && v.notas.trim() === "" && v.componentes.length === 0;
+}
+
+function asBuiltComponentOut(row: AsBuiltComponentRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "node_id", v.node_id, o);
+  putList(out, "magnitudes", v.magnitudes.map(magnitudeOut), o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
+/** ¿La ficha sigue nombrando la baseline del original? Sólo entonces vale su `baseline_sha256`. */
+function sameBaseline(row: FormRow<AsBuiltValues>): boolean {
+  return str(row.original?.baseline_ref) === row.values.baseline_ref;
+}
+
+function asBuiltOut(row: FormRow<AsBuiltValues> | null): Obj | null {
+  if (!row || isAsBuiltEmpty(row)) return null;
+  const o = row.original;
+  const v = row.values;
+  // `desviaciones` no se edita (D-541): sale la del original, o ninguna en una ficha nueva.
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "baseline_ref", v.baseline_ref, o);
+  if (o && "baseline_sha256" in o && !sameBaseline(row)) out.baseline_sha256 = null;
+  putList(out, "componentes", v.componentes.map(asBuiltComponentOut), o);
+  putText(out, "notas", v.notas, o);
+  return out;
+}
+
+function deliveryItemOut(row: DeliveryItemRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  // `estado` no se edita en ninguna de estas filas (T-26-52): sale el del original, o ninguno en una nueva.
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "titulo", v.titulo, o);
+  putList(out, "ref_ids", cleanList(v.ref_ids), o);
+  putText(out, "descripcion", v.descripcion, o);
+  // Obligatorio es el valor por defecto y el servidor no lo vuelca: sólo se escribe `false`.
+  if (!v.obligatorio) out.obligatorio = false;
+  else if (o?.obligatorio === false) delete out.obligatorio;
+  if (!keepText(out, "owner", v.owner, o)) putOptionalRef(out, "owner", v.owner, o);
+  return out;
+}
+
+function incidentOut(row: IncidentRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "titulo", v.titulo, o);
+  putText(out, "descripcion", v.descripcion, o);
+  putOptionalRef(out, "severidad", v.severidad, o);
+  putList(out, "mode_ids", cleanList(v.mode_ids), o);
+  putList(out, "requirement_ids", cleanList(v.requirement_ids), o);
+  putList(out, "ref_ids", cleanList(v.ref_ids), o);
+  return out;
+}
+
+function maintenanceTaskOut(row: MaintenanceTaskRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putList(out, "node_ids", cleanList(v.node_ids), o);
+  putText(out, "intervalo", v.intervalo, o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
+function disposalTaskOut(row: DisposalTaskRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  put(out, "nombre", v.nombre, o);
+  putList(out, "node_ids", cleanList(v.node_ids), o);
+  putText(out, "normativa", v.normativa, o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
+function supplierSpecOut(row: SupplierSpecRow): Obj {
+  const o = row.original;
+  const v = row.values;
+  // `cumplimiento` (la matriz) y `estado` salen del original: los dictámenes son de una persona (D-545).
+  const out: Obj = { ...(o ?? {}) };
+  put(out, "id", v.id, o);
+  putText(out, "proveedor", v.proveedor, o);
+  putList(out, "node_ids", cleanList(v.node_ids), o);
+  putList(out, "requirement_ids", cleanList(v.requirement_ids), o);
+  putList(out, "interface_ids", cleanList(v.interface_ids), o);
+  putText(out, "descripcion", v.descripcion, o);
+  return out;
+}
+
 function interfaceOut(row: FormRow<InterfaceValues>, schema20: boolean): Obj {
   const o = row.original;
   const v = row.values;
@@ -2865,6 +3507,7 @@ function integrationOut(row: FormRow<IntegrationStepValues>): Obj {
   put(out, "predecesor_ids", cleanList(v.predecesor_ids), o);
   put(out, "descripcion", v.descripcion, o);
   putDefault(out, "estado", v.estado, o, "planificada");
+  if (!keepText(out, "evidencia_esperada", v.evidencia_esperada, o)) putSparse(out, "evidencia_esperada", v.evidencia_esperada, o);
   return out;
 }
 
@@ -2929,6 +3572,17 @@ export function specFromForm(form: SystemForm): SystemSpecJson {
     putList(out, "work_packages", form.work_packages.map(workPackageOut), keys);
     putList(out, "measures", form.measures.map(measureOut), keys);
     putList(out, "variants", form.variants.map(variantOut), keys);
+    // Fase 26: `lifecycle` y `as_built` son objetos opcionales, como la misión: sin contenido sólo se escriben
+    // (nulos) si la spec copiada traía la clave. Las cinco listas, igual que las de la fase 25.
+    const lifecycle = lifecycleOut(form.lifecycle);
+    if (lifecycle !== null || (keys && "lifecycle" in keys)) out.lifecycle = lifecycle;
+    const asBuilt = asBuiltOut(form.as_built);
+    if (asBuilt !== null || (keys && "as_built" in keys)) out.as_built = asBuilt;
+    putList(out, "delivery_items", form.delivery_items.map(deliveryItemOut), keys);
+    putList(out, "incidents", form.incidents.map(incidentOut), keys);
+    putList(out, "maintenance_tasks", form.maintenance_tasks.map(maintenanceTaskOut), keys);
+    putList(out, "disposal_tasks", form.disposal_tasks.map(disposalTaskOut), keys);
+    putList(out, "supplier_specs", form.supplier_specs.map(supplierSpecOut), keys);
   }
   return out as SystemSpecJson;
 }
@@ -2968,6 +3622,15 @@ export interface PreservedFields {
   work_packages: Record<string, string[]>;
   measures: Record<string, string[]>;
   variants: Record<string, string[]>;
+  // 2.0, fase 26: estados, desviaciones, matriz de cumplimiento y datos de una unidad. Por clave de fila; los de
+  // un criterio van en la de su gate.
+  lifecycle: Record<string, string[]>;
+  as_built: Record<string, string[]>;
+  delivery_items: Record<string, string[]>;
+  incidents: Record<string, string[]>;
+  maintenance_tasks: Record<string, string[]>;
+  disposal_tasks: Record<string, string[]>;
+  supplier_specs: Record<string, string[]>;
 }
 
 /** Claves no editadas de una fila con fuente, más las de su `source` que no son la cita. */
@@ -3009,6 +3672,13 @@ export function preservedFields(form: SystemForm): PreservedFields {
     work_packages: {},
     measures: {},
     variants: {},
+    lifecycle: {},
+    as_built: {},
+    delivery_items: {},
+    incidents: {},
+    maintenance_tasks: {},
+    disposal_tasks: {},
+    supplier_specs: {},
   };
   const setRow =(bucket: Record<string, string[]>, key: string, list: string[]) => {
     if (list.length > 0) bucket[key] = list;
@@ -3102,6 +3772,38 @@ export function preservedFields(form: SystemForm): PreservedFields {
   for (const row of form.work_packages) setRow(res.work_packages, row.key, extraKeys(row.original, EDITED_WORK_PACKAGE));
   for (const row of form.measures) setRow(res.measures, row.key, extraKeys(row.original, EDITED_MEASURE));
   for (const row of form.variants) setRow(res.variants, row.key, extraKeys(row.original, EDITED_VARIANT));
+  if (form.lifecycle) {
+    setRow(res.lifecycle, form.lifecycle.key, extraKeys(form.lifecycle.original, EDITED_LIFECYCLE));
+    for (const row of form.lifecycle.values.etapas) setRow(res.lifecycle, row.key, extraKeys(row.original, EDITED_STAGE));
+    for (const row of form.lifecycle.values.gates) {
+      const list = extraKeys(row.original, EDITED_GATE);
+      for (const cr of row.values.criterios) {
+        list.push(...extraKeys(cr.original, EDITED_GATE_CRITERION).map((k) => `criterios[${cr.values.id}].${k}`));
+      }
+      setRow(res.lifecycle, row.key, list);
+    }
+  }
+  if (form.as_built) {
+    const ficha = form.as_built;
+    // El hash de otra baseline no se conserva (`asBuiltOut`), así que tampoco se anuncia.
+    const list = extraKeys(ficha.original, EDITED_AS_BUILT).filter((k) => k !== "baseline_sha256" || sameBaseline(ficha));
+    setRow(res.as_built, ficha.key, list);
+    for (const row of ficha.values.componentes) {
+      const own = extraKeys(row.original, EDITED_BUILT_COMPONENT);
+      for (const mr of row.values.magnitudes) {
+        const mo = mr.original;
+        const at = `magnitudes[${mr.values.nombre}]`;
+        own.push(...extraKeys(mo, EDITED_MAGNITUDE).map((k) => `${at}.${k}`));
+        if (mo && isObj(mo.source)) own.push(...extraKeys(mo.source, EDITED_SOURCE).map((k) => `${at}.source.${k}`));
+      }
+      setRow(res.as_built, row.key, own);
+    }
+  }
+  for (const row of form.delivery_items) setRow(res.delivery_items, row.key, extraKeys(row.original, EDITED_DELIVERY));
+  for (const row of form.incidents) setRow(res.incidents, row.key, extraKeys(row.original, EDITED_INCIDENT));
+  for (const row of form.maintenance_tasks) setRow(res.maintenance_tasks, row.key, extraKeys(row.original, EDITED_MAINTENANCE));
+  for (const row of form.disposal_tasks) setRow(res.disposal_tasks, row.key, extraKeys(row.original, EDITED_DISPOSAL));
+  for (const row of form.supplier_specs) setRow(res.supplier_specs, row.key, extraKeys(row.original, EDITED_SUPPLIER));
   return res;
 }
 
@@ -3358,6 +4060,58 @@ export function shapeErrors(form: SystemForm): Record<string, ShapeError> {
     req("variants", key, "nombre", v.nombre);
     if (v.baseline_ref.trim() !== "" && !isBaselineRef(v.baseline_ref)) errs[fieldDomId("variants", key, "baseline_ref")] = "required";
   }
+  // Paso 15 (fase 26): la plantilla de gates, los ids repetidos, los enlaces y las hojas los juzga el servidor.
+  const someNode = (section: FormSection, rowKey: string, ids: string[]) => {
+    if (cleanList(ids).length === 0) errs[fieldDomId(section, rowKey, "node_ids")] = "required";
+  };
+  for (const { key, values: v } of form.lifecycle?.values.etapas ?? []) {
+    req("lifecycle", key, "id", v.id);
+    req("lifecycle", key, "nombre", v.nombre);
+  }
+  for (const { key, values: v } of form.lifecycle?.values.gates ?? []) {
+    req("lifecycle", key, "id", v.id);
+    req("lifecycle", key, "nombre", v.nombre);
+    numeric("lifecycle", key, "margen_pct", v.margen_pct, false);
+    const margen = num(v.margen_pct);
+    if (margen !== null && (margen < 0 || margen > 100)) errs[fieldDomId("lifecycle", key, "margen_pct")] = "number";
+    for (const { key: ck, values: c } of v.criterios) {
+      req("lifecycle", ck, "id", c.id);
+      req("lifecycle", ck, "texto", c.texto);
+    }
+  }
+  if (form.as_built && !isAsBuiltEmpty(form.as_built)) {
+    req("as_built", form.as_built.key, "baseline_ref", form.as_built.values.baseline_ref);
+    for (const { key, values: v } of form.as_built.values.componentes) {
+      req("as_built", key, "id", v.id);
+      req("as_built", key, "node_id", v.node_id);
+      for (const { key: mk, values: m } of v.magnitudes) {
+        req("as_built", mk, "nombre", m.nombre);
+        numeric("as_built", mk, "valor", m.valor, true);
+        req("as_built", mk, "unidad", m.unidad);
+        intField("as_built", mk, "pagina", m.pagina);
+        intField("as_built", mk, "tabla", m.tabla);
+      }
+    }
+  }
+  for (const { key, values: v } of form.delivery_items) {
+    req("delivery_items", key, "id", v.id);
+    req("delivery_items", key, "titulo", v.titulo);
+  }
+  for (const { key, values: v } of form.incidents) {
+    req("incidents", key, "id", v.id);
+    req("incidents", key, "titulo", v.titulo);
+  }
+  for (const section of ["maintenance_tasks", "disposal_tasks"] as const) {
+    for (const { key, values: v } of form[section]) {
+      req(section, key, "id", v.id);
+      req(section, key, "nombre", v.nombre);
+      someNode(section, key, v.node_ids);
+    }
+  }
+  for (const { key, values: v } of form.supplier_specs) {
+    req("supplier_specs", key, "id", v.id);
+    someNode("supplier_specs", key, v.node_ids);
+  }
   return errs;
 }
 
@@ -3499,6 +4253,80 @@ function locateDecisionField(row: FormRow<DecisionValues>, tail: string, step: F
 }
 
 /**
+ * Campo de una sección de la fase 26 (paso 15), con los formatos de `app/systems/lifecycle.py`:
+ * `lifecycle.gates` (la plantilla entera), `lifecycle.gates[G7].criterios[C1].regla`,
+ * `lifecycle.etapas[E1].gate_ids`, `as_built.componentes[AB-1].node_id`, `delivery_items[ENT-1].ref_ids`… Lo que
+ * no se edita (una desviación, la matriz de cumplimiento) o una fila que ya no está se queda en su sección,
+ * que sigue siendo del paso 15. `null` si `rest` no empieza como una ruta.
+ */
+function locateLifecycleField(section: (typeof LIFECYCLE_SECTIONS)[number], rest: string, form: SystemForm): FieldLocation | null {
+  const step = SECTION_STEP[section];
+  const at = (rowKey: string | null, subRowKey: string | null, field: string | null, domField: string, parts: string[]): FieldLocation => {
+    const target = subRowKey ?? rowKey;
+    return {
+      step,
+      section,
+      rowKey,
+      subRowKey,
+      field,
+      domId: target === null ? null : fieldDomId(section, target, field ?? domField),
+      label: [...parts, field].filter((p): p is string => !!p).join(" › "),
+    };
+  };
+
+  if (section === "lifecycle" || section === "as_built") {
+    const main = section === "lifecycle" ? LIFECYCLE_ROW : AS_BUILT_ROW;
+    const mainField = section === "lifecycle" ? "gates" : "baseline_ref";
+    if (rest === "") return at(main, null, null, mainField, []);
+    const m = /^\.(\w+)(.*)$/.exec(rest);
+    if (!m) return null;
+    const [, list, tail] = m;
+    const block = at(main, null, null, mainField, [rest.slice(1)]);
+    const sel = takeSelector(tail);
+    if (section === "lifecycle") {
+      if (list !== "gates" && list !== "etapas") return block;
+      if (!sel) return at(main, null, list, mainField, []);
+      if (list === "etapas") {
+        const row = pick(form.lifecycle?.values.etapas ?? [], sel, (r) => r.values.id);
+        return row ? at(row.key, null, mapRowField(sel.tail, EDITED_STAGE, false), "id", [row.values.id]) : block;
+      }
+      const row = pick(form.lifecycle?.values.gates ?? [], sel, (r) => r.values.id);
+      if (!row) return block;
+      if (!sel.tail.startsWith("criterios")) return at(row.key, null, mapRowField(sel.tail, EDITED_GATE, false), "id", [row.values.id]);
+      const cs = takeSelector(sel.tail.slice("criterios".length));
+      const cr = cs ? pick(row.values.criterios, cs, (r) => r.values.id) : null;
+      if (!cs || !cr) return at(row.key, null, "criterios", "criterios", [row.values.id]);
+      return at(row.key, cr.key, mapRowField(cs.tail, EDITED_GATE_CRITERION, false), "id", [row.values.id, cr.values.id]);
+    }
+    if (list === "baseline_ref" || list === "notas") return at(main, null, list, list, []);
+    if (list !== "componentes") return block;
+    const row = sel ? pick(form.as_built?.values.componentes ?? [], sel, (r) => r.values.id) : null;
+    if (!sel || !row) return block;
+    if (sel.tail.startsWith("magnitudes")) {
+      const ms = takeSelector(sel.tail.slice("magnitudes".length));
+      const mr = ms ? pick(row.values.magnitudes, ms, (r) => r.values.nombre) : null;
+      if (!ms || !mr) return at(row.key, null, "magnitudes", "magnitudes", [row.values.id]);
+      return at(row.key, mr.key, mapSourcedField(ms.tail, EDITED_MAGNITUDE), "nombre", [row.values.id, mr.values.nombre]);
+    }
+    return at(row.key, null, mapRowField(sel.tail, EDITED_BUILT_COMPONENT, false), "id", [row.values.id]);
+  }
+
+  if (rest === "") return at(null, null, null, "id", []);
+  const sel = takeSelector(rest);
+  if (!sel) return null;
+  const edited: Record<typeof section, readonly string[]> = {
+    delivery_items: EDITED_DELIVERY,
+    incidents: EDITED_INCIDENT,
+    maintenance_tasks: EDITED_MAINTENANCE,
+    disposal_tasks: EDITED_DISPOSAL,
+    supplier_specs: EDITED_SUPPLIER,
+  };
+  const row = pick(form[section] as FormRow<{ id: string }>[], sel, (r) => r.values.id);
+  if (!row) return at(null, null, null, "id", [sel.id ?? ""]);
+  return at(row.key, null, mapRowField(sel.tail, edited[section], false), "id", [row.values.id]);
+}
+
+/**
  * Lleva un `campo` del servidor a su control (D-335): `name`/`nombre`/`descripcion` → paso 1,
  * `version` → revisión, filas por índice (orden del formulario) o por id actual, y variables o
  * asignaciones por índice o por nombre/nodo. Lo que no encaja devuelve `null`.
@@ -3626,6 +4454,10 @@ export function locateField(campo: string, form: SystemForm): FieldLocation | nu
       label: [row.values.id, field].filter((p): p is string => !!p).join(" › "),
     };
   }
+
+  // Fase 26 (paso 15).
+  const lm = /^(lifecycle|as_built|delivery_items|incidents|maintenance_tasks|disposal_tasks|supplier_specs)(.*)$/.exec(c);
+  if (lm) return locateLifecycleField(lm[1] as (typeof LIFECYCLE_SECTIONS)[number], lm[2], form);
 
   const m =
     /^(product_tree|needs|requirements|interfaces|budgets|verifications|decisions|stakeholders|moes|scenarios|validations|functions|logical_elements|allocations_arch|ports|external_components|integration_steps|modes|mode_transitions)(.*)$/.exec(
@@ -3834,18 +4666,28 @@ export function serverDraftTarget(mode: AuthoringMode): ServerDraftTarget | null
 }
 
 /**
- * Versión del sobre del borrador local (8 desde la fase 25: paquetes, medidas, origen de variante y la tabla
- * de alternativas de una decisión; 7 desde la fase 24: relaciones y contratos de los hooks).
+ * Versión del sobre del borrador local (9 desde la fase 26: ciclo de vida, as-built, operación y proveedores;
+ * 8 desde la fase 25: paquetes, medidas, origen de variante y la tabla de alternativas de una decisión).
  */
-export const DRAFT_SCHEMA = 8 as const;
+export const DRAFT_SCHEMA = 9 as const;
 
 export function serializeDraft(form: SystemForm): string {
   return JSON.stringify({ schema: DRAFT_SCHEMA, form });
 }
 
 /**
+ * `true` si el contenido del formulario cambió, sin contar la versión con la que se va a publicar. Bajo una orden
+ * de cambio la versión destino se escribe en la revisión y no está en el borrador del servidor: contarla como
+ * cambio sin guardar impedía publicar con cualquier versión que no fuera la propuesta (D-531). Al publicar,
+ * el servidor exige el contenido contrastado, pero no que la versión sea la que se puso en el contraste.
+ */
+export function draftContentChanged(form: SystemForm, initial: SystemForm): boolean {
+  return serializeDraft({ ...form, version: initial.version }) !== serializeDraft(initial);
+}
+
+/**
  * Sobre del borrador local (`localStorage`) con la revisión del borrador del servidor de la que parte
- * el formulario (FE-CR-01, D-464): `{schema: 8, form, server_rev}`. `serverRev` es `null` en el modo
+ * el formulario (FE-CR-01, D-464): `{schema: 9, form, server_rev}`. `serverRev` es `null` en el modo
  * `new` (no hay borrador del servidor) y `0` cuando el formulario no parte de ningún borrador del
  * servidor. La comprobación de cambios sin guardar sigue comparando sólo `serializeDraft(form)`, así que
  * añadir `server_rev` no marca como sucio un formulario sin cambios.
@@ -4077,6 +4919,22 @@ export function draftV7toV8(f: Record<string, unknown>): Record<string, unknown>
   };
 }
 
+/**
+ * Formulario de un borrador `schema: 8` (anterior a la fase 26) con la forma del 9. Nada se pierde: en una copia
+ * de una baseline con ciclo de vida, as-built, operación o proveedores, las siete secciones iban en `specExtras`
+ * tal cual y de ahí salen las filas (como en `formFromSpec`); sin ellas, `null` o listas vacías. El resto de
+ * `specExtras` no se toca. La `evidencia_esperada` de un paso de integración sólo estaba en su fila original:
+ * la pone `draftRows`. No es idempotente una vez editadas las filas: un borrador que ya es `schema: 9` no pasa
+ * por aquí (26-13).
+ */
+export function draftV8toV9(f: Record<string, unknown>): Record<string, unknown> {
+  const extras: Obj = isObj(f.specExtras) ? f.specExtras : {};
+  const specExtras = Object.fromEntries(
+    Object.entries(extras).filter(([k]) => !(LIFECYCLE_SECTIONS as readonly string[]).includes(k)),
+  );
+  return { ...f, specExtras: isObj(f.specExtras) ? specExtras : f.specExtras, ...lifecycleSections(extras) };
+}
+
 /** Parámetros de una hoja del borrador: lista de `{clave: texto, valor: escalar}`, o `null`. */
 function draftParams(list: unknown): ExternalParamEntry[] | null {
   if (!Array.isArray(list)) return null;
@@ -4141,8 +4999,8 @@ function draftRows<T extends object>(
 
 /**
  * Borrador guardado, o `null` si no es JSON, es de otro `schema` o no tiene forma de formulario
- * (T-19-16, T-20-20, T-21-18, T-23-18, T-24-59, T-25-2001). Un `schema: 1` a `7` se migra en cadena al
- * leerlo (1 → 2 → 3 → 4 → 5 → 6 → 7 → 8); uno que ya es 8 se valida tal cual, sin volver a migrarlo. Un
+ * (T-19-16, T-20-20, T-21-18, T-23-18, T-24-59, T-25-2001, T-26-52). Un `schema: 1` a `8` se migra en cadena
+ * al leerlo (1 → 2 → … → 8 → 9); uno que ya es 9 se valida tal cual, sin volver a migrarlo. Un
  * `schema` posterior (de una vista más nueva) se descarta. Un borrador es siempre
  * de una versión por publicar, así que uno 1.0 (o uno anterior a la 2.0) sale en 2.0: la conversión no
  * inventa contenido (D-394, D-411), tampoco un tipo de flujo (D-448).
@@ -4165,6 +5023,7 @@ export function parseDraft(text: string): SystemForm | null {
   if (schema <= 5) f = draftV5toV6(f);
   if (schema <= 6) f = draftV6toV7(f);
   if (schema <= 7) f = draftV7toV8(f);
+  if (schema <= 8) f = draftV8toV9(f);
   const { registryName, version, sysSchemaVersion, general, origin, specExtras, specKeys } = f;
   if (typeof registryName !== "string" || typeof version !== "string" || typeof sysSchemaVersion !== "string") return null;
   if (!isObj(general) || typeof general.nombre !== "string" || typeof general.descripcion !== "string") return null;
@@ -4237,6 +5096,29 @@ export function parseDraft(text: string): SystemForm | null {
   const measures = draftRows(f.measures, blankMeasureValues, measureValues);
   const variants = draftRows(f.variants, blankVariantOriginValues, variantOriginValues);
   if (!work_packages || !measures || !variants) return null;
+  // Fase 26: `lifecycle` y `as_built` son una fila o `null` (la clave tiene que estar); sus etapas, gates,
+  // criterios, unidades y magnitudes, subfilas con su original.
+  if (!("lifecycle" in f) || !("as_built" in f)) return null;
+  const lifecycleList = f.lifecycle === null ? [] : draftRows([f.lifecycle], blankLifecycleValues, lifecycleValues, {
+    etapas: (l) => draftRows(l, blankLifecycleStageValues, lifecycleStageValues),
+    gates: (l) =>
+      draftRows(l, blankLifecycleGateValues, (o) => lifecycleGateValues(o), {
+        criterios: (x) => draftRows(x, blankLifecycleCriterionValues, lifecycleCriterionValues),
+      }),
+  });
+  const asBuiltList = f.as_built === null ? [] : draftRows([f.as_built], blankAsBuiltValues, asBuiltValues, {
+    componentes: (l) =>
+      draftRows(l, blankAsBuiltComponentValues, (o) => asBuiltComponentValues(o), {
+        magnitudes: (x) => draftRows(x, blankExternalMagnitudeValues, magnitudeValues),
+      }),
+  });
+  const delivery_items = draftRows(f.delivery_items, blankDeliveryItemValues, deliveryItemValues);
+  const incidents = draftRows(f.incidents, blankIncidentValues, incidentValues);
+  const maintenance_tasks = draftRows(f.maintenance_tasks, blankMaintenanceTaskValues, maintenanceTaskValues);
+  const disposal_tasks = draftRows(f.disposal_tasks, blankDisposalTaskValues, disposalTaskValues);
+  const supplier_specs = draftRows(f.supplier_specs, blankSupplierSpecValues, supplierSpecValues);
+  if (!lifecycleList || !asBuiltList || !delivery_items || !incidents) return null;
+  if (!maintenance_tasks || !disposal_tasks || !supplier_specs) return null;
   return {
     registryName,
     version,
@@ -4268,6 +5150,13 @@ export function parseDraft(text: string): SystemForm | null {
     work_packages,
     measures,
     variants,
+    lifecycle: lifecycleList[0] ?? null,
+    as_built: asBuiltList[0] ?? null,
+    delivery_items,
+    incidents,
+    maintenance_tasks,
+    disposal_tasks,
+    supplier_specs,
     specExtras,
     specKeys,
   };
@@ -4326,11 +5215,12 @@ const SECTIONS_20: readonly string[] = [
   "work_packages",
   "measures",
   "variants",
+  ...LIFECYCLE_SECTIONS,
 ];
 
 /**
- * Secciones del diff en el orden de los pasos. `mission` es un objeto: `qse_core.diff` lleva sus
- * cambios a `general` (`/mission/...`), y aquí se separan en su propia fila.
+ * Secciones del diff en el orden de los pasos. `mission`, `lifecycle` y `as_built` son objetos:
+ * `qse_core.diff` lleva sus cambios a `general` (`/mission/...`), y aquí se separan en su propia fila.
  */
 const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "tree", key: "product_tree" },
@@ -4359,13 +5249,24 @@ const DIFF_SECTIONS: { section: DiffRowSection; key: DiffSectionName }[] = [
   { section: "work_packages", key: "work_packages" },
   { section: "measures", key: "measures" },
   { section: "variants", key: "variants" },
+  // Paso 15 (fase 26): ciclo de vida y acuerdos.
+  { section: "lifecycle", key: "lifecycle" },
+  { section: "as_built", key: "as_built" },
+  { section: "delivery_items", key: "delivery_items" },
+  { section: "incidents", key: "incidents" },
+  { section: "maintenance_tasks", key: "maintenance_tasks" },
+  { section: "disposal_tasks", key: "disposal_tasks" },
+  { section: "supplier_specs", key: "supplier_specs" },
   { section: "risks", key: "risks" },
   { section: "qois_sistema", key: "qois_sistema" },
 ];
 
-/** ¿Es un cambio de la misión (`/mission` o `/mission/...`)? */
-function isMissionChange(campo: string): boolean {
-  return campo === "/mission" || campo.startsWith("/mission/");
+/** Secciones que son un objeto (`qse_core.diff.OBJECT_SECTIONS_2_0`) y el campo que las nombra en el diff. */
+const OBJECT_SECTIONS: Readonly<Record<string, string | null>> = { mission: "problema", lifecycle: null, as_built: "baseline_ref" };
+
+/** Sección objeto a la que pertenece un cambio de `general` (`/mission`, `/lifecycle/...`), o `null`. */
+function objectSectionOf(campo: string): string | null {
+  return Object.keys(OBJECT_SECTIONS).find((s) => campo === `/${s}` || campo.startsWith(`/${s}/`)) ?? null;
 }
 
 function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
@@ -4381,6 +5282,8 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
   if (key === "relations") return `${str(row.source_id)} → ${str(row.target_id)} · ${str(row.tipo)}`;
   // Una asignación de arquitectura no tiene nombre: se nombra por sus extremos.
   if (key === "allocations_arch") return `${str(row.source_id)} → ${str(row.target_id)}`;
+  // Una especificación a proveedor, por su proveedor y lo que compra.
+  if (key === "supplier_specs") return [str(row.proveedor), strings(row.node_ids).join(", ")].filter((x) => x !== "").join(" · ");
   // Una transición tampoco: se nombra por sus modos y su disparador.
   if (key === "mode_transitions") {
     const trigger = str(row.trigger);
@@ -4399,7 +5302,7 @@ function rowText(spec: SystemSpecJson | null, key: string, id: string): string {
  * `parametro`): añadidas y modificadas desde el borrador, eliminadas desde la base. Siempre las
  * secciones editables en el orden de los pasos (General con los cambios de nombre, descripción o
  * versión de esquema), las de la 1.1 si alguna de las dos specs lo es y las de la 2.0 si alguna lo es
- * (la misión, con los cambios `/mission/...` de `general`); riesgos y QoIs de sistema sólo si el
+ * (la misión, las etapas y gates y la ficha as-built, con sus cambios de `general`); riesgos y QoIs de sistema sólo si el
  * servidor trae cambios en ellos.
  */
 export function diffRowsBySection(
@@ -4414,33 +5317,31 @@ export function diffRowsBySection(
     despues: ch.despues,
     unidad: ch.unidad ?? null,
   });
-  const missionChanges = generalChanges.filter((ch) => isMissionChange(ch.campo)).map(toRow);
   const out: DiffSectionRows[] = [
     {
       section: "general",
       added: [],
       removed: [],
       modified: generalChanges
-        .filter((ch) => !isMissionChange(ch.campo))
+        .filter((ch) => objectSectionOf(ch.campo) === null)
         .map((ch) => ({ id: ch.campo, text: "", changes: [toRow(ch)] })),
     },
   ];
   const schema11 = is11(draftSpec.sys_schema_version) || is11(baseSpec?.sys_schema_version);
   const schema20 = is20(draftSpec.sys_schema_version) || is20(baseSpec?.sys_schema_version);
   for (const { section, key } of DIFF_SECTIONS) {
-    if (section === "mission") {
-      const problema = (spec: SystemSpecJson | null) => {
-        const m = spec ? (spec as Obj).mission : null;
-        return isObj(m) ? str(m.problema) : "";
+    if (Object.hasOwn(OBJECT_SECTIONS, section)) {
+      const named = OBJECT_SECTIONS[section];
+      const textOf = (spec: SystemSpecJson | null) => {
+        const o = spec && named !== null ? (spec as Obj)[section] : null;
+        return isObj(o) && named !== null ? str(o[named]) : "";
       };
+      const changes = generalChanges.filter((ch) => objectSectionOf(ch.campo) === section).map(toRow);
       const rows: DiffSectionRows = {
         section,
         added: [],
         removed: [],
-        modified:
-          missionChanges.length > 0
-            ? [{ id: "mission", text: problema(draftSpec) || problema(baseSpec), changes: missionChanges }]
-            : [],
+        modified: changes.length > 0 ? [{ id: section, text: textOf(draftSpec) || textOf(baseSpec), changes }] : [],
       };
       if (schema20 || rows.modified.length > 0) out.push(rows);
       continue;

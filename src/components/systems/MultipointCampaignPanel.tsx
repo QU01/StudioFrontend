@@ -171,7 +171,7 @@ const monoStyle: CSSProperties = { fontFamily: MONO, fontSize: 12, lineHeight: 1
 const cellStyle: CSSProperties = { padding: "6px 8px", verticalAlign: "top", fontSize: 14, lineHeight: 1.5, color: "var(--ink-primary)" };
 const headStyle: CSSProperties = { ...labelText, textAlign: "left", padding: "4px 8px" };
 
-function Section({ label, children }: { label: string; children: ReactNode }) {
+export function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <span style={labelText}>{label}</span>
@@ -180,7 +180,7 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function TextList({ items }: { items: string[] }) {
+export function TextList({ items }: { items: string[] }) {
   return (
     <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 2 }}>
       {items.map((s, i) => (
@@ -338,7 +338,7 @@ function driftLeaves(plan: MultipointCampaignPlan): DriftLeaf[] {
 
 type FieldErrors = Partial<Record<string, string>>;
 
-function parseIntField(raw: string, t: Translate, min: number, max: number): { ok: true; value: number | null } | { ok: false; error: string } {
+export function parseIntField(raw: string, t: Translate, min: number, max: number): { ok: true; value: number | null } | { ok: false; error: string } {
   const s = raw.trim();
   if (s === "") return { ok: true, value: null };
   const n = Number(s);
@@ -349,7 +349,7 @@ function parseIntField(raw: string, t: Translate, min: number, max: number): { o
 }
 
 /** «clave = valor» por línea (también «clave: valor»); valor finito. Líneas en blanco, ignoradas. */
-function parseOverrides(raw: string, t: Translate): { ok: true; value: Record<string, number> } | { ok: false; error: string } {
+export function parseOverrides(raw: string, t: Translate): { ok: true; value: Record<string, number> } | { ok: false; error: string } {
   const value: Record<string, number> = {};
   for (const line of raw.split(/\r?\n/)) {
     const s = line.trim();

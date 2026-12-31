@@ -117,6 +117,14 @@ const SECTION_LABEL: Record<DiffRowSection, string> = {
   work_packages: "systems.sections.work_packages",
   measures: "systems.sections.measures",
   variants: "systems.sections.variants",
+  // 2.0, fase 26 (26-13): paso «Ciclo de vida y acuerdos»
+  lifecycle: "systems.sections.lifecycle",
+  as_built: "systems.sections.as_built",
+  delivery_items: "systems.sections.delivery_items",
+  incidents: "systems.sections.incidents",
+  maintenance_tasks: "systems.sections.maintenance_tasks",
+  disposal_tasks: "systems.sections.disposal_tasks",
+  supplier_specs: "systems.sections.supplier_specs",
 };
 
 type Validation = { key: string; result: ValidateResponse | null; error: string | null };

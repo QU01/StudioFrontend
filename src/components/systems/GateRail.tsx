@@ -2,8 +2,9 @@
 
 // Rail de gates del espacio de trabajo (fase 17, UI-SPEC §S4, D-344, D-346).
 //
-// - Seis gates G1–G6 con el estado del veredicto que pide `WorkspaceView` con la campaña
-//   evaluada. Cada gate es un botón (17-09, D-344) con `aria-pressed` y `aria-controls` hacia el
+// - Los gates del veredicto que pide `WorkspaceView` con la campaña evaluada: G1–G6 o los que configura
+//   el sistema (26-11, D-536), con los posteriores a G6 en un grupo aparte (D-538). Mientras carga, o si
+//   falla, se pintan los seis de la plantilla. Cada gate es un botón (17-09, D-344) con `aria-pressed` y `aria-controls` hacia el
 //   panel de causas, que se abre desde cualquier pestaña con el rail visible.
 // - El selector «Campaña evaluada (G3–G6)» empieza en automático (sin `campaign_id`: elige el
 //   servidor) y lista las campañas de esta versión con la elegibilidad que devuelve el servidor
@@ -18,6 +19,8 @@
 // - 25-22 (D-510): un gate bloqueado por un hallazgo bloqueante abierto (`rid_bloqueante_abierto`) añade una línea
 //   compacta por RID (`ridCausesForGate`: id, criterio afectado y acción de cierre) con «Abrir en Seguimiento»
 //   (`onOpenRid`). `hallazgos_ilegibles` da un aviso de fallo cerrado. Textos del servidor como nodos de texto.
+// - 26-11 (D-537): un gate con criterios que sólo avisan y no se cumplen lleva su cuenta, con el detalle al
+//   pasar el puntero. Los que bloquean ya salen como causas del gate.
 
 import { useId, useMemo, type CSSProperties } from "react";
 import { Circle, CircleAlert, CircleCheck, CircleX, Download, LoaderCircle } from "lucide-react";
@@ -25,14 +28,23 @@ import { useLocale, useT } from "@/lib/i18n";
 import {
   campaignOption,
   campaignStateKind,
+  gateCriterionWarnings,
   gateDisplay,
   ridCausesForGate,
   signAvailability,
+  splitProductAndPostGates,
   type CampaignOption,
   type CampaignStateKind,
   type RidCause,
 } from "@/lib/systemsModel";
-import type { CampaignStatus, DiscardedCampaign, Gate, Verdict, VerdictCampaign } from "@/lib/systemsTypes";
+import type {
+  CampaignStatus,
+  DiscardedCampaign,
+  Gate,
+  GateCriterionStatus,
+  Verdict,
+  VerdictCampaign,
+} from "@/lib/systemsTypes";
 import { useAuth } from "@/components/auth/AuthContext";
 import { FOCUS_RING, StatusChip, StatusGlyph, SysButton, TONES, type Tone } from "./ui";
 
@@ -44,7 +56,10 @@ export type VerdictState =
 /** Lo que eligió el servidor en el último veredicto automático (`null` mientras no lo hay). */
 export type AutoCampaign = { campana: VerdictCampaign | null; descartadas: DiscardedCampaign[] };
 
+/** Los de la plantilla, sólo mientras no hay un veredicto que diga cuáles son los del sistema. */
 const GATE_IDS = ["G1", "G2", "G3", "G4", "G5", "G6"] as const;
+
+const GATE_LIST_STYLE: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 8 };
 
 const MONO = "var(--quasar-font-mono)";
 
@@ -65,6 +80,7 @@ export const SYS_SELECT_STYLE: CSSProperties = {
 const STATE_LABEL_KEY: Record<CampaignStateKind, string> = {
   en_curso: "inProgress",
   convergida: "converged",
+  completada: "completed",
   tope_iteraciones: "iterationCap",
   tope_corridas: "runCap",
   estancada: "stalled",
@@ -90,31 +106,46 @@ function optionLabel(t: Translate, o: CampaignOption, stateText: string): string
   return parts.join(" · ");
 }
 
-type GateView = { id: string; title: string; tone: Tone; icon: typeof Circle; spin: boolean; label: string; blocked: boolean };
+type GateView = {
+  id: string;
+  title: string;
+  tone: Tone;
+  icon: typeof Circle;
+  spin: boolean;
+  label: string;
+  blocked: boolean;
+  /** Criterios que sólo avisan y no se cumplen (D-537). */
+  warnings: GateCriterionStatus[];
+};
 
-function gateViews(t: Translate, state: VerdictState): GateView[] {
+function gateView(t: Translate, g: Gate): GateView {
+  const base = { id: g.gate, title: g.nombre, spin: false, blocked: false, warnings: gateCriterionWarnings(g) };
+  const d = gateDisplay(g);
+  if (d === "pasa") return { ...base, tone: "success", icon: CircleCheck, label: t("systems.gates.pass") };
+  if (d === "bloqueado") return { ...base, tone: "error", icon: CircleX, label: t("systems.gates.blocked"), blocked: true };
+  return { ...base, tone: "neutral", icon: Circle, label: t("systems.gates.pending") };
+}
+
+/** Los gates de la aprobación del producto y, aparte, los posteriores a G6 (D-538). */
+function gateViews(t: Translate, state: VerdictState): { productGates: GateView[]; postGates: GateView[] } {
   if (state.status !== "ready") {
     const loading = state.status === "loading";
-    return GATE_IDS.map((id) => ({
-      id,
-      title: id,
-      tone: "neutral",
-      icon: loading ? LoaderCircle : Circle,
-      spin: loading,
-      label: loading ? t("systems.gates.evaluating") : t("systems.common.none"),
-      blocked: false,
-    }));
+    const productGates = GATE_IDS.map(
+      (id): GateView => ({
+        id,
+        title: id,
+        tone: "neutral",
+        icon: loading ? LoaderCircle : Circle,
+        spin: loading,
+        label: loading ? t("systems.gates.evaluating") : t("systems.common.none"),
+        blocked: false,
+        warnings: [],
+      }),
+    );
+    return { productGates, postGates: [] };
   }
-  return (state.verdict.gates ?? []).map((g: Gate) => {
-    const d = gateDisplay(g);
-    if (d === "pasa") {
-      return { id: g.gate, title: g.nombre, tone: "success", icon: CircleCheck, spin: false, label: t("systems.gates.pass"), blocked: false };
-    }
-    if (d === "bloqueado") {
-      return { id: g.gate, title: g.nombre, tone: "error", icon: CircleX, spin: false, label: t("systems.gates.blocked"), blocked: true };
-    }
-    return { id: g.gate, title: g.nombre, tone: "neutral", icon: Circle, spin: false, label: t("systems.gates.pending"), blocked: false };
-  });
+  const { productGates, postGates } = splitProductAndPostGates(state.verdict.gates ?? []);
+  return { productGates: productGates.map((g) => gateView(t, g)), postGates: postGates.map((g) => gateView(t, g)) };
 }
 
 export function GateRail({
@@ -195,12 +226,13 @@ export function GateRail({
     evaluatedCampaignId !== autoCampaign?.campaign_id &&
     !explicit.some((e) => e.option.id === evaluatedCampaignId);
 
-  const views = gateViews(t, verdictState);
+  const { productGates, postGates } = gateViews(t, verdictState);
+  const postId = `${uid}-post-gates`;
 
   // D-510: RID bloqueantes abiertos por gate, y si el registro de hallazgos no se pudo leer (fallo cerrado).
   const readyVerdict = verdictState.status === "ready" ? verdictState.verdict : null;
   const ridLines: { gate: string; rid: RidCause }[] = readyVerdict
-    ? GATE_IDS.flatMap((gate) => ridCausesForGate(readyVerdict, gate).map((rid) => ({ gate, rid })))
+    ? (readyVerdict.gates ?? []).flatMap(({ gate }) => ridCausesForGate(readyVerdict, gate).map((rid) => ({ gate, rid })))
     : [];
   const findingsUnreadable = (readyVerdict?.gates ?? []).some((g) => (g.causas ?? []).some((c) => c.regla === "hallazgos_ilegibles"));
 
@@ -260,6 +292,63 @@ export function GateRail({
     );
   }
 
+  const gateItem = (g: GateView) => {
+    const pressed = openGate === g.id;
+    const border = pressed
+      ? g.blocked
+        ? "#F87171"
+        : "#5CB4FF"
+      : g.blocked
+        ? "rgba(239,68,68,0.55)"
+        : "var(--sys-line)";
+    return (
+      <li key={g.id}>
+        <button
+          type="button"
+          title={g.title}
+          aria-pressed={pressed}
+          aria-controls="sys-causes-panel"
+          // El elemento pulsado vuelve a recibir el foco al cerrar el panel (Esc o cerrar).
+          onClick={(e) => onOpenGate(g.id, e.currentTarget)}
+          className={FOCUS_RING}
+          style={{
+            height: 44,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "0 12px",
+            borderRadius: 12,
+            border: `1px solid ${border}`,
+            background: pressed && g.blocked ? "rgba(239,68,68,0.12)" : "var(--surface-1)",
+            fontFamily: "var(--quasar-font-sans)",
+            fontSize: 14,
+            lineHeight: 1.5,
+            whiteSpace: "nowrap",
+            cursor: "pointer",
+          }}
+        >
+          <StatusGlyph tone={g.tone} icon={g.icon} spin={g.spin} size={16} />
+          <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>{g.id}</span>
+          <span style={{ fontWeight: 400, color: TONES[g.tone].text }}>{g.label}</span>
+          {g.warnings.length > 0 ? (
+            <span
+              role="img"
+              aria-label={t("systems.gates.criterionWarnings", { n: g.warnings.length })}
+              title={[
+                t("systems.gates.criterionWarnings", { n: g.warnings.length }),
+                ...g.warnings.map((c) => `${c.texto}: ${c.mensaje}`),
+              ].join("\n")}
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 600, color: TONES.warning.text }}
+            >
+              <CircleAlert size={14} strokeWidth={1.5} aria-hidden />
+              {g.warnings.length}
+            </span>
+          ) : null}
+        </button>
+      </li>
+    );
+  };
+
   return (
     <div
       style={{
@@ -272,50 +361,31 @@ export function GateRail({
         gap: 12,
       }}
     >
-      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
-        {views.map((g) => {
-          const pressed = openGate === g.id;
-          const border = pressed
-            ? g.blocked
-              ? "#F87171"
-              : "#5CB4FF"
-            : g.blocked
-              ? "rgba(239,68,68,0.55)"
-              : "var(--sys-line)";
-          return (
-            <li key={g.id}>
-              <button
-                type="button"
-                title={g.title}
-                aria-pressed={pressed}
-                aria-controls="sys-causes-panel"
-                // El elemento pulsado vuelve a recibir el foco al cerrar el panel (Esc o cerrar).
-                onClick={(e) => onOpenGate(g.id, e.currentTarget)}
-                className={FOCUS_RING}
-                style={{
-                  height: 44,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "0 12px",
-                  borderRadius: 12,
-                  border: `1px solid ${border}`,
-                  background: pressed && g.blocked ? "rgba(239,68,68,0.12)" : "var(--surface-1)",
-                  fontFamily: "var(--quasar-font-sans)",
-                  fontSize: 14,
-                  lineHeight: 1.5,
-                  whiteSpace: "nowrap",
-                  cursor: "pointer",
-                }}
-              >
-                <StatusGlyph tone={g.tone} icon={g.icon} spin={g.spin} size={16} />
-                <span style={{ fontWeight: 600, color: "var(--ink-primary)" }}>{g.id}</span>
-                <span style={{ fontWeight: 400, color: TONES[g.tone].text }}>{g.label}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <ul style={GATE_LIST_STYLE}>{productGates.map(gateItem)}</ul>
+      {postGates.length > 0 ? (
+        // D-536, D-538: los gates posteriores a G6 van aparte; detienen el avance siguiente, no la aprobación.
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            borderLeft: "1px solid var(--sys-line)",
+          }}
+        >
+          <span
+            id={postId}
+            title={t("systems.gates.postProductHint")}
+            style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.4, color: "var(--ink-muted)" }}
+          >
+            {t("systems.gates.postProductDivider")}
+          </span>
+          <ul aria-labelledby={postId} style={GATE_LIST_STYLE}>
+            {postGates.map(gateItem)}
+          </ul>
+        </div>
+      ) : null}
 
       {verdictState.status === "error" ? (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>

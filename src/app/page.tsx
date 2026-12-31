@@ -1,5 +1,6 @@
 "use client";
 
+import "@/lib/monaco"; // antes que cualquier vista: fija de dónde se carga Monaco
 import { useCallback, useEffect, useRef, useState, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -29,12 +30,14 @@ import { useCadNavigation } from "@/stores/cadNavigation";
 import { useSystemsNavigation } from "@/stores/systemsNavigation";
 import { ProfileView } from "@/components/profile/ProfileView";
 import { BlogView } from "@/components/blog/BlogView";
+import { NotebooksView } from "@/components/notebooks/NotebooksView";
 
 // NeuralNetView reads localStorage during initialization — skip SSR to avoid hydration mismatch
 const NeuralNetView = dynamic(
   () => import("@/components/neural/NeuralNetView").then((m) => m.NeuralNetView),
   { ssr: false }
 );
+import { PerfBoundary } from "@/components/PerfBoundary"; // temporal (QUASAR_PERF)
 import { onAgentEvent } from "@/lib/agent-events";
 import { hasActiveChatService, restoreProviderFromBridge } from "@/lib/agent-api";
 import { DemoAutoplay } from "@/components/demo/DemoAutoplay";
@@ -242,21 +245,21 @@ export default function Home() {
           marginRight: isDemoMode ? 0 : (chatOpen ? drawerWidth : 0),
         }}
       >
-        <div style={{ display: activeView === "data"      ? "block" : "none", height: "100%", overflowY: "auto" }}><DataView /></div>
-        <div style={{ display: activeView === "pipeline"  ? "flex" : "none", height: "100%", flexDirection: "column" }}><PipelineView activeView={activeView} /></div>
-        <div style={{ display: activeView === "neural"    ? "flex" : "none", height: "100%", flexDirection: "column" }}><NeuralNetView activeView={activeView} /></div>
-        <div style={{ display: activeView === "dashboard-builder" ? "flex" : "none", height: "100%", flexDirection: "column" }}><DashboardBuilderView /></div>
+        <div style={{ display: activeView === "data"      ? "block" : "none", height: "100%", overflowY: "auto" }}><PerfBoundary id="DataView"><DataView /></PerfBoundary></div>
+        <div style={{ display: activeView === "pipeline"  ? "flex" : "none", height: "100%", flexDirection: "column" }}><PerfBoundary id="PipelineView"><PipelineView activeView={activeView} /></PerfBoundary></div>
+        <div style={{ display: activeView === "neural"    ? "flex" : "none", height: "100%", flexDirection: "column" }}><PerfBoundary id="NeuralNetView"><NeuralNetView activeView={activeView} /></PerfBoundary></div>
+        <div style={{ display: activeView === "dashboard-builder" ? "flex" : "none", height: "100%", flexDirection: "column" }}><PerfBoundary id="DashboardBuilderView"><DashboardBuilderView /></PerfBoundary></div>
         <div style={{ display: activeView === "domain-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <DomainModelsView onNavigate={navigateTo} active={activeView === "domain-models"} />
+          <PerfBoundary id="DomainModelsView"><DomainModelsView onNavigate={navigateTo} active={activeView === "domain-models"} /></PerfBoundary>
         </div>
         <div style={{ display: activeView === "systems" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <SystemsView active={activeView === "systems"} />
+          <PerfBoundary id="SystemsView"><SystemsView active={activeView === "systems"} /></PerfBoundary>
         </div>
         <div style={{ display: activeView === "design-workflows" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <DesignWorkflowsView onNavigate={navigateTo} active={activeView === "design-workflows"} />
+          <PerfBoundary id="DesignWorkflowsView"><DesignWorkflowsView onNavigate={navigateTo} active={activeView === "design-workflows"} /></PerfBoundary>
         </div>
         <div style={{ display: activeView === "agente" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
-          <AgentPage active={activeView === "agente"} onNavigate={navigateTo} />
+          <PerfBoundary id="AgentPage"><AgentPage active={activeView === "agente"} onNavigate={navigateTo} /></PerfBoundary>
         </div>
         <div style={{ display: activeView === "ai-setup" ? "block" : "none", height: "100%", overflowY: "auto" }}>
           <AiSetupGuideView
@@ -269,22 +272,26 @@ export default function Home() {
           />
         </div>
         <div style={{ display: activeView === "phy-models" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <PhyModelsView active={activeView === "phy-models"} />
+          <PerfBoundary id="PhyModelsView"><PhyModelsView active={activeView === "phy-models"} /></PerfBoundary>
         </div>
         {/* Vista CAD (09-14, D-161/H-7): montada oculta con `active` — el visor no crea WebGL a ciegas. */}
         <div style={{ display: activeView === "prime-radiant" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <PrimeRadiantView active={activeView === "prime-radiant"} />
+          <PerfBoundary id="PrimeRadiantView"><PrimeRadiantView active={activeView === "prime-radiant"} /></PerfBoundary>
         </div>
         <div style={{ display: activeView === "cad" ? "flex" : "none", height: "100%", flexDirection: "column" }}>
-          <CadStudioView active={activeView === "cad"} />
+          <PerfBoundary id="CadStudioView"><CadStudioView active={activeView === "cad"} /></PerfBoundary>
+        </div>
+        {/* Notebooks (ADR 0023): oculta suelta su canal de eventos; el kernel sigue en el backend. */}
+        <div style={{ display: activeView === "notebooks" ? "block" : "none", height: "100%" }}>
+          <NotebooksView active={activeView === "notebooks"} />
         </div>
         {/* Ajustes de perfil (10-06): página completa, misma convención de montaje oculto. */}
         <div style={{ display: activeView === "profile" ? "block" : "none", height: "100%", overflowY: "auto" }}>
-          <ProfileView />
+          <PerfBoundary id="ProfileView"><ProfileView /></PerfBoundary>
         </div>
         {/* Blog (10-09): lista + editor de artículos; pide la lista la primera vez que se activa. */}
         <div style={{ display: activeView === "blog" ? "flex" : "none", height: "100%", flexDirection: "column", overflowY: "auto" }}>
-          <BlogView active={activeView === "blog"} />
+          <PerfBoundary id="BlogView"><BlogView active={activeView === "blog"} /></PerfBoundary>
         </div>
       </main>
 

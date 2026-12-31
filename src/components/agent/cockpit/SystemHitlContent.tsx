@@ -20,7 +20,10 @@
 //     «Incorporar al borrador» (nunca «Publicar»), registro de cambios, rastro, avisos, el aviso del
 //     servidor y los bloques calculados en servidor: conexiones con puertos nuevos (D-459), parámetros
 //     de hojas sin modelo por documento con dónde verificarlos y el aviso de firma (D-460), y etapas de
-//     integración con el diff frente a la propuesta anterior sin aceptar (D-461, D-462).
+//     integración con el diff frente a la propuesta anterior sin aceptar (D-461, D-462). Desde la fase 26
+//     (26-13, D-550, D-551), la evidencia esperada de cada paso y los bloques `ciclo_vida` y `acuerdos`: la
+//     baseline, los cambios y cada cosa que cita la propuesta, con si consta en un registro real. Sin ninguna
+//     versión publicada no hay bloque y lo citado llega en `warnings`; esa tarjeta se puede aceptar.
 //   · `system_change_propose` (25-17; SYS-68, D-497, D-498, D-519): la solicitud de cambio que prepara el tipo 21
 //     (id, título, descripción, base y elementos) y el impacto que calculó el servidor (cuenta por etiqueta,
 //     total, recorte, `impacto_incompleto`, elementos nuevos y ambiguos). Aceptar sólo registra la solicitud y su
@@ -103,6 +106,14 @@ const NAMED_SECTIONS = new Set([
   // 2.0 (fase 23): modos de operación y transiciones entre modos.
   "modes",
   "mode_transitions",
+  // 2.0 (fase 26): ciclo de vida posterior al producto y acuerdos con proveedores.
+  "lifecycle",
+  "as_built",
+  "delivery_items",
+  "incidents",
+  "maintenance_tasks",
+  "disposal_tasks",
+  "supplier_specs",
 ]);
 
 /**
@@ -852,8 +863,9 @@ function ChangeProposeBody({ p, payload, t }: { p: Record<string, unknown>; payl
 
 // ── Rama `system_propose_draft` (22-16; D-459..D-462) ──────────────────────────────────
 //
-// Tres bloques de sólo lectura calculados por el servidor (22-09), todos como texto React escapado
-// (T-22-34): `conexiones` (tipo 09), `hoja_externa` (tipos 10–15) e `integracion` (tipo 17). Cada nivel
+// Bloques de sólo lectura calculados por el servidor, todos como texto React escapado (T-22-34, T-26-53):
+// `conexiones` (tipo 09), `hoja_externa` (tipos 10–15) e `integracion` (tipo 17), de 22-09, y `ciclo_vida` y
+// `acuerdos` (tipos 16, 17, 23 y 24), de 26-08. Cada nivel
 // se lee a la defensiva y nunca lanza; además, un bloque PRESENTE con forma ilegible no llega aquí:
 // `unreadableDraftBlocks` (22-19, FE-CR-02, D-464) bloquea la aprobación y `DraftBody` pinta en su
 // lugar el aviso de material ilegible con la clave del bloque.
@@ -1078,9 +1090,9 @@ function stageText(v: unknown): string {
 }
 
 /**
- * `integracion` (D-461, D-462): etapas paralelas con los predecesores de cada paso y, si es una revisión
- * frente a una propuesta anterior sin aceptar, los pasos y predecesores añadidos o quitados y los
- * cambios de etapa, resaltados antes de aceptar.
+ * `integracion` (D-461, D-462, D-550): etapas paralelas con los predecesores y la evidencia esperada de cada
+ * paso y, si es una revisión frente a una propuesta anterior sin aceptar, los pasos y predecesores añadidos o
+ * quitados, los cambios de etapa y los de la evidencia esperada, resaltados antes de aceptar.
  */
 function DraftIntegrationBlock({ raw, t }: { raw: unknown; t: Translate }) {
   const r = asRecord(raw);
@@ -1091,11 +1103,12 @@ function DraftIntegrationBlock({ raw, t }: { raw: unknown; t: Translate }) {
   const predAdded = recordList(r.predecesores_anadidos);
   const predRemoved = recordList(r.predecesores_eliminados);
   const cambios = recordList(r.cambios_etapa);
+  const evidence = recordList(r.evidencia_cambiada);
   const against = asString(r.diff_contra_propuesta_id);
   const k = "systems.hitl.draft.integracion";
   const addedIds = new Set(added.map((s) => asString(s.step_id)));
   const changedIds = new Set(cambios.map((s) => asString(s.step_id)));
-  const hasDiff = added.length + removed.length + predAdded.length + predRemoved.length + cambios.length > 0;
+  const hasDiff = added.length + removed.length + predAdded.length + predRemoved.length + cambios.length + evidence.length > 0;
   return (
     <div data-system-draft-integration="" style={panelStyle}>
       <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t(`${k}.title`)}</span>
@@ -1130,6 +1143,12 @@ function DraftIntegrationBlock({ raw, t }: { raw: unknown; t: Translate }) {
                   {ifaces.length ? (
                     <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>
                       {t("systems.form.integration.interfaces")}: {ifaces.join(", ")}
+                    </span>
+                  ) : null}
+                  {asString(step.evidencia_esperada) ? (
+                    <span data-step-evidence="" style={textStyle}>
+                      <span style={{ color: "var(--ink-muted)" }}>{t("systems.form.integration.expectedEvidence")}:</span>{" "}
+                      {asString(step.evidencia_esperada)}
                     </span>
                   ) : null}
                   {stepPredAdded.map((x, m) => (
@@ -1182,6 +1201,15 @@ function DraftIntegrationBlock({ raw, t }: { raw: unknown; t: Translate }) {
               {t(`${k}.stageChanged`, { before: stageText(s.etapa_antes), after: stageText(s.etapa_despues) })}
             </span>
           ))}
+          {evidence.map((s, i) => (
+            <span key={`ev${i}`} data-evidence-change="" style={{ ...monoStyle, color: "var(--warning)" }}>
+              {valueText(s.step_id)} · {asString(s.nombre) || "—"}:{" "}
+              {t(`${k}.evidenceChanged`, {
+                before: asString(s.antes) || t(`${k}.noEvidence`),
+                after: asString(s.despues) || t(`${k}.noEvidence`),
+              })}
+            </span>
+          ))}
         </div>
       ) : null}
     </div>
@@ -1191,6 +1219,137 @@ function DraftIntegrationBlock({ raw, t }: { raw: unknown; t: Translate }) {
 function stageChangeVars(cambios: Record<string, unknown>[], sid: string): { before: string; after: string } {
   const row = cambios.find((s) => asString(s.step_id) === sid);
   return { before: stageText(row?.etapa_antes), after: stageText(row?.etapa_despues) };
+}
+
+/** Tono de cada acción de `cambios`; una que no se conoce sale con su texto y sin color. */
+const CHANGE_TONES: Readonly<Record<string, "ok" | "warn" | "err">> = {
+  anadido: "ok",
+  modificado: "warn",
+  eliminado: "err",
+  reordenado: "warn",
+};
+/** Listas de `lifecycle` y `as_built` que nombra `seccion` detrás del punto. */
+const BLOCK_PARTS = new Set(["etapas", "gates", "componentes", "desviaciones"]);
+/** Clases de cita de `_RegistrosDelSistema` (26-08). */
+const CITATION_KINDS = new Set([
+  "baseline",
+  "unidad",
+  "medicion",
+  "desviacion",
+  "incidencia",
+  "entrega",
+  "tarea",
+  "especificacion",
+  "validacion",
+  "evidencia",
+  "registro",
+  "campana",
+  "sha256",
+  "elemento",
+  "texto",
+]);
+
+/** `lifecycle.gates` → «Etapas y gates · Gates»; lo que no se conoce, tal cual. */
+function blockSectionName(path: string, t: Translate): string {
+  const [section, part] = path.split(".");
+  if (!NAMED_SECTIONS.has(section)) return path;
+  const name = sectionName(section, t);
+  return part ? `${name} · ${BLOCK_PARTS.has(part) ? t(`systems.hitl.blocks.parts.${part}`) : part}` : name;
+}
+
+/**
+ * `ciclo_vida` y `acuerdos` (D-551): la baseline publicada, los cambios y lo que cita la propuesta. Lo que no
+ * consta en un registro real va primero, con su distintivo y el motivo del servidor: citar un acta no prueba
+ * que exista. Una lista recortada por el servidor termina en un aviso, nunca como un cambio o una cita más.
+ * `kind` elige los textos; la nota final recuerda que aceptar sólo cambia el borrador.
+ */
+function DraftLifecycleBlock({ raw, kind, t }: { raw: unknown; kind: "cicloVida" | "acuerdos"; t: Translate }) {
+  const r = asRecord(raw);
+  if (!r) return null;
+  const k = `systems.hitl.${kind}`;
+  const b = "systems.hitl.blocks";
+  const baseline = asRecord(r.baseline);
+  const changes = recordList(r.cambios);
+  const rows = changes.filter((c) => c.accion !== "recortado");
+  const citations = recordList(r.evidencia_referenciada);
+  const cited = citations.filter((e) => e.tipo !== "sin_comprobar");
+  const unverified = cited.filter((e) => e.verificada !== true);
+  const ordered = [...unverified, ...cited.filter((e) => e.verificada === true)];
+  return (
+    <div data-system-draft-lifecycle={kind} style={panelStyle}>
+      <span style={{ ...labelStyle, color: "var(--ink-primary)" }}>{t(`${k}.title`)}</span>
+      <Block label={t(`${k}.baseline`)}>
+        <span data-block-baseline="" style={{ ...monoStyle, color: "var(--ink-primary)" }}>
+          {asString(baseline?.ref, "—")} · {t("systems.hitl.blocks.version", { v: asString(baseline?.version, "—") })} ·{" "}
+          <span title={asString(baseline?.sha256)}>{asString(baseline?.sha256).slice(0, 12)}</span>
+        </span>
+      </Block>
+      <Block label={t(`${k}.changes`)}>
+        {changes.length === 0 ? <Body>{t(`${k}.noChanges`)}</Body> : null}
+        <ul style={listStyle}>
+          {rows.map((c, i) => {
+            const accion = asString(c.accion);
+            const known = Object.hasOwn(CHANGE_TONES, accion);
+            return (
+              <li key={i} data-block-change={accion} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <div style={rowStyle}>
+                  <Badge tone={known ? CHANGE_TONES[accion] : "dim"}>{known ? t(`${b}.actions.${accion}`) : accion}</Badge>
+                  <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>{blockSectionName(asString(c.seccion), t)}</span>
+                  {asString(c.id) ? <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>{asString(c.id)}</span> : null}
+                </div>
+                <span style={textStyle}>{asString(c.resumen) || t(`${b}.noSummary`)}</span>
+              </li>
+            );
+          })}
+        </ul>
+        {changes
+          .filter((c) => c.accion === "recortado")
+          .map((c, i) => (
+            <div key={i} data-block-trimmed="cambios">
+              <Notice tone="warn">
+                {t(`${b}.trimmed`)} {asString(c.resumen)}
+              </Notice>
+            </div>
+          ))}
+      </Block>
+      <Block label={t(`${k}.evidence`)}>
+        {citations.length === 0 ? <Body>{t(`${k}.noEvidence`)}</Body> : null}
+        {unverified.length > 0 ? (
+          <Notice tone="warn">{t(`${b}.unverifiedCount`, { n: unverified.length, total: cited.length })}</Notice>
+        ) : null}
+        <ul style={listStyle}>
+          {ordered.map((e, i) => {
+            const real = e.verificada === true;
+            const tipo = asString(e.tipo);
+            return (
+              <li key={i} data-block-evidence={real ? "verificada" : "sin-registro"} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <div style={rowStyle}>
+                  <Badge tone={real ? "ok" : "err"}>{t(`${k}.${real ? "verified" : "unverified"}`)}</Badge>
+                  {tipo ? (
+                    <span style={{ ...monoStyle, color: "var(--ink-muted)" }}>{CITATION_KINDS.has(tipo) ? t(`${b}.kinds.${tipo}`) : tipo}</span>
+                  ) : null}
+                  <span style={{ ...monoStyle, color: "var(--ink-primary)" }}>{asString(e.ref)}</span>
+                </div>
+                {asString(e.detalle) ? (
+                  <span style={{ ...textStyle, color: real ? "var(--ink-muted)" : "var(--warning)" }}>{asString(e.detalle)}</span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        {citations
+          .filter((e) => e.tipo === "sin_comprobar")
+          .map((e, i) => (
+            <div key={i} data-block-trimmed="evidencia">
+              <Notice tone="warn">
+                {t(`${b}.trimmed`)} {asString(e.ref)}: {asString(e.detalle)}
+              </Notice>
+            </div>
+          ))}
+      </Block>
+      <Notice tone="info">{t(`${k}.draftOnly`)}</Notice>
+    </div>
+  );
 }
 
 function DraftBody({ p, payload, t, onUnreadable }: { p: Record<string, unknown>; payload: unknown; t: Translate; onUnreadable?: () => void }) {
@@ -1236,6 +1395,8 @@ function DraftBody({ p, payload, t, onUnreadable }: { p: Record<string, unknown>
       {blockOrNotice("conexiones", <DraftConnectionsBlock raw={p.conexiones} t={t} />)}
       {blockOrNotice("hoja_externa", <DraftExternalLeafBlock raw={p.hoja_externa} t={t} />)}
       {blockOrNotice("integracion", <DraftIntegrationBlock raw={p.integracion} t={t} />)}
+      {blockOrNotice("ciclo_vida", <DraftLifecycleBlock raw={p.ciclo_vida} kind="cicloVida" t={t} />)}
+      {blockOrNotice("acuerdos", <DraftLifecycleBlock raw={p.acuerdos} kind="acuerdos" t={t} />)}
       {sections ? (
         <DiffView
           sections={sections.map((s) => (NAMED_SECTIONS.has(s.id) ? { ...s, id: `${sectionName(s.id, t)} · ${s.id}` } : s))}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/lib/i18n";
@@ -126,7 +126,8 @@ function linkificarCitas(children: ReactNode): ReactNode {
   return children;
 }
 
-export function AgentMarkdown({ children }: { children: string }) {
+/** Memoizado: el mismo texto no se vuelve a analizar cuando cambia otra parte del chat. */
+export const AgentMarkdown = memo(function AgentMarkdown({ children }: { children: string }) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -274,6 +275,6 @@ export function AgentMarkdown({ children }: { children: string }) {
       {children}
     </ReactMarkdown>
   );
-}
+});
 
 export default AgentMarkdown;

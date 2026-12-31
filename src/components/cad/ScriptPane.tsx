@@ -26,7 +26,7 @@ import type { CadDraft } from "@/lib/cadGenerators";
 import { Badge, Notice, SectionTitle, labelStyle, monoStyle } from "@/components/phy/ui";
 import { useT, type Translate } from "@/lib/i18n";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 /** Estado de la ejecución del script libre que mantiene el editor. */
 export interface ScriptRunState {

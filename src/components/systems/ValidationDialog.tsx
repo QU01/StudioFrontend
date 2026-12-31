@@ -52,6 +52,8 @@ export type ValidationTarget = {
   moeIds: string[];
   /** MoE enlazadas que no pasan (servidor): impiden aceptar. */
   moesBloqueantes: string[];
+  /** De ellas, las medidas en un modo que no es de este objetivo: su fila general puede decir «pasa». */
+  moesDeOtroModo: string[];
   /** Registro vigente que se sustituye («Sustituir»); `null` si no hay. */
   replaces: ValidationRecordView | null;
 };
@@ -64,6 +66,7 @@ export function validationTargetForCase(caso: ValidationCaseStatusRow): Validati
     scenarioIds: caso.scenario_ids ?? [],
     moeIds: caso.moe_ids ?? [],
     moesBloqueantes: caso.moes_bloqueantes ?? [],
+    moesDeOtroModo: caso.moes_de_otro_modo ?? [],
     replaces: caso.validacion ?? null,
   };
 }
@@ -76,6 +79,7 @@ export function validationTargetForNeed(need: ValidationNeedRow): ValidationTarg
     scenarioIds: [],
     moeIds: need.moe_ids ?? [],
     moesBloqueantes: need.moes_bloqueantes ?? [],
+    moesDeOtroModo: need.moes_de_otro_modo ?? [],
     replaces: need.validacion ?? null,
   };
 }
@@ -87,6 +91,12 @@ export const MOE_RESULT_VISUAL: Record<MoeEvalEstado, { tone: Tone; icon: Lucide
   falla: { tone: "error", icon: CircleX },
   no_evaluable: { tone: "neutral", icon: CircleMinus },
 };
+
+/** Por qué no se evalúa una MoE, con el texto de su razón; una razón sin texto se enseña tal cual. */
+export function moeReasonText(razon: string | null | undefined, t: Translate): string | null {
+  const key = ruleCopyKey(razon);
+  return key ? t(key) : razon || null;
+}
 
 /** Fecha del servidor en `AAAA-MM-DD` (o tal cual si no es ISO); «—» sin fecha. */
 export function shortDate(fecha: string | null | undefined): string {
@@ -158,11 +168,13 @@ export function ValidationDialog({
   if (noClosing) reasons.push(t("systems.valRecord.noClosing"));
   if (bloqueantes.length > 0) {
     const list = bloqueantes
-      .map((id) =>
-        moeById.get(id)?.estado === "falla"
-          ? t("systems.valRecord.moeFails", { id })
-          : t("systems.valRecord.moeNotEvaluable", { id }),
-      )
+      .map((id) => {
+        const otroModo = target?.moesDeOtroModo.includes(id);
+        const row = moeById.get(id);
+        if (!otroModo && row?.estado === "falla") return t("systems.valRecord.moeFails", { id });
+        const why = moeReasonText(otroModo ? "escenario_de_otro_modo" : row?.razon, t);
+        return t("systems.valRecord.moeNotEvaluable", { id }) + (why ? ` (${why})` : "");
+      })
       .join(", ");
     reasons.push(t("systems.valRecord.moeBlocks", { moes: list }));
   }
@@ -252,13 +264,14 @@ export function ValidationDialog({
               </span>
             );
           }
-          const visual = MOE_RESULT_VISUAL[row.estado] ?? MOE_RESULT_VISUAL.no_evaluable;
+          const estado = target.moesDeOtroModo.includes(id) ? "no_evaluable" : row.estado;
+          const visual = MOE_RESULT_VISUAL[estado] ?? MOE_RESULT_VISUAL.no_evaluable;
           return (
             <StatusChip
               key={id}
               tone={visual.tone}
               icon={visual.icon}
-              label={`${id} · ${t(`systems.valMatrix.moeResults.${row.estado}`)}`}
+              label={`${id} · ${t(`systems.valMatrix.moeResults.${estado}`)}`}
             />
           );
         })}

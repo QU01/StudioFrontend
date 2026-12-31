@@ -34,6 +34,9 @@
 //   que se abre al llegar desde la autoría). Desde 25-22, «Abrir en Seguimiento» de un RID (rail de gates y
 //   panel de causas) abre la pestaña en «Seguimiento» con el RID resaltado, y registrar algo allí reevalúa el
 //   veredicto.
+// - Fase 26 (SYS-69..72): una 2.0 suma la pestaña «Ciclo de vida y acuerdos» tras «Gestión técnica»
+//   (`LifecycleView`: criterios de gate, unidades construidas, entrega, operación y proveedores). Recibe la misma
+//   campaña que el veredicto, y registrar algo allí lo reevalúa. 1.0 y 1.1 no cambian.
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useT } from "@/lib/i18n";
@@ -65,6 +68,7 @@ import type {
   CatalogVersion,
   CauseWaiverHint,
   IterationSummary,
+  SystemSpecJson,
   SystemVersionResponse,
   Verdict,
 } from "@/lib/systemsTypes";
@@ -73,6 +77,7 @@ import { ArchitecturePanel, type ArchitectureFocus } from "./ArchitecturePanel";
 import { BehaviorPanel } from "./BehaviorPanel";
 import { TraceabilityPanel } from "./TraceabilityPanel";
 import { ManagementView, type ManagementFocus } from "./ManagementView";
+import { LifecycleView } from "./LifecycleView";
 import { GateRail, SYS_SELECT_STYLE, type AutoCampaign, type VerdictState } from "./GateRail";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { CampaignLaunchWizard } from "./CampaignLaunchWizard";
@@ -108,6 +113,7 @@ export type WorkspaceTab =
   | "validation"
   | "traceability"
   | "management"
+  | "lifecycle"
   | "decisions";
 
 /** Pestañas del espacio de trabajo; Necesidades y Decisiones, sólo en una baseline 1.1. */
@@ -122,7 +128,14 @@ const TABS: { id: WorkspaceTab; labelKey: string; tree: boolean }[] = [
   { id: "vcrm", labelKey: "systems.ws.tabs.vcrm", tree: false },
   { id: "decisions", labelKey: "systems.ws.tabs.decisions", tree: false },
 ];
-const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
+/**
+ * «Gestión técnica» también en una baseline 1.0 o 1.1 (27-06b, D-498, D-521): revisar una versión aprobada exige
+ * una orden de cambio sea cual sea su esquema, y su borrador sale ya en 2.0. En 1.x sólo trae el segmento
+ * «Cambios» (`ManagementView`); qué se puede registrar, aprobar o publicar lo decide el servidor.
+ */
+const MANAGEMENT_TAB = { id: "management" as const, labelKey: "systems.ws.tabs.management", tree: false };
+const TABS_1_0: typeof TABS = [...TABS.filter((x) => x.id !== "needs" && x.id !== "decisions"), MANAGEMENT_TAB];
+const TABS_1_1: typeof TABS = TABS.flatMap((x) => (x.id === "decisions" ? [MANAGEMENT_TAB, x] : [x]));
 /**
  * Pestañas de una baseline 2.0 en el orden del ciclo de la misión a la validación [C-3]; «Validación»
  * va justo detrás de «Verificación (VCRM)». Las dos nuevas ocultan el árbol (20-UI-SPEC §S4′).
@@ -130,7 +143,8 @@ const TABS_1_0 = TABS.filter((x) => x.id !== "needs" && x.id !== "decisions");
  * (fase 23, Pantalla 5: máquina de estados e inspector del modo) va detrás de «Arquitectura» y oculta
  * el árbol. «Trazabilidad» (fase 24, Pantalla 6: grafo tipado, matriz y hilo de un requisito) va justo
  * detrás de «Validación» y oculta el árbol. «Gestión técnica» (fase 25: solicitudes y órdenes de cambio) va justo
- * detrás de «Trazabilidad» y oculta el árbol: 13 pestañas. Las de 1.0 (5) y 1.1 (7) no cambian.
+ * detrás de «Trazabilidad» y oculta el árbol. «Ciclo de vida y acuerdos» (fase 26) va justo detrás de «Gestión
+ * técnica» y también lo oculta: 14 pestañas. Las de 1.0 (6) y 1.1 (8) llevan «Gestión técnica» desde 27-06b.
  */
 const TABS_2_0: typeof TABS = [
   { id: "mission", labelKey: "systems.ws.tabs.mission", tree: false },
@@ -146,8 +160,14 @@ const TABS_2_0: typeof TABS = [
   { id: "validation", labelKey: "systems.ws.tabs.validation", tree: false },
   { id: "traceability", labelKey: "systems.ws.tabs.traceability", tree: false },
   { id: "management", labelKey: "systems.ws.tabs.management", tree: false },
+  { id: "lifecycle", labelKey: "systems.ws.tabs.lifecycle", tree: false },
   ...TABS.filter((x) => x.id === "decisions"),
 ];
+
+/** Pestañas visibles de una spec según su esquema (2.0, 1.1 o 1.0); el arnés de 27-06b las comprueba. */
+export function workspaceTabs(spec: SystemSpecJson | null): readonly { id: WorkspaceTab; labelKey: string; tree: boolean }[] {
+  return isSpec20(spec) ? TABS_2_0 : isSpec11(spec) ? TABS_1_1 : TABS_1_0;
+}
 
 type LoadState =
   | { phase: "loading" }
@@ -256,7 +276,7 @@ export function WorkspaceView({
 
   const spec = load.phase === "ready" ? load.data.spec : null;
   const is20 = isSpec20(spec);
-  const visibleTabs = useMemo(() => (isSpec20(spec) ? TABS_2_0 : isSpec11(spec) ? TABS : TABS_1_0), [spec]);
+  const visibleTabs = useMemo(() => workspaceTabs(spec), [spec]);
   // Se deriva, no se guarda: al volver a una 1.1 (o 2.0) reaparece la pestaña pedida.
   const currentTab: WorkspaceTab = visibleTabs.some((x) => x.id === tab) ? tab : "requirements";
   const showTree = visibleTabs.find((x) => x.id === currentTab)?.tree ?? true;
@@ -1069,7 +1089,8 @@ export function WorkspaceView({
             <BehaviorPanel name={name} version={version} spec={spec} />
           ) : currentTab === "traceability" && is20 ? (
             <TraceabilityPanel name={name} version={version} spec={spec} />
-          ) : currentTab === "management" && is20 ? (
+          ) : currentTab === "management" ? (
+            // En toda baseline (27-06b): en 1.x `ManagementView` sólo pinta «Cambios».
             <ManagementView
               // El foco sólo cuenta al montar: cada «Abrir en Seguimiento» remonta con su RID (25-22).
               key={!managementFocus && trackingRequest ? `tracking-${trackingRequest.nonce}` : "management"}
@@ -1079,6 +1100,15 @@ export function WorkspaceView({
               onEditOrderDraft={onEditOrderDraft}
               focus={managementFocus ?? (trackingRequest ? { kind: "tracking", ridId: trackingRequest.ridId } : null)}
               onTrackingChanged={retryVerdict}
+            />
+          ) : currentTab === "lifecycle" && is20 ? (
+            <LifecycleView
+              name={name}
+              version={version}
+              spec={spec}
+              versions={load.phase === "ready" ? load.versions : null}
+              campaignId={evaluatedCampaignId}
+              onLifecycleChanged={retryVerdict}
             />
           ) : currentTab === "interfaces" && is20 ? (
             // 2.0 (fase 22, SYS-54): una sola columna, sin subpestañas, para que diagrama y catálogo

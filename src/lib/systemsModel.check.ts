@@ -127,6 +127,11 @@ import {
   readHitlChangeImpact,
   readHitlChangeRefs,
   unreadableChangeProposal,
+  // Fase 26
+  gateCriterionWarnings,
+  lifecycleGateCriteria,
+  lifecycleGateIds,
+  splitProductAndPostGates,
 } from "./systemsModel";
 import type { Merge3ResolutionState, OrderPublishBlock } from "./systemsModel";
 import type {
@@ -707,6 +712,15 @@ assert.equal(
   "tope_corridas",
 );
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "en_marcha" })), "en_curso");
+// Una multipunto termina en «completada» (UAT de la fase 26: salía como «Error · no elegible» siendo la firmada).
+{
+  const mpc = status({ campaign_id: "mpc1", estado: "completada" });
+  const cierra = campaignOption(mpc, { autoCampaignId: "mpc1", autoRole: "cierra", descartadas: [] });
+  assert.equal(campaignStateKind(mpc), "completada");
+  assert.deepEqual([cierra.eligibility, cierra.disabled, cierra.latestValid], ["valida", false, true]);
+  const diagnostica = campaignOption(mpc, { autoCampaignId: "mpc1", autoRole: "diagnostica", descartadas: [] });
+  assert.deepEqual([diagnostica.eligibility, diagnostica.latestValid], ["diagnostico", false]);
+}
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "en_cola" })), "en_curso");
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "convergió" })), "convergida");
 assert.equal(campaignStateKind(status({ campaign_id: "x", estado: "error" })), "error");
@@ -1862,11 +1876,24 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     { ...integracion, predecesores_anadidos: {} },
     { ...integracion, predecesores_eliminados: [1] },
     { ...integracion, cambios_etapa: "S1" },
+    // D-550: un cambio de evidencia que no se pudiera leer no puede pasar sin verse.
+    { ...integracion, evidencia_cambiada: null },
+    { ...integracion, evidencia_cambiada: ["S1"] },
+    { ...integracion, evidencia_cambiada: [{ step_id: "S1", nombre: "", antes: null, despues: "x" }] },
+    { ...integracion, evidencia_cambiada: [{ nombre: "", antes: "", despues: "x" }] },
+    { ...integracion, etapas: [[{ id: "S1", evidencia_esperada: 3 }]] },
     { ...integracion, diff_contra_propuesta_id: 12 },
     { ...integracion, diff_contra_propuesta_id: {} },
   ]) {
     assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: bad }), ["integracion"], JSON.stringify(bad));
   }
+
+  const conEvidencia = {
+    ...integracion,
+    etapas: [[{ id: "S1", nombre: "Montar", evidencia_esperada: "Foto" }, { id: "S2", nombre: "Probar" }]],
+    evidencia_cambiada: [{ step_id: "S1", nombre: "Montar", antes: "", despues: "Foto" }],
+  };
+  assert.deepEqual(unreadableDraftBlocks({ ...base, integracion: conEvidencia }), []);
 
   // Varios bloques ilegibles: todos, en orden fijo conexiones, hoja_externa, integracion.
   assert.deepEqual(
@@ -1895,6 +1922,11 @@ function resRow(interfaz: string, variable: string, residual: number | null): Re
     "modo_sin_evidencia",
     "cobertura_parcial",
     "sin_modos_cuantitativos",
+    // Fase 27: por qué una MoE se queda sin punto, y el aviso que lo adelanta.
+    "moes_sin_modo_unico",
+    "escenario_de_otro_modo",
+    "varios_modos_obligatorios",
+    "punto_no_valido",
   ];
   const all: readonly string[] = SYSTEM_RULES;
   for (const r of fase23) {
@@ -3269,6 +3301,224 @@ const rk = (i: number) => relationKey(trace24.relaciones[i]);
       total: 2,
     },
   );
+}
+
+// ── Fase 26: gates configurados, firma y bloques de ciclo de vida y acuerdos (SYS-69..SYS-73) ────
+
+// D-538: un gate posterior a G6 no impide firmar el producto; uno anterior, sí.
+{
+  const plantilla = ["G1", "G2", "G3", "G4", "G5", "G6"].map((g) => gate({ gate: g, posicion: "plantilla" }));
+  const g0 = gate({ gate: "G0", posicion: "pre_g6" });
+  const g35 = gate({ gate: "G3.5", posicion: "pre_g6" });
+  const g7 = gate({ gate: "G7", posicion: "post_g6", estado: "blocked" });
+  const g8 = gate({ gate: "G8", posicion: "post_g6", estado: "no_evaluable" });
+  const todos = [g0, ...plantilla.slice(0, 3), g35, ...plantilla.slice(3), g7, g8];
+
+  const firmable = verdict({ aprobable: true, campana: cierra, gates: todos });
+  assert.deepEqual(signAvailability(firmable), { canSign: true, reason: null }, "G7 y G8 sin cerrar no impiden firmar");
+  assert.deepEqual(summarizeVerdict(firmable), { firstNotGreen: null, hasCampaign: true, aprobable: true });
+
+  const previo = verdict({ aprobable: false, campana: cierra, gates: [{ ...g0, estado: "blocked" }, ...plantilla, g7] });
+  assert.deepEqual(signAvailability(previo), { canSign: false, reason: { kind: "gate", gate: "G0" } });
+  assert.equal(summarizeVerdict(previo).firstNotGreen, "G0");
+  const entreMedias = verdict({ aprobable: false, campana: cierra, gates: todos.map((g) => (g.gate === "G3.5" ? { ...g, estado: "blocked" as const } : g)) });
+  assert.deepEqual(signAvailability(entreMedias).reason, { kind: "gate", gate: "G3.5" });
+
+  // Con los gates del producto en verde sigue mandando `aprobable`: filtrar G7 no hace firmable lo que no lo es.
+  assert.deepEqual(signAvailability(verdict({ aprobable: false, campana: cierra, gates: todos })), { canSign: false, reason: null });
+  assert.deepEqual(signAvailability(verdict({ aprobable: true, campana: null, gates: todos })).reason, { kind: "noCampaign" });
+
+  const aprobada = verdict({
+    aprobable: false,
+    campana: cierra,
+    gates: todos,
+    aprobacion: {
+      estado: "aprobado",
+      vigente: {
+        seq: 1,
+        sha256: "d".repeat(64),
+        autor: "ana",
+        fecha: null,
+        veredicto_sha256: "b".repeat(64),
+        campana: "cmp1",
+        nota: null,
+        lanzada_por: "ana",
+        misma_persona: true,
+      },
+      historial: [],
+      avisos: [],
+    },
+  });
+  assert.deepEqual(signAvailability(aprobada), { canSign: false, reason: { kind: "approved" } }, "la aprobación sigue vigente con G7 bloqueado");
+
+  const { productGates, postGates } = splitProductAndPostGates(todos);
+  assert.deepEqual(productGates.map((g) => g.gate), ["G0", "G1", "G2", "G3", "G3.5", "G4", "G5", "G6"]);
+  assert.deepEqual(postGates.map((g) => g.gate), ["G7", "G8"]);
+  assert.deepEqual(splitProductAndPostGates([]), { productGates: [], postGates: [] });
+  // Sin `posicion` (una baseline sin ciclo configurado), todos son del producto.
+  const deSiempre = ["G1", "G6"].map((g) => gate({ gate: g }));
+  assert.deepEqual(splitProductAndPostGates(deSiempre), { productGates: deSiempre, postGates: [] });
+}
+
+// Gates que puede nombrar un hallazgo: el veredicto, la spec completa o la plantilla, en ese orden.
+{
+  const PLANTILLA = ["G1", "G2", "G3", "G4", "G5", "G6"];
+  const conCiclo = (ids: string[]): SystemSpecJson => ({
+    product_tree: [],
+    requirements: [],
+    interfaces: [],
+    lifecycle: { gates: ids.map((id) => ({ id, nombre: id, criterios: [{ id: `C-${id}`, texto: `Criterio de ${id}` }] })) },
+  });
+  const completa = conCiclo(["G0", ...PLANTILLA, "G7"]);
+  const delVeredicto = ["G0", ...PLANTILLA, "G7"].map((g) => gate({ gate: g }));
+  assert.deepEqual(lifecycleGateIds(conCiclo([...PLANTILLA, "G9"]), delVeredicto), ["G0", ...PLANTILLA, "G7"], "manda el veredicto");
+  assert.deepEqual(lifecycleGateIds(completa), ["G0", ...PLANTILLA, "G7"]);
+  assert.deepEqual(lifecycleGateIds(completa, []), ["G0", ...PLANTILLA, "G7"], "un veredicto sin gates no cuenta");
+  assert.deepEqual(lifecycleGateIds(conCiclo(["G1"])), PLANTILLA, "un marcador anterior a la fase no es un ciclo");
+  assert.deepEqual(lifecycleGateIds({ ...completa, lifecycle: { etapas: [] } }), PLANTILLA);
+  assert.deepEqual(lifecycleGateIds({ ...completa, lifecycle: null }), PLANTILLA);
+  assert.deepEqual(lifecycleGateIds(null), PLANTILLA);
+  assert.deepEqual(lifecycleGateIds(undefined, undefined), PLANTILLA);
+
+  // Criterios que el servidor acepta en un hallazgo de ese gate; ninguno = texto libre.
+  assert.deepEqual(lifecycleGateCriteria(completa, "G7").map((c) => c.id), ["C-G7"]);
+  assert.deepEqual(lifecycleGateCriteria(completa, "G42"), []);
+  assert.deepEqual(lifecycleGateCriteria(conCiclo(["G1"]), "G1"), [], "un marcador no declara criterios");
+  assert.deepEqual(lifecycleGateCriteria(null, "G1"), []);
+}
+
+// Criterios que sólo avisan y no se cumplen: no bloquean, pero el rail los cuenta.
+{
+  const c = (id: string, efecto: "bloquea" | "avisa", estado: "pasa" | "pendiente" | "fallido" | "alterado") => ({
+    id,
+    momento: "salida" as const,
+    texto: id,
+    regla: null,
+    efecto,
+    estado,
+    mensaje: "",
+    confirmacion: null,
+  });
+  const g = gate({
+    gate: "G7",
+    criterios: [c("a", "avisa", "pendiente"), c("b", "bloquea", "pendiente"), c("d", "avisa", "pasa"), c("e", "avisa", "alterado")],
+  });
+  assert.deepEqual(gateCriterionWarnings(g).map((x) => x.id), ["a", "e"]);
+  assert.deepEqual(gateCriterionWarnings(gate({ gate: "G1" })), []);
+}
+
+// D-551, D-115: `ciclo_vida` y `acuerdos`, ausentes o legibles; si no, la tarjeta no se puede aceptar.
+{
+  const bloque = {
+    baseline: { ref: "sis@1.0.0", version: "1.0.0", sha256: "a".repeat(64) },
+    cambios: [
+      { seccion: "lifecycle.gates", id: "G7", accion: "anadido", resumen: "nombre: Entrada en servicio" },
+      { seccion: "lifecycle.etapas", id: "", accion: "reordenado", resumen: "orden: ET-1, ET-2 → ET-2, ET-1" },
+      { seccion: "", id: "", accion: "recortado", resumen: "3 cambios más: están en el diff por sección" },
+    ],
+    evidencia_referenciada: [
+      { ref: "b".repeat(64), tipo: "evidencia", verificada: true, detalle: "consta en el registro de evidencia" },
+      { ref: "acta-de-banco", tipo: "texto", verificada: false, detalle: "texto libre" },
+    ],
+  };
+  const payload = { kind: "system_propose_draft", sections: [] };
+  assert.deepEqual(unreadableDraftBlocks(payload), []);
+  assert.deepEqual(unreadableDraftBlocks({ ...payload, ciclo_vida: bloque, acuerdos: bloque }), []);
+  assert.deepEqual(unreadableDraftBlocks({ ...payload, ciclo_vida: { ...bloque, cambios: [], evidencia_referenciada: [] } }), []);
+
+  for (const key of ["ciclo_vida", "acuerdos"] as const) {
+    for (const bad of [
+      null,
+      undefined,
+      "bloque",
+      [],
+      {},
+      { ...bloque, baseline: null },
+      { ...bloque, baseline: "sis@1.0.0" },
+      { ...bloque, baseline: { ref: "sis@1.0.0", version: "1.0.0" } },
+      { ...bloque, baseline: { ...bloque.baseline, ref: "" } },
+      { ...bloque, baseline: { ...bloque.baseline, sha256: "corto" } },
+      { ...bloque, cambios: null },
+      { ...bloque, cambios: {} },
+      { ...bloque, cambios: ["lifecycle"] },
+      { ...bloque, cambios: [{ seccion: "lifecycle.gates", id: "G7", resumen: "x" }] },
+      { ...bloque, cambios: [{ seccion: "lifecycle.gates", id: "G7", accion: "anadido" }] },
+      { ...bloque, cambios: [{ seccion: "lifecycle.gates", id: 7, accion: "anadido", resumen: "x" }] },
+      { ...bloque, evidencia_referenciada: [{ ref: "x", verificada: false, detalle: 3 }] },
+      { ...bloque, evidencia_referenciada: undefined },
+      { ...bloque, evidencia_referenciada: { ref: "x", verificada: true } },
+      { ...bloque, evidencia_referenciada: ["x"] },
+      { ...bloque, evidencia_referenciada: [{ ref: "x" }] },
+      { ...bloque, evidencia_referenciada: [{ ref: "x", verificada: "true" }] },
+      { ...bloque, evidencia_referenciada: [{ ref: 3, verificada: true }] },
+      { ...bloque, evidencia_referenciada: [{ ref: "", verificada: true }] },
+      { ...bloque, evidencia_referenciada: [bloque.evidencia_referenciada[0], null] },
+    ]) {
+      assert.deepEqual(unreadableDraftBlocks({ ...payload, [key]: bad }), [key], `${key}: ${JSON.stringify(bad)}`);
+    }
+  }
+  assert.deepEqual(
+    unreadableDraftBlocks({ ...payload, acuerdos: 1, ciclo_vida: null, integracion: null }),
+    ["integracion", "ciclo_vida", "acuerdos"],
+    "orden fijo, detrás de los tres bloques de la fase 22",
+  );
+}
+
+// Las reglas nuevas de la fase tienen texto en los dos idiomas (entrada en SYSTEM_RULES).
+{
+  const known = new Set<string>(SYSTEM_RULES);
+  for (const code of [
+    // Spec y gates (26-02, 26-03, 26-16).
+    "lifecycle_plantilla_faltante",
+    "lifecycle_plantilla_duplicada",
+    "lifecycle_orden_plantilla",
+    "lifecycle_gate_inexistente",
+    "lifecycle_gate_duplicado_en_etapas",
+    "lifecycle_etapa_desordenada",
+    "lifecycle_control_posterior_al_producto",
+    "lifecycle_regla_desconocida",
+    "tarea_sin_componente",
+    "tarea_nodo_inexistente",
+    "especificacion_sin_nodo",
+    "especificacion_nodo_no_hoja",
+    "criterio_gate_pendiente",
+    "criterio_gate_fallido",
+    "criterio_ya_confirmado",
+    "criterio_sin_evidencia",
+    "evidencia_no_valida",
+    "sin_confirmacion_vigente",
+    "gate_previo_no_verde",
+    "hallazgo_criterio_inexistente",
+    "hallazgo_gate_retirado",
+    "hallazgo_gate_movido",
+    // Unidades construidas (26-04).
+    "baseline_no_aprobada",
+    "unidad_duplicada",
+    "unidad_no_convertible",
+    "resolucion_requiere_ecr",
+    "desviacion_ya_resuelta",
+    "sin_medicion",
+    // Entrega, incidencias y tareas (26-06).
+    "entrega_obligatorios_pendientes",
+    "entrega_ya_cerrada",
+    "entrega_sin_items",
+    "incidencia_sin_modos",
+    "incidencia_sin_requisitos",
+    "incidencia_ya_cerrada",
+    "incidencia_invalida",
+    "tarea_ya_cerrada",
+    "cierre_sin_responsable",
+    // Acuerdos con proveedores (26-05).
+    "especificacion_sin_alcance",
+    "revision_superada",
+    "sistema_inexistente",
+    "evidencia_vacia",
+    "dictamen_sin_evidencia",
+  ]) {
+    assert.ok(known.has(code), `falta ${code} en SYSTEM_RULES`);
+    assert.equal(ruleCopyKey(code), `systems.rules.${code}`);
+  }
+  assert.equal(new Set(SYSTEM_RULES).size, SYSTEM_RULES.length, "sin reglas repetidas tras la fase 26");
 }
 
 console.log("systems-model: OK");

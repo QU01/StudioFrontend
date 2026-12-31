@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, History } from "lucide-react";
 import type {
+  PhyDerivedFrom,
   PhyDesignVar,
   PhyEvalResponse,
   PhyField,
@@ -34,8 +35,10 @@ import type {
 } from "@/lib/phyModels";
 import {
   cancelPhyRun,
+  derivePhyCandidateRun,
   evaluatePhyTheta,
   fetchPhySchema,
+  fetchPhyRun,
   getPhyRun,
   getPhyTrace,
   launchPhyRun,
@@ -57,8 +60,15 @@ import { SlotRenderer, slotKey, type SlotContext } from "./slots/SlotRenderer";
 import { defaultFamily } from "./slots/ChoiceFamilySlot";
 
 const POLL_INTERVAL_MS = 3000;
+/** Sondeos fallidos seguidos antes de avisar: uno suelto es un tropiezo de red. */
+const POLL_FAILURES_TO_WARN = 3;
 
 export { fmtDuration };
+
+/** Por qué no llegó el snapshot: sólo el 404 dice que la corrida no existe. */
+function runFetchReason(status: number | null): string {
+  return status === null ? "el backend no contesta" : `el backend respondió con el error ${status}`;
+}
 
 /** Una corrida sigue viva mientras optimiza o cancela. */
 function isLive(status: PhyRunSnapshot["status"] | null | undefined): boolean {
@@ -293,12 +303,17 @@ export function PhyGenericView({
   const [evalResult, setEvalResult] = useState<PhyEvalResponse | null>(null);
   const [evalError, setEvalError] = useState<string | null>(null);
   const [evalOrigin, setEvalOrigin] = useState<"candidate" | "tree">("candidate");
+  // Candidato del árbol que se está convirtiendo en diseño de trabajo.
+  const [usingIndex, setUsingIndex] = useState<number | null>(null);
+  const [useError, setUseError] = useState<string | null>(null);
   // Estado agregado de la etapa Geometría (lo reporta GeometryStage) para el riel.
   const [geometryStatus, setGeometryStatus] = useState<GeometryStageStatus>("idle");
   // Corrida reabierta desde el historial: etapa 1 en sólo lectura hasta
   // `Editar y re-lanzar`; `Badge dim` `corrida guardada` en la etapa 2.
   const [reopened, setReopened] = useState(false);
   const [reopenError, setReopenError] = useState<string | null>(null);
+  // Sondeo que falla varias veces seguidas: lo pintado es el último estado conocido.
+  const [pollError, setPollError] = useState<{ runId: string; status: number | null } | null>(null);
 
   // ── Carga del schema cuando la vista está activa (una vez por modelo) ───────
   const loadedRef = useRef<string | null>(null);
@@ -344,12 +359,14 @@ export function PhyGenericView({
     if (!active || !schema || !initialRunId || reopenedRef.current === initialRunId) return;
     let cancelled = false;
     (async () => {
-      const snap = await getPhyRun(modelId, initialRunId);
+      const { run: snap, status } = await fetchPhyRun(modelId, initialRunId);
       if (cancelled) return;
       reopenedRef.current = initialRunId;
       if (!snap) {
         setReopenError(
-          `No se encontró la corrida ${initialRunId} de ${modelName}: puede haberse borrado del disco.`,
+          status === 404
+            ? `No se encontró la corrida ${initialRunId} de ${modelName}: puede haberse borrado del disco.`
+            : `No se pudo abrir la corrida ${initialRunId} de ${modelName}: ${runFetchReason(status)}. Sus archivos no se han tocado.`,
         );
         return;
       }
@@ -414,9 +431,16 @@ export function PhyGenericView({
     if (!active || !run || !isLive(run.status)) return;
     const runId = run.run_id;
     let cancelled = false;
+    let failures = 0;
     const poll = setInterval(async () => {
-      const snap = await getPhyRun(modelId, runId);
-      if (cancelled || !snap) return;
+      const { run: snap, status } = await fetchPhyRun(modelId, runId);
+      if (cancelled) return;
+      if (!snap) {
+        failures += 1;
+        if (failures >= POLL_FAILURES_TO_WARN) setPollError({ runId, status });
+        return;
+      }
+      setPollError(null);
       setRun(snap);
       if (!isLive(snap.status)) {
         setCancelling(false);
@@ -502,6 +526,45 @@ export function PhyGenericView({
       runEvaluation("tree", family, theta, schema?.fidelity?.options?.[0]?.value ?? "L0"),
     [runEvaluation, schema],
   );
+
+  // Elegir candidato cambia la corrida ABIERTA por su derivada (o de vuelta a la de
+  // origen): todas las etapas se direccionan por `run_id`, así que siguen al diseño.
+  const openDesign = useCallback((snap: PhyRunSnapshot) => {
+    setEvalResult(null);
+    setEvalError(null);
+    setGeometryStatus("idle");
+    setRun(snap);
+  }, []);
+  const runId = run?.run_id ?? null;
+  const currentRunRef = useRef<string | null>(null);
+  useEffect(() => {
+    currentRunRef.current = runId;
+  }, [runId]);
+  const onUseCandidate = useCallback(
+    async (index: number, theta: number[]) => {
+      if (!runId) return;
+      setUsingIndex(index);
+      setUseError(null);
+      const res = await derivePhyCandidateRun(modelId, runId, index, theta);
+      setUsingIndex(null);
+      if (currentRunRef.current !== runId) return; // se abrió otra corrida mientras tanto
+      if ("error" in res) {
+        setUseError(res.error);
+        return;
+      }
+      openDesign(res.run);
+    },
+    [modelId, runId, openDesign],
+  );
+  const originId = run?.derived_from?.run_id ?? null;
+  const onBackToRecommended = useCallback(async () => {
+    if (!originId) return;
+    setUseError(null);
+    const snap = await getPhyRun(modelId, originId);
+    if (currentRunRef.current !== runId) return;
+    if (snap) openDesign(snap);
+    else setUseError(`No se pudo abrir la corrida de origen ${originId}.`);
+  }, [modelId, originId, runId, openDesign]);
 
   const retry = useCallback(() => {
     setSchema(null);
@@ -759,6 +822,12 @@ export function PhyGenericView({
       </header>
 
       {reopenError ? <Notice tone="err">{reopenError}</Notice> : null}
+      {pollError && run && pollError.runId === run.run_id && isLive(run.status) ? (
+        <Notice tone="warn">
+          {`No se puede consultar la corrida ${run.run_id}: ${runFetchReason(pollError.status)}. ` +
+            "Lo que se ve es el último estado recibido; la corrida puede haber terminado. Se sigue reintentando."}
+        </Notice>
+      ) : null}
 
       {schema === null && schemaError === null ? (
         <span style={{ ...monoStyle, fontSize: "13px" }}>Cargando el spec de {modelName}…</span>
@@ -915,6 +984,9 @@ export function PhyGenericView({
             {run?.result ? (
               <div id={phyStageElementId("candidate")} className="scroll-mt-6">
                 <Panel>
+                  {run.derived_from ? (
+                    <DesignInUse origin={run.derived_from} onBack={onBackToRecommended} />
+                  ) : null}
                   <CandidateStage
                     modelId={modelId}
                     modelName={modelName}
@@ -947,6 +1019,10 @@ export function PhyGenericView({
                   schema={schema}
                   onEvaluateTheta={onEvaluateFromTree}
                   evaluating={evaluating}
+                  onUseCandidate={run?.status === "done" ? onUseCandidate : undefined}
+                  usingIndex={usingIndex}
+                  activeIndex={run?.derived_from?.candidate_index ?? null}
+                  useError={useError}
                   evalResult={evalOrigin === "tree" ? evalResult : null}
                   evalError={evalOrigin === "tree" ? evalError : null}
                 />
@@ -956,6 +1032,9 @@ export function PhyGenericView({
             {/* ── 5 · Geometría (cuatro estados, D-131 / D-98) ───────────── */}
             <div id={phyStageElementId("geometry")} className="scroll-mt-6">
               <Panel>
+                {run?.derived_from ? (
+                  <DesignInUse origin={run.derived_from} onBack={onBackToRecommended} />
+                ) : null}
                 {run ? (
                   <GeometryStage
                     key={run.run_id}
@@ -977,6 +1056,9 @@ export function PhyGenericView({
             {/* ── 6 · Reporte y entregables ──────────────────────────────── */}
             <div id={phyStageElementId("report")} className="scroll-mt-6">
               <Panel>
+                {run?.derived_from ? (
+                  <DesignInUse origin={run.derived_from} onBack={onBackToRecommended} />
+                ) : null}
                 {run ? (
                   <ReportStage
                     key={run.run_id}
@@ -1003,6 +1085,34 @@ export function PhyGenericView({
         </>
       )}
     </div>
+  );
+}
+
+// ── Diseño en uso cuando no es el recomendado ─────────────────────────────────
+
+function DesignInUse({ origin, onBack }: { origin: PhyDerivedFrom; onBack: () => void }) {
+  const ok = origin.violation <= 1e-9;
+  const drift = origin.drift ?? [];
+  return (
+    <Notice tone={ok && drift.length === 0 ? "info" : "warn"}>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <span>
+          Diseño en uso: candidato #{origin.candidate_index} de la corrida {origin.run_id}, no el
+          recomendado.{" "}
+          {ok
+            ? "Cumple las restricciones de la especificación."
+            : `Incumple restricciones de la especificación (violación ${origin.violation.toPrecision(3)}).`}
+          {drift.length
+            ? ` Al reevaluarlo cambian: ${drift
+                .map((d) => `${d.key} ${d.checkpoint.toPrecision(4)} → ${d.reevaluado.toPrecision(4)}`)
+                .join(", ")}.`
+            : ""}
+        </span>
+        <button type="button" onClick={onBack} className={GHOST_CLASS} style={ghostButtonStyle}>
+          Volver al recomendado
+        </button>
+      </div>
+    </Notice>
   );
 }
 

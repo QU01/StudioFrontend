@@ -11,6 +11,7 @@ import { turboGuideEn } from "./turboGuide";
 // keys and are NEVER translated. Only the labels around them live here.
 
 import { hitlEn } from "./cards/hitl";
+import { mdoEn } from "./cards/mdo";
 import { streamEn } from "./cards/stream";
 import { artifactsEn } from "./cards/artifacts";
 import { confirmEn } from "./cards/confirm";
@@ -28,6 +29,9 @@ import { domainModelsLayoutEn } from "./domainModelsLayout";
 import { designLayoutEn } from "./designLayout";
 import { composerEn } from "./cards/composer";
 import { systemsEn } from "./systems";
+import { explorationEn } from "./exploration";
+import { mdaoEn } from "./mdao";
+import { notebooksEn } from "./notebooks";
 
 export const en = {
   common: {
@@ -3424,6 +3428,7 @@ export const en = {
   // Tarjetas del stream del Agente: un fragmento por grupo (src/lib/i18n/cards/*).
   cards: {
     hitl: hitlEn,
+    mdo: mdoEn,
     stream: streamEn,
     artifacts: artifactsEn,
     confirm: confirmEn,
@@ -4586,6 +4591,12 @@ export const en = {
   },
   // Vista «Sistemas» (fase 17): fragmento en `systems.ts`.
   systems: systemsEn,
+  // Exploraciones de un sistema (MD-4): fragmento en `exploration.ts`.
+  exploration: explorationEn,
+  // Vista MDAO del CAD: fragmento en `mdao.ts`.
+  mdao: mdaoEn,
+  // Sección Notebooks (ADR 0023): fragmento en `notebooks.ts`.
+  notebooks: notebooksEn,
 } as const;
 
 /**

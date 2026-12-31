@@ -7,7 +7,7 @@
 // con `node`; NO se importa desde la app. Imprime `systems-form: OK` al final.
 
 import assert from "node:assert/strict";
-import type { Finding, HookIoEntry, HookSignal, SystemDiff, SystemSpecJson } from "./systemsTypes";
+import type { Finding, HookIoEntry, HookSignal, LifecycleGateRule, SystemDiff, SystemSpecJson } from "./systemsTypes";
 import {
   FORM_STEPS,
   MISSION_ROW,
@@ -37,6 +37,7 @@ import {
   locateField,
   parseDraft,
   preservedFields,
+  draftContentChanged,
   serializeDraft,
   shapeErrors,
   specFromForm,
@@ -89,8 +90,32 @@ import {
   nextVariantId,
   nextWorkPackageId,
   splitBaselineRef,
+  // Fase 26 (26-13)
+  AS_BUILT_ROW,
+  LIFECYCLE_ROW,
+  LIFECYCLE_STEP,
+  blankAsBuiltComponentValues,
+  blankAsBuiltValues,
+  blankDeliveryItemValues,
+  blankDisposalTaskValues,
+  blankIncidentValues,
+  blankLifecycleCriterionValues,
+  blankLifecycleGateValues,
+  blankLifecycleStageValues,
+  blankMaintenanceTaskValues,
+  blankSupplierSpecValues,
+  canMoveGate,
+  draftV8toV9,
+  isTemplateGate,
+  moveGate,
+  nextGateId,
+  nextLifecycleId,
+  orderGateIds,
+  restoreTemplateGates,
+  templateGatesBroken,
   type AuthoringMode,
   type FormSection,
+  type LifecycleGateRow,
   type SystemForm,
 } from "./systemsForm";
 
@@ -440,6 +465,7 @@ function preFase23(f: Record<string, unknown>, spec: SystemSpecJson): void {
  * decisiones sin criterios, alternativas ni campos de quasar.6 en sus valores (sólo en su original).
  */
 function preFase25(f: Record<string, unknown>, spec: SystemSpecJson): void {
+  preFase26(f, spec);
   const extras = f.specExtras as Record<string, unknown>;
   for (const k of ["work_packages", "measures", "variants"]) {
     if (k in spec) extras[k] = spec[k];
@@ -451,6 +477,24 @@ function preFase25(f: Record<string, unknown>, spec: SystemSpecJson): void {
       for (const k of ["criterios", "alternativas", "elegida", "criterioDeterminante", "datoPendiente", "sustituye"]) delete r.values[k];
     }
   }
+}
+
+/** Las siete secciones de la fase 26 (26-13), en el orden del esquema. */
+const FASE26 = ["lifecycle", "as_built", "delivery_items", "incidents", "maintenance_tasks", "disposal_tasks", "supplier_specs"] as const;
+
+/**
+ * Lo que guardaba una vista anterior a la fase 26 (borrador `schema` ≤ 8): las siete secciones en
+ * `specExtras` tal cual venían, ninguna de ellas en el formulario y los pasos de integración sin
+ * `evidencia_esperada` en sus valores (sólo en su original).
+ */
+function preFase26(f: Record<string, unknown>, spec: SystemSpecJson): void {
+  const extras = f.specExtras as Record<string, unknown>;
+  for (const k of FASE26) {
+    if (k in spec) extras[k] = spec[k];
+    delete f[k];
+  }
+  const rows = f.integration_steps;
+  if (Array.isArray(rows)) for (const r of rows as { values: Record<string, unknown> }[]) delete r.values.evidencia_esperada;
 }
 
 /**
@@ -772,13 +816,14 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
   assert.equal(locateField("requirements.9.texto", form), null);
 }
 
-// Pasos (15 en 2.0 desde la fase 25, 25-20: «Gestión» en el 14; 14 desde la fase 24, 24-15: «Trazabilidad»
-// en el 13; 13 desde la fase 21; 12 en 20-06) y localización 1.1 (19-05).
+// Pasos (16 en 2.0 desde la fase 26, 26-13: «Ciclo de vida y acuerdos» en el 15; 15 desde la fase 25, 25-20:
+// «Gestión» en el 14; 14 desde la fase 24, 24-15: «Trazabilidad» en el 13; 13 desde la fase 21; 12 en 20-06) y localización 1.1 (19-05).
 {
-  assert.equal(REVIEW_STEP, 15);
+  assert.equal(REVIEW_STEP, 16);
+  assert.equal(LIFECYCLE_STEP, 15);
   assert.equal(MANAGEMENT_STEP, 14);
   assert.equal(PUBLISH_VERSION, "2.0");
-  assert.deepEqual([...FORM_STEPS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  assert.deepEqual([...FORM_STEPS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   assert.deepEqual(SECTION_STEP, {
     general: 1,
     tree: 1,
@@ -806,6 +851,13 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
     work_packages: 14,
     measures: 14,
     variants: 14,
+    lifecycle: 15,
+    as_built: 15,
+    delivery_items: 15,
+    incidents: 15,
+    maintenance_tasks: 15,
+    disposal_tasks: 15,
+    supplier_specs: 15,
   });
   const form = load(toySpec11());
   const at = (campo: string) => {
@@ -910,17 +962,17 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
   const form = load();
   assert.equal(formDraftKey(form), "quasar.systems.draft.v1:toy:1.0.0");
   assert.equal(formDraftKey({ ...emptyForm(), registryName: "nuevo" }), "quasar.systems.draft.v1:__new__:scratch");
-  for (const schema of [0, 9, "5", "6", "7", "8", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
+  for (const schema of [0, 10, "5", "6", "7", "8", "9", null]) assert.equal(parseDraft(JSON.stringify({ schema, form })), null);
   assert.equal(parseDraft("{no es json"), null);
   assert.equal(parseDraft("null"), null);
   assert.equal(parseDraft("[]"), null);
-  for (const schema of [1, 2, 3, 4, 5, 6, 7, 8]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
+  for (const schema of [1, 2, 3, 4, 5, 6, 7, 8, 9]) assert.equal(parseDraft(JSON.stringify({ schema, form: { nada: true } })), null);
   // Un `schema` de una vista más nueva (o que no es un entero) se descarta.
-  for (const schema of [0, 9, 7.5, "8", null]) assert.equal(parseDraft(JSON.stringify({ schema, form: load(toySpec11()) })), null);
+  for (const schema of [0, 10, 8.5, "9", null]) assert.equal(parseDraft(JSON.stringify({ schema, form: load(toySpec11()) })), null);
 
-  // Se guarda en `schema: 8` (fase 25); un borrador 1.1 vuelve idéntico.
+  // Se guarda en `schema: 9` (fase 26); un borrador 1.1 vuelve idéntico.
   const form11 = load(toySpec11());
-  assert.equal(JSON.parse(serializeDraft(form11)).schema, 8);
+  assert.equal(JSON.parse(serializeDraft(form11)).schema, 9);
   assert.deepEqual(parseDraft(serializeDraft(form11)), form11);
   assert.deepEqual(parseDraft(serializeDraft(emptyForm())), emptyForm());
   // Un borrador es siempre de una versión por publicar: uno 1.0 pasa a 2.0 (D-394, D-411).
@@ -1394,7 +1446,7 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
   assert.ok(!(p.requirements[form.requirements[0].key] ?? []).includes("mode_ids"));
   assert.ok(!(p.requirements[form.requirements[0].key] ?? []).includes("moe_ids"));
   assert.ok(!(p.needs[form.needs[0].key] ?? []).includes("stakeholder_ids"));
-  assert.ok(p.spec.includes("lifecycle"));
+  assert.ok(!p.spec.includes("lifecycle"), "desde la fase 26 las etapas y los gates se editan");
   assert.ok(!p.spec.includes("modes"), "desde la fase 23 los modos se editan");
   assert.ok(!p.spec.includes("relations"), "desde la fase 24 las relaciones se editan");
   assert.deepEqual(p.relations, {}, "REL-1 no trae nada que el formulario no edite");
@@ -1650,6 +1702,8 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
     "work_packages",
     "measures",
     "variants",
+    // Paso 15 (fase 26): ciclo de vida y acuerdos.
+    ...FASE26,
   ]);
   const of = (s: string) => rows.find((r) => r.section === s)!;
   assert.deepEqual(of("general").modified.map((r) => r.id), ["/sys_schema_version"]);
@@ -1703,7 +1757,7 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
   assert.deepEqual(form.requirements[1].values.function_ids, ["F-1.1", "F-1.2"]);
   assert.equal(form.functions[0].original?.mode_ids !== undefined, true, "mode_ids viaja en la fila original");
   for (const k of ["functions", "logical_elements", "allocations_arch"]) assert.ok(!(k in form.specExtras), k);
-  assert.ok("lifecycle" in form.specExtras);
+  assert.ok(!("lifecycle" in form.specExtras), "desde la fase 26 las etapas y los gates van en sus filas");
   assert.ok(!("modes" in form.specExtras), "desde la fase 23 los modos van en sus filas");
   assert.ok(!("relations" in form.specExtras), "desde la fase 24 las relaciones van en sus filas");
 
@@ -1929,7 +1983,9 @@ function preFase24(f: Record<string, unknown>, spec: SystemSpecJson): void {
     assert.deepEqual(m, load(toySpec21()), `schema ${schema}: la arquitectura sale de specExtras y function_ids de la fila original`);
     assert.equal(canon(specFromForm(m)), canon(toySpec21()), `schema ${schema}`);
     assert.deepEqual(m.functions[0].original?.mode_ids, ["MOD-1"]);
-    assert.deepEqual(m.specExtras.lifecycle, toySpec21().lifecycle, `${schema}: lifecycle`);
+    // Fase 26: las etapas salen de `specExtras` a sus filas (draftV8toV9) y vuelven intactas.
+    assert.equal("lifecycle" in m.specExtras, false);
+    assert.deepEqual(specFromForm(m).lifecycle, toySpec21().lifecycle, `${schema}: lifecycle`);
     // Fase 24: las relaciones salen de `specExtras` a sus filas (draftV6toV7) y vuelven intactas.
     assert.equal("relations" in m.specExtras, false);
     assert.deepEqual(specFromForm(m).relations, toySpec21().relations, `${schema}: relations`);
@@ -2099,7 +2155,7 @@ function toySpec22(): SystemSpecJson {
   assert.equal(form.interfaces[0].values.from_port, "PRT-001");
   assert.equal(form.interfaces[1].values.flujo, "");
   for (const k of ["ports", "external_components", "integration_steps"]) assert.ok(!(k in form.specExtras), k);
-  assert.ok("lifecycle" in form.specExtras);
+  assert.ok(!("lifecycle" in form.specExtras), "desde la fase 26 las etapas y los gates van en sus filas");
   assert.ok(!("modes" in form.specExtras), "desde la fase 23 los modos van en sus filas");
   assert.ok(!("relations" in form.specExtras), "desde la fase 24 las relaciones van en sus filas");
   const out = specFromForm(form);
@@ -2256,7 +2312,7 @@ function toySpec22(): SystemSpecJson {
   form.integration_steps[1].values.predecesor_ids = [];
   form.interfaces[1].values.flujo = "termico";
   const text = serializeDraft(form);
-  assert.equal(JSON.parse(text).schema, 8);
+  assert.equal(JSON.parse(text).schema, 9);
   assert.deepEqual(parseDraft(text), form);
   // Un 5 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
   const d = JSON.parse(text) as { form: Record<string, unknown> };
@@ -2411,16 +2467,16 @@ function toySpec22(): SystemSpecJson {
   assert.equal(canon(specFromForm(antiguo.form)), canon(specFromForm(form)));
   // `server_rev` alterado: negativo, fraccionario o no numérico → `null`.
   for (const raw of [-1, 2.5, "3", true, null, {}]) {
-    const r = parseLocalDraft(JSON.stringify({ schema: 8, form, server_rev: raw }));
+    const r = parseLocalDraft(JSON.stringify({ schema: 9, form, server_rev: raw }));
     assert.ok(r, `server_rev=${JSON.stringify(raw)}`);
     assert.equal(r.serverRev, null, `server_rev=${JSON.stringify(raw)}`);
   }
   // Lo que parseDraft rechaza también lo rechaza parseLocalDraft.
   assert.equal(parseLocalDraft("no es json"), null);
   assert.equal(parseLocalDraft(JSON.stringify({ schema: 99, form, server_rev: 1 })), null);
-  assert.equal(parseLocalDraft(JSON.stringify({ schema: 8, server_rev: 1 })), null);
+  assert.equal(parseLocalDraft(JSON.stringify({ schema: 9, server_rev: 1 })), null);
   // serializeDraft no cambia: la comprobación de cambios sin guardar sigue comparando sólo el formulario.
-  assert.equal(serializeDraft(form), JSON.stringify({ schema: 8, form }));
+  assert.equal(serializeDraft(form), JSON.stringify({ schema: 9, form }));
   assert.equal(serializeDraft(con4.form), serializeDraft(sinRev.form));
 }
 
@@ -2508,7 +2564,7 @@ function toySpec23(): SystemSpecJson {
   const form = load(spec);
   assert.equal(canon(specFromForm(form)), canon(spec), "copiar sin tocar nada da el mismo JSON canónico (D-334)");
   assert.ok(!("modes" in form.specExtras) && !("mode_transitions" in form.specExtras));
-  assert.deepEqual(form.specExtras.lifecycle, spec.lifecycle);
+  assert.ok(!("lifecycle" in form.specExtras), "desde la fase 26 las etapas van en sus filas");
   assert.ok(!("relations" in form.specExtras), "desde la fase 24 las relaciones van en sus filas");
   assert.deepEqual(form.scenarios[0].values.mode_ids, ["M-NOM", "M-ESP", "M-NOM"]);
   assert.deepEqual(form.requirements[0].values.mode_ids, ["M-NOM"]);
@@ -2699,18 +2755,18 @@ function toySpec23(): SystemSpecJson {
   assert.deepEqual(by[5], { errors: 1, warnings: 1 });
 }
 
-// Borrador del esquema actual (8 desde la fase 25): ida y vuelta con filas de modos editadas, sin volver a migrarse.
+// Borrador del esquema actual (9 desde la fase 26): ida y vuelta con filas de modos editadas, sin volver a migrarse.
 {
-  assert.equal(DRAFT_SCHEMA, 8);
+  assert.equal(DRAFT_SCHEMA, 9);
   const form = load(toySpec23());
   form.modes[0].values.punto_operacion[0].values.valor = "0.85";
   form.modes[0].values.magnitudes[0].values.valor = "220";
   form.mode_transitions[2].values.trigger = "fin de espera";
   form.scenarios[0].values.mode_ids = ["M-NOM", "M-ESP", "M-NOM", "M-ESP"];
   const text = serializeDraft(form);
-  assert.equal(JSON.parse(text).schema, 8);
+  assert.equal(JSON.parse(text).schema, 9);
   assert.deepEqual(parseDraft(text), form);
-  assert.equal(JSON.parse(serializeLocalDraft(form, 3)).schema, 8);
+  assert.equal(JSON.parse(serializeLocalDraft(form, 3)).schema, 9);
   // Un 6 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
   const d = JSON.parse(text) as { form: Record<string, unknown> };
   (d.form.specExtras as Record<string, unknown>).modes = [{ id: "MOD-X", nombre: "x" }];
@@ -2856,7 +2912,7 @@ function toySpec24(): SystemSpecJson {
   assert.deepEqual(specFromForm(form).relations, spec.relations);
   assert.deepEqual(specFromForm(form).hook_contracts, spec.hook_contracts);
   assert.ok(!("relations" in form.specExtras) && !("hook_contracts" in form.specExtras));
-  assert.deepEqual(form.specExtras.lifecycle, spec.lifecycle, "las secciones de las fases 25–26 siguen en specExtras");
+  assert.ok(!("lifecycle" in form.specExtras), "desde la fase 26 las etapas van en sus filas");
   assert.deepEqual(form.relations[0].values, {
     id: "REL-1",
     tipo: "deriva",
@@ -2978,13 +3034,13 @@ function toySpec24(): SystemSpecJson {
   assert.deepEqual(by[REVIEW_STEP], { errors: 0, warnings: 0 });
 }
 
-// Borrador `schema: 8` (era el 7 de la fase 24): ida y vuelta con filas editadas, sin volver a migrarse; corruptos → null.
+// Borrador del esquema actual (era el 7 de la fase 24): ida y vuelta con filas editadas, sin volver a migrarse; corruptos → null.
 {
   const form = load(toySpec24());
   form.relations[0].values.rationale = "Editada";
   form.hookContracts[0].values.inputs[0].values.ref = "masa_seca";
   const text = serializeDraft(form);
-  assert.equal(JSON.parse(text).schema, 8);
+  assert.equal(JSON.parse(text).schema, 9);
   assert.deepEqual(parseDraft(text), form);
   // Un 7 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
   const d = JSON.parse(text) as { form: Record<string, unknown> };
@@ -3553,7 +3609,7 @@ function toySpec25(): SystemSpecJson {
   const rows = diffRowsBySection(diff, base, draft);
   const secs = rows.map((r) => r.section);
   assert.ok(secs.indexOf("hook_contracts") < secs.indexOf("work_packages"));
-  assert.deepEqual(secs.slice(secs.indexOf("work_packages")), ["work_packages", "measures", "variants", "risks"]);
+  assert.deepEqual(secs.slice(secs.indexOf("work_packages")), ["work_packages", "measures", "variants", ...FASE26, "risks"]);
   const of = (s: string) => rows.find((r) => r.section === s)!;
   assert.deepEqual(of("work_packages").added, [{ id: "WP-001", text: "Motor" }]);
   assert.deepEqual(of("measures").modified, [{ id: "MED-002", text: "Empuje", changes: [cambio] }]);
@@ -3671,6 +3727,496 @@ function toySpec25(): SystemSpecJson {
   ];
   malos8.forEach((edit, i) => assert.equal(parseDraft(v8(edit)), null, `schema 8 malo ${i}`));
   assert.ok(parseDraft(text));
+}
+
+// ── Fase 26 (26-13): paso «Ciclo de vida y acuerdos» y borrador `schema: 9` ───────────────────────────
+
+/**
+ * Spec 2.0 con las siete secciones de la fase 26, con la forma que vuelca el servidor: nulos y listas vacías
+ * escritos, y los campos de quasar.7 (`obligatorio`, `owner`, `evidencia_esperada`) sólo si llevan algo. Trae
+ * todo lo que el paso 15 no edita: estados, desviaciones, matriz de cumplimiento, hash de la baseline, número
+ * de serie, lote y fechas.
+ */
+function toySpec26(): SystemSpecJson {
+  const s = toySpec22();
+  const gate = (n: number, extra: Partial<LifecycleGateRule> = {}): LifecycleGateRule => ({
+    id: `G${n}`,
+    nombre: `Gate ${n}`,
+    plantilla: `G${n}` as LifecycleGateRule["plantilla"],
+    criterios: [],
+    margen_pct: null,
+    ...extra,
+  });
+  return {
+    ...s,
+    integration_steps: [{ ...s.integration_steps![0], evidencia_esperada: "Par de apriete  y foto" }, ...s.integration_steps!.slice(1)],
+    lifecycle: {
+      etapas: [
+        { id: "ET-001", nombre: "Desarrollo", descripcion: "", gate_ids: ["G0", "G1", "G2"] },
+        { id: "ET-002", nombre: "Operación", descripcion: "Con el producto en marcha", gate_ids: ["G7"] },
+      ],
+      gates: [
+        { id: "G0", nombre: "Arranque", plantilla: null, criterios: [{ id: "C1", momento: "entrada", texto: "Hay contrato", regla: null, efecto: "bloquea" }], margen_pct: null },
+        gate(1, { margen_pct: 10.0 }),
+        gate(2, { plantilla: null }),
+        gate(3),
+        gate(4),
+        gate(5),
+        gate(6),
+        {
+          id: "G7",
+          nombre: "Entrega",
+          plantilla: null,
+          criterios: [
+            { id: "C1", momento: "salida", texto: "Entregas cerradas", regla: "delivery.all_mandatory_closed", efecto: "bloquea" },
+            { id: "C2", momento: "salida", texto: "Acta firmada", regla: null, efecto: "avisa" },
+          ],
+          margen_pct: null,
+        },
+      ],
+    },
+    as_built: {
+      baseline_ref: "toy@1.0.0",
+      baseline_sha256: "c".repeat(64),
+      componentes: [
+        {
+          id: "AB-001",
+          node_id: "comp_a",
+          numero_serie: "SN-7",
+          lote: "L2",
+          fecha: "2026-11-02",
+          magnitudes: [{ nombre: "masa", valor: 12.0, unidad: "kg", descripcion: "", source: { cita: "Plano 3", pagina: 2, tabla: null } }],
+          descripcion: "",
+        },
+        { id: "AB-002", node_id: "comp_a", numero_serie: "", lote: "", fecha: null, magnitudes: [], descripcion: "Segunda" },
+      ],
+      desviaciones: [
+        { id: "DEV-1", node_id: "comp_a", componente_id: "AB-001", campo: "masa", esperado: "12", real: "12.4", justificacion: "", ref_ids: ["REQ-A"], estado: "aceptada" },
+      ],
+      notas: "",
+    },
+    delivery_items: [
+      { id: "ENT-001", titulo: "Manual", ref_ids: ["REQ-A"], estado: "cumplido", descripcion: "" },
+      { id: "ENT-002", titulo: "Repuestos", ref_ids: [], estado: "pendiente", descripcion: "Si los pide", obligatorio: false, owner: "Ana" },
+    ],
+    incidents: [
+      { id: "INC-001", titulo: "Vibración", descripcion: "", fecha: "2026-11-20", severidad: "mayor", ref_ids: [], mode_ids: ["MOD-1"], requirement_ids: ["REQ-A"], estado: "cerrado" },
+      { id: "INC-002", titulo: "Ruido", descripcion: "", fecha: null, severidad: null, ref_ids: ["comp_a"], mode_ids: [], requirement_ids: [], estado: "abierto" },
+    ],
+    maintenance_tasks: [{ id: "MNT-001", nombre: "Engrase", node_ids: ["comp_a"], intervalo: "500 h", descripcion: "", estado: "hecho" }],
+    disposal_tasks: [{ id: "RET-001", nombre: "Pasivar", node_ids: ["comp_a"], descripcion: "", normativa: "ISO 24113", estado: "pendiente" }],
+    supplier_specs: [
+      {
+        id: "SPEC-001",
+        proveedor: "ACME",
+        node_ids: ["comp_a"],
+        requirement_ids: ["REQ-A"],
+        interface_ids: [],
+        cumplimiento: [{ requirement_id: "REQ-A", estado: "cumple", evidencia: "Informe 4", comentario: "" }],
+        descripcion: "",
+        estado: "acordado",
+      },
+    ],
+  };
+}
+
+const JSON_BYTES = (v: unknown): string => JSON.stringify(v);
+/** Las siete secciones y los pasos de integración, con las claves en su orden: ni un byte distinto. */
+const bytes26 = (s: SystemSpecJson): string => JSON_BYTES([...FASE26, "integration_steps"].map((k) => s[k]));
+
+// Ida y vuelta sin tocar nada: el mismo JSON canónico y, en estas secciones, los mismos bytes (D-334).
+{
+  const spec = toySpec26();
+  const form = load(spec);
+  const out = specFromForm(form);
+  assert.equal(canon(out), canon(spec), "ida y vuelta con las siete secciones = JSON canónico original");
+  assert.equal(bytes26(out), bytes26(spec), "ni el orden de las claves cambia");
+  for (const k of FASE26) assert.ok(!(k in form.specExtras), k);
+  assert.equal(form.integration_steps[0].values.evidencia_esperada, "Par de apriete  y foto");
+  assert.equal(form.integration_steps[1].values.evidencia_esperada, "");
+  // Lo que gobiernan los registros firmados no es un valor del formulario.
+  assert.ok(!("estado" in form.delivery_items[0].values) && !("estado" in form.incidents[0].values));
+  assert.ok(!("cumplimiento" in form.supplier_specs[0].values) && !("estado" in form.supplier_specs[0].values));
+  assert.ok(!("desviaciones" in form.as_built!.values) && !("baseline_sha256" in form.as_built!.values));
+  const p = preservedFields(form);
+  assert.deepEqual(p.lifecycle, {});
+  assert.deepEqual(p.as_built, { [AS_BUILT_ROW]: ["baseline_sha256", "desviaciones"], ac0: ["numero_serie", "lote", "fecha"] });
+  assert.deepEqual(p.delivery_items, { de0: ["estado"], de1: ["estado"] });
+  assert.deepEqual(p.incidents, { in0: ["fecha", "estado"], in1: ["estado"] });
+  assert.deepEqual([p.maintenance_tasks, p.disposal_tasks], [{ mt0: ["estado"] }, { dt0: ["estado"] }]);
+  assert.deepEqual(p.supplier_specs, { sp0: ["cumplimiento", "estado"] });
+  assert.equal(p.integration_steps.is0, undefined, "la evidencia esperada ya se edita");
+  assert.equal(form.lifecycle?.key, LIFECYCLE_ROW);
+  assert.deepEqual(form.lifecycle?.values.gates.map((g) => g.key), ["lg0", "lg1", "lg2", "lg3", "lg4", "lg5", "lg6", "lg7"]);
+  assert.deepEqual(form.lifecycle?.values.gates[7].values.criterios.map((c) => c.key), ["lg7c0", "lg7c1"]);
+  assert.deepEqual([form.delivery_items[0].values.obligatorio, form.delivery_items[0].values.owner], [true, ""]);
+  assert.deepEqual([form.delivery_items[1].values.obligatorio, form.delivery_items[1].values.owner], [false, "Ana"]);
+  // El borrador local de ida y vuelta: mismo formulario y mismos bytes.
+  const back = parseDraft(serializeDraft(form));
+  assert.deepEqual(back, form);
+  assert.equal(bytes26(specFromForm(back!)), bytes26(spec));
+}
+
+// Los valores por defecto escritos a mano también vuelven tal cual (`obligatorio: true`, `owner: null`,
+// `evidencia_esperada: ""`, textos con espacios), y las secciones nulas, vacías o ausentes no cambian de forma.
+{
+  const spec = toySpec26();
+  const raro: SystemSpecJson = {
+    ...spec,
+    integration_steps: [{ ...spec.integration_steps![0], evidencia_esperada: "" }, { ...spec.integration_steps![1], evidencia_esperada: " " }],
+    delivery_items: [
+      { id: "E1", titulo: "a", obligatorio: true, owner: null },
+      { id: "E2", titulo: "b", owner: "" },
+      { id: "E3", titulo: "c", owner: "  " },
+    ],
+    incidents: [{ id: "I1", titulo: "sólo lo obligatorio" }],
+    supplier_specs: [{ id: "S1" }],
+    as_built: { baseline_ref: "toy@1.0.0" },
+    lifecycle: { gates: [{ id: "G7", nombre: "x" }, { id: "G8", nombre: "y", criterios: [{ id: "C", texto: "t" }] }] },
+  };
+  assert.equal(bytes26(specFromForm(load(raro))), bytes26(raro));
+  for (const vacio of [null, {}, { etapas: [], gates: [] }, { etapas: [{ id: "E1", nombre: "Diseño" }], gates: [] }]) {
+    const v: SystemSpecJson = { ...spec, lifecycle: vacio };
+    assert.equal(bytes26(specFromForm(load(v))), bytes26(v), JSON_BYTES(vacio));
+    assert.equal(bytes26(specFromForm(parseDraft(serializeDraft(load(v)))!)), bytes26(v), `borrador ${JSON_BYTES(vacio)}`);
+  }
+  const nulos: SystemSpecJson = { ...spec, lifecycle: null, as_built: null, delivery_items: [], incidents: [], maintenance_tasks: [], disposal_tasks: [], supplier_specs: [] };
+  assert.equal(canon(specFromForm(load(nulos))), canon(nulos));
+  const sin: Record<string, unknown> = { ...spec };
+  for (const k of FASE26) delete sin[k];
+  const outSin = specFromForm(load(sin as SystemSpecJson));
+  for (const k of FASE26) assert.ok(!(k in outSin), `${k} no aparece si la spec no la traía`);
+  // Una 1.1 nunca gana secciones de la fase 26.
+  const f11 = load(toySpec11());
+  f11.delivery_items = [{ key: "z", original: null, values: { ...blankDeliveryItemValues(), id: "ENT-1", titulo: "t" } }];
+  f11.lifecycle = { key: LIFECYCLE_ROW, original: null, values: { etapas: [], gates: restoreTemplateGates([], (g) => g) } };
+  for (const k of FASE26) assert.ok(!(k in specFromForm(f11)), k);
+}
+
+// Ediciones: los estados, los cierres y los dictámenes viajan intactos; una fila nueva no gana claves vacías.
+{
+  const spec = toySpec26();
+  const form = load(spec);
+  form.delivery_items[0].values.owner = "Luis";
+  form.delivery_items[0].values.obligatorio = false;
+  form.delivery_items[1].values.owner = "";
+  form.delivery_items[1].values.obligatorio = true;
+  form.integration_steps[0].values.evidencia_esperada = "";
+  form.integration_steps[1].values.evidencia_esperada = "Foto";
+  form.supplier_specs[0].values.proveedor = "Otra";
+  form.incidents[0].values.titulo = "Vibración alta";
+  const gates = form.lifecycle!.values.gates;
+  gates[7].values.criterios[0].values.regla = "";
+  gates[7].values.criterios[1].values.regla = "vcrm.all_pass";
+  gates[1].values.margen_pct = "";
+  gates[3].values.margen_pct = "7.5";
+  const add = <T>(rows: { key: string; original: Record<string, unknown> | null; values: T }[], values: T) =>
+    rows.push({ key: newRowKey("n"), original: null, values });
+  add(gates[7].values.criterios, { ...blankLifecycleCriterionValues(), id: "C3", texto: "Firma" });
+  add(form.lifecycle!.values.etapas, { ...blankLifecycleStageValues(), id: "ET-003", nombre: "Retiro" });
+  add(gates, { ...blankLifecycleGateValues(), id: nextGateId(gates), nombre: "Retiro" });
+  add(form.delivery_items, { ...blankDeliveryItemValues(), id: nextLifecycleId("ENT", form.delivery_items), titulo: "Acta" });
+  add(form.incidents, { ...blankIncidentValues(), id: nextLifecycleId("INC", form.incidents), titulo: "Fuga" });
+  add(form.maintenance_tasks, { ...blankMaintenanceTaskValues(), id: "MNT-002", nombre: "Filtro", node_ids: ["comp_a", ""] });
+  add(form.disposal_tasks, { ...blankDisposalTaskValues(), id: "RET-002", nombre: "Vaciar", node_ids: ["comp_a"] });
+  add(form.supplier_specs, { ...blankSupplierSpecValues(), id: "SPEC-002", node_ids: ["comp_a"] });
+  add(form.as_built!.values.componentes, { ...blankAsBuiltComponentValues(), id: "AB-003", node_id: "comp_a" });
+  const out = specFromForm(form);
+  const list = (k: string) => out[k] as Record<string, unknown>[];
+  const orig = (k: string) => spec[k] as Record<string, unknown>[];
+  assert.deepEqual(list("delivery_items")[0], { ...orig("delivery_items")[0], owner: "Luis", obligatorio: false });
+  assert.equal(list("delivery_items")[0].estado, "cumplido", "el estado no lo cambia el formulario");
+  const limpio = { ...orig("delivery_items")[1] };
+  delete limpio.owner;
+  delete limpio.obligatorio;
+  assert.deepEqual(list("delivery_items")[1], limpio, "sin responsable y obligatorio: las dos claves se omiten, nunca owner vacío");
+  assert.deepEqual(list("delivery_items")[2], { id: "ENT-003", titulo: "Acta" });
+  assert.deepEqual(list("incidents")[0], { ...orig("incidents")[0], titulo: "Vibración alta" });
+  assert.deepEqual(list("incidents")[2], { id: "INC-003", titulo: "Fuga" }, "una incidencia se abre sin modo ni requisito (D-543)");
+  assert.deepEqual(list("maintenance_tasks")[1], { id: "MNT-002", nombre: "Filtro", node_ids: ["comp_a"] });
+  assert.deepEqual(list("disposal_tasks")[1], { id: "RET-002", nombre: "Vaciar", node_ids: ["comp_a"] });
+  assert.deepEqual(list("supplier_specs")[0], { ...orig("supplier_specs")[0], proveedor: "Otra" }, "la matriz viaja intacta");
+  assert.deepEqual(list("supplier_specs")[1], { id: "SPEC-002", node_ids: ["comp_a"] });
+  assert.ok(!("evidencia_esperada" in list("integration_steps")[0]), "vaciarla quita la clave");
+  assert.equal(list("integration_steps")[1].evidencia_esperada, "Foto");
+  const ciclo = out.lifecycle as { etapas: Record<string, unknown>[]; gates: { criterios?: Record<string, unknown>[]; margen_pct?: unknown }[] };
+  assert.deepEqual(ciclo.etapas[2], { id: "ET-003", nombre: "Retiro" });
+  assert.equal(ciclo.gates[7].criterios![0].regla, null, "un criterio humano lleva regla nula, nunca una cadena vacía");
+  assert.equal(ciclo.gates[7].criterios![1].regla, "vcrm.all_pass");
+  assert.deepEqual(ciclo.gates[7].criterios![2], { id: "C3", momento: "salida", texto: "Firma", regla: null, efecto: "bloquea" });
+  assert.deepEqual(ciclo.gates[8], { id: "G8", nombre: "Retiro", plantilla: null });
+  assert.deepEqual([ciclo.gates[1].margen_pct, ciclo.gates[3].margen_pct], [undefined, 7.5]);
+  const ficha = out.as_built as { componentes: unknown[]; desviaciones: unknown; baseline_sha256: unknown };
+  assert.deepEqual(ficha.componentes[2], { id: "AB-003", node_id: "comp_a" });
+  assert.deepEqual(ficha.desviaciones, (spec.as_built as { desviaciones: unknown }).desviaciones, "las desviaciones no se tocan");
+  assert.equal(ficha.baseline_sha256, "c".repeat(64));
+  // El hash es de la baseline anterior: si la referencia cambia, no puede quedarse.
+  form.as_built!.values.baseline_ref = "toy@1.1.0";
+  assert.equal((specFromForm(form).as_built as { baseline_sha256: unknown }).baseline_sha256, null);
+  assert.deepEqual(preservedFields(form).as_built[AS_BUILT_ROW], ["desviaciones"]);
+  // Una ficha o un ciclo nuevos y en blanco no se escriben; con algo, sí.
+  const nuevo = emptyForm();
+  nuevo.as_built = { key: AS_BUILT_ROW, original: null, values: blankAsBuiltValues() };
+  nuevo.lifecycle = { key: LIFECYCLE_ROW, original: null, values: { etapas: [], gates: [] } };
+  const on = specFromForm(nuevo);
+  assert.ok(!("as_built" in on) && !("lifecycle" in on));
+  assert.ok(!Object.keys(shapeErrors(nuevo)).some((k) => k.startsWith("sys-f-as_built")), "una ficha en blanco no pide nada");
+  nuevo.as_built.values.baseline_ref = "toy@1.0.0";
+  assert.deepEqual(specFromForm(nuevo).as_built, { baseline_ref: "toy@1.0.0" });
+  // Quitar todos los gates de un ciclo copiado deja las listas vacías: valen los seis por defecto.
+  const sinGates = load(spec);
+  sinGates.lifecycle!.values.gates = [];
+  assert.deepEqual((specFromForm(sinGates).lifecycle as { gates: unknown }).gates, []);
+}
+
+// Gates (D-536): los seis de la plantilla conservan id y orden; los añadidos se mueven delante, entre medias o detrás.
+{
+  const name = (g: string) => `N ${g}`;
+  const seis = restoreTemplateGates([], name);
+  assert.deepEqual(seis.map((r) => [r.values.id, r.values.plantilla, r.values.nombre]), ["G1", "G2", "G3", "G4", "G5", "G6"].map((g) => [g, g, `N ${g}`]));
+  assert.equal(new Set(seis.map((r) => r.key)).size, 6);
+  assert.equal(templateGatesBroken(seis), false);
+  assert.equal(templateGatesBroken([]), false, "sin gates declarados valen los seis por defecto");
+  assert.equal(nextGateId(seis), "G7");
+  const row = (id: string, plantilla = ""): LifecycleGateRow => ({ key: `k-${id}-${plantilla}`, original: null, values: { ...blankLifecycleGateValues(), id, nombre: id, plantilla } });
+  const ids = (rows: LifecycleGateRow[]) => rows.map((r) => r.values.id).join(" ");
+  let rows = [...seis, row("G7")];
+  assert.ok(isTemplateGate(rows, rows[0]) && !isTemplateGate(rows, rows[6]));
+  assert.equal(canMoveGate(rows, rows[6].key, 1), false);
+  for (let i = 0; i < 6; i++) rows = moveGate(rows, "k-G7-", -1);
+  assert.equal(ids(rows), "G7 G1 G2 G3 G4 G5 G6", "un gate añadido llega delante de G1");
+  assert.equal(canMoveGate(rows, "k-G7-", -1), false);
+  assert.equal(canMoveGate(rows, rows[1].key, 1), false, "G1 no adelanta a G2");
+  assert.equal(canMoveGate(rows, rows[1].key, -1), false, "un gate de la plantilla no se mueve; se mueve el añadido");
+  assert.equal(moveGate(rows, rows[1].key, 1), rows);
+  // Dentro de una etapa, los gates siguen el orden de la lista; los que no existen se quedan al final.
+  assert.deepEqual(orderGateIds(["G2", "X", "G7", "G1"], rows), ["G7", "G1", "G2", "X"]);
+  // Un borrador con la plantilla rota se repara sin perder lo añadido ni lo que llevaba cada gate.
+  const roto = [row("G3", "G3"), row("PDR", "G4"), row("G1"), row("G9"), row("G6", "G6")];
+  roto[2].values.criterios = [{ key: "c", original: null, values: { ...blankLifecycleCriterionValues(), id: "C1", texto: "t" } }];
+  assert.equal(templateGatesBroken(roto), true);
+  const sano = restoreTemplateGates(roto, name);
+  assert.equal(templateGatesBroken(sano), false);
+  assert.deepEqual(sano.filter((r) => /^G[1-6]$/.test(r.values.id)).map((r) => r.values.id), ["G1", "G2", "G3", "G4", "G5", "G6"]);
+  assert.ok(sano.some((r) => r.values.id === "PDR" && r.values.plantilla === "") && sano.some((r) => r.values.id === "G9"));
+  assert.equal(sano.find((r) => r.values.id === "G1")?.values.criterios.length, 1);
+  assert.equal(ids(restoreTemplateGates(sano, name)), ids(sano), "repararlo otra vez no cambia nada");
+  assert.equal(templateGatesBroken([...seis, row("G1", "G1")]), true, "un id repetido también la rompe");
+  // Al escribir «G10» en un gate puesto delante se pasa por «G1»: el de la plantilla sigue siendo el suyo.
+  const tecleando = [row("G1"), ...seis];
+  assert.ok(!isTemplateGate(tecleando, tecleando[0]) && isTemplateGate(tecleando, tecleando[1]));
+  assert.equal(templateGatesBroken(load(toySpec26()).lifecycle!.values.gates), false, "G2 sin plantilla vale por su id");
+}
+
+// `shapeErrors` del paso 15: gates y etapas sin id ni nombre, criterios sin texto, tareas sin nodos y puntos de
+// entrega sin título se marcan antes de la revisión.
+{
+  const base = Object.keys(shapeErrors(load(toySpec22())));
+  const form = load(toySpec26());
+  assert.deepEqual(Object.keys(shapeErrors(form)), base, "la spec completa no añade errores de forma");
+  const ciclo = form.lifecycle!.values;
+  ciclo.gates[7].values.id = " ";
+  ciclo.gates[7].values.nombre = "";
+  ciclo.gates[0].values.criterios[0].values.texto = "";
+  ciclo.gates[0].values.margen_pct = "mucho";
+  ciclo.gates[3].values.margen_pct = "120";
+  ciclo.etapas[0].values.nombre = "";
+  form.as_built!.values.baseline_ref = "";
+  form.as_built!.values.componentes[0].values.node_id = "";
+  form.as_built!.values.componentes[0].values.magnitudes[0].values.valor = "";
+  form.delivery_items[0].values.titulo = "  ";
+  form.incidents[0].values.titulo = "";
+  form.maintenance_tasks[0].values.node_ids = [];
+  form.disposal_tasks[0].values.node_ids = [""];
+  form.supplier_specs[0].values.node_ids = [];
+  const e = shapeErrors(form);
+  const esperados: [FormSection, string, string, string][] = [
+    ["lifecycle", "ls0", "nombre", "required"],
+    ["lifecycle", "lg0", "margen_pct", "number"],
+    ["lifecycle", "lg0c0", "texto", "required"],
+    ["lifecycle", "lg3", "margen_pct", "number"],
+    ["lifecycle", "lg7", "id", "required"],
+    ["lifecycle", "lg7", "nombre", "required"],
+    ["as_built", AS_BUILT_ROW, "baseline_ref", "required"],
+    ["as_built", "ac0", "node_id", "required"],
+    ["as_built", "ac0m0", "valor", "required"],
+    ["delivery_items", "de0", "titulo", "required"],
+    ["incidents", "in0", "titulo", "required"],
+    ["maintenance_tasks", "mt0", "node_ids", "required"],
+    ["disposal_tasks", "dt0", "node_ids", "required"],
+    ["supplier_specs", "sp0", "node_ids", "required"],
+  ];
+  for (const [s, r, f, why] of esperados) assert.equal(e[fieldDomId(s, r, f)], why, `${s} ${r} ${f}`);
+  assert.equal(Object.keys(e).length, base.length + esperados.length);
+}
+
+// `locateField`: los campos que nombra `app/systems/lifecycle.py` llegan a su control del paso 15.
+{
+  const form = load(toySpec26());
+  const at = (campo: string) => {
+    const l = locateField(campo, form);
+    return l ? [l.step, l.section, l.rowKey, l.subRowKey, l.field, l.domId] : null;
+  };
+  const dom = (s: FormSection, r: string, f: string) => fieldDomId(s, r, f);
+  const M = LIFECYCLE_ROW;
+  assert.deepEqual(at("lifecycle.gates"), [15, "lifecycle", M, null, "gates", dom("lifecycle", M, "gates")], "plantilla incompleta: no es de un gate");
+  assert.deepEqual(at("lifecycle"), [15, "lifecycle", M, null, null, dom("lifecycle", M, "gates")]);
+  assert.deepEqual(at("lifecycle.gates[G7].plantilla"), [15, "lifecycle", "lg7", null, "plantilla", dom("lifecycle", "lg7", "plantilla")]);
+  assert.deepEqual(at("lifecycle.gates[G7].criterios[C1].regla"), [15, "lifecycle", "lg7", "lg7c0", "regla", dom("lifecycle", "lg7c0", "regla")]);
+  assert.equal(locateField("lifecycle.gates[G7].criterios[C1].regla", form)?.label, "G7 › C1 › regla");
+  assert.deepEqual(at("spec.lifecycle.gates.0.criterios.0.texto"), [15, "lifecycle", "lg0", "lg0c0", "texto", dom("lifecycle", "lg0c0", "texto")]);
+  assert.deepEqual(at("lifecycle.gates[G7].criterios[C9]"), [15, "lifecycle", "lg7", null, "criterios", dom("lifecycle", "lg7", "criterios")]);
+  assert.deepEqual(at("lifecycle.etapas[ET-001].gate_ids"), [15, "lifecycle", "ls0", null, "gate_ids", dom("lifecycle", "ls0", "gate_ids")]);
+  assert.deepEqual(at("lifecycle.gates[G99].nombre"), [15, "lifecycle", M, null, null, dom("lifecycle", M, "gates")]);
+  assert.deepEqual(at("as_built.baseline_ref"), [15, "as_built", M, null, "baseline_ref", dom("as_built", M, "baseline_ref")]);
+  assert.deepEqual(at("as_built.componentes[AB-001].node_id"), [15, "as_built", "ac0", null, "node_id", dom("as_built", "ac0", "node_id")]);
+  assert.deepEqual(at("as_built.componentes.0.magnitudes.0.unidad"), [15, "as_built", "ac0", "ac0m0", "unidad", dom("as_built", "ac0m0", "unidad")]);
+  assert.deepEqual(at("as_built.componentes[AB-001].lote"), [15, "as_built", "ac0", null, null, dom("as_built", "ac0", "id")]);
+  // Una desviación no se edita en el formulario: el hallazgo queda en la ficha, con su nombre.
+  assert.deepEqual(at("as_built.desviaciones[DEV-1].componente_id"), [15, "as_built", M, null, null, dom("as_built", M, "baseline_ref")]);
+  assert.equal(locateField("as_built.desviaciones[DEV-1].componente_id", form)?.label, "desviaciones[DEV-1].componente_id");
+  assert.deepEqual(at("delivery_items[ENT-001].ref_ids"), [15, "delivery_items", "de0", null, "ref_ids", dom("delivery_items", "de0", "ref_ids")]);
+  assert.deepEqual(at("incidents[INC-001].mode_ids")?.slice(0, 5), [15, "incidents", "in0", null, "mode_ids"]);
+  assert.deepEqual(at("maintenance_tasks[MNT-001].node_ids")?.slice(0, 5), [15, "maintenance_tasks", "mt0", null, "node_ids"]);
+  assert.deepEqual(at("disposal_tasks.0.normativa")?.slice(0, 5), [15, "disposal_tasks", "dt0", null, "normativa"]);
+  assert.deepEqual(at("supplier_specs[SPEC-001].node_ids")?.slice(0, 5), [15, "supplier_specs", "sp0", null, "node_ids"]);
+  assert.deepEqual(at("supplier_specs[SPEC-001].cumplimiento"), [15, "supplier_specs", "sp0", null, null, dom("supplier_specs", "sp0", "id")]);
+  assert.deepEqual(at("supplier_specs"), [15, "supplier_specs", null, null, null, null]);
+  assert.deepEqual(at("delivery_items[NO]"), [15, "delivery_items", null, null, null, null]);
+  assert.deepEqual(at("integration_steps[INT-001].evidencia_esperada")?.slice(0, 5), [8, "integration_steps", "is0", null, "evidencia_esperada"]);
+  for (const c of ["lifecyclex", "supplier_specsx", "as_built_"]) assert.equal(locateField(c, form), null, c);
+  // Sin ficha ni ciclo en el formulario, el hallazgo sigue siendo del paso 15.
+  assert.deepEqual(
+    ["lifecycle.gates", "as_built.componentes[X].node_id"].map((c) => locateField(c, load(toySpec25()))?.step),
+    [15, 15],
+  );
+  const by = findingsByStep(
+    {
+      errors: [{ campo: "maintenance_tasks[MNT-001].node_ids", regla: "tarea_nodo_inexistente", mensaje: "" }],
+      warnings: [{ campo: "lifecycle.gates[G7].criterios[C1].regla", regla: "lifecycle_control_posterior_al_producto", mensaje: "" }],
+    },
+    form,
+  );
+  assert.deepEqual(by[LIFECYCLE_STEP], { errors: 1, warnings: 1 });
+  assert.deepEqual(by[REVIEW_STEP], { errors: 0, warnings: 0 });
+}
+
+// Diff: `lifecycle` y `as_built` llegan dentro de `general` y salen en su fila; las cinco listas, por id.
+{
+  const base = toySpec25();
+  const draft = toySpec26();
+  const ch = (campo: string) => ({ campo, antes: null, despues: "x", unidad: null });
+  const diff: SystemDiff = {
+    secciones: {
+      general: { cambios: [ch("/nombre"), ch("/lifecycle/gates/0/nombre"), ch("/as_built/baseline_ref"), ch("/as_built/notas"), ch("/mission/problema"), ch("/lifecycle"), ch("/lifecycle_x")] },
+      delivery_items: { added: ["ENT-001"], removed: [], modified: [] },
+      supplier_specs: { added: ["SPEC-001"], removed: [], modified: [] },
+      risks: { added: ["RSK-2"], removed: [], modified: [] },
+    },
+    resumen: { added: 3, removed: 0, modified: 7 },
+    sin_cambios: false,
+  };
+  const rows = diffRowsBySection(diff, base, draft);
+  const of = (s: string) => rows.find((r) => r.section === s)!;
+  assert.deepEqual(of("general").modified.map((m) => m.id), ["/nombre", "/lifecycle_x"]);
+  assert.deepEqual(of("mission").modified.map((m) => m.changes.length), [1]);
+  assert.deepEqual(of("lifecycle").modified.map((m) => [m.id, m.changes.map((c) => c.campo)]), [["lifecycle", ["/lifecycle/gates/0/nombre", "/lifecycle"]]]);
+  assert.deepEqual(of("as_built").modified.map((m) => [m.id, m.text, m.changes.length]), [["as_built", "toy@1.0.0", 2]]);
+  assert.deepEqual(of("delivery_items").added, [{ id: "ENT-001", text: "Manual" }]);
+  assert.deepEqual(of("supplier_specs").added, [{ id: "SPEC-001", text: "ACME · comp_a" }]);
+  assert.equal(changesByStep(rows)[LIFECYCLE_STEP], 4);
+  assert.equal(changesByStep(rows)[REVIEW_STEP], 1);
+  const vacio: SystemDiff = { secciones: {}, resumen: { added: 0, removed: 0, modified: 0 }, sin_cambios: true };
+  const secs11 = diffRowsBySection(vacio, toySpec11(), toySpec11()).map((r) => r.section);
+  assert.ok(FASE26.every((s) => !secs11.includes(s)));
+  assert.ok(FASE26.every((s) => diffRowsBySection(vacio, base, draft).some((r) => r.section === s)));
+}
+
+// `draftV8toV9`: un borrador `schema: 8` con las siete secciones en specExtras sube a 9 sin perder nada.
+{
+  const spec = toySpec26();
+  const f = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+  preFase26(f, spec);
+  const extras = f.specExtras as Record<string, unknown>;
+  extras.review_items = [{ id: "RID-1" }];
+  extras.change_requests = [{ id: "CR-1" }];
+  assert.ok(FASE26.every((k) => k in extras && !(k in f)));
+  const antes = JSON.stringify(f);
+  const up = draftV8toV9(f);
+  assert.equal(JSON.stringify(f), antes, "pura: no toca el borrador de entrada");
+  const upExtras = up.specExtras as Record<string, unknown>;
+  assert.ok(FASE26.every((k) => !(k in upExtras) && k in up));
+  assert.deepEqual([upExtras.review_items, upExtras.change_requests], [[{ id: "RID-1" }], [{ id: "CR-1" }]]);
+  delete extras.review_items;
+  delete extras.change_requests;
+  const m = parseDraft(JSON.stringify({ schema: 8, form: f }));
+  assert.deepEqual(m, load(spec));
+  assert.equal(canon(specFromForm(m!)), canon(spec));
+  assert.equal(bytes26(specFromForm(m!)), bytes26(spec), "el borrador 8 guarda los mismos bytes");
+  assert.equal(m!.integration_steps[0].values.evidencia_esperada, "Par de apriete  y foto", "sale de la fila original");
+  // Con `lifecycle` y `as_built` nulos, y sin ninguna de las siete.
+  const nulo = { ...spec, lifecycle: null, as_built: null } as SystemSpecJson;
+  const g = JSON.parse(JSON.stringify(load(nulo))) as Record<string, unknown>;
+  preFase26(g, nulo);
+  assert.equal(canon(specFromForm(parseDraft(JSON.stringify({ schema: 8, form: g }))!)), canon(nulo));
+  const h = JSON.parse(JSON.stringify(load(toySpec25()))) as Record<string, unknown>;
+  preFase26(h, toySpec25());
+  assert.equal(canon(specFromForm(parseDraft(JSON.stringify({ schema: 8, form: h }))!)), canon(toySpec25()));
+  // La cadena entera: un 7 y un 5 llegan al mismo sitio.
+  for (const [schema, pre] of [[7, preFase25], [6, preFase24], [5, preFase23]] as const) {
+    const x = JSON.parse(JSON.stringify(load(spec))) as Record<string, unknown>;
+    pre(x, spec);
+    assert.deepEqual(parseDraft(JSON.stringify({ schema, form: x })), load(spec), `schema ${schema}`);
+  }
+  // Un 9 cuyas secciones siguen además en `specExtras` (manipulado) no se vuelve a levantar de ahí.
+  const d = JSON.parse(serializeDraft(load(spec))) as { form: Record<string, unknown> };
+  (d.form.specExtras as Record<string, unknown>).delivery_items = [{ id: "ENT-X", titulo: "x" }];
+  assert.deepEqual(parseDraft(JSON.stringify(d))?.delivery_items, load(spec).delivery_items);
+}
+
+// Borrador 9 corrupto: `null` sin lanzar.
+{
+  const text = serializeDraft(load(toySpec26()));
+  const v9 = (edit: (f: Record<string, unknown>) => void): string => {
+    const x = JSON.parse(text) as { form: Record<string, unknown> };
+    edit(x.form);
+    return JSON.stringify(x);
+  };
+  const vals = (row: unknown) => (row as { values: Record<string, unknown> }).values;
+  const first = (f: Record<string, unknown>, k: string) => vals((f[k] as unknown[])[0]);
+  const gate0 = (f: Record<string, unknown>) => vals((vals(f.lifecycle).gates as unknown[])[0]);
+  const malos9: ((f: Record<string, unknown>) => void)[] = [
+    (f) => delete f.lifecycle,
+    (f) => delete f.as_built,
+    (f) => (f.lifecycle = []),
+    (f) => (f.as_built = "x"),
+    (f) => (vals(f.lifecycle).gates = {}),
+    (f) => (vals(f.lifecycle).etapas = [null]),
+    (f) => (gate0(f).criterios = "C1"),
+    (f) => (gate0(f).criterios = [{ key: "c", original: null, values: { texto: 3 } }]),
+    (f) => (gate0(f).margen_pct = 10),
+    (f) => (vals(f.as_built).componentes = [{ key: 1 }]),
+    (f) => delete f.delivery_items,
+    (f) => (first(f, "delivery_items").obligatorio = "sí"),
+    (f) => (first(f, "delivery_items").owner = null),
+    (f) => (first(f, "incidents").mode_ids = [1]),
+    (f) => (f.maintenance_tasks = {}),
+    (f) => (first(f, "disposal_tasks").node_ids = "comp_a"),
+    (f) => (f.supplier_specs = [null]),
+    (f) => (first(f, "integration_steps").evidencia_esperada = null),
+  ];
+  malos9.forEach((edit, i) => assert.equal(parseDraft(v9(edit)), null, `schema 9 malo ${i}`));
+  assert.ok(parseDraft(text));
+}
+
+// Bajo una orden, escribir la versión destino no es un cambio del borrador (D-531; UAT de la fase 26).
+{
+  const initial = load();
+  assert.equal(draftContentChanged(initial, initial), false);
+  assert.equal(draftContentChanged({ ...initial, version: "2.0.0" }, initial), false, "sólo cambia la versión");
+  const edited: SystemForm = { ...initial, general: { ...initial.general, nombre: "Otro nombre" } };
+  assert.equal(draftContentChanged(edited, initial), true);
+  assert.equal(draftContentChanged({ ...edited, version: "2.0.0" }, initial), true);
 }
 
 console.log("systems-form: OK");

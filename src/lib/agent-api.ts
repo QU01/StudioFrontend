@@ -1,4 +1,6 @@
 import { fetchWithAuth, getAccessToken, renewAccessToken } from "./auth";
+import { perfEvent } from "./perf"; // temporal (QUASAR_PERF)
+import { esperaReconexion, tokenCaducado } from "./chatResync";
 import type { PipelineTurnTarget } from "./pipeline/contracts";
 // Sólo tipos (se borra en compilación): el cliente de tareas importa `API_BASE`/`_detail` de
 // aquí, así que un import de valor en sentido contrario sería un ciclo en runtime.
@@ -429,6 +431,8 @@ export interface AgentEvent {
   task_id?: string | null; // task_notice · tool_confirmation (11-13): tarea de origen, si la hay
   auto_resume?: boolean; // task_notice: `auto_resume_on_task_done` del chat (D-210)
   turn_seq?: number; // posición del evento en su turno (descarta lo ya visto en `live_turn`)
+  ts?: number; // epoch (s) en que se publicó, en los eventos del hub de la sesión
+  resync?: boolean; // el servidor descartó eventos anteriores: hay que releer el chat
   // ── Additive 11-13/11-22 (tool_confirmation; opcionales — consumidores viejos los ignoran) ──
   created_at?: string; // ISO-8601 UTC: cuándo se pidió la confirmación
   expires_at?: string; // ISO-8601 UTC: cuándo caduca sin respuesta (D-187)
@@ -485,6 +489,8 @@ export interface SendMessageOptions {
    * backend lo valida contra el borrador antes de añadirlo al turno; nunca lleva índices.
    */
   cad_context?: Record<string, unknown> | null;
+  /** Notebook abierto (ADR 0023). Sólo dice cuál y qué celda: el código y las salidas los lee el backend. */
+  notebook_context?: { notebook_id: string; active_cell_id: string | null } | null;
 }
 
 export interface AgentWebSocket {
@@ -519,8 +525,29 @@ export function createAgentWebSocket(
 ): AgentWebSocket {
   let ws: WebSocket | null = null;
   let closed = false;
+  let intentos = 0;
+  // Chats que esta conexión ha tocado. El backend reenvía sólo los eventos de los chats vistos POR
+  // CONEXIÓN: al reconectar hay que volver a anunciarlos todos (los de otro chat también avisan de
+  // sus confirmaciones), o sus tareas y turnos automáticos dejan de llegar hasta reabrirlos.
+  const vistos = new Set<string>();
+
+  function reconectar(espera = esperaReconexion(intentos++)) {
+    setTimeout(connect, espera);
+  }
 
   function connect() {
+    if (closed) return;
+    // Con el token caducado (p. ej. tras suspender el equipo) el servidor corta antes de aceptar y
+    // el navegador sólo ve un 1006: se renueva ANTES de abrir.
+    const actual = getAccessToken();
+    if (actual && tokenCaducado(actual)) {
+      void renewAccessToken().then((renovado) => (renovado ? abrir() : reconectar(30_000)));
+      return;
+    }
+    abrir();
+  }
+
+  function abrir() {
     if (closed) return;
     // Handshake autenticado: el owner del chat sale SIEMPRE del JWT (authenticate_websocket), nunca
     // de un campo del mensaje. El token se lee en cada (re)conexión para usar el renovado.
@@ -530,6 +557,8 @@ export function createAgentWebSocket(
     );
 
     ws.onopen = () => {
+      intentos = 0;
+      for (const id of vistos) ws?.send(JSON.stringify({ type: "watch", session_id: id }));
       onStatus?.(true);
     };
 
@@ -538,6 +567,8 @@ export function createAgentWebSocket(
       if (closed) return;
       try {
         const event = JSON.parse(e.data) as AgentEvent;
+        perfEvent("agent", event);
+        if (event.type === "session_created" && event.id) vistos.add(event.id);
         onEvent(event);
       } catch {
         // ignore parse errors
@@ -550,11 +581,10 @@ export function createAgentWebSocket(
       if (e?.code === 4401) {
         // Token caducado: se intenta renovar el de la MISMA cuenta; si no se puede, se espera más
         // en vez de martillear el handshake cada segundo con un token que el servidor rechaza.
-        void renewAccessToken().then((renewed) => setTimeout(connect, renewed ? 1000 : 30000));
+        void renewAccessToken().then((renewed) => reconectar(renewed ? 1000 : 30_000));
         return;
       }
-      // Single reconnect attempt after 1s
-      setTimeout(connect, 1000);
+      reconectar();
     };
 
     ws.onerror = () => {
@@ -577,12 +607,16 @@ export function createAgentWebSocket(
         content: message,
         history: serializedHistory,
       };
-      if (opts?.session_id !== undefined) message_.session_id = opts.session_id;
+      if (opts?.session_id !== undefined) {
+        message_.session_id = opts.session_id;
+        vistos.add(opts.session_id);
+      }
       if (opts?.attachment_ids !== undefined && opts.attachment_ids.length > 0) {
         message_.attachment_ids = opts.attachment_ids;
       }
       if (opts?.attachments_mode === "text") message_.attachments_mode = "text";
       if (opts?.cad_context && typeof opts.cad_context === "object") message_.cad_context = opts.cad_context;
+      if (opts?.notebook_context) message_.notebook_context = opts.notebook_context;
       // Lista permitida: sólo estos dos campos del binding viajan, y nunca owner ni origen.
       if (typeof opts?.client_message_id === "string") message_.client_message_id = opts.client_message_id;
       if (opts?.pipeline_target !== undefined) {
@@ -618,7 +652,10 @@ export function createAgentWebSocket(
       // `session_id` ídem (Fase 05.1): sin él el resume reanuda en la sesión equivocada.
       const message: Record<string, unknown> = { type: "confirmation", id, approved };
       if (payload !== undefined) message.payload = payload;
-      if (sessionId !== undefined) message.session_id = sessionId;
+      if (sessionId !== undefined) {
+        message.session_id = sessionId;
+        vistos.add(sessionId);
+      }
       const body = JSON.stringify(message);
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(body);
@@ -639,7 +676,8 @@ export function createAgentWebSocket(
       }
     },
     sendWatch(sessionId: string) {
-      // Sin socket abierto no hace falta: el siguiente mensaje del chat ya lo da por visto.
+      // Sin socket abierto queda apuntado y se anuncia al abrir.
+      vistos.add(sessionId);
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "watch", session_id: sessionId }));
       }

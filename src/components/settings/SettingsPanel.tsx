@@ -31,11 +31,12 @@ const GEMINI_MODELS = [
   { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro (potente)" },
 ];
 
-// Claude Code (ADR 0007) acepta alias: la suscripción decide a qué versión apunta cada uno.
+// Claude Code (ADR 0007) acepta alias (la suscripción decide a qué versión apunta cada uno) e IDs fijados.
 const CLAUDE_CODE_MODELS = [
   { id: "default", label: "Por defecto de tu plan" },
   { id: "sonnet", label: "Sonnet (equilibrado)" },
   { id: "opus", label: "Opus (máxima capacidad)" },
+  { id: "claude-opus-5-6", label: "Opus 5.6 (ID fijado)" },
   { id: "haiku", label: "Haiku (rápido)" },
 ];
 
@@ -450,8 +451,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     if (provider === "codex" && GEMINI_MODELS.some((m) => m.id === modelId)) {
       setModelId("");
     }
-    // Claude Code sólo acepta alias (default/sonnet/opus/haiku): cualquier otro id se
-    // normaliza al de tu plan.
+    // Un id que no está en la lista de Claude Code se normaliza al de tu plan.
     if (provider === "claude_code" && !CLAUDE_CODE_MODELS.some((m) => m.id === modelId)) {
       setModelId("default");
     }

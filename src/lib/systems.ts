@@ -38,6 +38,11 @@ import type {
   ExternalSignatureConfirm,
   ExternalSignatureGroupPreview,
   ExternalSignaturesResponse,
+  ExplorationDetail,
+  ExplorationLaunchRequest,
+  ExplorationPlan,
+  ExplorationRequest,
+  ExplorationStatus,
   Finding,
   HookIoResponse,
   ImpactPreflight,
@@ -83,6 +88,29 @@ import type {
   WaiverEntry,
   WorkPackagesView,
   WorkPackageState,
+  // Fase 26
+  AsBuiltComparisonResponse,
+  AsBuiltDeviationEntry,
+  AsBuiltDeviationState,
+  AsBuiltMeasurementEntry,
+  AsBuiltResolutionEntry,
+  AsBuiltUnitEntry,
+  AsBuiltViewResponse,
+  DeliveryItemState,
+  GateCriteriaResponse,
+  GateCriterionConfirmation,
+  GateCriterionRevocation,
+  IncidentSeverity,
+  IncidentState,
+  LifecycleControlMeta,
+  LifecycleEvidenceInput,
+  OperationsViewResponse,
+  SupplierDeclarationState,
+  SupplierLedgerEntry,
+  SupplierRevisionView,
+  SupplierScopePreview,
+  SupplierSpecsViewResponse,
+  SupplierVerdictState,
 } from "./systemsTypes";
 import type { VerdictSummary } from "./systemsModel";
 
@@ -834,6 +862,82 @@ export function verifyMultipointCampaign(
   multipointId: string,
 ): Promise<MultipointActionResult<Record<string, unknown>>> {
   return multipointAction<Record<string, unknown>>(`${multipointUrl(name, version, multipointId)}/verify`);
+}
+
+// ── Exploraciones (MD-4) ─────────────────────────────────────────────────────
+
+function explorationUrl(name: string, version: string, id?: string): string {
+  const base = `${versionUrl(name, version)}/explorations`;
+  return id === undefined ? base : `${base}/${encodeURIComponent(id)}`;
+}
+
+export type PlanExplorationResult =
+  | { ok: true; plan: ExplorationPlan }
+  | { validationErrors: Finding[]; warnings: Finding[] }
+  | { conflict: Finding };
+
+/** Plan de la exploración: no lanza ni gasta nada. Uno no lanzable llega con 200 y sus `errores`. */
+export async function planExploration(
+  name: string,
+  version: string,
+  req: ExplorationRequest,
+): Promise<PlanExplorationResult> {
+  const res = await postJson(`${explorationUrl(name, version)}/plan`, req);
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, plan: (await res.json()) as ExplorationPlan };
+}
+
+export type LaunchExplorationResult =
+  | { ok: true; status: ExplorationStatus }
+  | { conflict: Finding }
+  | { validationErrors: Finding[]; warnings: Finding[] };
+
+/** Lanza (202) el plan aprobado; un hash obsoleto o una deriva sin aceptar dan 409. */
+export async function launchExploration(
+  name: string,
+  version: string,
+  req: ExplorationLaunchRequest,
+): Promise<LaunchExplorationResult> {
+  const res = await postJson(explorationUrl(name, version), req);
+  if (res.status === 409) return { conflict: firstFinding(await readDetail(res), 409) };
+  if (res.status === 422) {
+    const d = await readDetail(res);
+    return { validationErrors: d.errors, warnings: d.warnings };
+  }
+  if (!res.ok) throw await apiError(res);
+  return { ok: true, status: (await res.json()) as ExplorationStatus };
+}
+
+/** Exploraciones de la baseline, la más reciente primero. Tolerante: `null`. */
+export async function listExplorations(name: string, version: string): Promise<ExplorationStatus[] | null> {
+  const body = await getJson<{ explorations?: ExplorationStatus[] }>(explorationUrl(name, version));
+  if (!body) return null;
+  return Array.isArray(body.explorations) ? body.explorations : [];
+}
+
+/** Estado, plan, evaluaciones y bundle, discriminando el fallo como el monitor (WR-01). */
+export function getExploration(name: string, version: string, id: string): Promise<MonitorRead<ExplorationDetail>> {
+  return readJson<ExplorationDetail>(explorationUrl(name, version, id));
+}
+
+/** Informe en Markdown; sólo existe con el bundle sellado. */
+export function getExplorationReport(name: string, version: string, id: string): Promise<MonitorRead<{ markdown: string }>> {
+  return readJson<{ markdown: string }>(`${explorationUrl(name, version, id)}/report`);
+}
+
+/** Parada cooperativa: la respuesta puede seguir `en_marcha` hasta que el punto en curso se corta. */
+export function cancelExploration(name: string, version: string, id: string): Promise<MultipointActionResult<ExplorationStatus>> {
+  return multipointAction<ExplorationStatus>(`${explorationUrl(name, version, id)}/cancel`);
+}
+
+/** Sigue una interrumpida o cancelada con lo que quede de su presupuesto. */
+export function resumeExploration(name: string, version: string, id: string): Promise<MultipointActionResult<ExplorationStatus>> {
+  return multipointAction<ExplorationStatus>(`${explorationUrl(name, version, id)}/resume`);
 }
 
 // ── Veredicto ────────────────────────────────────────────────────────────────
@@ -1727,6 +1831,692 @@ export function getMeasures(name: string, version: string, inferir = false): Pro
 /** Seguimiento de `name@version` (`GET /tracking`, D-510): RID, paquetes, tendencias y sus avisos. */
 export function getTracking(name: string, version: string, inferir = false): Promise<TrackingView | null> {
   return getJson<TrackingView>(`${versionUrl(name, version)}/tracking${inferir ? "?inferir=true" : ""}`);
+}
+
+// ── Ciclo de vida posterior al producto y acuerdos (fase 26, SYS-69..SYS-72) ─────────────────────
+//
+// Las rutas de criterios de gate (26-16) ya existen. Las de as-built, operación y proveedores son las fijadas
+// en 26-07: donde ese contrato no nombra un campo del cuerpo se usa el del argumento del servicio («supuesto»).
+//
+// - Las lecturas lanzan `SystemsApiError` con la regla del servidor en vez de devolver `null`: un registro
+//   alterado (409 `registro_alterado`) no se puede confundir con «no hay nada» ni con un fallo de red.
+// - Las escrituras devuelven `HumanWriteResult`; 404 y 413 (`evidencia_demasiado_grande`) lanzan
+//   `SystemsApiError`, como en el resto del cliente. Hay que mirar la regla (`code`), no el estado HTTP:
+//   `evidencia_inexistente` es 404 en as-built y 422 en los demás.
+// - Ninguna petición lleva autor: sale del JWT (D-301). Un responsable vacío va como `null`, nunca como "".
+
+/** `${BASE}/{name}/{segmento}/…` con todos los segmentos escapados. */
+function systemUrl(name: string, ...segments: (string | number)[]): string {
+  return [BASE, ...[name, ...segments].map((s) => encodeURIComponent(String(s)))].join("/");
+}
+
+/** `?a=b&…` sólo con los filtros que traen valor. */
+function queryOf(params: Record<string, string | null | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
+async function readOrThrow<T>(url: string): Promise<T> {
+  const res = await fetchWithAuth(url);
+  if (!res.ok) throw await apiError(res);
+  return (await res.json()) as T;
+}
+
+function patchJson(url: string, body: unknown): Promise<Response> {
+  return fetchWithAuth(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** El texto sin espacios en los extremos, o `null` si no queda nada. */
+function textOrNull(value: string | null | undefined): string | null {
+  return value?.trim() || null;
+}
+
+/**
+ * Formulario de un acto con evidencia. Un campo nulo o en blanco no se manda; una lista va como un campo repetido
+ * por elemento (supuesto 26-07: el router aún no tiene ningún formulario con listas).
+ */
+function evidenceForm(
+  fields: Record<string, string | number | boolean | readonly string[] | null | undefined>,
+  evidence: LifecycleEvidenceInput,
+): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === null || value === undefined) continue;
+    if (typeof value === "object") for (const item of value) form.append(key, item);
+    else if (typeof value !== "string") form.append(key, String(value));
+    else if (value.trim()) form.append(key, value.trim());
+  }
+  if (evidence.evidencia_tipo) form.append("evidencia_tipo", evidence.evidencia_tipo);
+  const ref = textOrNull(evidence.evidencia_ref);
+  if (ref) form.append("evidencia_ref", ref);
+  if (evidence.fichero) form.append("fichero", evidence.fichero, evidence.fichero.name);
+  return form;
+}
+
+/** Guarda una descarga autenticada como fichero, sin interpretarla. `false` si no se pudo. */
+async function saveBlob(url: string, filename: string): Promise<boolean> {
+  try {
+    const res = await fetchWithAuth(url);
+    if (!res.ok) return false;
+    const objectUrl = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = filename.replace(/[^\w.@-]+/g, "_");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objectUrl);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Criterios de gate (SYS-69).
+
+/** Controles automáticos que puede nombrar un criterio (D-537); lectura tolerante: `null` si falla. */
+export async function getLifecycleControls(): Promise<LifecycleControlMeta[] | null> {
+  const body = await getJson<{ controls?: LifecycleControlMeta[] }>(`${BASE}/lifecycle/controls`);
+  return Array.isArray(body?.controls) ? body.controls : null;
+}
+
+/**
+ * Etapas, gates y criterios evaluados de `name@version`, con sus confirmaciones y su historial (D-536..D-539).
+ * `campaignId` tiene que ser el mismo que el de `/verdict`, o el panel y el rail pueden no coincidir. Cuesta
+ * lo mismo que un veredicto.
+ */
+export function getGateCriteria(
+  name: string,
+  version: string,
+  campaignId: string | null = null,
+): Promise<GateCriteriaResponse> {
+  return readOrThrow(`${systemUrl(name, version, "gate-criteria")}${queryOf({ campaign_id: campaignId })}`);
+}
+
+/**
+ * Una persona confirma un criterio con evidencia (D-537). 409 `criterio_ya_confirmado`, `baseline_retirada`;
+ * 422 `criterio_sin_evidencia`, `criterio_automatico`, `evidencia_ambigua`, `evidencia_inexistente`,
+ * `riesgo_aceptado_no_es_evidencia`, `nota_demasiado_larga`.
+ */
+export async function confirmGateCriterion(
+  name: string,
+  version: string,
+  gateId: string,
+  criterionId: string,
+  fields: LifecycleEvidenceInput & { nota?: string | null },
+): Promise<HumanWriteResult<GateCriterionConfirmation>> {
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, version, "gate-criteria", gateId, criterionId, "confirm"), {
+      method: "POST",
+      body: evidenceForm({ nota: fields.nota }, fields),
+    }),
+  );
+}
+
+/** Revoca la confirmación vigente de un criterio. 409 `sin_confirmacion_vigente`; 422 `revocacion_sin_motivo`. */
+export async function revokeGateCriterion(
+  name: string,
+  version: string,
+  gateId: string,
+  criterionId: string,
+  motivo: string,
+): Promise<HumanWriteResult<GateCriterionRevocation>> {
+  return humanWrite(await postJson(systemUrl(name, version, "gate-criteria", gateId, criterionId, "revoke"), { motivo }));
+}
+
+// Configuración as-built (SYS-70).
+
+/**
+ * Unidades construidas con sus mediciones y desviaciones. La comparación sólo viene si se pide `unitId` o
+ * `compareVersion` (D-540): sin ellos `referencia_original` es `null`.
+ */
+export function getAsBuilt(
+  name: string,
+  opts: { unitId?: string | null; compareVersion?: string | null } = {},
+): Promise<AsBuiltViewResponse> {
+  const query = queryOf({ unit_id: opts.unitId, compare_version: opts.compareVersion });
+  return readOrThrow(`${systemUrl(name, "as-built")}${query}`);
+}
+
+/** Da de alta una unidad contra la baseline aprobada que la autoriza. 409 `baseline_no_aprobada`, `unidad_duplicada`. */
+export async function registerAsBuiltUnit(
+  name: string,
+  body: {
+    unit_id: string;
+    node_id: string;
+    baseline_version: string;
+    numero_serie?: string | null;
+    lote?: string | null;
+    /** `AAAA-MM-DD`; sin ella, la de ahora. */
+    fecha?: string | null;
+    nota?: string | null;
+  },
+): Promise<HumanWriteResult<AsBuiltUnitEntry>> {
+  // Supuesto 26-07: los argumentos de `as_built.register_unit`.
+  return humanWrite(
+    await postJson(systemUrl(name, "as-built", "units"), {
+      unit_id: body.unit_id,
+      node_id: body.node_id,
+      baseline_version: body.baseline_version,
+      numero_serie: textOrNull(body.numero_serie),
+      lote: textOrNull(body.lote),
+      fecha: textOrNull(body.fecha),
+      nota: textOrNull(body.nota),
+    }),
+  );
+}
+
+/** Compara una unidad con la baseline que la autorizó y, si se pide, con otra al lado (D-540). */
+export function compareAsBuiltUnit(
+  name: string,
+  unitId: string,
+  compareVersion: string | null = null,
+): Promise<AsBuiltComparisonResponse> {
+  const query = queryOf({ compare_version: compareVersion });
+  return readOrThrow(`${systemUrl(name, "as-built", "units", unitId, "compare")}${query}`);
+}
+
+/** Registra una medición con su evidencia. 422 `sin_evidencia`, `unidad_invalida`, `valor_no_finito`. */
+export async function recordAsBuiltMeasurement(
+  name: string,
+  unitId: string,
+  fields: LifecycleEvidenceInput & {
+    nombre: string;
+    valor: number;
+    unidad: string;
+    descripcion?: string | null;
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<AsBuiltMeasurementEntry>> {
+  // Supuesto 26-07: los argumentos de `as_built.record_measurement`.
+  const { nombre, valor, unidad, descripcion, fecha } = fields;
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, "as-built", "units", unitId, "measurements"), {
+      method: "POST",
+      body: evidenceForm({ nombre, valor, unidad, descripcion, fecha }, fields),
+    }),
+  );
+}
+
+/** Registra una desviación de una unidad; la evidencia es opcional al abrirla. 409 `desviacion_duplicada`. */
+export async function logAsBuiltDeviation(
+  name: string,
+  unitId: string,
+  fields: LifecycleEvidenceInput & {
+    deviation_id: string;
+    campo: string;
+    esperado: string | number;
+    real: string | number;
+    justificacion?: string | null;
+    ref_ids?: readonly string[];
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<AsBuiltDeviationEntry>> {
+  // Supuesto 26-07: los argumentos de `as_built.log_deviation`.
+  const { deviation_id, campo, esperado, real, justificacion, ref_ids, fecha } = fields;
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, "as-built", "units", unitId, "deviations"), {
+      method: "POST",
+      body: evidenceForm({ deviation_id, campo, esperado, real, justificacion, ref_ids, fecha }, fields),
+    }),
+  );
+}
+
+/**
+ * Resuelve una desviación con justificación y evidencia. Si cambia el diseño aprobado (`requiere_cambio_diseno`)
+ * hace falta `cr_id`: si esa solicitud de cambio ya existe se enlaza y, si no, se registra con `cr_titulo`
+ * (D-541). 409 `desviacion_ya_resuelta`, `solicitud_duplicada`; 422 `resolucion_requiere_ecr`,
+ * `resolucion_sin_justificacion`, `sin_evidencia`.
+ */
+export async function resolveAsBuiltDeviation(
+  name: string,
+  deviationId: string,
+  fields: LifecycleEvidenceInput & {
+    estado: Exclude<AsBuiltDeviationState, "abierta">;
+    justificacion: string;
+    requiere_cambio_diseno?: boolean;
+    cr_id?: string | null;
+    cr_titulo?: string | null;
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<AsBuiltResolutionEntry>> {
+  // Supuesto 26-07: los argumentos de `as_built.resolve_deviation`.
+  const { estado, justificacion, requiere_cambio_diseno = false, fecha } = fields;
+  // El servidor rechaza una solicitud citada en una resolución que no cambia el diseño.
+  const { cr_id, cr_titulo } = requiere_cambio_diseno ? fields : { cr_id: null, cr_titulo: null };
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, "as-built", "deviations", deviationId, "resolve"), {
+      method: "POST",
+      body: evidenceForm({ estado, justificacion, requiere_cambio_diseno, cr_id, cr_titulo, fecha }, fields),
+    }),
+  );
+}
+
+// Entrega, incidencias, mantenimiento y retiro (SYS-71).
+
+/** Entregas, incidencias, mantenimiento y retiro; con `unitId`, lo de esa unidad y lo que no es de ninguna. */
+export function getOperations(name: string, unitId: string | null = null): Promise<OperationsViewResponse> {
+  return readOrThrow(`${systemUrl(name, "operations")}${queryOf({ unit_id: unitId })}`);
+}
+
+/** Punto que una persona añade a la lista de una unidad, además de los de su baseline. */
+export interface DeliveryExtraItem {
+  id: string;
+  titulo: string;
+  obligatorio?: boolean;
+  ref_ids?: string[];
+  descripcion?: string;
+  owner?: string | null;
+}
+
+/** Inicia la lista de entrega de una unidad (D-542); una que quedó sin puntos admite otra alta. 409 `entrega_ya_inicializada`, `entrega_item_duplicado`. */
+export async function initDeliveryChecklist(
+  name: string,
+  unitId: string,
+  extraItems: readonly DeliveryExtraItem[] = [],
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const extra_items = extraItems.map((item) => ({ ...item, owner: textOrNull(item.owner) }));
+  return humanWrite(await postJson(systemUrl(name, "deliveries", unitId, "init"), { extra_items }));
+}
+
+/** Confirma un punto con responsable y evidencia. 409 `entrega_ya_cerrada`; 422 `entrega_sin_responsable`, `sin_evidencia`. */
+export async function confirmDeliveryItem(
+  name: string,
+  unitId: string,
+  itemId: string,
+  fields: LifecycleEvidenceInput & {
+    responsable: string;
+    estado?: Exclude<DeliveryItemState, "pendiente">;
+    nota?: string | null;
+  },
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const { responsable, estado = "cumplido", nota } = fields;
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, "deliveries", unitId, "items", itemId, "confirm"), {
+      method: "POST",
+      body: evidenceForm({ responsable, estado, nota }, fields),
+    }),
+  );
+}
+
+/**
+ * Cierra la lista de entrega; los puntos opcionales abiertos se quedan como estaban (D-542). 409
+ * `entrega_ya_cerrada`; 422 `entrega_sin_items`, `entrega_obligatorios_pendientes`.
+ */
+export async function closeDeliveryChecklist(
+  name: string,
+  unitId: string,
+  nota: string | null = null,
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  return humanWrite(await postJson(systemUrl(name, "deliveries", unitId, "close"), { nota: textOrNull(nota) }));
+}
+
+/**
+ * Abre una incidencia; los modos y los requisitos pueden faltar (D-543). 409 `incidencia_duplicada`; 422
+ * `incidencia_invalida` (severidad), `nodo_inexistente`, `modo_inexistente`, `requisito_inexistente`.
+ */
+export async function openOperationalIncident(
+  name: string,
+  body: {
+    incident_id: string;
+    titulo: string;
+    descripcion?: string | null;
+    severidad: IncidentSeverity;
+    unit_id?: string | null;
+    node_ids?: readonly string[];
+    mode_ids?: readonly string[];
+    requirement_ids?: readonly string[];
+    ref_ids?: readonly string[];
+    responsable?: string | null;
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  // Supuesto 26-07: los argumentos de `operations.open_incident`.
+  return humanWrite(
+    await postJson(systemUrl(name, "incidents"), {
+      incident_id: body.incident_id,
+      titulo: body.titulo,
+      descripcion: textOrNull(body.descripcion),
+      severidad: body.severidad,
+      unit_id: textOrNull(body.unit_id),
+      node_ids: body.node_ids ?? [],
+      mode_ids: body.mode_ids ?? [],
+      requirement_ids: body.requirement_ids ?? [],
+      ref_ids: body.ref_ids ?? [],
+      responsable: textOrNull(body.responsable),
+      fecha: textOrNull(body.fecha),
+    }),
+  );
+}
+
+/**
+ * Cambia una incidencia abierta: sólo viajan los campos que se pasan, y los modos y requisitos se suman a los que
+ * tenía. Cerrarla va por `closeOperationalIncident` (D-543). 409 `incidencia_ya_cerrada`,
+ * `incidencia_transicion_invalida`.
+ */
+export async function updateOperationalIncident(
+  name: string,
+  incidentId: string,
+  body: {
+    estado?: Exclude<IncidentState, "cerrado">;
+    mode_ids?: readonly string[];
+    requirement_ids?: readonly string[];
+    responsable?: string | null;
+    nota?: string | null;
+  },
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  // Supuesto 26-07: los argumentos de `operations.update_incident`.
+  const payload: Record<string, unknown> = {};
+  if (body.estado) payload.estado = body.estado;
+  if (body.mode_ids) payload.mode_ids = body.mode_ids;
+  if (body.requirement_ids) payload.requirement_ids = body.requirement_ids;
+  if (body.responsable !== undefined) payload.responsable = textOrNull(body.responsable);
+  if (body.nota !== undefined) payload.nota = textOrNull(body.nota);
+  return humanWrite(await patchJson(systemUrl(name, "incidents", incidentId), payload));
+}
+
+/**
+ * Cierra una incidencia con responsable, acción y evidencia, y con sus modos y requisitos o el motivo por el que
+ * no aplican (D-543). 409 `incidencia_ya_cerrada`; 422 `incidencia_sin_modos`, `incidencia_sin_requisitos`,
+ * `cierre_sin_responsable`, `cierre_sin_accion`, `cierre_sin_evidencia`.
+ */
+export async function closeOperationalIncident(
+  name: string,
+  incidentId: string,
+  fields: LifecycleEvidenceInput & {
+    responsable: string;
+    accion_realizada: string;
+    mode_ids?: readonly string[];
+    requirement_ids?: readonly string[];
+    justificacion_sin_modos?: string | null;
+    justificacion_sin_requisitos?: string | null;
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  // Supuesto 26-07: los argumentos de `operations.close_incident`.
+  const {
+    responsable,
+    accion_realizada,
+    mode_ids,
+    requirement_ids,
+    justificacion_sin_modos,
+    justificacion_sin_requisitos,
+    fecha,
+  } = fields;
+  const datos = {
+    responsable,
+    accion_realizada,
+    mode_ids,
+    requirement_ids,
+    justificacion_sin_modos,
+    justificacion_sin_requisitos,
+    fecha,
+  };
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, "incidents", incidentId, "close"), {
+      method: "POST",
+      body: evidenceForm(datos, fields),
+    }),
+  );
+}
+
+/** Alta de una tarea; necesita al menos un componente del árbol (`tarea_sin_componente`, D-543). */
+export interface LifecycleTaskInput {
+  task_id: string;
+  nombre: string;
+  node_ids: readonly string[];
+  unit_id?: string | null;
+  descripcion?: string | null;
+  responsable?: string | null;
+}
+
+/** Cambio de una tarea abierta: sólo viajan los campos que se pasan. */
+export interface LifecycleTaskUpdate {
+  /** Darla por hecha va por su cierre, con evidencia. */
+  estado?: "en_curso" | "bloqueado";
+  responsable?: string | null;
+  nota?: string | null;
+}
+
+/** Cierre de una tarea: responsable, acción realizada y evidencia. */
+export type LifecycleTaskClosure = LifecycleEvidenceInput & {
+  responsable: string;
+  accion_realizada: string;
+  fecha?: string | null;
+};
+
+type TaskKind = "maintenance" | "disposal";
+
+// Supuesto 26-07 en las tres: los argumentos de `operations.register_task`, `update_task` y `close_task`.
+async function registerTask(
+  name: string,
+  kind: TaskKind,
+  body: LifecycleTaskInput,
+  propio: Record<string, string | null>,
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  return humanWrite(
+    await postJson(systemUrl(name, kind), {
+      task_id: body.task_id,
+      nombre: body.nombre,
+      node_ids: body.node_ids,
+      unit_id: textOrNull(body.unit_id),
+      descripcion: textOrNull(body.descripcion),
+      responsable: textOrNull(body.responsable),
+      ...propio,
+    }),
+  );
+}
+
+async function updateTask(
+  name: string,
+  kind: TaskKind,
+  taskId: string,
+  body: LifecycleTaskUpdate,
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const payload: Record<string, unknown> = {};
+  if (body.estado) payload.estado = body.estado;
+  if (body.responsable !== undefined) payload.responsable = textOrNull(body.responsable);
+  if (body.nota !== undefined) payload.nota = textOrNull(body.nota);
+  return humanWrite(await patchJson(systemUrl(name, kind, taskId), payload));
+}
+
+async function closeTask(
+  name: string,
+  kind: TaskKind,
+  taskId: string,
+  fields: LifecycleTaskClosure,
+): Promise<HumanWriteResult<SystemLedgerEntry>> {
+  const { responsable, accion_realizada, fecha } = fields;
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, kind, taskId, "close"), {
+      method: "POST",
+      body: evidenceForm({ responsable, accion_realizada, fecha }, fields),
+    }),
+  );
+}
+
+/** Registra una tarea de mantenimiento. 409 `tarea_duplicada`; 422 `tarea_sin_componente`, `tarea_nodo_inexistente`. */
+export function registerMaintenanceTask(name: string, body: LifecycleTaskInput & { intervalo?: string | null }) {
+  return registerTask(name, "maintenance", body, { intervalo: textOrNull(body.intervalo) });
+}
+
+/** Cambia el estado, el responsable o la nota de una tarea de mantenimiento abierta. 409 `tarea_ya_cerrada`. */
+export function updateMaintenanceTask(name: string, taskId: string, body: LifecycleTaskUpdate) {
+  return updateTask(name, "maintenance", taskId, body);
+}
+
+/** Cierra una tarea de mantenimiento. 422 `cierre_sin_responsable`, `cierre_sin_accion`, `cierre_sin_evidencia`. */
+export function closeMaintenanceTask(name: string, taskId: string, fields: LifecycleTaskClosure) {
+  return closeTask(name, "maintenance", taskId, fields);
+}
+
+/** Registra una tarea de retiro; mismas reglas que una de mantenimiento. */
+export function registerDisposalTask(name: string, body: LifecycleTaskInput & { normativa?: string | null }) {
+  return registerTask(name, "disposal", body, { normativa: textOrNull(body.normativa) });
+}
+
+/** Cambia el estado, el responsable o la nota de una tarea de retiro abierta. 409 `tarea_ya_cerrada`. */
+export function updateDisposalTask(name: string, taskId: string, body: LifecycleTaskUpdate) {
+  return updateTask(name, "disposal", taskId, body);
+}
+
+/** Cierra una tarea de retiro; mismas reglas que una de mantenimiento. */
+export function closeDisposalTask(name: string, taskId: string, fields: LifecycleTaskClosure) {
+  return closeTask(name, "disposal", taskId, fields);
+}
+
+// Especificaciones a proveedor (SYS-72).
+
+/** Especificaciones emitidas y sus brechas; los filtros acotan también el `resumen`. */
+export function getSupplierSpecs(
+  name: string,
+  filters: { specId?: string | null; nodeId?: string | null } = {},
+): Promise<SupplierSpecsViewResponse> {
+  const query = queryOf({ spec_id: filters.specId, node_id: filters.nodeId });
+  return readOrThrow(`${systemUrl(name, "supplier-specs")}${query}`);
+}
+
+/**
+ * Alcance de una hoja antes de emitir: requisitos asignados y derivados e interfaces, cada uno con su fuente
+ * (D-544). 404 `baseline_inexistente`; 422 `especificacion_nodo_no_hoja`, `asignacion_no_disponible`,
+ * `asignacion_ambigua`.
+ */
+export function previewSupplierLeafScope(name: string, version: string, nodeId: string): Promise<SupplierScopePreview> {
+  return readOrThrow(systemUrl(name, version, "supplier-specs", "preview", nodeId));
+}
+
+/**
+ * Emite una revisión inmutable de `specId` y devuelve su vista (D-546). Sin `selected_item_keys` entra todo el
+ * alcance. 409 `revision_sin_cambios`, `revision_concurrente`, `especificacion_de_otro_nodo`,
+ * `especificacion_de_otro_proveedor`; 422 `especificacion_sin_alcance`, `item_fuera_de_alcance`.
+ */
+export async function emitSupplierSpecRevision(
+  name: string,
+  specId: string,
+  body: {
+    node_id: string;
+    version: string;
+    proveedor: string;
+    selected_item_keys?: readonly string[] | null;
+    descripcion?: string;
+    nota?: string;
+  },
+): Promise<HumanWriteResult<SupplierRevisionView>> {
+  // Supuesto 26-07: los argumentos de `supplier_specs.emit_revision`.
+  return humanWrite(
+    await postJson(systemUrl(name, "supplier-specs", specId, "emit"), {
+      node_id: body.node_id,
+      version: body.version,
+      proveedor: body.proveedor,
+      selected_item_keys: body.selected_item_keys ?? null,
+      descripcion: body.descripcion ?? "",
+      nota: body.nota ?? "",
+    }),
+  );
+}
+
+/** Una revisión emitida con su matriz; una anterior se lee como se quedó (D-546). */
+export function getSupplierSpecRevision(name: string, specId: string, revision: number): Promise<SupplierRevisionView> {
+  return readOrThrow(systemUrl(name, "supplier-specs", specId, "revisions", revision));
+}
+
+/** Registra lo que declara el proveedor de una fila; no toca el dictamen interno (D-545). 409 `revision_superada`. */
+export async function recordSupplierDeclaration(
+  name: string,
+  specId: string,
+  revision: number,
+  body: {
+    item_key: string;
+    estado: SupplierDeclarationState;
+    comentario?: string;
+    referencia_documento?: string;
+    /** Fecha de la respuesta (ISO 8601); sin ella, la del registro. */
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<SupplierLedgerEntry>> {
+  // Supuesto 26-07: los argumentos de `supplier_specs.record_supplier_declaration`.
+  return humanWrite(
+    await postJson(systemUrl(name, "supplier-specs", specId, "revisions", revision, "declarations"), {
+      item_key: body.item_key,
+      estado: body.estado,
+      comentario: body.comentario ?? "",
+      referencia_documento: body.referencia_documento ?? "",
+      fecha: textOrNull(body.fecha),
+    }),
+  );
+}
+
+/**
+ * Registra el dictamen interno de una fila; sólo `pendiente` va sin evidencia (D-545). 409 `revision_superada`;
+ * 422 `dictamen_sin_evidencia`, `evidencia_ambigua`, `riesgo_aceptado_no_es_evidencia`.
+ */
+export async function recordSupplierInternalVerdict(
+  name: string,
+  specId: string,
+  revision: number,
+  fields: LifecycleEvidenceInput & {
+    item_key: string;
+    estado: SupplierVerdictState;
+    nota?: string | null;
+    fecha?: string | null;
+  },
+): Promise<HumanWriteResult<SupplierLedgerEntry>> {
+  // Supuesto 26-07: los argumentos de `supplier_specs.record_internal_verdict`.
+  const { item_key, estado, nota, fecha } = fields;
+  return humanWrite(
+    await fetchWithAuth(systemUrl(name, "supplier-specs", specId, "revisions", revision, "verdicts"), {
+      method: "POST",
+      body: evidenceForm({ item_key, estado, nota, fecha }, fields),
+    }),
+  );
+}
+
+/** Descarga en PDF la revisión emitida de una especificación (D-547). */
+export function downloadSupplierSpecPdf(name: string, specId: string, revision: number): Promise<boolean> {
+  return saveBlob(
+    systemUrl(name, "supplier-specs", specId, "revisions", revision, "pdf"),
+    `${name}_${specId}_rev${revision}.pdf`,
+  );
+}
+
+/** Descarga en CSV la matriz de cumplimiento de una revisión (D-547). */
+export function downloadSupplierMatrixCsv(name: string, specId: string, revision: number): Promise<boolean> {
+  return saveBlob(
+    systemUrl(name, "supplier-specs", specId, "revisions", revision, "csv"),
+    `${name}_${specId}_rev${revision}.csv`,
+  );
+}
+
+/** Registro del que se descarga un fichero de evidencia. */
+export type LifecycleEvidenceArea =
+  | "as-built"
+  | "deliveries"
+  | "incidents"
+  | "maintenance"
+  | "disposal"
+  | "supplier-specs"
+  | "gate-criteria";
+
+/**
+ * Descarga el fichero `sha256` de un registro (`…/blobs/{sha256}`). `version` sólo hace falta en `gate-criteria`,
+ * que es de una baseline. Sólo vale para una evidencia `fichero`: una referencia vive en otro registro. El
+ * nombre es fijo: el original lo puso quien la subió.
+ */
+export async function downloadEvidenceBlob(
+  name: string,
+  area: LifecycleEvidenceArea,
+  sha256: string,
+  version?: string,
+): Promise<boolean> {
+  if (area === "gate-criteria" && !version) return false;
+  const base = area === "gate-criteria" && version ? systemUrl(name, version, area) : systemUrl(name, area);
+  return saveBlob(`${base}/blobs/${encodeURIComponent(sha256)}`, `evidencia-${area}-${sha256.slice(0, 12)}`);
 }
 
 // ── Caché de resúmenes de veredicto para el catálogo ─────────────────────────

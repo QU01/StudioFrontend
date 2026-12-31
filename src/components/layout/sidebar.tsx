@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Database, GitBranch, Brain, LayoutPanelTop, Atom, Fan, Workflow, Cuboid, PenLine, Network,
+  Database, GitBranch, Brain, LayoutPanelTop, Atom, Fan, Workflow, Cuboid, PenLine, Network, NotebookPen,
   Plus, Search, MoreHorizontal, Pencil, Trash2, ChevronDown,
   ExternalLink, LogOut, Settings2, X, Folder, FolderPlus, FolderInput,
   type LucideIcon,
@@ -60,6 +60,7 @@ const TOOLS: NavItem[] = [
   { icon: Database,       label: "Data",              id: "data" },
   { icon: GitBranch,      label: "Pipeline",          id: "pipeline" },
   { icon: Brain,          label: "Neural Net",        id: "neural" },
+  { icon: NotebookPen,    label: "Notebooks",         id: "notebooks",        labelKey: "notebooks.nav.label" },
   { icon: LayoutPanelTop, label: "Dashboard Builder", id: "dashboard-builder" },
   // Entrada unificada "Design": campañas + corridas + catálogo de artefactos.
   { icon: Workflow,       label: "Design",            id: "design-workflows", labelKey: "designWorkflows.nav.label" },

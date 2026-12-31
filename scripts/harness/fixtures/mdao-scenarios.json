@@ -1,0 +1,544 @@
+{
+ "loops": [
+  {
+   "job_id": "aj-9a6485ca4677",
+   "title": "Prueba",
+   "created_at": "2026-12-24T03:03:35.732970+00:00",
+   "variables": [
+    {
+     "name": "tan_alpha",
+     "unit": "1",
+     "value": 0.03492076949174779,
+     "lo": 6.200655107570901e-17,
+     "hi": 0.06992681194351047,
+     "input": {
+      "unit": "deg",
+      "kind": "tan",
+      "factor": 1.0
+     }
+    },
+    {
+     "name": "mach",
+     "unit": "1",
+     "value": 0.5,
+     "lo": 0.45,
+     "hi": 0.55,
+     "input": {
+      "unit": "1",
+      "kind": "scale",
+      "factor": 1.0
+     }
+    },
+    {
+     "name": "modulo_E",
+     "unit": "Pa",
+     "value": 1000000000.0,
+     "lo": 750000000.0,
+     "hi": 1250000000.0,
+     "input": {
+      "unit": "GPa",
+      "kind": "scale",
+      "factor": 1000000000.0
+     }
+    }
+   ],
+   "blocked": {},
+   "reason": null
+  }
+ ],
+ "model": {
+  "model": "losa@1.0.0",
+  "level": "L2",
+  "description": "Equilibrio aeroelástico estático del lazo aj-9a6485ca4677 («Prueba») sin remallar.",
+  "base": {
+   "engine": "cfd-fem",
+   "physics": "euler",
+   "order": 1,
+   "flux": "ausm",
+   "mach": 0.5,
+   "analysis": "static",
+   "materials": [
+    "propio"
+   ],
+   "aeroelastic": true
+  },
+  "warnings": [
+   {
+    "code": "cd_primer_orden",
+    "message": "la plantilla resuelve en 1.er orden: cd es sobre todo disipación numérica y no sirve como resistencia ni como objetivo"
+   }
+  ],
+  "scenarios": {
+   "evaluate": null,
+   "sweep": null,
+   "mesh_study": "el motor compuesto todavía no escala sus dos mallas",
+   "verify_fine": "el motor compuesto todavía no escala sus dos mallas",
+   "optimize": null
+  },
+  "reason": null,
+  "theta": [
+   {
+    "name": "tan_alpha",
+    "unit": "1",
+    "min": 0.0,
+    "max": 0.08748866352592401,
+    "start": 0.03492076949174779,
+    "input": {
+     "unit": "deg",
+     "kind": "tan",
+     "factor": 1.0
+    }
+   },
+   {
+    "name": "mach",
+    "unit": "1",
+    "min": 0.4,
+    "max": 0.6,
+    "start": 0.5,
+    "input": {
+     "unit": "1",
+     "kind": "scale",
+     "factor": 1.0
+    }
+   },
+   {
+    "name": "modulo_E",
+    "unit": "Pa",
+    "min": 500000000.0,
+    "max": 3000000000.0,
+    "start": 1000000000.0,
+    "input": {
+     "unit": "GPa",
+     "kind": "scale",
+     "factor": 1000000000.0
+    }
+   }
+  ],
+  "qois": [
+   {
+    "name": "cl",
+    "unit": "1"
+   },
+   {
+    "name": "cd",
+    "unit": "1"
+   },
+   {
+    "name": "masa",
+    "unit": "kg"
+   },
+   {
+    "name": "flecha",
+    "unit": "m"
+   },
+   {
+    "name": "margen",
+    "unit": "1"
+   }
+  ],
+  "extras": [],
+  "constraints": [
+   {
+    "constraint": "tension",
+    "quantity": "margen",
+    "op": ">=",
+    "limit": 0.0,
+    "scale": 1.0
+   }
+  ],
+  "defaults": {
+   "max_hours": 1.0,
+   "n_evals": 60,
+   "max_sweep": 50,
+   "mesh.size_factors": [
+    1.0,
+    0.7,
+    0.5
+   ],
+   "mesh.quantity": "cd",
+   "mesh.cell_ratio": 10.0,
+   "optimize.seed": 71,
+   "optimize.strategy": "nsga2"
+  },
+  "runs_per_point": 13,
+  "cost_prior_s": 16.7
+ },
+ "plan": {
+  "request": {
+   "schema": "mdo-scenario/1.0",
+   "scenario": "sweep",
+   "model": "losa@1.0.0",
+   "level": "L2",
+   "theta": {
+    "mach": 0.5,
+    "modulo_E": 1000000000.0
+   },
+   "sweep": {
+    "theta": "tan_alpha",
+    "values": [
+     0.017455064928217585,
+     0.05240777928304121
+    ]
+   },
+   "max_hours": 1.0
+  },
+  "interpretation": [
+   {
+    "field": "sweep.theta",
+    "value": "tan_alpha",
+    "unit": "1",
+    "origin": "usuario",
+    "verified": null
+   },
+   {
+    "field": "sweep.values",
+    "value": [
+     0.017455064928217585,
+     0.05240777928304121
+    ],
+    "unit": "1",
+    "origin": "usuario",
+    "verified": null
+   },
+   {
+    "field": "theta.mach",
+    "value": 0.5,
+    "unit": "1",
+    "origin": "usuario",
+    "verified": null
+   },
+   {
+    "field": "theta.modulo_E",
+    "value": 1000000000.0,
+    "unit": "Pa",
+    "origin": "usuario",
+    "verified": null
+   },
+   {
+    "field": "budget.max_hours",
+    "value": 1.0,
+    "unit": "h",
+    "origin": "defecto",
+    "verified": null
+   }
+  ],
+  "warnings": [
+   {
+    "code": "cd_primer_orden",
+    "message": "la plantilla resuelve en 1.er orden: cd es sobre todo disipación numérica y no sirve como resistencia ni como objetivo"
+   }
+  ],
+  "budget": {
+   "max_hours": 1.0,
+   "n_points": 2,
+   "runs_per_point": 13,
+   "max_runs": 26,
+   "n_evals": null,
+   "estimated_s": 33.4,
+   "run_timeout_s": 21600,
+   "note": "pasado el tope de horas no empieza otro punto; el que está en marcha sigue hasta su propio límite"
+  },
+  "base": {
+   "engine": "cfd-fem",
+   "physics": "euler",
+   "order": 1,
+   "flux": "ausm",
+   "mach": 0.5,
+   "analysis": "static",
+   "materials": [
+    "propio"
+   ],
+   "aeroelastic": true
+  },
+  "correction": null,
+  "plan_hash": "f4c1e9763263bd6ae66b02c9df74499841f1482baf3a4c1e23e6f89fe86757ce"
+ },
+ "done": {
+  "scenario_id": "sc-fec64922e1fe",
+  "scenario": "sweep",
+  "model": "losa@1.0.0",
+  "launched": {
+   "kind": "batch",
+   "id": "bt-55d8f25f92bd"
+  },
+  "request_sha256": "8956d1ae7f35e4ff38e9d5fe2384ee4a196de5479560c8d7e4c2386e36e5718f",
+  "coupling": "dos vías, aeroelástico estático lineal",
+  "status": "done",
+  "progress": {
+   "done": 2
+  },
+  "elapsed_s": 40.947,
+  "remaining_s": 0.0,
+  "points": [
+   {
+    "point_id": "p0000",
+    "state": "done",
+    "theta": {
+     "tan_alpha": 0.017455064928217585,
+     "mach": 0.5,
+     "modulo_E": 1000000000.0
+    },
+    "run_id": "f-b1c82e8a4531",
+    "values": {
+     "cl": 0.2664908069938406,
+     "cd": 0.028383143887277796,
+     "masa": 44.25388924217415,
+     "flecha": 0.008569060835718418,
+     "margen": 8.132507964817796
+    },
+    "reviews": {
+     "malla_cfd": "pass",
+     "cfd": "pass",
+     "mapa": "pass",
+     "fem": "warn"
+    },
+    "elapsed_s": 20.168,
+    "links": [
+     {
+      "kind": "cfd",
+      "mesh_run_id": "m-c4852a6ed47b",
+      "run_id": "cn-516c983b1e81"
+     }
+    ],
+    "cells": null,
+    "broken": []
+   },
+   {
+    "point_id": "p0001",
+    "state": "done",
+    "theta": {
+     "tan_alpha": 0.05240777928304121,
+     "mach": 0.5,
+     "modulo_E": 1000000000.0
+    },
+    "run_id": "f-c1d4df1724ec",
+    "values": {
+     "cl": 0.7104225255946855,
+     "cd": 0.05937591168479961,
+     "masa": 44.25388924217415,
+     "flecha": 0.018143799208349715,
+     "margen": 3.3156500179514685
+    },
+    "reviews": {
+     "malla_cfd": "pass",
+     "cfd": "pass",
+     "mapa": "pass",
+     "fem": "warn"
+    },
+    "elapsed_s": 20.779,
+    "links": [
+     {
+      "kind": "cfd",
+      "mesh_run_id": "m-c4852a6ed47b",
+      "run_id": "cn-d3dc578060c4"
+     }
+    ],
+    "cells": null,
+    "broken": []
+   }
+  ],
+  "warnings": [
+   {
+    "code": "cd_primer_orden",
+    "message": "la plantilla resuelve en 1.er orden: cd es sobre todo disipación numérica y no sirve como resistencia ni como objetivo"
+   }
+  ],
+  "title": "sweep · losa@1.0.0",
+  "created_at": "2026-12-24T03:03:55.481943+00:00",
+  "request": {
+   "schema": "mdo-scenario/1.0",
+   "scenario": "sweep",
+   "model": "losa@1.0.0",
+   "level": "L2",
+   "theta": {
+    "mach": 0.5,
+    "modulo_E": 1000000000.0
+   },
+   "sweep": {
+    "theta": "tan_alpha",
+    "values": [
+     0.017455064928217585,
+     0.05240777928304121
+    ]
+   },
+   "max_hours": 1.0
+  },
+  "budget": {
+   "max_hours": 1.0,
+   "n_points": 2,
+   "runs_per_point": 13,
+   "max_runs": 26,
+   "n_evals": null,
+   "estimated_s": 33.4,
+   "run_timeout_s": 21600,
+   "note": "pasado el tope de horas no empieza otro punto; el que está en marcha sigue hasta su propio límite"
+  },
+  "level": "L2",
+  "verdict": {
+   "status": "warn",
+   "no_data": [],
+   "broken": [],
+   "doubts": [],
+   "notes": []
+  }
+ },
+ "optimize": {
+  "request": {
+   "schema": "mdo-scenario/1.0",
+   "scenario": "optimize",
+   "model": "losa@1.0.0",
+   "level": "L2",
+   "objectives": [
+    {
+     "qoi": "cl",
+     "direction": "max"
+    }
+   ],
+   "limits": [
+    {
+     "qoi": "margen",
+     "op": ">=",
+     "value": 0.5
+    }
+   ],
+   "bounds": {
+    "tan_alpha": [
+     0.0,
+     0.08748866352592401
+    ],
+    "mach": [
+     0.4,
+     0.6
+    ],
+    "modulo_E": [
+     500000000.0,
+     3000000000.0
+    ]
+   },
+   "n_evals": 60,
+   "strategy": "nsga2",
+   "seed": 71,
+   "max_hours": 1.0
+  },
+  "interpretation": [
+   {
+    "field": "objective.cl",
+    "value": "max",
+    "unit": "1",
+    "origin": "usuario",
+    "verified": null
+   },
+   {
+    "field": "limit.margen.min",
+    "value": 0.5,
+    "unit": "1",
+    "origin": "usuario",
+    "verified": null
+   },
+   {
+    "field": "bounds.tan_alpha.lo",
+    "value": 0.0,
+    "unit": "1",
+    "origin": "modelo",
+    "verified": null
+   },
+   {
+    "field": "bounds.tan_alpha.hi",
+    "value": 0.08748866352592401,
+    "unit": "1",
+    "origin": "modelo",
+    "verified": null
+   },
+   {
+    "field": "bounds.mach.lo",
+    "value": 0.4,
+    "unit": "1",
+    "origin": "modelo",
+    "verified": null
+   },
+   {
+    "field": "bounds.mach.hi",
+    "value": 0.6,
+    "unit": "1",
+    "origin": "modelo",
+    "verified": null
+   },
+   {
+    "field": "bounds.modulo_E.lo",
+    "value": 500000000.0,
+    "unit": "Pa",
+    "origin": "modelo",
+    "verified": null
+   },
+   {
+    "field": "bounds.modulo_E.hi",
+    "value": 3000000000.0,
+    "unit": "Pa",
+    "origin": "modelo",
+    "verified": null
+   },
+   {
+    "field": "budget.n_evals",
+    "value": 60,
+    "unit": "1",
+    "origin": "defecto",
+    "verified": null
+   },
+   {
+    "field": "optimize.strategy",
+    "value": "nsga2",
+    "unit": "1",
+    "origin": "defecto",
+    "verified": null
+   },
+   {
+    "field": "optimize.seed",
+    "value": 71,
+    "unit": "1",
+    "origin": "defecto",
+    "verified": null
+   },
+   {
+    "field": "budget.max_hours",
+    "value": 1.0,
+    "unit": "h",
+    "origin": "defecto",
+    "verified": null
+   }
+  ],
+  "warnings": [
+   {
+    "code": "cd_primer_orden",
+    "message": "la plantilla resuelve en 1.er orden: cd es sobre todo disipación numérica y no sirve como resistencia ni como objetivo"
+   },
+   {
+    "code": "barato_plano",
+    "message": "las fórmulas rápidas no saben cómo influye el ángulo de ataque (tan_alpha): la búsqueda no puede ordenar sus valores. Lanza antes otro lazo con otro ángulo y vuelve a crear el modelo, o usa un barrido"
+   }
+  ],
+  "budget": {
+   "max_hours": 1.0,
+   "n_points": null,
+   "runs_per_point": 13,
+   "max_runs": null,
+   "n_evals": 60,
+   "estimated_s": null,
+   "run_timeout_s": 21600,
+   "note": "pasado el tope de horas no empieza otro punto; el que está en marcha sigue hasta su propio límite"
+  },
+  "base": {
+   "engine": "cfd-fem",
+   "physics": "euler",
+   "order": 1,
+   "flux": "ausm",
+   "mach": 0.5,
+   "analysis": "static",
+   "materials": [
+    "propio"
+   ],
+   "aeroelastic": true
+  },
+  "correction": null,
+  "plan_hash": "32d711eb1989b45a5edeb259d4c734796ff3dc3c41c055da172a8b77e309be13"
+ }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, CheckCircle, XCircle, ArrowRight, X, PlugZap } from "lucide-react";
 import type { StreamEntry } from "../AgentPage";
 import type { AttachmentRef, AgentVerdict } from "@/lib/agent-api";
@@ -31,7 +31,9 @@ import { MeshRunChip, meshRunIdFrom } from "@/components/cad/mesh/MeshRunChip";
 import { CfdNativeRunChip, nativeRunIdFrom } from "@/components/cad/cfd/CfdNativeRunChip";
 import { humanizeToolName, isFlatInput, summarizeToolInput, toolVisual } from "./toolVisuals";
 import { CadPreviewArtifact, StepRunArtifact, parseCadPreview, parseStepRun } from "./ToolArtifacts";
-import { shortTaskId } from "@/lib/agentTasks";
+import { shortTaskId, type TaskSnapshot } from "@/lib/agentTasks";
+import type { ConfirmationState } from "@/lib/pendingConfirmations";
+import type { DocumentRequest } from "@/lib/documentRequests";
 
 // Copy humano para transfers (sin jerga ADK en texto visible — UI-SPEC).
 function transferCopy(from: string, to: string, t: Translate): string {
@@ -1026,6 +1028,143 @@ interface OperationsStreamProps {
   onLimpiarFiltro?: () => void;
 }
 
+interface FilaProps {
+  entry: StreamEntry;
+  onRespond: OperationsStreamProps["onRespond"];
+  sessionId: string | null;
+  onSnapshot: (snapshot: TaskSnapshot) => void;
+  onDocuments: (request: DocumentRequest) => void;
+  /** Sólo en las tarjetas de confirmación: el resto no se repinta cuando cambian. */
+  confirmation?: ConfirmationState;
+  verdicts?: Record<string, AgentVerdict>;
+  online?: boolean;
+  /** Sólo en las tarjetas de tarea: el snapshot vivo de SU tarea. */
+  task?: TaskSnapshot;
+}
+
+const SIN_VEREDICTOS: Record<string, AgentVerdict> = {};
+
+/**
+ * Una entrada del timeline con su envoltorio animado, MEMOIZADA. El reductor conserva la identidad
+ * de las entradas que no cambian, así que un evento repinta sólo la suya: sin esto cada fragmento
+ * de texto volvía a pasar por Markdown el chat entero (79 ms por evento con 200 entradas). Por eso
+ * recibe la confirmación y la tarea de SU entrada y no los mapas completos.
+ *
+ * El `payload` de `hitl` es el fichero íntegro y el diff que la card de comando tiene que enseñar
+ * (D-115): sin él, el único control del camino de comandos se queda sin material (05.1-12).
+ */
+const FilaDelStream = memo(function FilaDelStream(props: FilaProps) {
+  return (
+    <div data-entry-id={props.entry.id} className="animate-fade-in-up">
+      <ContenidoDeEntrada {...props} />
+    </div>
+  );
+});
+
+function ContenidoDeEntrada({
+  entry,
+  onRespond,
+  sessionId,
+  onSnapshot,
+  onDocuments,
+  confirmation,
+  verdicts = SIN_VEREDICTOS,
+  online = true,
+  task,
+}: FilaProps) {
+  switch (entry.kind) {
+    case "text":
+      return <TextEntry entry={entry} />;
+    case "thinking":
+      return <ThinkingEntry entry={entry} />;
+    case "tool":
+      return <ToolEntry entry={entry} />;
+    case "transfer":
+      return <TransferEntry entry={entry} />;
+    case "error":
+      return <ErrorEntry entry={entry} />;
+    case "plan_confirm":
+      return (
+        <PendingConfirmCard
+          confirmation={confirmation}
+          live={entry.status === "pending"}
+          offline={!online}
+        >
+          {entry.status === "expired" || entry.status === "legacy" ? (
+            // Caducada o de una sesión anterior: la misma fila colapsada que la HitlCard
+            // (C-12); `PlanConfirmCard` sólo conoce confirmado/rechazado.
+            <HitlCard
+              confirmId={entry.confirmId}
+              tool={confirmation?.tool ?? "confirm_design_plan"}
+              hint=""
+              status={entry.status}
+              verdicts={verdicts}
+              onRespond={() => {}}
+            />
+          ) : (
+            <PlanConfirmCard
+              confirmId={entry.confirmId}
+              plan={entry.plan}
+              status={entry.status}
+              onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
+            />
+          )}
+        </PendingConfirmCard>
+      );
+    case "verdict":
+      return <VerdictCard verdict={entry.verdict} />;
+    case "run_progress":
+      return <RunProgressEntry entry={entry} />;
+    case "hitl":
+      return (
+        <PendingConfirmCard
+          confirmation={confirmation}
+          live={entry.status === "pending"}
+          offline={!online}
+        >
+          <HitlCard
+            confirmId={entry.confirmId}
+            tool={entry.tool}
+            hint={entry.hint}
+            status={entry.status}
+            mode={confirmation?.mode}
+            disabled={!online}
+            verdicts={verdicts}
+            // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
+            // dentro (D-115): sin este prop la card no tiene material que enseñar.
+            payload={entry.payload}
+            // `install_python_package` devuelve el plan con `allow_build` (11-28, C-5).
+            onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
+          />
+        </PendingConfirmCard>
+      );
+    case "task":
+      return <TaskCard task={task} sessionId={sessionId} onSnapshot={onSnapshot} />;
+    case "task_notice":
+      return (
+        <TaskNotice
+          taskId={entry.taskId}
+          agent={entry.taskAgent}
+          status={entry.status}
+          autoResume={entry.autoResume}
+        />
+      );
+    case "documents_request":
+      return (
+        <RequestDocsCard
+          request={entry.request}
+          sessionId={sessionId}
+          taskEnded={entry.taskEnded}
+          onUpdate={onDocuments}
+        />
+      );
+    case "placeholder":
+      return <PlaceholderEntry entry={entry} />;
+    default:
+      return null;
+  }
+}
+
 export function OperationsStream({
   entries,
   verdicts,
@@ -1063,105 +1202,6 @@ export function OperationsStream({
   const visibles = filtroAgente
     ? entries.filter((e) => !tieneAgente(e) || e.agent === filtroAgente)
     : entries;
-
-  // El switch de siempre, extraído tal cual para que el `key` pueda vivir en el
-  // envoltorio de la animación (E6). Mismos componentes y MISMAS props — en
-  // particular `payload`, que es el fichero íntegro y el diff que la card de comando
-  // tiene que enseñar (D-115): sin él, el único control del camino de comandos se
-  // queda sin material y el diálogo pasa a ser decorativo (05.1-12, deviación 1).
-  const renderEntry = (entry: StreamEntry) => {
-    switch (entry.kind) {
-      case "text":
-        return <TextEntry entry={entry} />;
-      case "thinking":
-        return <ThinkingEntry entry={entry} />;
-      case "tool":
-        return <ToolEntry entry={entry} />;
-      case "transfer":
-        return <TransferEntry entry={entry} />;
-      case "error":
-        return <ErrorEntry entry={entry} />;
-      case "plan_confirm":
-        return (
-          <PendingConfirmCard
-            confirmation={confirmations[entry.confirmId]}
-            live={entry.status === "pending"}
-            offline={!online}
-          >
-            {entry.status === "expired" || entry.status === "legacy" ? (
-              // Caducada o de una sesión anterior: la misma fila colapsada que la HitlCard
-              // (C-12); `PlanConfirmCard` sólo conoce confirmado/rechazado.
-              <HitlCard
-                confirmId={entry.confirmId}
-                tool={confirmations[entry.confirmId]?.tool ?? "confirm_design_plan"}
-                hint=""
-                status={entry.status}
-                verdicts={verdicts}
-                onRespond={() => {}}
-              />
-            ) : (
-              <PlanConfirmCard
-                confirmId={entry.confirmId}
-                plan={entry.plan}
-                status={entry.status}
-                onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
-              />
-            )}
-          </PendingConfirmCard>
-        );
-      case "verdict":
-        return <VerdictCard verdict={entry.verdict} />;
-      case "run_progress":
-        return <RunProgressEntry entry={entry} />;
-      case "hitl":
-        return (
-          <PendingConfirmCard
-            confirmation={confirmations[entry.confirmId]}
-            live={entry.status === "pending"}
-            offline={!online}
-          >
-            <HitlCard
-              confirmId={entry.confirmId}
-              tool={entry.tool}
-              hint={entry.hint}
-              status={entry.status}
-              mode={confirmations[entry.confirmId]?.mode}
-              disabled={!online}
-              verdicts={verdicts}
-              // El fichero íntegro y el diff de `run_workspace_command` viajan aquí
-              // dentro (D-115): sin este prop la card no tiene material que enseñar.
-              payload={entry.payload}
-              // `install_python_package` devuelve el plan con `allow_build` (11-28, C-5).
-              onRespond={(approved, payload) => onRespond(entry.confirmId, approved, payload)}
-            />
-          </PendingConfirmCard>
-        );
-      case "task":
-        return <TaskCard task={tasks[entry.taskId]} sessionId={sessionId} onSnapshot={upsertTask} />;
-      case "task_notice":
-        return (
-          <TaskNotice
-            taskId={entry.taskId}
-            agent={entry.taskAgent}
-            status={entry.status}
-            autoResume={entry.autoResume}
-          />
-        );
-      case "documents_request":
-        return (
-          <RequestDocsCard
-            request={entry.request}
-            sessionId={sessionId}
-            taskEnded={entry.taskEnded}
-            onUpdate={applyDocumentRequest}
-          />
-        );
-      case "placeholder":
-        return <PlaceholderEntry entry={entry} />;
-      default:
-        return null;
-    }
-  };
 
   const chip =
     filtroAgente && onLimpiarFiltro ? (
@@ -1246,11 +1286,23 @@ export function OperationsStream({
               un descendiente `position: fixed`: el transform que `fade-in-up` deja
               aplicado (fill-mode `both`) crea containing block, y habría desanclado
               un overlay fijo en silencio. */}
-          {visibles.map((entry) => (
-            <div key={entry.id} data-entry-id={entry.id} className="animate-fade-in-up">
-              {renderEntry(entry)}
-            </div>
-          ))}
+          {visibles.map((entry) => {
+            const confirma = entry.kind === "hitl" || entry.kind === "plan_confirm";
+            return (
+              <FilaDelStream
+                key={entry.id}
+                entry={entry}
+                onRespond={onRespond}
+                sessionId={sessionId}
+                onSnapshot={upsertTask}
+                onDocuments={applyDocumentRequest}
+                confirmation={confirma ? confirmations[entry.confirmId] : undefined}
+                verdicts={confirma ? verdicts : undefined}
+                online={confirma ? online : undefined}
+                task={entry.kind === "task" ? tasks[entry.taskId] : undefined}
+              />
+            );
+          })}
           {isStreaming && <ThinkingIndicator agent={agentePensando} />}
         </div>
       )}

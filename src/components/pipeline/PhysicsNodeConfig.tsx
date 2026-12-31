@@ -26,7 +26,7 @@ import { labelStyle } from "@/components/phy/ui";
 import { useT } from "@/lib/i18n";
 import { getPhysicsCapabilities, findBackend, type PhysicsCapabilities } from "@/lib/physicsCapabilities";
 
-const MonacoEditor = dynamic(() => import("@monaco-editor/react"), { ssr: false });
+const MonacoEditor = dynamic(() => import("@/components/ui/MonacoEditor"), { ssr: false });
 
 // Plantillas de residual first-party conocidas (espejo de RESIDUAL_TEMPLATES del
 // backend — residual_engine.py). El autor las elige por id; jamás las redefine.
